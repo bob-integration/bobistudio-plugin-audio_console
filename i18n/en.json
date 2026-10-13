@@ -102,5 +102,9 @@
   "plugin.audio_console.tap_after": "tapped after",
   "plugin.audio_console.unreachable": "Console unreachable",
   "plugin.audio_console.view.chain": "Signal order",
-  "plugin.audio_console.view.console": "Console"
+  "plugin.audio_console.view.console": "Console",
+  "plugin.audio_console.view.detail": "Detailed view",
+  "plugin.audio_console.legend.hpf": "Filter",
+  "plugin.audio_console.legend.level": "Level",
+  "plugin.audio_console.dock": "Strip settings"
 }

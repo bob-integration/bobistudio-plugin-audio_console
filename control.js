@@ -21,7 +21,8 @@
   const TYPE = "audio_console";
   let EL = null, VMID = null, BASE = null, PUBLIC = false, TOAST = () => {};
   let DOC = null, STATE = null;          // live document, last /state
-  let VIEW = "console";                  // "console" | "chain"
+  let VIEW = "console";                  // "console" (compact, default) | "detail" | "chain"
+  let DOCK_OPEN = true;
   let CUR = null;                        // id of the strip / bus edited in the chain view
   let SEL = null;                        // {kind:"block"|"tap"|"input", id} selection in the chain view
   let alive = false, pollTimer = null, polling = false, docBusy = false, lastDocAt = 0;
@@ -288,6 +289,7 @@
     // The view switch, outside the per-render registry (it survives a re-render).
     const sw = BC().create("buttons", views, { options: [
       { value: "console", label: T("view.console", "Console") },
+      { value: "detail", label: T("view.detail", "Vue détaillée") },
       { value: "chain", label: T("view.chain", "Ordre du signal") }], value: VIEW });
     sw.on("change", (v) => { if (v) setView(v); });
     shell.sw = sw;
@@ -301,24 +303,25 @@
   function setView(v, id) {
     VIEW = v;
     if (id) { CUR = id; SEL = null; }
-    try { localStorage.setItem("ac_view", v); } catch (e) { /* private window */ }
+    try { localStorage.setItem("ac_view2", v); } catch (e) { /* private window */ }
     if (shell.sw) shell.sw.set(v);
     render();
   }
 
   function render() {
     if (!ELV || !DOC) return;
-    const ae = document.activeElement, fid = ae && ae.classList && ae.classList.contains("ac-blk") ? ae.dataset.id : null;
+    const ae = document.activeElement, fid = focusId || (ae && ae.classList && (ae.classList.contains("ac-blk") || ae.classList.contains("ac-st-label")) ? ae.dataset.id : null);
+    focusId = null;
     resetRegistries();
     ELV.innerHTML = "";
-    if (VIEW === "chain") renderChain(); else renderConsole();
+    if (VIEW === "chain") renderChain(ELV, false); else if (VIEW === "detail") renderDetail(); else renderCompact();
     syncAll();
     if (STATE) applyState(STATE);
-    if (fid) { const n = ELV.querySelector('.ac-blk[data-id="' + fid + '"]'); if (n) n.focus({ preventScroll: true }); }
+    if (fid) { const n = ELV.querySelector('.ac-blk[data-id="' + fid + '"], .ac-st-label[data-id="' + fid + '"]'); if (n) n.focus({ preventScroll: true }); }
   }
 
   // ═══ View D — console ═════════════════════════════════════════════════════════════════════════
-  function renderConsole() {
+  function renderDetail() {
     const wrap = div("ac-cons ctl-dense", ELV);
     const strips = div("ac-cons-group", wrap), buses = div("ac-cons-group ac-cons-buses", wrap);
     (DOC.strips || []).forEach((s) => column(strips, { t: "strip", o: s }));
@@ -440,22 +443,130 @@
     }
     void mm;
   }
+
+  // ═══ View "console" — compact, the DEFAULT ═══════════════════════════════════════════════════
+  // One narrow column per strip, rows ALIGNED across strips (CSS subgrid): the same row is the
+  // same function / the same aux bus. Selecting a strip docks its full settings (the signal-order
+  // editor of that ONE strip) above the grid.
+  let focusId = null;
+  const pickItem = (id) => { CUR = id; SEL = null; render(); };
+  function openModule(id, modId) { CUR = id; SEL = { kind: "block", id: modId }; DOCK_OPEN = true; render(); }
+
+  function renderCompact() {
+    const auxes = (DOC.buses || []).filter((b) => b.kind === "aux");
+    const rows = ["label", "trim", "hpf", "eq", "comp", "gate"].concat(auxes.map(() => "aux"), ["pan", "mute", "fader", "num"]);
+    if (CUR && findItem(CUR)) renderDock();
+    const scroll = div("ac-cm-scroll", ELV);
+    const grid = div("ac-cm ctl-dense ctl-tight", scroll);
+    grid.style.setProperty("--ac-rows", rows.length);
+    const lg = div("ac-st ac-st--legend", grid);
+    const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau") };
+    rows.forEach((r, i) => {
+      const t = r === "aux" ? busLabel(auxes[i - 6].id) : (LG[r] || "");
+      const c = div("ac-cell ac-lg", lg, esc(t)); if (t) c.title = t;
+    });
+    const list = itemsOf();
+    list.forEach((it, n) => {
+      const o = it.o, base = baseOf(it);
+      const col = div("ac-st ac-st--" + it.t + (o.id === CUR ? " sel" : "") + (it.t === "bus" && list[n - 1] && list[n - 1].t === "strip" ? " ac-st--first-bus" : ""), grid);
+      col.dataset.id = o.id;
+      const cell = (cls) => div("ac-cell" + (cls ? " " + cls : ""), col);
+      // label + input
+      const lc = cell("ac-cell--label");
+      const lb = document.createElement("button");
+      lb.type = "button"; lb.className = "ac-st-label"; lb.dataset.id = o.id;
+      const sub = it.t === "strip" ? ((o.input && o.input.flow) || (o.input && o.input.kind === "generator" ? T("generator", "Générateur") : "")) : busKindLabel(o.kind);
+      lb.textContent = o.label || o.id; lb.title = (o.label || o.id) + (sub ? " · " + sub : "");
+      lb.addEventListener("click", () => pickItem(o.id));
+      lb.addEventListener("keydown", (ev) => {
+        if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+        ev.preventDefault();
+        const i = list.findIndex((x) => x.o.id === o.id) + (ev.key === "ArrowLeft" ? -1 : 1);
+        if (i >= 0 && i < list.length) { focusId = list[i].o.id; pickItem(list[i].o.id); }
+      });
+      lc.appendChild(lb);
+      div("ac-st-sub", lc, esc(sub)).title = sub;
+      // trim
+      const tr = cell(), trim = elOf(o, "trim");
+      if (trim) bindParam("knob", div("", tr), knobOpts(SP_TRIM, { label: "" }), base + ".chain." + trim.id + ".params.gain_db", SP_TRIM);
+      // filter
+      const hc = cell(), flt = (o.chain || []).find((e) => e.kind === "module" && e.type === "filter");
+      if (flt) { const sp = MODS.filter.params[1];
+        bindParam("knob", div("", hc), knobOpts(sp, { label: "" }), base + ".chain." + flt.id + ".params.freq", sp); }
+      // EQ / COMP / GATE chips
+      [["eq4", "EQ"], ["comp", "COMP"], ["gate", "GATE"]].forEach(([type, txt]) => {
+        const cc = cell("ac-cell--chip"), m = (o.chain || []).find((e) => e.kind === "module" && e.type === type);
+        if (!m) return;
+        const ch = mk("toggle", div("", cc), { label: txt, mode: "momentary", size: "small" });
+        ch.on("change", (on) => { if (on) openModule(o.id, m.id); });
+        if (type !== "eq4") {
+          const g = mk("grmeter", div("", cc), { orientation: "horizontal", max: 20, readout: false, ticks: [] });
+          METERS.push({ inst: g, kind: it.t, id: o.id, field: type === "gate" ? "gate_db" : "gr_db", gr: true });
+        }
+      });
+      // one send row per aux bus
+      auxes.forEach((a) => {
+        const ac = cell(), x = (o.sends || []).find((q) => q.bus === a.id);
+        if (x) bindSend(div("", ac), base, x, "");
+      });
+      // pan, mute
+      const pc = cell(), pan = elOf(o, "pan");
+      if (pan) bindParam("knob", div("", pc), knobOpts(SP_PAN, { label: "", zero: 0 }), base + ".chain." + pan.id + ".params.pos", SP_PAN);
+      const mc = cell(), mute = elOf(o, "mute");
+      if (mute) {
+        const mp = base + ".chain." + mute.id + ".params.on";
+        const m = mk("toggle", div("", mc), { label: FIXED_LABEL("mute").toUpperCase(), tone: "danger", size: "small", value: !!getAt(DOC, mp) });
+        m.on("change", (on) => { if (PUBLIC) return; setAt(DOC, mp, on); mutePending[o.id] = Date.now();
+          post("/mute", { id: o.id, on }).then((r) => { if (!r.ok) { toastErr(T("err.mute", "Mute refusé")); fetchDoc(true); } }); });
+        SYNC.push(() => { if (Date.now() - (mutePending[o.id] || 0) < 800) return; const v = getAt(DOC, mp); if (v !== undefined) m.set(!!v); });
+      }
+      // fader + meter side by side
+      const fc = cell("ac-cell--fader"), fad = elOf(o, "fader");
+      const fr = div("ac-fm", fc);
+      METERS.push({ inst: mk("meter", div("ac-fm-meter", fr), { channels: 1, floor: -60, ceil: 0, warnAt: -12, errAt: -3, readout: false, holdMs: 1500,
+        label: T("meter", "Niveau") }), kind: it.t, id: o.id });
+      const fh = div("ac-fm-fader", fr);
+      if (fad) bindParam("fader", fh, { min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: "" },
+        base + ".chain." + fad.id + ".params.gain_db", SP_FADER);
+      const nc = cell("ac-cell--num");
+      nc.textContent = it.t === "strip" ? String(n + 1) : busKindLabel(o.kind);
+      nc.title = o.id;
+    });
+    if (!list.length) div("ac-empty", scroll, esc(T("empty", "La console est vide.")));
+  }
+
+  function renderDock() {
+    const it = findItem(CUR);
+    const dock = div("ac-dock", ELV);
+    const head = div("ac-dock-head", dock);
+    const tg = BC().create("toggle", div("", head), { label: T("dock", "Réglages de tranche") + " — " + (it.o.label || it.o.id), value: DOCK_OPEN });
+    CTLS.push(tg);
+    tg.on("change", (v) => { DOCK_OPEN = !!v; render(); });
+    const ob = BC().create("toggle", div("", head), { label: T("open_chain", "Ouvrir l'ordre du signal"), mode: "momentary", size: "small" });
+    CTLS.push(ob);
+    ob.on("change", (on) => { if (on) setView("chain", CUR); });
+    if (DOCK_OPEN) renderChain(div("ac-dock-body", dock), true);
+  }
+
   const mutePending = {};
 
   // ═══ View A — signal-order editor ═════════════════════════════════════════════════════════════
   function selectBlock(id) { SEL = { kind: "block", id }; if (VIEW === "chain") { render(); } }
 
-  function renderChain() {
+  function renderChain(host, dock) {
     const list = itemsOf();
-    if (!list.length) { div("ac-empty", ELV, esc(T("empty", "La console est vide."))); return; }
+    if (!list.length) { div("ac-empty", host, esc(T("empty", "La console est vide."))); return; }
     if (!CUR || !findItem(CUR)) CUR = list[0].o.id;
     const it = findItem(CUR), o = it.o, base = baseOf(it);
 
-    const bar = div("ac-chbar", ELV);
-    const pick = BC().create("select", div("ac-pick", bar), { label: T("edit_target", "Tranche / bus"),
+    const bar = div("ac-chbar", host);
+    if (dock) div("ac-dock-title", bar, esc(o.label || o.id));
+    const pick = dock ? null : BC().create("select", div("ac-pick", bar), { label: T("edit_target", "Tranche / bus"),
       options: list.map((x) => ({ value: x.o.id, label: (x.t === "strip" ? "" : "▸ ") + (x.o.label || x.o.id) })), value: CUR });
-    CTLS.push(pick);
-    pick.on("change", (v) => { CUR = v; SEL = null; render(); });
+    if (pick) {
+      CTLS.push(pick);
+      pick.on("change", (v) => { CUR = v; SEL = null; render(); });
+    }
     const lat = div("ac-chlat", bar);
     TEXTS.push(() => {
       const L = STATE && STATE.latency, r = L && (L[o.id] || L[o.id + "/direct_out"] || L[o.id + "/mixminus_out"]);
@@ -464,7 +575,7 @@
 
     // Module palette (drag onto a gap, or click to insert after the selection / at the end).
     if (!PUBLIC) {
-      const pal = div("ac-pal", ELV);
+      const pal = div("ac-pal", host);
       div("ac-sec", pal, esc(T("palette", "Modules à glisser")));
       const pb = BC().create("buttons", div("", pal), { multiple: true, options: MOD_ORDER.map((t) => ({ value: t, label: MOD_LABEL(t) })) });
       CTLS.push(pb);
@@ -490,7 +601,7 @@
     }
 
     // The signal row.
-    const scroll = div("ac-sig-scroll", ELV);
+    const scroll = div("ac-sig-scroll", host);
     const row = div("ac-sig", scroll);
     const gap = (idx) => {
       const g = div("ac-gap", row); g.dataset.idx = idx;
@@ -560,12 +671,12 @@
     gap(chain.length);
     div("ac-blk ac-blk--end", div("ac-col-blk", row), '<span class="ac-blk-k">' + esc(T("end", "fin de chaîne")) + "</span>");
 
-    renderPanel(it);
+    renderPanel(it, host);
   }
 
-  function renderPanel(it) {
+  function renderPanel(it, host) {
     const o = it.o, base = baseOf(it);
-    const panel = div("ac-panel", ELV);
+    const panel = div("ac-panel", host);
     if (!SEL) { div("ac-panel-hint", panel, esc(T("panel_hint", "Sélectionnez un bloc ou un départ. Glissez pour réordonner (Alt+←/→ au clavier)."))); return; }
     const head = div("ac-panel-head", panel);
     const ctl = div("ac-panel-ctl", panel);
@@ -839,7 +950,7 @@
     EL = el; VMID = vmid; BASE = (ctx && ctx.base) || null; PUBLIC = !!BASE;
     TOAST = (ctx && ctx.toast) || (() => {});
     DOC = null; STATE = null; SEL = null; CUR = null; alive = true; polling = false; docBusy = false;
-    try { const v = localStorage.getItem("ac_view"); if (v === "console" || v === "chain") VIEW = v; } catch (e) { /* ignored */ }
+    try { const v = localStorage.getItem("ac_view2"); if (v === "console" || v === "detail" || v === "chain") VIEW = v; } catch (e) { /* ignored */ }
     el.classList.add("ac-mounted");
     shell();
     poll();

@@ -101,5 +101,9 @@
   "plugin.audio_console.tap_after": "pris après",
   "plugin.audio_console.unreachable": "Console injoignable",
   "plugin.audio_console.view.chain": "Ordre du signal",
-  "plugin.audio_console.view.console": "Console"
+  "plugin.audio_console.view.console": "Console",
+  "plugin.audio_console.view.detail": "Vue détaillée",
+  "plugin.audio_console.legend.hpf": "Filtre",
+  "plugin.audio_console.legend.level": "Niveau",
+  "plugin.audio_console.dock": "Réglages de tranche"
 }

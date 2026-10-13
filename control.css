@@ -111,3 +111,32 @@
   .ac-col { width: 9.5rem; }
   .ac-col-blk { width: 6.5rem; }
 }
+
+/* ── Vue « console » compacte (défaut) : lignes alignées d'une tranche à l'autre ── */
+.ac-cm-scroll { overflow-x: auto; padding-bottom: var(--space-2, 0.5rem); }
+.ac-cm { --ctl-len: clamp(10rem, 40vh, 22rem); display: grid; grid-auto-flow: column; width: max-content;
+  grid-template-rows: repeat(var(--ac-rows), auto); grid-template-columns: 4.4rem; grid-auto-columns: 4.6rem; column-gap: 2px; row-gap: 0; }
+.ac-st { grid-row: 1 / span var(--ac-rows); display: grid; grid-template-rows: subgrid; box-sizing: border-box;
+  background: var(--bg-elev); border: 1px solid var(--border-soft); border-radius: var(--radius-small); min-width: 0; }
+.ac-st--legend { background: none; border-color: transparent; }
+.ac-st--first-bus { margin-left: 0.6rem; }
+.ac-st.sel { background: var(--bg-selected); border-color: var(--accent); }
+.ac-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; min-height: 1.4rem; padding: 2px; }
+.ac-lg { align-items: flex-start; font-size: 0.66em; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted);
+  overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-height: 1.15; justify-content: center; }
+.ac-cell--label { align-items: stretch; gap: 0; justify-content: flex-start; padding-top: 4px; }
+.ac-st-label { all: unset; box-sizing: border-box; cursor: pointer; font-weight: 600; font-size: 0.85em; color: var(--text-strong); text-align: center;
+  overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.15; overflow-wrap: normal; word-break: normal; hyphens: auto; border-radius: var(--radius-small); }
+.ac-st-label:hover, .ac-st-label:focus-visible { color: var(--accent); text-decoration: underline; }
+.ac-st-sub { font-family: var(--font-mono); font-size: 0.62em; color: var(--text-muted); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-cell--chip { align-items: stretch; }
+.ac-cell--fader { align-items: center; justify-content: flex-start; padding-bottom: 0; }
+.ac-fm { display: flex; justify-content: center; align-items: flex-start; gap: 4px; }
+.ac-cell--num { font-family: var(--font-mono); font-size: 0.66em; color: var(--text-muted); overflow: hidden; white-space: nowrap; }
+
+/* dock : réglages de la tranche sélectionnée, au-dessus de la grille */
+.ac-dock { border: 1px solid var(--border-soft); border-radius: var(--radius); background: var(--bg-elev); padding: var(--space-2, 0.5rem) var(--space-3, 0.75rem); margin-bottom: var(--space-3, 0.75rem); }
+.ac-dock-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2, 0.5rem); }
+.ac-dock-body { padding-top: var(--space-2, 0.5rem); }
+.ac-dock-title { font-weight: 600; color: var(--text-strong); padding-bottom: 0.3rem; }
+.ac-dock .ac-panel { background: none; border: 0; padding: 0; }
