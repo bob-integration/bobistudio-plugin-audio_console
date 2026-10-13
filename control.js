@@ -27,8 +27,14 @@
   let SEL = null;                        // {kind:"block"|"tap"|"input", id} selection in the chain view
   let alive = false, pollTimer = null, polling = false, docBusy = false, lastDocAt = 0;
   let editBusy = false, notice = null;
+  let ME = { restricted: false, zones: [] };        // /api/console-zones/<vmid>/me
+  let CURDIS = false;                                // controls being built are not operable by this user
+  const ZUI = { open: false, users: [], groups: [], grants: null, err: null, sel: {}, draft: "" };
+  let ZEL = null, lastMeAt = 0;
 
   // ★ PUBLIC-PAGE CONTRACT: every URL goes through api().
+  // Orchestrator zone API: NOT behind the plugin proxy, so it does not exist on a public page.
+  const orch = (p) => BASE ? null : ("/api/console-zones/" + VMID + p);
   const api = (p) => BASE ? (BASE + "/plugin" + p) : ("/api/containers/" + VMID + "/plugin" + p);
 
   const T = (k, fb) => {
@@ -141,6 +147,7 @@
         const v = pend.get(path); pend.delete(path);
         let r;
         try { r = await post("/set", { path, value: v }); } catch (e) { toastErr(e.message); continue; }
+        if (writeRefused(r)) { fetchDoc(true); continue; }
         if (!r.ok) {
           const m = r.body && (r.body.message || r.body.error) || ("HTTP " + r.status);
           if (r.status === 409 && r.body.error === "structure_change")
@@ -152,6 +159,30 @@
     } finally { busy.delete(path); }
   }
   function toastErr(m) { TOAST(m, "error"); }
+  // A zone refusal: 403 {error:"forbidden", refused:[{id|path}]} (nothing applied) or a 200 carrying
+  // `refused:[…]` (mixed batch: the allowed part went through). Says WHICH element.
+  function writeRefused(r) {
+    const b = r.body || {};
+    const list = Array.isArray(b.refused) ? b.refused : [];
+    if (r.status === 403 || list.length) {
+      if (list.length) {
+        const names = list.map((x) => { const it = x.id && findItem(x.id); return it ? (it.o.label || it.o.id) : (x.id || x.path || "?"); });
+        toastErr(fmt(T("err.zone", "Zone non attribuée : {names}"), { names: names.join(", ") }));
+      } else if (b.missing_permission) {
+        toastErr(fmt(T("err.perm", "Droit manquant : {p}"), { p: b.missing_permission }));
+      } else toastErr(T("err.forbidden", "Action refusée"));
+      return true;
+    }
+    return false;
+  }
+  const hueOf = (id) => { let h = 2166136261; for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619) >>> 0; return (h >>> 7) % 360; };
+  const zonesOf = (id) => ((DOC && DOC.zones) || []).filter((z) => (z.members || []).indexOf(id) >= 0);
+  // Decided rule: restricted user -> only strips in a granted zone, plus strips in NO zone.
+  function canOperate(id) {
+    if (PUBLIC || !ME.restricted) return true;
+    const zs = zonesOf(id);
+    return !zs.length || zs.some((z) => ME.zones.indexOf(z.id) >= 0);
+  }
 
   // ─── Registries for the current rendering ──────────────────────────────────────────────────
   let CTLS = [], SYNC = [], METERS = [], READS = [], TEXTS = [];
@@ -161,7 +192,7 @@
   }
   function mk(kind, host, opts) {
     const inst = BC().create(kind, host, opts);
-    if (PUBLIC) inst.setDisabled(true);
+    if (PUBLIC || CURDIS) inst.setDisabled(true);
     CTLS.push(inst);
     return inst;
   }
@@ -287,12 +318,19 @@
     ELV = div("ac-view", root);
     ELV.id = "ac-view";
     // The view switch, outside the per-render registry (it survives a re-render).
-    const sw = BC().create("buttons", views, { options: [
+    const sw = BC().create("buttons", div("ac-vsw", views), { options: [
       { value: "console", label: T("view.console", "Console") },
       { value: "detail", label: T("view.detail", "Vue détaillée") },
       { value: "chain", label: T("view.chain", "Ordre du signal") }], value: VIEW });
     sw.on("change", (v) => { if (v) setView(v); });
     shell.sw = sw;
+    if (!PUBLIC) {
+      const zb = BC().create("toggle", div("ac-zbtn", views), { label: T("zones", "Zones"), value: ZUI.open });
+      zb.on("change", (v) => { ZUI.open = !!v; if (ZUI.open) loadZoneData().then(render); else render(); });
+      shell.zb = zb;
+    }
+    ZEL = div("ac-zhost", root); ZEL.hidden = true;
+    root.insertBefore(ZEL, ELV);
     shell.stat = {
       cpu: BC().create("readout", EL.querySelector("#ac-r-cpu"), { label: T("st.cpu", "CPU"), unit: "%", precision: 1 }),
       late: BC().create("readout", EL.querySelector("#ac-r-late"), { label: T("st.late", "Blocs en retard"), precision: 0 }),
@@ -314,7 +352,9 @@
     focusId = null;
     resetRegistries();
     ELV.innerHTML = "";
+    CURDIS = false;
     if (VIEW === "chain") renderChain(ELV, false); else if (VIEW === "detail") renderDetail(); else renderCompact();
+    renderZones();
     syncAll();
     if (STATE) applyState(STATE);
     if (fid) { const n = ELV.querySelector('.ac-blk[data-id="' + fid + '"], .ac-st-label[data-id="' + fid + '"]'); if (n) n.focus({ preventScroll: true }); }
@@ -326,13 +366,15 @@
     const strips = div("ac-cons-group", wrap), buses = div("ac-cons-group ac-cons-buses", wrap);
     (DOC.strips || []).forEach((s) => column(strips, { t: "strip", o: s }));
     (DOC.buses || []).forEach((b) => column(buses, { t: "bus", o: b }));
+    CURDIS = false;
     if (!(DOC.strips || []).length && !(DOC.buses || []).length)
       div("ac-empty", wrap, esc(T("empty", "La console est vide.")));
   }
 
   function column(parent, it) {
     const o = it.o, base = baseOf(it);
-    const col = div("ac-col ac-col--" + it.t, parent);
+    CURDIS = !canOperate(o.id);
+    const col = div("ac-col ac-col--" + it.t + (CURDIS ? " ac-col--dim" : ""), parent);
     col.dataset.id = o.id;
     const head = div("ac-col-head", col);
     const title = document.createElement("button");
@@ -346,6 +388,7 @@
          : (o.input && o.input.kind === "generator" ? T("generator", "Générateur") + " " + (o.input.gen || "") : ""))
       : busKindLabel(o.kind) + (o.output ? " · " + T("out", "sortie") : "");
     div("ac-col-sub", head, esc(sub));
+    zoneMarker(head, o.id);
 
     div("ac-sec", col, esc(T("chain", "Chaîne")));
     const chain = div("ac-chain", col);
@@ -410,7 +453,7 @@
       const mp = base + ".chain." + mute.id + ".params.on";
       const m = mk("toggle", muteHost, { label: FIXED_LABEL("mute").toUpperCase(), tone: "danger", value: !!getAt(DOC, mp) });
       m.on("change", (on) => { if (PUBLIC) return; setAt(DOC, mp, on); mutePending[o.id] = Date.now();
-        post("/mute", { id: o.id, on }).then((r) => { if (!r.ok) { toastErr(T("err.mute", "Mute refusé")); fetchDoc(true); } }); });
+        post("/mute", { id: o.id, on }).then((r) => { if (writeRefused(r)) fetchDoc(true); else if (!r.ok) { toastErr(T("err.mute", "Mute refusé")); fetchDoc(true); } }); });
       SYNC.push(() => { if (Date.now() - (mutePending[o.id] || 0) < 800) return; const v = getAt(DOC, mp); if (v !== undefined) m.set(!!v); });
     }
     const fz = div("ac-faderrow", col);
@@ -468,7 +511,8 @@
     const list = itemsOf();
     list.forEach((it, n) => {
       const o = it.o, base = baseOf(it);
-      const col = div("ac-st ac-st--" + it.t + (o.id === CUR ? " sel" : "") + (it.t === "bus" && list[n - 1] && list[n - 1].t === "strip" ? " ac-st--first-bus" : ""), grid);
+      CURDIS = !canOperate(o.id);
+      const col = div("ac-st ac-st--" + it.t + (o.id === CUR ? " sel" : "") + (CURDIS ? " ac-st--dim" : "") + (it.t === "bus" && list[n - 1] && list[n - 1].t === "strip" ? " ac-st--first-bus" : ""), grid);
       col.dataset.id = o.id;
       const cell = (cls) => div("ac-cell" + (cls ? " " + cls : ""), col);
       // label + input
@@ -486,6 +530,7 @@
       });
       lc.appendChild(lb);
       div("ac-st-sub", lc, esc(sub)).title = sub;
+      zoneMarker(lc, o.id);
       // trim
       const tr = cell(), trim = elOf(o, "trim");
       if (trim) bindParam("knob", div("", tr), knobOpts(SP_TRIM, { label: "" }), base + ".chain." + trim.id + ".params.gain_db", SP_TRIM);
@@ -517,7 +562,7 @@
         const mp = base + ".chain." + mute.id + ".params.on";
         const m = mk("toggle", div("", mc), { label: FIXED_LABEL("mute").toUpperCase(), tone: "danger", size: "small", value: !!getAt(DOC, mp) });
         m.on("change", (on) => { if (PUBLIC) return; setAt(DOC, mp, on); mutePending[o.id] = Date.now();
-          post("/mute", { id: o.id, on }).then((r) => { if (!r.ok) { toastErr(T("err.mute", "Mute refusé")); fetchDoc(true); } }); });
+          post("/mute", { id: o.id, on }).then((r) => { if (writeRefused(r)) fetchDoc(true); else if (!r.ok) { toastErr(T("err.mute", "Mute refusé")); fetchDoc(true); } }); });
         SYNC.push(() => { if (Date.now() - (mutePending[o.id] || 0) < 800) return; const v = getAt(DOC, mp); if (v !== undefined) m.set(!!v); });
       }
       // fader + meter side by side
@@ -526,13 +571,22 @@
       METERS.push({ inst: mk("meter", div("ac-fm-meter", fr), { channels: 1, floor: -60, ceil: 0, warnAt: -12, errAt: -3, readout: false, holdMs: 1500,
         label: T("meter", "Niveau") }), kind: it.t, id: o.id });
       const fh = div("ac-fm-fader", fr);
-      if (fad) bindParam("fader", fh, { min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: "" },
+      if (fad) bindParam("fader", fh, { min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: "", ticks: [10, 0, -10, -30, -Infinity] },
         base + ".chain." + fad.id + ".params.gain_db", SP_FADER);
       const nc = cell("ac-cell--num");
       nc.textContent = it.t === "strip" ? String(n + 1) : busKindLabel(o.kind);
       nc.title = o.id;
     });
+    CURDIS = false;
     if (!list.length) div("ac-empty", scroll, esc(T("empty", "La console est vide.")));
+  }
+  function zoneMarker(host, id) {
+    const zs = zonesOf(id);
+    const m = div("ac-zone" + (zs.length ? "" : " ac-zone--none"), host);
+    if (!zs.length) return;
+    m.style.setProperty("--ac-zh", hueOf(zs[0].id));
+    m.textContent = (zs[0].label || zs[0].id) + (zs.length > 1 ? " +" + (zs.length - 1) : "");
+    m.title = zs.map((z) => z.label || z.id).join(", ");
   }
 
   function renderDock() {
@@ -558,6 +612,7 @@
     if (!list.length) { div("ac-empty", host, esc(T("empty", "La console est vide."))); return; }
     if (!CUR || !findItem(CUR)) CUR = list[0].o.id;
     const it = findItem(CUR), o = it.o, base = baseOf(it);
+    CURDIS = !canOperate(o.id);
 
     const bar = div("ac-chbar", host);
     if (dock) div("ac-dock-title", bar, esc(o.label || o.id));
@@ -672,6 +727,7 @@
     div("ac-blk ac-blk--end", div("ac-col-blk", row), '<span class="ac-blk-k">' + esc(T("end", "fin de chaîne")) + "</span>");
 
     renderPanel(it, host);
+    CURDIS = false;
   }
 
   function renderPanel(it, host) {
@@ -851,6 +907,10 @@
   }
   async function structureFailure(r) {
     const b = r.body || {};
+    if (r.status === 403) {
+      showNotice("error", [fmt(T("err.build", "Droit « {p} » requis pour modifier la structure."), { p: b.missing_permission || "console.build" })]);
+      return;
+    }
     if (b.error === "stale_version" || r.status === 409 && b.applied_version != null && b.error !== "latency_jump") {
       const ch = (b.changed || []).map((c) => (c.label || c.id) + " (" + T("chg." + c.change, c.change) + ")");
       await fetchDoc(true);
@@ -887,6 +947,117 @@
         { label: T("accept_jump", "Accepter le saut"), tone: "warn", fn: () => { hideNotice(); resolve(true); } },
         { label: T("cancel", "Annuler"), fn: () => { hideNotice(); resolve(false); } }]);
     });
+  }
+
+
+  // ═══ Zones panel (button in the top bar) ═════════════════════════════════════════════════════
+  async function fetchMe() {
+    const u = orch("/me");
+    lastMeAt = Date.now();
+    if (!u) return;
+    try {
+      const r = await fetch(u, { cache: "no-store" });
+      if (!r.ok) return;
+      const j = await r.json();
+      const nm = { restricted: !!j.restricted, zones: (j.zones || []).slice().sort() };
+      if (JSON.stringify(nm) !== JSON.stringify(ME)) { ME = nm; if (DOC && ELV) render(); }
+    } catch (e) { /* stays open */ }
+  }
+  async function loadZoneData() {
+    const u = orch("");
+    if (!u) return;
+    ZUI.err = null;
+    try {
+      const r = await fetch(u, { cache: "no-store" });
+      if (r.status === 403) ZUI.err = "forbidden";
+      else if (!r.ok) ZUI.err = "http_" + r.status;
+      else ZUI.grants = (await r.json()).grants || [];
+      const g = await fetch("/api/user-groups", { cache: "no-store" });
+      if (g.ok) { const j = await g.json(); ZUI.groups = j.groups || []; ZUI.users = j.users || []; }
+    } catch (e) { ZUI.err = "network"; }
+  }
+  async function grantCall(method, zoneId, sel) {
+    const u = orch("/grants");
+    if (!u || !sel) return;
+    const [kind, id] = sel.split(":");
+    const r = await fetch(u, { method, headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ zone_id: zoneId, subject_kind: kind, subject_id: Number(id) }) });
+    if (!r.ok) {
+      let b = {}; try { b = await r.json(); } catch (e) { /* none */ }
+      toastErr(r.status === 403 ? fmt(T("err.perm", "Droit manquant : {p}"), { p: b.missing_permission || "settings.edit" }) : (b.error || ("HTTP " + r.status)));
+    }
+    await loadZoneData(); await fetchMe(); render();
+  }
+  const subjectName = (g) => g.subject_kind === "group"
+    ? ((ZUI.groups.find((x) => x.id === g.subject_id) || {}).name || "#" + g.subject_id)
+    : ((ZUI.users.find((x) => x.id === g.subject_id) || {}).label || "#" + g.subject_id);
+
+  function renderZones() {
+    if (!ZEL) return;
+    ZEL.innerHTML = "";
+    ZEL.hidden = !ZUI.open || PUBLIC;
+    if (ZEL.hidden) return;
+    const box = div("ac-zones", ZEL);
+    const hd = div("ac-zones-head", box);
+    div("ac-zones-title", hd, esc(T("zones", "Zones")));
+    div("ac-zones-note", hd, esc(T("zones_note", "Sans attribution, tout le monde opère tout. Un opérateur à qui l'on attribue une zone est limité à ses zones ; une tranche hors de toute zone reste ouverte à tous.")));
+    const all = itemsOf();
+    const optsItems = all.map((x) => ({ value: x.o.id, label: x.o.label || x.o.id }));
+    const subj = [].concat(ZUI.groups.map((g) => ({ value: "group:" + g.id, label: T("subj.group", "Groupe") + " · " + g.name })),
+      ZUI.users.map((u) => ({ value: "user:" + u.id, label: T("subj.user", "Utilisateur") + " · " + u.label })));
+    (DOC.zones || []).forEach((z) => {
+      const row = div("ac-zrow", box);
+      row.style.setProperty("--ac-zh", hueOf(z.id));
+      const h = div("ac-zrow-head", row);
+      div("ac-zdot", h);
+      const inp = document.createElement("input");
+      inp.type = "text"; inp.value = z.label || ""; inp.className = "ac-zinput"; inp.disabled = false;
+      inp.setAttribute("aria-label", T("zone_name", "Nom de la zone"));
+      inp.addEventListener("change", () => { const v = inp.value.trim(); if (v && v !== z.label) editStructure((nd) => { nd.zones.find((q) => q.id === z.id).label = v; }); });
+      inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") inp.blur(); });
+      h.appendChild(inp);
+      div("ac-zid", h, esc(z.id));
+      const del = BC().create("toggle", div("", h), { label: T("zone_delete", "Supprimer"), mode: "momentary", size: "small", tone: "danger" });
+      CTLS.push(del);
+      del.on("change", (on) => { if (on) editStructure((nd) => { nd.zones = nd.zones.filter((q) => q.id !== z.id); }); });
+      const mem = BC().create("buttons", div("ac-zmembers", row), { multiple: true, label: T("zone_members", "Tranches et bus"), options: optsItems, value: z.members || [] });
+      CTLS.push(mem);
+      mem.on("change", (v) => editStructure((nd) => { nd.zones.find((q) => q.id === z.id).members = v; }));
+      // grants
+      const gr = div("ac-zgrants", row);
+      div("ac-sec", gr, esc(T("zone_grants", "Attribuée à")));
+      if (ZUI.err === "forbidden") div("ac-zgrants-err", gr, esc(fmt(T("err.perm", "Droit manquant : {p}"), { p: "settings.edit" })));
+      else if (ZUI.err) div("ac-zgrants-err", gr, esc(T("err.grants", "Attributions indisponibles")));
+      else {
+        const mine = (ZUI.grants || []).filter((g) => g.zone_id === z.id);
+        if (!mine.length) div("ac-zgrants-none", gr, esc(T("zone_open", "personne (zone ouverte)")));
+        mine.forEach((g) => {
+          const it = div("ac-zgrant", gr);
+          div("ac-zgrant-n", it, esc((g.subject_kind === "group" ? T("subj.group", "Groupe") : T("subj.user", "Utilisateur")) + " · " + subjectName(g)));
+          const rv = BC().create("toggle", div("", it), { label: T("zone_revoke", "Retirer"), mode: "momentary", size: "small" });
+          CTLS.push(rv); rv.on("change", (on) => { if (on) grantCall("DELETE", z.id, g.subject_kind + ":" + g.subject_id); });
+        });
+        if (subj.length) {
+          const add = div("ac-zgrant-add", gr);
+          if (!ZUI.sel[z.id]) ZUI.sel[z.id] = subj[0].value;
+          const sel = BC().create("select", div("", add), { options: subj, value: ZUI.sel[z.id], label: T("zone_subject", "Utilisateur ou groupe") });
+          CTLS.push(sel); sel.on("change", (v) => { ZUI.sel[z.id] = v; });
+          const ab = BC().create("toggle", div("", add), { label: T("zone_grant", "Attribuer"), mode: "momentary", size: "small" });
+          CTLS.push(ab); ab.on("change", (on) => { if (on) grantCall("POST", z.id, ZUI.sel[z.id]); });
+        }
+      }
+    });
+    const cr = div("ac-zcreate", box);
+    const ni = document.createElement("input");
+    ni.type = "text"; ni.className = "ac-zinput"; ni.value = ZUI.draft; ni.placeholder = T("zone_new_name", "Nom de la nouvelle zone");
+    ni.setAttribute("aria-label", T("zone_new_name", "Nom de la nouvelle zone"));
+    ni.addEventListener("input", () => { ZUI.draft = ni.value; });
+    cr.appendChild(ni);
+    const doCreate = () => { const v = ZUI.draft.trim(); if (!v) return; ZUI.draft = "";
+      editStructure((nd) => { (nd.zones = nd.zones || []).push({ id: rid("z"), label: v, members: [] }); }); };
+    ni.addEventListener("keydown", (ev) => { if (ev.key === "Enter") doCreate(); });
+    const cb = BC().create("toggle", div("", cr), { label: T("zone_create", "Créer la zone"), mode: "momentary", size: "small" });
+    CTLS.push(cb); cb.on("change", (on) => { if (on) doCreate(); });
   }
 
   // ═══ Data flow: state poll + document sync ═══════════════════════════════════════════════════
@@ -937,6 +1108,7 @@
       STATE = s;
       if (!DOC || ((s.structure || {}).applied_version !== DOC.version) || Date.now() - lastDocAt > 1500) await fetchDoc();
       applyState(s);
+      if (!PUBLIC && Date.now() - lastMeAt > 10000) fetchMe();
     } catch (e) {
       const ce = EL && EL.querySelector("#ac-conn");
       if (ce) { ce.textContent = T("unreachable", "Console injoignable"); ce.classList.remove("ok"); ce.classList.add("bad"); }
@@ -952,7 +1124,9 @@
     DOC = null; STATE = null; SEL = null; CUR = null; alive = true; polling = false; docBusy = false;
     try { const v = localStorage.getItem("ac_view2"); if (v === "console" || v === "detail" || v === "chain") VIEW = v; } catch (e) { /* ignored */ }
     el.classList.add("ac-mounted");
+    ME = { restricted: false, zones: [] }; ZUI.open = false; ZUI.grants = null;
     shell();
+    fetchMe();
     poll();
   }
   function unmount() {

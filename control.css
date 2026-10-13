@@ -140,3 +140,32 @@
 .ac-dock-body { padding-top: var(--space-2, 0.5rem); }
 .ac-dock-title { font-weight: 600; color: var(--text-strong); padding-bottom: 0.3rem; }
 .ac-dock .ac-panel { background: none; border: 0; padding: 0; }
+
+/* ── Zones : marqueur par tranche, atténuation, panneau de gestion ── */
+.ac-zone { --ac-zh: 0; font-size: 0.6em; line-height: 1.2; padding: 1px 3px; margin-top: 2px; color: var(--text-muted); text-align: center;
+  border-top: 2px solid oklch(0.72 0.09 var(--ac-zh)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-zone--none { border-top-color: transparent; }
+.ac-st--dim, .ac-col--dim { opacity: 0.45; }
+.ac-st--dim .ac-st-label, .ac-col--dim .ac-col-title { opacity: 1; }
+.ac-zbtn, .ac-vsw { display: inline-block; }
+.ac-views { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3, 0.75rem); }
+.ac-zhost { margin-bottom: var(--space-3, 0.75rem); }
+.ac-zones { display: flex; flex-direction: column; gap: var(--space-3, 0.75rem); padding: var(--space-3, 0.75rem); background: var(--bg-elev);
+  border: 1px solid var(--border-soft); border-radius: var(--radius); }
+.ac-zones-head { display: flex; flex-direction: column; gap: 0.25rem; }
+.ac-zones-title { font-weight: 600; color: var(--text-strong); }
+.ac-zones-note { color: var(--text-muted); font-size: 0.85em; }
+.ac-zrow { --ac-zh: 0; display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding: var(--space-2, 0.5rem) var(--space-3, 0.75rem);
+  border: 1px solid var(--border-soft); border-left: 4px solid oklch(0.72 0.09 var(--ac-zh)); border-radius: var(--radius-small); }
+.ac-zrow-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3, 0.75rem); }
+.ac-zdot { width: 0.7rem; height: 0.7rem; border-radius: 50%; background: oklch(0.72 0.09 var(--ac-zh)); }
+.ac-zid { font-family: var(--font-mono); font-size: 0.75em; color: var(--text-muted); margin-right: auto; }
+.ac-zinput { font: inherit; color: var(--text); background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius-small);
+  padding: 0.3rem 0.5rem; min-width: 12rem; }
+.ac-zinput:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ac-zgrants { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem) var(--space-3, 0.75rem); }
+.ac-zgrant { display: inline-flex; align-items: center; gap: var(--space-2, 0.5rem); padding: 0 0 0 var(--space-2, 0.5rem); border: 1px solid var(--border-soft); border-radius: var(--radius-small); }
+.ac-zgrant-add { display: inline-flex; align-items: flex-end; gap: var(--space-2, 0.5rem); }
+.ac-zgrants-err { color: var(--status-warning-fg); }
+.ac-zgrants-none { color: var(--text-muted); }
+.ac-zcreate { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); }
