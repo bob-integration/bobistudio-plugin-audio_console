@@ -17,6 +17,21 @@ Conventions
   groupes → master, sources de matrice) est TOUJOURS aligné sur le chemin le plus long de ce bus.
   Une sortie « aligned » reçoit en plus le retard qui la ramène au chemin aligné maximal ; une
   sortie « minimal » ne reçoit rien.
+- Bypass d'un module (`params.bypass`, vivant) : le module continue de TRAITER (état chaud, aucun
+  transitoire au retour) et sa sortie est mélangée au signal SEC par un fondu enchaîné d'UN bloc
+  (`dsp_xfade`) ; bypass établi = copie du sec. Le sec traverse la MÊME latence que le module (limiteur :
+  une ligne à retard de L échantillons alimentée en continu ; retard : bypass sans effet, il EST une
+  latence) : compensation et alignement N-1 ne bougent jamais. Réduction de gain lue = 0 tant que bypassé.
+  Coût : un bypass n'économise PAS de CPU (état chaud) ; hors transition, deux tests de drapeau par module.
+- Départ `on=false` : le gain de départ monte/descend en rampe vers 0 (niveau conservé), N-1 compris.
+- Écoute (bus `listen`, au plus un) : chaque tranche et chaque bus (group/master/aux/matrix) a un départ
+  PFL permanent, pris AVANT le premier mute/fader (`console_model.pfl_tap`), gain 0/1 en rampe selon son
+  `pfl` ; tant qu'AUCUN n'est actif le bus porte le `fallback` (gain en rampe inverse). Étage final.
+- Ordre (`talkback`) : source = flux MXL, lue comme une entrée de tranche. Par sortie N-1 : programme
+  × gain d'atténuation (dim_db si `talk`) + ordre × level_db, APRÈS la soustraction, la chaîne de sortie
+  et le retard d'alignement (l'ordre n'est jamais retardé ni traité), juste avant le témoin « over ».
+  Mono → stéréo : loi centrale −3 dB comme partout. Pas de source câblée : aucune opération (silence).
+- Mesures par canal : slot de 13 doubles, cf. SLOT_N.
 - Verrou : `process` et `set` se sérialisent (le C relâche le GIL ; un coefficient modifié en
   cours d'appel serait lu déchiré).
 
@@ -50,12 +65,15 @@ except ImportError:                                  # utilisé comme module de 
 
 _VP, _I, _F, _D = ctypes.c_void_p, ctypes.c_int, ctypes.c_float, ctypes.c_double
 GEN_TONE_HZ = 1000.0
-PLAN_ABI = 2                                    # doit égaler dsp_plan_abi_version() du .so
+PLAN_ABI = 3                                    # doit égaler dsp_plan_abi_version() du .so
+SLOT_N = 13        # slot de mesure : 0 crête, 1 Σ², 2 n, 3 GR, 4 gate, 5-6 crête/canal, 7-8 Σ²/canal, 9-10 GR/canal, 11-12 gate/canal
 OP_DTYPE = np.dtype([("i", np.int32, 8), ("d", np.float64, 2), ("p", np.uint64, 6)])   # 96 octets
 (OP_INPUT, OP_GEN_TONE, OP_GEN_PINK, OP_GAIN, OP_PAN, OP_BIQUAD, OP_EQ4, OP_COMP, OP_GATE,
- OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER) = range(1, 18)
+ OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER,
+ OP_BP_SAVE, OP_BP_MIX, OP_MIXF) = range(1, 21)
 _SIGS = {
     "gain_ramp": (None, [_VP, _VP, _I, _F, _F]),
+    "xfade": (None, [_VP, _VP, _I, _F, _F]),
     "mix_add": (None, [_VP, _VP, _I, _F, _F]),
     "mix_add64": (None, [_VP, _VP, _I, _F, _F]),            # accumulateur de bus float64
     "acc_add": (None, [_VP, _VP, _I]),
@@ -236,6 +254,10 @@ class Plan:
         self._pool64 = _Pool(np.float64)         # accumulateurs de bus : somme en double, UN arrondi vers float32
         self.over = {}                           # oid -> slot float64[4] du témoin de dépassement
         self.ops, self.ctl, self.slots = [], {}, {}
+        self._slot_nch = {}                      # (kind, id) -> canaux du point de mesure
+        self._tb_refresh = []                    # rafraîchissements des gains d'ordre (niveau/atténuation vivants)
+        self._pfl_nodes = []                     # nœuds du document qui portent `pfl`
+        self._listen_refresh = lambda: None
         self.outputs = {}                        # oid -> (Buf)
         self.latency = {}                        # oid -> latence de traitement (échantillons)
         self.inputs_needed = set()
@@ -289,6 +311,10 @@ class Plan:
         for s in d["strips"]:
             for x in s["sends"]:
                 feeds.setdefault(x["bus"], []).append(tap(s, x["after"]))
+        listen = next((b for b in d["buses"] if b["kind"] == cm.LISTEN), None)
+        if listen:                               # PFL : départs statiques (cf. console_model.latency_report)
+            for s in d["strips"]:
+                feeds.setdefault(listen["id"], []).append(tap(s, cm.pfl_tap(s["chain"])))
         for b in buses.values():
             if b["kind"] == "group":
                 for t in b.get("route_to", []):
@@ -301,6 +327,11 @@ class Plan:
                 ins = [bus_out(x["bus"]) for x in b["sources"] if x["bus"] in buses]
             else:
                 ins = list(feeds.get(bid, [])) + [bus_out(g) for g in groups_to.get(bid, [])]
+            if b["kind"] == cm.LISTEN:
+                ins += [bus_in(o["id"]) + latc(cm._upto(o["chain"], cm.pfl_tap(o["chain"])))
+                        for o in buses.values() if o["kind"] in cm.PFL_KINDS]
+                if b.get("fallback") in buses:
+                    ins.append(bus_out(b["fallback"]))
             return max(ins, default=0)
 
         def bus_out(bid):
@@ -334,6 +365,22 @@ class Plan:
     def _mixer(self, ws, wb):
         """f(src, dst, g0, g1) : dst(float64) += g·src(float32) avec conversion de largeur."""
         mix, pan, B = self.F.mix_add64, self.F.pan_mono_add64, self.B
+        if ws == wb:
+            def f(s, dd, g0, g1):
+                for c in range(ws):
+                    mix(s.p[c], dd.p[c], B, g0, g1)
+        elif ws == 1:
+            def f(s, dd, g0, g1):
+                pan(s.p[0], dd.p[0], dd.p[1], B, 0.0, 0.0, g0, g1)       # centre : −3 dB
+        else:
+            def f(s, dd, g0, g1):
+                mix(s.p[0], dd.p[0], B, 0.5 * g0, 0.5 * g1)
+                mix(s.p[1], dd.p[0], B, 0.5 * g0, 0.5 * g1)
+        return f
+
+    def _mixer32(self, ws, wb):
+        """f(src, dst, g0, g1) : dst(float32) += g·src(float32) avec conversion de largeur (miroir de _mixer)."""
+        mix, pan, B = self.F.mix_add, self.F.pan_mono_add, self.B
         if ws == wb:
             def f(s, dd, g0, g1):
                 for c in range(ws):
@@ -404,8 +451,15 @@ class Plan:
                 refresh = lambda g=g, tgt=tgt: setattr(g, "target", tgt())
                 refresh()
                 spec = (self.lib["modules"]["gain"] if kind == "module" else self.lib["elements"][kind])
-                self.ctl[key] = _Ctl(p, spec["params"], refresh)
-                ops.append(self._gain_op(g, cur, key))
+                if kind == "module":                # module « gain » : bypassable comme les autres (sec = entrée)
+                    wet = self._st(eid + "/bp", ("gain",), lambda: Gain(0.0 if p.get("bypass") else 1.0))
+                    bp_refresh = lambda wet=wet, p=p: setattr(wet, "target", 0.0 if p.get("bypass") else 1.0)
+                    bp_refresh()
+                    self.ctl[key] = _Ctl(p, spec["params"], lambda r=refresh, b=bp_refresh: (r(), b()))
+                    ops += self._bypass_ops([self._gain_op(g, cur, key)], key, eid, cur, wet, 0)
+                else:
+                    self.ctl[key] = _Ctl(p, spec["params"], refresh)
+                    ops.append(self._gain_op(g, cur, key))
             elif kind == "pan":
                 pos = self._st(eid, ("gain",), lambda: Gain(p["pos"]))
                 refresh = lambda pos=pos, p=p: setattr(pos, "target", float(p["pos"]))
@@ -438,10 +492,23 @@ class Plan:
         dm, F, B, fs, nch = self.dsp_mod, self.F, self.B, self.fs, cur.nch
         ops = []
         lat_param = spec["latency"].get("param") if spec["latency"]["kind"] == "param_ms" else None
+        # bypass : poids du TRAITÉ {cur, cible} (1 = actif, 0 = bypassé). Un retard n'en a pas : il EST
+        # une latence, son « bypass » (passe-plat retardé) serait identique au signal traité.
+        wet = (self._st(eid + "/bp", ("gain",), lambda: Gain(0.0 if p.get("bypass") else 1.0))
+               if t != "delay" else None)
+        bp_refresh = (lambda: setattr(wet, "target", 0.0 if p.get("bypass") else 1.0)) if wet else (lambda: None)
+        bp_refresh()
+        # réduction lue : 0 tant que le module est bypassé (l'état, lui, reste chaud)
+        live = (lambda: wet.target != 0.0) if wet else (lambda: True)
+        wet_p = lambda: _addr(wet.a) if wet is not None else 0
 
         def reg(refresh):
-            self.ctl[key] = _Ctl(p, spec["params"], refresh, latency_param=lat_param)
+            def both():
+                refresh()
+                bp_refresh()
+            self.ctl[key] = _Ctl(p, spec["params"], both, latency_param=lat_param)
         ptr = lambda a: int(a.ctypes.data)
+        L_dry = 0                                 # latence du module : le sec doit la subir aussi
         if t == "filter":
             coef = np.zeros((1, 5), np.float64)
             zs = self._st(eid, ("biquad", nch, 1), lambda: [dm.biquad_state(1) for _ in range(nch)])
@@ -506,17 +573,21 @@ class Plan:
             def run():
                 for c in range(nch):
                     fn(cur.p[c], cur.p[c], B, pp, sp[c])
-                if slot is not None:
-                    if t == "comp":
-                        slot[3] = max(slot[3], max(s[2] for s in sts))
-                    else:
-                        slot[4] = max(slot[4], -min(s[3] for s in sts))
+                if slot is not None and live():
+                    for c, s_ in enumerate(sts):
+                        if t == "comp":
+                            slot[3] = max(slot[3], s_[2])
+                            slot[9 + c] = max(slot[9 + c], s_[2])
+                        else:
+                            slot[4] = max(slot[4], -s_[3])
+                            slot[11 + c] = max(slot[11 + c], -s_[3])
             code = OP_COMP if t == "comp" else OP_GATE
             ops.append(Op(t, run, nch, key,
-                          lambda: [_row(code, (), (), (cur.p[c], pp, sp[c], _addr(slot) if slot is not None else 0))
-                                   for c in range(nch)]))
+                          lambda: [_row(code, (c,), (), (cur.p[c], pp, sp[c], _addr(slot) if slot is not None else 0,
+                                                         wet_p())) for c in range(nch)]))
         elif t == "limiter":
             L = int(round(p["lookahead_ms"] * fs / 1000.0))
+            L_dry = L
             prm = np.zeros(2, np.float64)
             sts = self._st(eid, ("limiter", nch, L), lambda: [dm.limiter_state(L) for _ in range(nch)])
 
@@ -529,10 +600,14 @@ class Plan:
             def run():
                 for c in range(nch):
                     lm(cur.p[c], cur.p[c], B, L, pp, sp[c])
-                if slot is not None:
-                    slot[3] = max(slot[3], max(-20.0 * math.log10(max(s[3], 1e-9)) for s in sts))
+                if slot is not None and live():
+                    for c, s_ in enumerate(sts):
+                        v = -20.0 * math.log10(max(s_[3], 1e-9))
+                        slot[3] = max(slot[3], v)
+                        slot[9 + c] = max(slot[9 + c], v)
             ops.append(Op("limiter", run, nch, key,
-                          lambda: [_row(OP_LIMITER, (L,), (), (cur.p[c], pp, sp[c], _addr(slot) if slot is not None else 0))
+                          lambda: [_row(OP_LIMITER, (L, c), (), (cur.p[c], pp, sp[c],
+                                                                _addr(slot) if slot is not None else 0, wet_p()))
                                    for c in range(nch)]))
         elif t == "delay":
             d = int(round(p["ms"] * fs / 1000.0))
@@ -542,7 +617,41 @@ class Plan:
                 ops.append(Op("delay", dr, nch, key, dr.emit))
         else:
             raise PlanError([{"code": "unknown_module", "path": key, "message": t}])
+        if wet is not None and ops:
+            ops = self._bypass_ops(ops, key, eid, cur, wet, L_dry)
         return ops
+
+    def _bypass_ops(self, ops, key, eid, cur, wet, L):
+        """Enveloppe d'un module bypassable : [sec] + traitement + fondu enchaîné.
+        L = 0 : le sec est une COPIE de l'entrée, prise seulement en transition ou bypassé (hors de là,
+        deux tests de drapeau). L > 0 (limiteur) : le sec traverse une ligne à retard de L échantillons
+        alimentée EN CONTINU, pour qu'au moment du bypass elle contienne déjà le passé du signal."""
+        nch, B = cur.nch, self.B
+        dry = self._buf(nch)
+        xf, pk = self.F.xfade, (lambda: _addr(wet.a))
+        pre = []
+        if L > 0:
+            tmp = self._buf(nch)
+            pre.append(Op("copy", lambda: np.copyto(tmp.arr, cur.arr), 1, key + ".bypass",
+                          lambda: [_row(OP_COPY, (nch * B,), (), (cur.p[0], tmp.p[0]))]))
+            dr = self._delay_run(eid + "/bp", tmp, dry, L)
+            pre.append(Op("delay", dr, nch, key + ".bypass", dr.emit))
+        else:
+            def save():
+                if wet.cur != 1.0 or wet.target != 1.0:
+                    np.copyto(dry.arr, cur.arr)
+            pre.append(Op("bp_save", save, 1, key + ".bypass",
+                          lambda: [_row(OP_BP_SAVE, (nch * B,), (), (cur.p[0], dry.p[0], pk()))]))
+
+        def mix():
+            g0, g1 = wet.cur, wet.target
+            if g0 != 1.0 or g1 != 1.0:
+                for c in range(nch):
+                    xf(cur.p[c], dry.p[c], B, g0, g1)
+            wet.cur = g1
+        post = Op("bp_mix", mix, nch, key + ".bypass",
+                  lambda: [_row(OP_BP_MIX, (nch,), (), (cur.p[0], dry.p[0], pk()))])
+        return pre + ops + [post]
 
     # ------------------------------------------------------------------ construction
     def _build(self):
@@ -557,11 +666,14 @@ class Plan:
             if mo:
                 contrib[(s["id"], mo["bus"])] = self._buf64(buses[mo["bus"]]["width"])
         self.slots = {}
+        self._acc = acc
+        listen = self._listen = next((b for b in d["buses"] if b["kind"] == cm.LISTEN), None)
         strip_ops, direct_ops = [], []
+        self._build_talkback_input(strip_ops)
 
         for s in d["strips"]:
             sid, w = s["id"], s["width"]
-            slot = self.slots.setdefault(("strip", sid), np.zeros(5))
+            slot = self.slots.setdefault(("strip", sid), np.zeros(SLOT_N))
             miss = self._st("missing:" + sid, ("cnt",), lambda: np.zeros(1, np.int64))
             sp = "strips.%s" % sid
             buf0 = self._buf(w)
@@ -571,10 +683,13 @@ class Plan:
                 by_tap.setdefault(x["after"], []).append(x)
             dout = s.get("direct_out")
             dcopy = []
+            pfl_after = cm.pfl_tap(s["chain"]) if listen else None
 
-            def tap_cb(eid, cur, lat, ops, s=s, by_tap=by_tap, dout=dout, dcopy=dcopy):
+            def tap_cb(eid, cur, lat, ops, s=s, by_tap=by_tap, dout=dout, dcopy=dcopy, pfl_after=pfl_after):
                 for x in by_tap.get(eid, []):
                     ops.append(self._send_op(s, x, cur, lat, acc, contrib, buses))
+                if listen and eid == pfl_after:
+                    ops.append(self._pfl_op(s, "strips.%s" % s["id"], cur, lat))
                 if dout and dout["after"] == eid:
                     cp = self._buf(cur.nch)
                     arr = cp.arr
@@ -584,11 +699,12 @@ class Plan:
                     dcopy.append((cp, lat))
             ops, cur, lat = self._chain(s["chain"], buf0, sp, slot, tap_cb)
             strip_ops += ops
+            self._slot_nch[("strip", sid)] = cur.nch
             if self.metering:
                 strip_ops.append(self._meter_op(cur, slot, None, None))
             if dout:
                 cp, tl = dcopy[0]
-                dslot = self.slots.setdefault(("direct", sid), np.zeros(5))
+                dslot = self.slots.setdefault(("direct", sid), np.zeros(SLOT_N))
                 ops, dcur, _ = self._chain(dout["chain"], cp, sp + ".direct_out", dslot, None, tl)
                 direct_ops.append((sid + "/direct_out", ops, dcur))
         self.ops += strip_ops
@@ -627,6 +743,20 @@ class Plan:
                         x, {"level_db": lib["fields"]["matrix_source.level_db"]}, refresh, strip_params=False)
                     dl = self._in_lat[bid] - self._out_lat[x["bus"]]
                     self._route("%s<%s" % (bid, x["bus"]), bus32[x["bus"]], acc[bid], g, dl)
+            self._bus_ops(b, acc[bid], bus32[bid])
+            if b.get("output"):
+                self._finish_output(bid, bus32[bid])
+        for bid in (stages[4] if len(stages) > 4 else []):       # écoute : lit tout ce qui précède
+            b = buses[bid]
+            fb = b.get("fallback")
+            fbg = self._st("listen_fb:" + bid, ("gain",), lambda: Gain(1.0))
+
+            def lrefresh(fbg=fbg):                  # repli porté tant qu'AUCUN PFL n'est actif
+                fbg.target = 0.0 if any(n.get("pfl") for n in self._pfl_nodes) else 1.0
+            lrefresh()
+            self._listen_refresh = lrefresh
+            if fb in buses:
+                self._route("%s<%s" % (bid, fb), bus32[fb], acc[bid], fbg, self._in_lat[bid] - self._out_lat[fb])
             self._bus_ops(b, acc[bid], bus32[bid])
             if b.get("output"):
                 self._finish_output(bid, bus32[bid])
@@ -695,21 +825,28 @@ class Plan:
 
     def _send_op(self, s, x, cur, lat, acc, contrib, buses):
         bus = buses[x["bus"]]
-        bid = bus["id"]
-        g = self._st(x["id"], ("gain",), lambda: Gain(db_lin(x["level_db"])))
-        refresh = lambda: setattr(g, "target", db_lin(x["level_db"]))
+        tgt = lambda: db_lin(x["level_db"]) if x.get("on", True) else 0.0     # off : rampe vers 0, niveau conservé
+        g = self._st(x["id"], ("gain",), lambda: Gain(tgt()))
+        refresh = lambda: setattr(g, "target", tgt())
         refresh()
         self.ctl["strips.%s.sends.%s" % (s["id"], x["id"])] = _Ctl(
-            x, {"level_db": self.lib["fields"]["send.level_db"]}, refresh, strip_params=False)
+            x, {"level_db": self.lib["fields"]["send.level_db"], "on": self.lib["fields"]["send.on"]},
+            refresh, strip_params=False)
+        return self._feed("send", "strips.%s.sends.%s" % (s["id"], x["id"]), x["id"] + "/align", g, cur, lat,
+                          bus, acc, contrib.get((s["id"], bus["id"])))
+
+    def _feed(self, kind, path, align_key, g, cur, lat, bus, acc, cb=None):
+        """Départ de `cur` (latence `lat`) vers `bus` : retard d'alignement, puis dst += g·src (float64).
+        `cb` : accumulateur de contribution N-1 (somme du bus ET contribution propre)."""
+        bid = bus["id"]
         dl = self._in_lat[bid] - lat
         src = cur
         pre = None
         if dl > 0:
             tmp = self._buf(cur.nch)
-            pre = self._delay_run(x["id"] + "/align", cur, tmp, dl)
+            pre = self._delay_run(align_key, cur, tmp, dl)
             src = tmp
         dst_main = acc[bid]
-        cb = contrib.get((s["id"], bid))
         mixer = self._mixer(src.nch, bus["width"])
         accadd, bw = self.F.acc_add, bus["width"]
 
@@ -730,7 +867,7 @@ class Plan:
                     for c in range(bw):
                         accadd(cb.p[c], dst_main.p[c], self.B)
             g.cur = g1
-        return Op("send", run, 2 * src.nch + (bus["width"] if cb else 0), "strips.%s.sends.%s" % (s["id"], x["id"]), emit)
+        return Op(kind, run, 2 * src.nch + (bus["width"] if cb else 0), path, emit)
 
     def _route(self, key, src, dst, g, dl):
         """dst += g·src (g None = 1), source retardée de `dl` pour l'alignement dans le bus."""
@@ -760,11 +897,21 @@ class Plan:
     def _bus_ops(self, b, acc64, buf):
         """Convertit la somme float64 du bus (UN arrondi) vers `buf` float32, puis joue la chaîne."""
         bid = b["id"]
-        slot = self.slots.setdefault(("bus", bid), np.zeros(5))
+        slot = self.slots.setdefault(("bus", bid), np.zeros(SLOT_N))
+        self._slot_nch[("bus", bid)] = buf.nch
         n, cv = acc64.nch * self.B, self.F.f64_to_f32
         self.ops.append(Op("conv", lambda: cv(acc64.p[0], buf.p[0], n), 1, "buses.%s" % bid,
                            lambda: [_row(OP_CONV, (n,), (), (acc64.p[0], buf.p[0]))]))
-        ops, _, _ = self._chain(b["chain"], buf, "buses.%s" % bid, slot)
+        tap_cb, lat0 = None, 0
+        if self._listen is not None and b["kind"] in cm.PFL_KINDS:       # PFL du bus : avant son fader
+            pfl_after = cm.pfl_tap(b["chain"])
+            lat0 = self._in_lat[bid]
+
+            def pfl_tap_cb(eid, cur, lat, ops, b=b, pfl_after=pfl_after):
+                if eid == pfl_after:
+                    ops.append(self._pfl_op(b, "buses.%s" % b["id"], cur, lat))
+            tap_cb = pfl_tap_cb
+        ops, _, _ = self._chain(b["chain"], buf, "buses.%s" % bid, slot, tap_cb, lat0)
         self.ops += ops
         if self.metering:
             extra = None
@@ -784,6 +931,8 @@ class Plan:
 
     def _meter_op(self, buf, slot, corr, r128):
         F, B = self.F, self.B
+        if buf.nch > 2:
+            raise PlanError([{"code": "bad_width", "path": "", "message": "mesure : 2 canaux au plus"}])
         pk, ss, ca, ke = F.peak, F.sumsq, F.corr_accum, F.kweight_energy
         if r128:
             r, kst = r128
@@ -799,11 +948,15 @@ class Plan:
         def run():
             m = slot[0]
             t = 0.0
-            for p in buf.p:
+            for c, p in enumerate(buf.p):
                 v = pk(p, B)
+                q = ss(p, B)
                 if v > m:
                     m = v
-                t += ss(p, B)
+                t += q
+                if v > slot[5 + c]:
+                    slot[5 + c] = v
+                slot[7 + c] += q
             slot[0] = m
             slot[1] += t
             slot[2] += B * buf.nch
@@ -827,12 +980,81 @@ class Plan:
         self.ops.append(Op("nminus", run, total.nch, "strips.%s.mixminus_out" % s["id"],
                            lambda: [_row(OP_NMINUS, (total.nch,), (), (total.p[0], cb.p[0], out.p[0]))]))
         path = "strips.%s.mixminus_out" % s["id"]
-        slot = self.slots.setdefault(("mm", s["id"]), np.zeros(5))
+        slot = self.slots.setdefault(("mm", s["id"]), np.zeros(SLOT_N))
         ops, cur, _ = self._chain(mo["chain"], out, path, slot)
         self.ops += ops
-        self._finish_output(s["id"] + "/mixminus_out", cur)
+        self._finish_output(s["id"] + "/mixminus_out", cur, self._talk_ctl(s, mo))
 
-    def _finish_output(self, oid, buf):
+    # ------------------------------------------------------------------ écoute (PFL) et ordre
+    def _pfl_op(self, node, path, cur, lat):
+        """Départ PFL permanent de `node` (tranche ou bus) vers le bus d'écoute, pris en `cur`
+        (latence `lat`). Gain 0/1 en rampe selon node["pfl"] ; commande `<path>.pfl`."""
+        listen, owner = self._listen, node["id"]
+        g = self._st(owner + "/pfl", ("gain",), lambda: Gain(1.0 if node["pfl"] else 0.0))
+        self._pfl_nodes.append(node)
+
+        def refresh():
+            g.target = 1.0 if node["pfl"] else 0.0
+            self._listen_refresh()
+        g.target = 1.0 if node["pfl"] else 0.0
+        self.ctl[path] = _Ctl(node, {"pfl": self.lib["fields"]["pfl"]}, refresh, strip_params=False)
+        return self._feed("pfl", path + ".pfl", owner + "/pfl/align", g, cur, lat, listen, self._acc)
+
+    def _build_talkback_input(self, strip_ops):
+        """Entrée de l'ordre : lue comme une entrée de tranche (inputs_needed), à l'index commun.
+        Rien n'est construit sans source câblée ni sortie N-1 : l'ordre est alors un silence, sans coût."""
+        d = self.doc
+        tb = d.get("talkback") if isinstance(d.get("talkback"), dict) else None
+        self._tbbuf = None
+        if tb is None:
+            return
+        f = self.lib["fields"]
+        self.ctl["talkback"] = _Ctl(tb, {"level_db": f["talkback.level_db"], "dim_db": f["talkback.dim_db"]},
+                                    lambda: [fn() for fn in self._tb_refresh], strip_params=False)
+        if not tb["input"].get("flow") or not any(s.get("mixminus_out") for s in d["strips"]):
+            return
+        self._tbbuf = self._buf(len(tb["input"]["channels"]))
+        miss = self._st("missing:talkback", ("cnt",), lambda: np.zeros(1, np.int64))
+        strip_ops.append(self._input_op({"id": "talkback", "input": tb["input"]}, self._tbbuf, miss))
+        slot = self.slots.setdefault(("talkback", "tb"), np.zeros(SLOT_N))
+        self._slot_nch[("talkback", "tb")] = self._tbbuf.nch
+        if self.metering:
+            strip_ops.append(self._meter_op(self._tbbuf, slot, None, None))
+
+    def _talk_ctl(self, s, mo):
+        """Commande `talk` de la sortie N-1 de `s` ; retourne (gain d'atténuation, gain d'ordre) ou None
+        si aucune source n'est câblée (la commande est alors acceptée et mémorisée, sans effet audio)."""
+        path = "strips.%s.mixminus_out" % s["id"]
+        spec = {"talk": self.lib["fields"]["mixminus_out.talk"]}
+        if self._tbbuf is None:
+            self.ctl[path] = _Ctl(mo, spec, lambda: None, strip_params=False)
+            return None
+        tb = self.doc["talkback"]
+        tg = self._st(s["id"] + "/talk", ("gain",), lambda: Gain(0.0))
+        dg = self._st(s["id"] + "/dim", ("gain",), lambda: Gain(1.0))
+
+        def refresh():
+            on = bool(mo["talk"])
+            tg.target = db_lin(tb["level_db"]) if on else 0.0
+            dg.target = db_lin(tb["dim_db"]) if on else 1.0
+        refresh()
+        self._tb_refresh.append(refresh)
+        self.ctl[path] = _Ctl(mo, spec, refresh, strip_params=False)
+        return dg, tg
+
+    def _mixf_op(self, src, dst, g, path):
+        """dst(float32) += g·src(float32), conversion de largeur, gain en rampe (ordre -> sortie N-1)."""
+        mixer = self._mixer32(src.nch, dst.nch)
+
+        def run():
+            g0, g1 = g.cur, g.target
+            if g0 != 0.0 or g1 != 0.0:
+                mixer(src, dst, g0, g1)
+            g.cur = g1
+        return Op("talk", run, 2 * src.nch, path,
+                  lambda: [_row(OP_MIXF, (src.nch, dst.nch), (), (src.p[0], dst.p[0], 0, _addr(g.a)))])
+
+    def _finish_output(self, oid, buf, talk=None):
         mode, path = self._out_path[oid]
         extra = self._max_aligned - path if mode == "aligned" else 0
         if extra > 0:
@@ -840,6 +1062,10 @@ class Plan:
             dr = self._delay_run(oid + "/outdelay", buf, dst, extra)
             self.ops.append(Op("outdelay", dr, buf.nch, oid, dr.emit))
             buf = dst
+        if talk is not None:               # APRÈS soustraction, chaîne et alignement : jamais retardé ni traité
+            dg, tg = talk
+            self.ops.append(self._gain_op(dg, buf, oid + ".dim"))
+            self.ops.append(self._mixf_op(self._tbbuf, buf, tg, oid + ".talk"))
         self.outputs[oid] = buf
         slot = self.over[oid] = np.zeros(4)      # {compte, verrou, crête linéaire, max par appel}
         sp, ov, B = _addr(slot), self.F.over, self.B
@@ -975,11 +1201,20 @@ class Plan:
         out = {"strips": {}, "buses": {}, "outputs": {}}
         with self.lock:
             for (kind, eid), sl in self.slots.items():
-                if kind not in ("strip", "bus"):
+                if kind not in ("strip", "bus", "talkback"):
                     continue
-                rms = math.sqrt(sl[1] / sl[2]) if sl[2] else 0.0
-                m = {"peak_db": _dbfs(sl[0]), "rms_db": _dbfs(rms), "gr_db": sl[3], "gate_db": sl[4]}
-                if kind == "strip":
+                # par canal ; peak_db / rms_db = MAX des canaux (compatibles avec l'ancien champ unique)
+                nch = max(1, min(2, self._slot_nch.get((kind, eid), 1)))
+                n = sl[2] / nch                           # échantillons par canal
+                chs = range(nch)
+                pk = [_dbfs(sl[5 + c]) for c in chs]
+                rm = [_dbfs(math.sqrt(sl[7 + c] / n) if n else 0.0) for c in chs]
+                m = {"peak_db": max(pk), "rms_db": max(rm), "peak_db_ch": pk, "rms_db_ch": rm,
+                     "gr_db": sl[3], "gr_db_ch": [float(sl[9 + c]) for c in chs],
+                     "gate_db": sl[4], "gate_db_ch": [float(sl[11 + c]) for c in chs]}
+                if kind == "talkback":
+                    out["talkback"] = dict(m, missing_blocks=int(self.states["missing:talkback"][1][0]))
+                elif kind == "strip":
                     m["missing_blocks"] = int(self.states["missing:" + eid][1][0])
                     out["strips"][eid] = m
                 else:
@@ -1004,6 +1239,33 @@ class Plan:
                                        "over_block_max": int(sl[3])}
                 if reset:
                     sl[0] = sl[2] = sl[3] = 0.0
+        return out
+
+    def live_state(self):
+        """État vivant des fonctions de ce lot, lu dans le document (les `set` y écrivent) :
+        bypass, PFL / écoute, ordre."""
+        d = self.doc
+        chains = []
+        for s in d["strips"]:
+            chains += [s["chain"]] + [(s.get(k) or {}).get("chain", []) for k in ("direct_out", "mixminus_out")]
+        chains += [b.get("chain", []) for b in d["buses"]]
+        out = {"bypassed": [e["id"] for ch in chains for e in ch
+                            if e.get("kind") == "module" and e["params"].get("bypass")],
+               "sends_off": [x["id"] for s in d["strips"] for x in s["sends"] if not x.get("on", True)],
+               "listen": None, "talkback": None}
+        if self._listen is not None:
+            on_s = [s["id"] for s in d["strips"] if s.get("pfl")]
+            on_b = [b["id"] for b in d["buses"] if b.get("pfl")]
+            out["listen"] = {"bus": self._listen["id"], "fallback": self._listen.get("fallback") or None,
+                             "pfl_strips": on_s, "pfl_buses": on_b,
+                             "source": "pfl" if (on_s or on_b) else ("fallback" if self._listen.get("fallback") else "none")}
+        tb = d.get("talkback")
+        if isinstance(tb, dict):
+            wired = self._tbbuf is not None
+            out["talkback"] = {"flow": tb["input"].get("flow", ""), "channels": list(tb["input"]["channels"]),
+                               "wired": wired, "level_db": tb["level_db"], "dim_db": tb["dim_db"],
+                               "active": [s["id"] for s in d["strips"]
+                                          if wired and (s.get("mixminus_out") or {}).get("talk")]}
         return out
 
     def reset_over(self):

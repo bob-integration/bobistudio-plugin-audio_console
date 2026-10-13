@@ -1,6 +1,11 @@
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "changelog": [
+    {
+      "version": "0.3.0",
+      "date": "2026-10-13",
+      "notes": "Départ ON/OFF (sends.<id>.on, rampe). Bypass de module vivant, latence inchangée (le sec traverse la même ligne à retard ; état chaud ; fondu d'un bloc). PFL (tranches et bus, avant mute/fader) vers un bus d'écoute `listen` (repli configurable, compensation minimale, alignement statique). Mesures par canal (*_ch), champs d'origine = max. Ordre (talkback) vers les sorties N-1 (mixminus_out.talk, flux MXL, injecté après la soustraction, la chaîne et l'alignement). États momentanés (pfl, talk) non persistés. Zones (control.zones). Interface : console compacte, écran des zones. Noyau ABI 4."
+    },
     {
       "version": "0.2.0",
       "date": "2026-10-13",

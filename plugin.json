@@ -3,7 +3,7 @@
   "type": "audio_console",
   "label": "Console audio",
   "runtime": "docker",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -300,8 +300,29 @@
           "label": "N-1",
           "width": 2,
           "chain": []
+        },
+        {
+          "id": "b_lst",
+          "kind": "listen",
+          "label": "Écoute",
+          "width": 2,
+          "output": true,
+          "compensation": "minimal",
+          "fallback": "b_pgm",
+          "chain": []
         }
-      ]
+      ],
+      "talkback": {
+        "input": {
+          "kind": "flow",
+          "flow": "",
+          "channels": [
+            0
+          ]
+        },
+        "level_db": 0.0,
+        "dim_db": -20.0
+      }
     },
     "log_level": "info"
   },
@@ -625,6 +646,16 @@
         "key": "{id}",
         "shm_field": "input.flow",
         "label": "{label}"
+      },
+      {
+        "essence": "audio",
+        "from_list": "console.talkback",
+        "where": {
+          "input.kind": "flow"
+        },
+        "key": "talkback",
+        "shm_field": "input.flow",
+        "label": "Ordre (talkback)"
       }
     ],
     "mode": "redeploy",
@@ -743,6 +774,17 @@
               "chain": "chain"
             },
             {
+              "fields": {
+                "pfl": {
+                  "field": "pfl",
+                  "label": "PFL",
+                  "live": "/doc?live=1",
+                  "always": true
+                }
+              },
+              "label": "Écoute"
+            },
+            {
               "list": "sends",
               "label": "Départs",
               "ref": {
@@ -750,7 +792,12 @@
                 "field": "bus"
               },
               "field": {
-                "level_db": "send.level_db"
+                "level_db": "send.level_db",
+                "on": "send.on"
+              },
+              "field_labels": {
+                "level_db": "niveau",
+                "on": "actif"
               }
             },
             {
@@ -768,8 +815,36 @@
               "children": [
                 {
                   "chain": "chain"
+                },
+                {
+                  "fields": {
+                    "talk": {
+                      "field": "mixminus_out.talk",
+                      "label": "Ordre",
+                      "live": "/doc?live=1"
+                    }
+                  }
                 }
               ]
+            }
+          ]
+        },
+        {
+          "object": "talkback",
+          "kind": "talkback",
+          "label": "Ordre (talkback)",
+          "children": [
+            {
+              "fields": {
+                "level_db": {
+                  "field": "talkback.level_db",
+                  "label": "Niveau"
+                },
+                "dim_db": {
+                  "field": "talkback.dim_db",
+                  "label": "Atténuation"
+                }
+              }
             }
           ]
         },
@@ -780,6 +855,16 @@
           "children": [
             {
               "chain": "chain"
+            },
+            {
+              "fields": {
+                "pfl": {
+                  "field": "pfl",
+                  "label": "PFL",
+                  "live": "/doc?live=1"
+                }
+              },
+              "label": "Écoute"
             },
             {
               "list": "sources",

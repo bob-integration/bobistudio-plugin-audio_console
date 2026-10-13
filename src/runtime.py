@@ -129,9 +129,13 @@ class Console:
     def version(self):
         return self._latest().doc["version"]
 
-    def doc(self):
+    def doc(self, live=False):
+        """Document vivant (réglages à chaud compris) SAUF les états MOMENTANÉS (`pfl`, `talk`) : ils ne
+        se persistent pas — un ORDRE ouvert ne doit pas revenir tout seul après un redémarrage. Leur
+        état vivant est publié dans /state (`listen`, `talkback`) ; `live=True` les inclut."""
         with self.cl:
-            return copy.deepcopy(self._latest().doc)
+            d = self._latest().doc
+            return copy.deepcopy(d) if live else cm.without_momentary(d)
 
     # ------------------------------------------------------------------ une itération
     def step(self):
@@ -281,7 +285,7 @@ class Console:
         except engine.PlanError as e:
             return {"ok": False, "errors": e.errors}
         jumps, rep = self._jumps(plan.doc, plan.B)
-        return {"ok": True, "doc": plan.doc, "latency": rep, "latency_jump": jumps}
+        return {"ok": True, "doc": cm.without_momentary(plan.doc), "latency": rep, "latency_jump": jumps}
 
     def apply(self, doc, base_version, accept_latency_jump=False, wait_s=0.0):
         """Met `doc` en service au prochain bloc. Refus : version périmée (409, avec ce qui a
@@ -304,6 +308,7 @@ class Console:
             d["version"] = cur + 1
             with self.cl:
                 prev = self._latest()
+            d = cm.carry_momentary(d, prev.doc)          # un PFL / ORDRE tenu survit à une édition de structure
             try:
                 plan = engine.compile_plan(d, self.lib, self.dsp, previous=prev, fast=self.fast, executor=self.executor)
             except engine.PlanError as e:
@@ -355,6 +360,10 @@ class Console:
             "sigbus": self.io.sigbus,
             "mutes": {k: {"label": v["label"], "kind": v["kind"], "on": v["on"]}
                       for k, v in self.mutable().items()},
+            "executor": plan.executor,
+            # fonctions vivantes : modules bypassés, départs coupés, écoute (PFL actifs, source), ordre
+            # (câblé ?, sorties N-1 qui reçoivent l'ordre) ; None si le document n'en porte pas
+            **plan.live_state(),
             "kernel": self.kernel,
             "running": self.running,
         }

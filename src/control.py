@@ -5,7 +5,8 @@ socket. `serve(...)` en fait des serveurs HTTP. Les chemins sont ceux que le man
 `control.endpoints` (le proxy de l'orchestrateur REFUSE tout autre chemin).
 
     GET  /state                état complet (structure, vumètres, latences, charge, compteurs)
-    GET  /doc                  document vivant (canonique, réglages à chaud compris)
+    GET  /doc                  document vivant (canonique, réglages à chaud compris) SANS les états
+                               momentanés pfl / talk ; /doc?live=1 les inclut
     GET  /mutables             liste vivante des tranches/bus coupables (options de macro)
     POST /set                  {path, value} ou {sets:[{path,value}]} -> valeur ACCEPTÉE
     POST /mute                 {id, on}
@@ -51,11 +52,13 @@ class Control:
         return round(s["structure"]["sample_rate"] / s["structure"]["block_samples"], 1) if s["running"] else 0.0
 
     def get(self, path):
-        path = path.split("?", 1)[0]
+        path, _, query = path.partition("?")
         if path == "/state":
             return 200, self.state()
         if path == "/doc":
-            return 200, self.c.doc()
+            # sans paramètre : le document à PERSISTER (états momentanés pfl / talk ramenés à faux) ;
+            # ?live=1 : l'état vivant complet (PFL et ORDRE tels qu'ils sont à cet instant)
+            return 200, self.c.doc(live="live=1" in query.split("&"))
         if path == "/mutables":
             return 200, {"options": [{"value": k, "label": v["label"], "kind": v["kind"]}
                                      for k, v in self.c.mutable().items()]}

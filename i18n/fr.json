@@ -97,7 +97,7 @@
   "plugin.audio_console.structural_note": "Ce réglage change une latence : il passe par une modification de structure (validation puis application).",
   "plugin.audio_console.sum.bands": "{n} bande(s) actives",
   "plugin.audio_console.talkback": "ORDRE",
-  "plugin.audio_console.talkback_na": "Ordre (talkback) : pas encore exposé par le moteur",
+  "plugin.audio_console.talkback_na": "Ordre indisponible : entrée talkback non câblée",
   "plugin.audio_console.tap_after": "pris après",
   "plugin.audio_console.unreachable": "Console injoignable",
   "plugin.audio_console.view.chain": "Ordre du signal",
@@ -124,5 +124,15 @@
   "plugin.audio_console.err.perm": "Droit manquant : {p}",
   "plugin.audio_console.err.forbidden": "Action refusée",
   "plugin.audio_console.err.build": "Droit « {p} » requis pour modifier la structure.",
-  "plugin.audio_console.err.grants": "Attributions indisponibles"
+  "plugin.audio_console.err.grants": "Attributions indisponibles",
+  "plugin.audio_console.legend.talk": "Ordre",
+  "plugin.audio_console.listen": "Écoute",
+  "plugin.audio_console.listen.pfl": "PFL ({n})",
+  "plugin.audio_console.listen.fallback": "repli : {b}",
+  "plugin.audio_console.listen.none": "rien",
+  "plugin.audio_console.talkback_block": "Ordre (talkback)",
+  "plugin.audio_console.talkback_off": "non câblé",
+  "plugin.audio_console.p.dim": "Atténuation",
+  "plugin.audio_console.in": "IN",
+  "plugin.audio_console.bus.listen": "écoute"
 }

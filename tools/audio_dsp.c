@@ -20,7 +20,8 @@
 #define M_PI 3.14159265358979323846
 #endif
 #define DSP_FS 48000.0
-#define DSP_ABI 3   /* 2 : + dsp_plan_run ; 3 : + accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ */
+#define DSP_ABI 4   /* 2 : + dsp_plan_run ; 3 : + accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ;
+                       4 : + dsp_xfade (bypass de module), mesures par canal, PFL/écoute, ordre (talkback) */
 #define LOG2_10_OVER_20 0.16609640474436813 /* 10^(x/20) = 2^(x * ce facteur) */
 #define DB_PER_LOG2 6.020599913279624       /* 20*log10(v) = 6.0206 * log2(v) */
 
@@ -64,6 +65,20 @@ void dsp_biquad_chain(const float *in, float *out, int n, const double *c, doubl
 void dsp_gain_ramp(const float *in, float *out, int n, float g0, float g1) {
     const float step = (g1 - g0) / (float)n;
     for (int i = 0; i < n; i++) out[i] = in[i] * (g0 + step * (float)(i + 1));
+}
+
+/* Bypass d'un module : fondu enchaîné traité -> sec sur le bloc. `io` = sortie du module (traitée,
+ * écrasée), `dry` = le signal sec ALIGNÉ (même latence que le traité). a(i) = w0 + (w1-w0)*(i+1)/n est
+ * le poids du TRAITÉ (1 = actif, 0 = bypassé) ; même rampe que dsp_gain_ramp : dernier échantillon = w1
+ * exactement. Bypass établi (w0 == w1 == 0) : copie du sec, SANS multiplier le traité par 0 (un
+ * NaN/inf parti dans l'état d'un module bypassé ne sort pas : 0*NaN = NaN). */
+void dsp_xfade(float *io, const float *dry, int n, float w0, float w1) {
+    if (w0 == 0.0f && w1 == 0.0f) { memcpy(io, dry, (size_t)n * sizeof(float)); return; }
+    const float step = (w1 - w0) / (float)n;
+    for (int i = 0; i < n; i++) {
+        const float a = w0 + step * (float)(i + 1);
+        io[i] = io[i] * a + dry[i] * (1.0f - a);
+    }
 }
 
 /* out += g * in avec gain en rampe : la primitive de sommation d'un bus. */

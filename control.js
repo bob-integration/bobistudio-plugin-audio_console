@@ -95,8 +95,9 @@
   const SP_FADER = { k: "gain_db", min: -Infinity, max: 10, scale: "db", unit: "dB", def: 0, inf: true };
   const SP_SEND = { k: "level_db", min: -Infinity, max: 10, scale: "db", unit: "dB", def: 0, inf: true };
   const WIRE_FLOOR = -120;
-  const toWire = (v, sp) => (sp && sp.inf && v === -Infinity ? WIRE_FLOOR : v);
-  const fromWire = (v, sp) => (sp && sp.inf && typeof v === "number" && v <= WIRE_FLOOR ? -Infinity : v);
+  const toWire = (v, sp) => (sp && sp.inv ? !v : (sp && sp.inf && v === -Infinity ? WIRE_FLOOR : v));
+  const fromWire = (v, sp) => (sp && sp.inv ? !v : (sp && sp.inf && typeof v === "number" && v <= WIRE_FLOOR ? -Infinity : v));
+  const SP_IN = { k: "bypass", type: "bool", inv: true };      // module "in" = NOT bypass
 
   // ─── HTTP ───────────────────────────────────────────────────────────────────────────────────
   async function getJSON(p) {
@@ -219,7 +220,7 @@
   function bindParam(kind, host, opts, path, sp) {
     const cur = getAt(DOC, path);
     const o = Object.assign({}, opts);
-    if (cur !== undefined) o.value = fromWire(cur, sp);
+    if (cur !== undefined) o.value = fromWire(cur, sp); else if (sp.inv) o.value = true;
     const inst = mk(kind, host, o);
     if (sp.structural) {
       inst.on("change", (v) => editStructure((nd) => { setAt(nd, path, toWire(v, sp)); }));
@@ -244,30 +245,51 @@
     return bindParam("knob", host, knobOpts(sp, Object.assign({ label: specLabel(sp) }, extra)), path, sp);
   }
 
-  // Send: level knob with its integrated push = "on". The wire has no separate on/off: off is the
-  // floor (-120 dB = -inf); the level is remembered client-side to come back where it was.
-  const SENDMEM = {};
+  // Send: level knob; its integrated push = the REAL `on` parameter (level kept when off).
   function bindSend(host, base, x, label) {
-    const path = base + ".sends." + x.id + ".level_db";
-    const lvl = fromWire(x.level_db, SP_SEND);
-    if (lvl !== -Infinity) SENDMEM[x.id] = lvl;
-    const inst = mk("knob", host, knobOpts(SP_SEND, { label, push: { value: lvl !== -Infinity },
-      value: lvl === -Infinity ? (SENDMEM[x.id] != null ? SENDMEM[x.id] : 0) : lvl }));
-    inst.on("input", (v) => { if (inst.getPush()) { SENDMEM[x.id] = v; sendSet(path, toWire(v, SP_SEND)); } });
-    inst.on("push", (on) => {
-      if (on) { const v = SENDMEM[x.id] != null ? SENDMEM[x.id] : 0; inst.set(v); sendSet(path, v); }
-      else { SENDMEM[x.id] = inst.get(); sendSet(path, WIRE_FLOOR); }
-    });
+    const path = base + ".sends." + x.id + ".level_db", onp = base + ".sends." + x.id + ".on";
+    const inst = mk("knob", host, knobOpts(SP_SEND, { label, push: { value: x.on !== false }, value: fromWire(x.level_db, SP_SEND) }));
+    inst.on("input", (v) => sendSet(path, toWire(v, SP_SEND)));
+    inst.on("push", (on) => sendSet(onp, !!on));
     SYNC.push(() => {
-      if (writing(path)) return;
-      const v = getAt(DOC, path);
-      if (v === undefined) return;
-      const w = fromWire(v, SP_SEND);
-      inst.setPush(w !== -Infinity);
-      if (w !== -Infinity) { SENDMEM[x.id] = w; inst.set(w); }
+      if (!writing(path)) { const v = getAt(DOC, path); if (v !== undefined) inst.set(fromWire(v, SP_SEND)); }
+      if (!writing(onp)) { const o = getAt(DOC, onp); if (o !== undefined) inst.setPush(o !== false); }
     });
     return inst;
   }
+
+  // Filter-like knob with push = module "in" (NOT bypass).
+  function bindModuleKnob(host, base, e, sp, label) {
+    const path = base + ".chain." + e.id + ".params." + sp.k, bp = base + ".chain." + e.id + ".params.bypass";
+    const inst = mk("knob", host, knobOpts(sp, { label, push: { value: !(e.params && e.params.bypass) }, value: getAt(DOC, path) }));
+    inst.on("input", (v) => sendSet(path, v));
+    inst.on("push", (on) => sendSet(bp, !on));
+    SYNC.push(() => {
+      if (!writing(path)) { const v = getAt(DOC, path); if (v !== undefined) inst.set(v); }
+      if (!writing(bp)) { const b = getAt(DOC, bp); inst.setPush(!b); }
+    });
+    return inst;
+  }
+
+  // Latched toggle bound to a path (PFL ...) and MOMENTARY toggle (ORDRE): a held button is never
+  // flipped by a document refresh.
+  const HELD = new Set();
+  function bindFlag(host, path, opts, sp) {
+    const inst = mk("toggle", host, Object.assign({ value: !!fromWire(getAt(DOC, path), sp) }, opts));
+    inst.on("change", (v) => sendSet(path, toWire(!!v, sp)));
+    SYNC.push(() => { if (writing(path)) return; const v = getAt(DOC, path); if (v !== undefined) inst.set(!!fromWire(v, sp)); });
+    return inst;
+  }
+  function bindMomentary(host, path, opts) {
+    const needsTalk = opts.needsTalk, dis0 = PUBLIC || CURDIS;
+    const inst = mk("toggle", host, Object.assign({ mode: "momentary" }, opts));
+    if (needsTalk) TEXTS.push(() => inst.setDisabled(dis0 || !talkOk()));
+    inst.on("change", (on) => { if (on) HELD.add(path); else HELD.delete(path); sendSet(path, !!on); });
+    SYNC.push(() => { if (HELD.has(path) || writing(path)) return; const v = getAt(DOC, path); if (v !== undefined) inst.set(!!v); });
+    return inst;
+  }
+  const talkOk = () => !!(STATE && STATE.talkback && STATE.talkback.wired);
+  const listenBus = () => (DOC.buses || []).find((b) => b.kind === "listen");
 
   // ─── Document helpers ──────────────────────────────────────────────────────────────────────
   const itemsOf = () => [].concat(
@@ -278,7 +300,7 @@
   const elOf = (o, kind) => (o.chain || []).find((e) => e.kind === kind);
   const busLabel = (id) => { const b = (DOC.buses || []).find((x) => x.id === id); return b ? (b.label || b.id) : id; };
   const compLabel = (m) => T("comp." + (m || "aligned"), ({ aligned: "aligné", minimal: "direct" })[m || "aligned"] || m);
-  const busKindLabel = (k) => T("bus." + k, ({ group: "groupe", master: "master", aux: "aux", matrix: "matrice", mixminus: "N-1" })[k] || k);
+  const busKindLabel = (k) => T("bus." + k, ({ group: "groupe", master: "master", aux: "aux", matrix: "matrice", mixminus: "N-1", listen: "écoute" })[k] || k);
   const rid = (p) => p + "_" + Math.random().toString(36).slice(2, 7);
 
   function summary(e) {
@@ -437,10 +459,9 @@
       const nb = div("ac-nm", col);
       div("ac-sec", nb, esc(T("mixminus", "Sortie N-1")));
       div("ac-nm-to", nb, esc(busLabel(o.mixminus_out.bus)) + " · " + esc(compLabel(o.mixminus_out.compensation)));
-      // The talkback endpoint does not exist in the control API yet: the button is present, disabled.
-      const tb = BC().create("toggle", nb, { label: T("talkback", "ORDRE"), mode: "momentary", tone: "warn", disabled: true });
-      CTLS.push(tb);
-      nb.title = T("talkback_na", "Ordre (talkback) : pas encore exposé par le moteur");
+      const tp = base + ".mixminus_out.talk";
+      bindMomentary(div("", nb), tp, { label: T("talkback", "ORDRE"), tone: "warn", needsTalk: true });
+      if (!talkOk()) nb.title = T("talkback_na", "Ordre indisponible : entrée talkback non câblée");
     }
 
     // Fixed places: pan, mute, fader + meter at the bottom.
@@ -458,7 +479,7 @@
     }
     const fz = div("ac-faderrow", col);
     const mh = div("ac-meter", fz);
-    METERS.push({ inst: mk("meter", mh, { channels: 1, floor: -60, ceil: 0, warnAt: -12, errAt: -3, readout: false, holdMs: 1500,
+    METERS.push({ inst: mk("meter", mh, { channels: o.width === 2 ? 2 : 1, floor: -60, ceil: 0, warnAt: -12, errAt: -3, readout: false, holdMs: 1500,
       label: T("meter", "Niveau") }), kind: it.t, id: o.id });
     const fh = div("ac-fader", fz);
     if (fad) bindParam("fader", fh, { min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: "" },
@@ -497,13 +518,16 @@
 
   function renderCompact() {
     const auxes = (DOC.buses || []).filter((b) => b.kind === "aux");
-    const rows = ["label", "trim", "hpf", "eq", "comp", "gate"].concat(auxes.map(() => "aux"), ["pan", "mute", "fader", "num"]);
+    const lbus = listenBus(), hasTalk = (DOC.strips || []).some((x) => x.mixminus_out);
+    const rows = ["label", "trim", "hpf", "eq", "comp", "gate"].concat(auxes.map(() => "aux"), ["pan", "mute"],
+      lbus ? ["pfl"] : [], hasTalk ? ["talk"] : [], ["fader", "num"]);
+    renderListenBar();
     if (CUR && findItem(CUR)) renderDock();
     const scroll = div("ac-cm-scroll", ELV);
     const grid = div("ac-cm ctl-dense ctl-tight", scroll);
     grid.style.setProperty("--ac-rows", rows.length);
     const lg = div("ac-st ac-st--legend", grid);
-    const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau") };
+    const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau"), pfl: "PFL", talk: T("legend.talk", "Ordre") };
     rows.forEach((r, i) => {
       const t = r === "aux" ? busLabel(auxes[i - 6].id) : (LG[r] || "");
       const c = div("ac-cell ac-lg", lg, esc(t)); if (t) c.title = t;
@@ -536,14 +560,15 @@
       if (trim) bindParam("knob", div("", tr), knobOpts(SP_TRIM, { label: "" }), base + ".chain." + trim.id + ".params.gain_db", SP_TRIM);
       // filter
       const hc = cell(), flt = (o.chain || []).find((e) => e.kind === "module" && e.type === "filter");
-      if (flt) { const sp = MODS.filter.params[1];
-        bindParam("knob", div("", hc), knobOpts(sp, { label: "" }), base + ".chain." + flt.id + ".params.freq", sp); }
+      if (flt) bindModuleKnob(div("", hc), base, flt, MODS.filter.params[1], "");
       // EQ / COMP / GATE chips
       [["eq4", "EQ"], ["comp", "COMP"], ["gate", "GATE"]].forEach(([type, txt]) => {
         const cc = cell("ac-cell--chip"), m = (o.chain || []).find((e) => e.kind === "module" && e.type === type);
         if (!m) return;
-        const ch = mk("toggle", div("", cc), { label: txt, mode: "momentary", size: "small" });
-        ch.on("change", (on) => { if (on) openModule(o.id, m.id); });
+        // latched chip = module "in" (pressed) / bypassed (released); the click also opens the dock on it
+        const bp = base + ".chain." + m.id + ".params.bypass";
+        const ch = bindParam("toggle", div("", cc), { label: txt, size: "small", tone: "ok" }, bp, SP_IN);
+        ch.on("change", () => { CUR = o.id; SEL = { kind: "block", id: m.id }; DOCK_OPEN = true; setTimeout(render, 150); });
         if (type !== "eq4") {
           const g = mk("grmeter", div("", cc), { orientation: "horizontal", max: 20, readout: false, ticks: [] });
           METERS.push({ inst: g, kind: it.t, id: o.id, field: type === "gate" ? "gate_db" : "gr_db", gr: true });
@@ -565,10 +590,19 @@
           post("/mute", { id: o.id, on }).then((r) => { if (writeRefused(r)) fetchDoc(true); else if (!r.ok) { toastErr(T("err.mute", "Mute refusé")); fetchDoc(true); } }); });
         SYNC.push(() => { if (Date.now() - (mutePending[o.id] || 0) < 800) return; const v = getAt(DOC, mp); if (v !== undefined) m.set(!!v); });
       }
+      if (lbus) {
+        const pc2 = cell();
+        if (it.t === "strip" || ["group", "master", "aux", "matrix"].indexOf(o.kind) >= 0)
+          bindFlag(div("", pc2), base + ".pfl", { label: "PFL", tone: "warn", size: "small" }, null);
+      }
+      if (hasTalk) {
+        const tc = cell();
+        if (o.mixminus_out) bindMomentary(div("", tc), base + ".mixminus_out.talk", { label: T("talkback", "ORDRE"), tone: "warn", size: "small", needsTalk: true });
+      }
       // fader + meter side by side
       const fc = cell("ac-cell--fader"), fad = elOf(o, "fader");
       const fr = div("ac-fm", fc);
-      METERS.push({ inst: mk("meter", div("ac-fm-meter", fr), { channels: 1, floor: -60, ceil: 0, warnAt: -12, errAt: -3, readout: false, holdMs: 1500,
+      METERS.push({ inst: mk("meter", div("ac-fm-meter", fr), { channels: o.width === 2 ? 2 : 1, floor: -60, ceil: 0, warnAt: -12, errAt: -3, readout: false, holdMs: 1500,
         label: T("meter", "Niveau") }), kind: it.t, id: o.id });
       const fh = div("ac-fm-fader", fr);
       if (fad) bindParam("fader", fh, { min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: "", ticks: [10, 0, -10, -30, -Infinity] },
@@ -587,6 +621,37 @@
     m.style.setProperty("--ac-zh", hueOf(zs[0].id));
     m.textContent = (zs[0].label || zs[0].id) + (zs.length > 1 ? " +" + (zs.length - 1) : "");
     m.title = zs.map((z) => z.label || z.id).join(", ");
+  }
+
+  // Listen bus + talkback block: source in use, talkback level / dim.
+  function renderListenBar() {
+    const lb = listenBus(), tb = DOC.talkback;
+    if (!lb && !tb) return;
+    const bar = div("ac-lbar ctl-dense", ELV);
+    if (lb) {
+      const g = div("ac-lbar-g", bar);
+      div("ac-sec", g, esc(T("listen", "Écoute")) + " · " + esc(lb.label || lb.id));
+      const src = div("ac-lbar-src", g);
+      TEXTS.push(() => {
+        const L = STATE && STATE.listen;
+        if (!L) { src.textContent = ""; return; }
+        const n = (L.pfl_strips || []).length + (L.pfl_buses || []).length;
+        src.textContent = L.source === "pfl" ? fmt(T("listen.pfl", "PFL ({n})"), { n })
+          : (L.source === "fallback" ? fmt(T("listen.fallback", "repli : {b}"), { b: busLabel(L.fallback) }) : T("listen.none", "rien"));
+      });
+    }
+    if (tb) {
+      const g = div("ac-lbar-g", bar);
+      div("ac-sec", g, esc(T("talkback_block", "Ordre (talkback)")));
+      const st = div("ac-lbar-src", g);
+      TEXTS.push(() => { st.textContent = talkOk() ? (STATE.talkback.flow || "") : T("talkback_off", "non câblé"); });
+      [["level_db", T("p.level_db", "Niveau"), { min: -60, max: 12, step: 0.1, unit: "dB", def: 0 }],
+       ["dim_db", T("p.dim", "Atténuation"), { min: -60, max: 0, step: 0.1, unit: "dB", def: -20 }]].forEach(([k, lab, sp]) => {
+        const h = div("ac-lbar-k", g);
+        div("ac-lbar-kl", h, esc(lab));
+        bindParam("knob", div("", h), knobOpts(sp, { label: "" }), "talkback." + k, Object.assign({ k }, sp));
+      });
+    }
   }
 
   function renderDock() {
@@ -754,6 +819,7 @@
       }
       const pb = base + ".chain." + e.id + ".params";
       if (mod) {
+        bindParam("toggle", div("ac-pctl", ctl), { label: T("in", "IN"), size: "small", tone: "ok" }, pb + ".bypass", SP_IN);
         const spec = MODS[e.type];
         if (!spec) { div("", ctl, esc(T("no_editor", "Pas d'éditeur pour ce module."))); return; }
         if (spec.bands) {
@@ -1080,8 +1146,8 @@
     METERS.forEach((m) => {
       const g = (M[m.kind === "bus" ? "buses" : "strips"] || {})[m.id];
       if (!g) return;
-      if (m.gr) m.inst.set(Math.abs(g[m.field] || 0));
-      else m.inst.set({ peak: [g.peak_db], rms: [g.rms_db] });
+      if (m.gr) { const ch = g[m.field.replace("_db", "_db_ch")]; m.inst.set(Math.abs(Array.isArray(ch) && ch.length ? Math.max.apply(null, ch.map(Math.abs)) : (g[m.field] || 0))); }
+      else m.inst.set({ peak: g.peak_db_ch || [g.peak_db], rms: g.rms_db_ch || [g.rms_db] });
     });
     READS.forEach((r) => r.inst.set(r.f(s)));
     TEXTS.forEach((f) => { try { f(); } catch (e) { /* node gone */ } });
@@ -1092,7 +1158,7 @@
     if (docBusy || !alive) return;
     docBusy = true;
     try {
-      const d = await getJSON("/doc");
+      const d = await getJSON("/doc?live=1");
       const first = !DOC, changed = !DOC || d.version !== DOC.version;
       if (changed && !first && (editBusy || document.querySelector(".ctl-dragging"))) { return; }
       DOC = d; lastDocAt = Date.now();

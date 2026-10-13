@@ -169,3 +169,11 @@
 .ac-zgrants-err { color: var(--status-warning-fg); }
 .ac-zgrants-none { color: var(--text-muted); }
 .ac-zcreate { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); }
+
+/* ── Écoute et ordre ── */
+.ac-lbar { display: flex; flex-wrap: wrap; gap: var(--space-4, 1rem); align-items: flex-start; margin-bottom: var(--space-2, 0.5rem);
+  padding: var(--space-2, 0.5rem) var(--space-3, 0.75rem); border: 1px solid var(--border-soft); border-radius: var(--radius-small); background: var(--bg-elev); }
+.ac-lbar-g { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3, 0.75rem); }
+.ac-lbar-src { font-family: var(--font-mono); font-size: 0.8em; color: var(--text-muted); }
+.ac-lbar-k { display: flex; flex-direction: column; align-items: center; }
+.ac-lbar-kl { font-size: 0.62em; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); }

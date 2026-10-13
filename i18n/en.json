@@ -98,7 +98,7 @@
   "plugin.audio_console.structural_note": "This setting changes a latency: it goes through a structure change (validate then apply).",
   "plugin.audio_console.sum.bands": "{n} active band(s)",
   "plugin.audio_console.talkback": "TALKBACK",
-  "plugin.audio_console.talkback_na": "Talkback: not exposed by the engine yet",
+  "plugin.audio_console.talkback_na": "Talkback unavailable: input not wired",
   "plugin.audio_console.tap_after": "tapped after",
   "plugin.audio_console.unreachable": "Console unreachable",
   "plugin.audio_console.view.chain": "Signal order",
@@ -125,5 +125,15 @@
   "plugin.audio_console.err.perm": "Missing permission: {p}",
   "plugin.audio_console.err.forbidden": "Action refused",
   "plugin.audio_console.err.build": "Permission \"{p}\" is required to change the structure.",
-  "plugin.audio_console.err.grants": "Grants unavailable"
+  "plugin.audio_console.err.grants": "Grants unavailable",
+  "plugin.audio_console.legend.talk": "Talkback",
+  "plugin.audio_console.listen": "Listen",
+  "plugin.audio_console.listen.pfl": "PFL ({n})",
+  "plugin.audio_console.listen.fallback": "fallback: {b}",
+  "plugin.audio_console.listen.none": "nothing",
+  "plugin.audio_console.talkback_block": "Talkback",
+  "plugin.audio_console.talkback_off": "not wired",
+  "plugin.audio_console.p.dim": "Dim",
+  "plugin.audio_console.in": "IN",
+  "plugin.audio_console.bus.listen": "listen"
 }

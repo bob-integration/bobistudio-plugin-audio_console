@@ -14,7 +14,7 @@ from collections import deque
 import numpy as np
 
 FS = 48000
-ABI = 3          # 3 : accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ
+ABI = 4          # 3 : accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ; 4 : dsp_xfade (bypass), mesures par canal, PFL, ordre
 _VP = ctypes.c_void_p
 _I = ctypes.c_int
 _F = ctypes.c_float
@@ -83,6 +83,13 @@ class Dsp:
         out = self._out(x, out)
         self.lib.dsp_gain_ramp(_p(x), _p(out), _I(x.size), _F(g0), _F(g1))
         return out
+
+    def xfade(self, wet, dry, w0, w1):
+        """Bypass : wet(float32, en place) <- w·wet + (1-w)·dry, w en rampe w0->w1 (1 = traité).
+        w0 == w1 == 0 : copie du sec (sans multiplier le traité)."""
+        _chk(wet, np.float32, "wet")
+        self.lib.dsp_xfade(_p(wet), _p(_chk(dry, np.float32, "dry")), _I(wet.size), _F(w0), _F(w1))
+        return wet
 
     def mix_add(self, x, acc, g0, g1):
         """acc += g·x (rampe g0→g1). Retourne acc."""

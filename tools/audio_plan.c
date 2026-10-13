@@ -14,11 +14,16 @@
 #include <math.h>
 #include "audio_dsp.h"
 
-#define PLAN_ABI 2   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ */
+#define PLAN_ABI 3   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
+                        3 : slots de mesure à 13 doubles (par canal), OP_BP_SAVE/OP_BP_MIX (bypass),
+                            OP_MIXF (ordre vers une sortie N-1), canal et drapeau bypass dans OP_COMP/GATE/LIMITER */
+/* Slot de mesure (double[13]) : 0 crête, 1 Σ², 2 n, 3 GR max, 4 gate max,
+ * 5..6 crête par canal, 7..8 Σ² par canal, 9..10 GR par canal, 11..12 gate par canal. */
 
 enum {
     OP_INPUT = 1, OP_GEN_TONE, OP_GEN_PINK, OP_GAIN, OP_PAN, OP_BIQUAD, OP_EQ4, OP_COMP, OP_GATE,
-    OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER
+    OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER,
+    OP_BP_SAVE, OP_BP_MIX, OP_MIXF
 };
 
 /* Enregistrement d'opération (96 octets, sans remplissage). i[0] = code. Les pointeurs sont des
@@ -45,6 +50,18 @@ static void mixw(const float *s, double *d, int ws, int wb, int B, double g0, do
     } else {
         dsp_mix_add64(s, d, B, (float)(0.5 * g0), (float)(0.5 * g1));
         dsp_mix_add64(s + B, d, B, (float)(0.5 * g0), (float)(0.5 * g1));
+    }
+}
+
+/* dst(float32) += g·src avec conversion de largeur (miroir de Plan._mixer32) : l'ordre vers une sortie N-1. */
+static void mixw32(const float *s, float *d, int ws, int wb, int B, double g0, double g1) {
+    if (ws == wb) {
+        for (int c = 0; c < ws; c++) dsp_mix_add(s + (size_t)c * B, d + (size_t)c * B, B, (float)g0, (float)g1);
+    } else if (ws == 1) {
+        dsp_pan_mono_add(s, d, d + B, B, 0.0f, 0.0f, (float)g0, (float)g1);      /* centre : −3 dB */
+    } else {
+        dsp_mix_add(s, d, B, (float)(0.5 * g0), (float)(0.5 * g1));
+        dsp_mix_add(s + B, d, B, (float)(0.5 * g0), (float)(0.5 * g1));
     }
 }
 
@@ -125,26 +142,56 @@ static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr
             if (*(const int32_t *)(uintptr_t)o->p[3]) dsp_biquad_chain(x, x, B, PD(1), PD(2), 4);
             break;
         }
-        case OP_COMP: case OP_GATE: {          /* p0 tampon, p1 params, p2 état, p3 slot de mesure (0 = aucun) */
+        case OP_COMP: case OP_GATE: {          /* i1 canal ; p0 tampon, p1 params, p2 état, p3 slot de mesure (0 = aucun),
+                                                  p4 poids « traité » du bypass {cur,cible} (0 = module non bypassable) */
             float *x = PF(0);
-            double *st = PD(2), *slot = PD(3);
+            double *st = PD(2), *slot = PD(3), *wet = PD(4);
+            int c = o->i[1];
+            int live = !(wet && wet[1] == 0.0);        /* bypassé : on traite (état chaud) mais la réduction lue est 0 */
             if (o->i[0] == OP_COMP) {
                 dsp_comp(x, x, B, PD(1), st);
-                if (slot && st[2] > slot[3]) slot[3] = st[2];
+                if (slot && live) {
+                    if (st[2] > slot[3]) slot[3] = st[2];
+                    if (st[2] > slot[9 + c]) slot[9 + c] = st[2];
+                }
             } else {
                 dsp_gate(x, x, B, PD(1), st);
-                if (slot && -st[3] > slot[4]) slot[4] = -st[3];
+                if (slot && live) {
+                    if (-st[3] > slot[4]) slot[4] = -st[3];
+                    if (-st[3] > slot[11 + c]) slot[11 + c] = -st[3];
+                }
             }
             break;
         }
-        case OP_LIMITER: {                     /* i1 L ; p0 tampon, p1 params, p2 état, p3 slot */
+        case OP_LIMITER: {                     /* i1 L, i2 canal ; p0 tampon, p1 params, p2 état, p3 slot, p4 poids bypass */
             float *x = PF(0);
-            double *st = PD(2), *slot = PD(3);
+            double *st = PD(2), *slot = PD(3), *wet = PD(4);
             dsp_limiter(x, x, B, o->i[1], PD(1), st);
-            if (slot) {
+            if (slot && !(wet && wet[1] == 0.0)) {
                 double v = -20.0 * log10(st[3] > 1e-9 ? st[3] : 1e-9);
                 if (v > slot[3]) slot[3] = v;
+                if (v > slot[9 + o->i[2]]) slot[9 + o->i[2]] = v;
             }
+            break;
+        }
+        case OP_BP_SAVE: {                     /* i1 nb floats ; p0 tampon, p1 sec, p2 poids {cur,cible} : copie seulement en transition/bypass */
+            const double *g = PD(2);
+            if (g[0] != 1.0 || g[1] != 1.0) memcpy(PF(1), PF(0), (size_t)o->i[1] * sizeof(float));
+            break;
+        }
+        case OP_BP_MIX: {                      /* i1 nb canaux ; p0 tampon (traité), p1 sec, p2 poids {cur,cible} */
+            double *g = PD(2);
+            if (g[0] != 1.0 || g[1] != 1.0)
+                for (int c = 0; c < o->i[1]; c++)
+                    dsp_xfade(PF(0) + (size_t)c * B, PF(1) + (size_t)c * B, B, (float)g[0], (float)g[1]);
+            g[0] = g[1];
+            break;
+        }
+        case OP_MIXF: {                        /* i1 ws, i2 wb ; p0 src (f32), p1 dst (f32), p3 gain {cur,cible} */
+            double *g = PD(3);
+            double g0 = g[0], g1 = g[1];
+            if (g0 != 0.0 || g1 != 0.0) mixw32(PF(0), PF(1), o->i[1], o->i[2], B, g0, g1);
+            g[0] = g1;
             break;
         }
         case OP_DELAY:                         /* i1 taille, i2 retard ; p0 in, p1 out, p2 anneau, p3 pos */
@@ -177,8 +224,13 @@ static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr
             for (int c = 0; c < o->i[1]; c++) {
                 const float *x = PF(0) + (size_t)c * B;
                 double v = (double)dsp_peak(x, B);
+                double ss = dsp_sumsq(x, B);
                 if (v > m) m = v;
-                t += dsp_sumsq(x, B);
+                t += ss;
+                if (c < 2) {                   /* mesure par canal (largeur <= 2) */
+                    if (v > slot[5 + c]) slot[5 + c] = v;
+                    slot[7 + c] += ss;
+                }
             }
             slot[0] = m;
             slot[1] += t;
