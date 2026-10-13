@@ -78,7 +78,7 @@ class Control:
             return 200, {"ok": True, "id": body["id"], "on": v}
         if path == "/structure/validate":
             r = self.c.validate(body.get("doc"), body.get("base_version"))
-            return (200 if r["ok"] else 422), r
+            return (200 if r["ok"] else (409 if r.get("error") == "stale_version" else 422)), r
         if path == "/structure/apply":
             r = self.c.apply(body.get("doc"), body.get("base_version"),
                              bool(body.get("accept_latency_jump")), APPLY_WAIT_S)

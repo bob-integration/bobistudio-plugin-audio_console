@@ -1,6 +1,11 @@
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "changelog": [
+    {
+      "version": "0.2.0",
+      "date": "2026-10-13",
+      "notes": "Marge de lecture par défaut 3 ms (mesurée sur banc réel : 1 ms laissait 11 à 30 % de blocs manqués face à des producteurs Python). Réglages et structure désormais PERSISTÉS par l'orchestrateur (`control.persist` : réglages relus par lot via /doc, structure validée à blanc puis persistée avant d'être appliquée) — ils survivent à un redémarrage ou un redéploiement. /structure/validate refuse une version de base périmée (409), comme /structure/apply."
+    },
     {
       "version": "0.1.0",
       "date": "2026-10-12",

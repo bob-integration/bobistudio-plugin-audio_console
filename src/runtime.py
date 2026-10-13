@@ -259,7 +259,15 @@ class Console:
     def validate(self, doc, base_version=None):
         """Validation à blanc. {ok:true, doc:canonique(version=base+1), latency, latency_jump} ou
         {ok:false, errors:[{code,path,message}]}. Compile pour de bon (sans rien mettre en service)
-        afin que le moteur refuse ce que le modèle laisse passer."""
+        afin que le moteur refuse ce que le modèle laisse passer. Version de base périmée :
+        refusée ici aussi (`apply` la refuserait) — l'orchestrateur persiste le document validé
+        AVANT d'appliquer, il ne doit pas persister un document déjà caduc."""
+        cur = self.version()
+        if base_version is not None and int(base_version) != cur:
+            base = self.history.get(int(base_version))
+            return {"ok": False, "error": "stale_version", "applied_version": cur, "base_version": base_version,
+                    "changed": diff_docs(base, self.doc()) if base else None,
+                    "errors": [{"code": "stale_version", "path": "", "message": "version de base périmée"}]}
         try:
             d = cm.canonicalize(doc, self.lib)
         except (TypeError, AttributeError, KeyError) as e:
@@ -267,8 +275,7 @@ class Console:
         errs = cm.validate(d, self.lib)
         if errs:
             return {"ok": False, "errors": errs}
-        base = self.version() if base_version is None else int(base_version)
-        d["version"] = base + 1
+        d["version"] = cur + 1
         try:
             plan = engine.compile_plan(d, self.lib, self.dsp, fast=self.fast, executor=self.executor)
         except engine.PlanError as e:

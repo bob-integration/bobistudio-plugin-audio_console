@@ -665,6 +665,14 @@ class Plan:
                 pass
             return Op("generator", run, 1, "strips.%s.input" % sid, emit)
         flow, chs = inp["flow"], list(inp["channels"])
+        if not flow:                                  # entrée non câblée : silence, aucun compteur
+            zeros = np.zeros(buf.nch * B, np.float32)
+            self._keep.append(zeros)
+
+            def run_unwired():
+                buf.arr.fill(0.0)
+            return Op("input", run_unwired, 0, "strips.%s.input" % sid,
+                      lambda: [_row(OP_COPY, (buf.nch * B,), (), (_addr(zeros), buf.p[0]))])
         self.inputs_needed.add(flow)
         need = (max(chs) + 1) if chs else 1
         plan = self

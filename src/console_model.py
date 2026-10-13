@@ -159,8 +159,10 @@ def _check_input(inp, width, path, lib, errs):
     kind = inp.get("kind", "flow" if "flow" in inp else None)
     if kind == "flow":
         ch = inp.get("channels")
-        if not isinstance(inp.get("flow"), str) or not inp.get("flow"):
-            _err(errs, "bad_input", path + ".flow", "flux absent")
+        # "" = entrée NON CÂBLÉE (débranchée depuis la page Câbles) : silence, sans compteur de
+        # blocs manqués — ce n'est pas une panne, c'est un état voulu.
+        if not isinstance(inp.get("flow"), str):
+            _err(errs, "bad_input", path + ".flow", "nom de flux (texte) attendu, \"\" = non câblée")
         if (not isinstance(ch, list) or not all(isinstance(c, int) and not isinstance(c, bool) and c >= 0
                                                 for c in ch)):
             _err(errs, "bad_input", path + ".channels", "liste d'indices >= 0 attendue")

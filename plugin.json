@@ -3,7 +3,7 @@
   "type": "audio_console",
   "label": "Console audio",
   "runtime": "docker",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -576,8 +576,57 @@
     }
   ],
   "wiring": {
-    "produces": [],
-    "consumes": [],
+    "produces": [
+      {
+        "essence": "audio",
+        "from_list": "console.buses",
+        "where": {
+          "output": true,
+          "kind": {
+            "ne": "mixminus"
+          }
+        },
+        "key": "{id}",
+        "shm": "{hostname}_{key_flat}",
+        "label": "{label}"
+      },
+      {
+        "essence": "audio",
+        "from_list": "console.strips",
+        "where": {
+          "direct_out": {
+            "present": true
+          }
+        },
+        "key": "{id}/direct_out",
+        "shm": "{hostname}_{key_flat}",
+        "label": "{label} — direct"
+      },
+      {
+        "essence": "audio",
+        "from_list": "console.strips",
+        "where": {
+          "mixminus_out": {
+            "present": true
+          }
+        },
+        "key": "{id}/mixminus_out",
+        "shm": "{hostname}_{key_flat}",
+        "label": "{label} — N-1"
+      }
+    ],
+    "consumes": [
+      {
+        "essence": "audio",
+        "from_list": "console.strips",
+        "where": {
+          "input.kind": "flow"
+        },
+        "key": "{id}",
+        "shm_field": "input.flow",
+        "label": "{label}"
+      }
+    ],
     "mode": "redeploy",
     "state_endpoint": "/state"
   },
@@ -595,7 +644,19 @@
       "/state",
       "/doc",
       "/mutables"
-    ]
+    ],
+    "persist": {
+      "param": "console",
+      "snapshot": "/doc",
+      "settings": [
+        "/set",
+        "/mute"
+      ],
+      "structure": {
+        "apply": "/structure/apply",
+        "validate": "/structure/validate"
+      }
+    }
   },
   "actions": [
     {
@@ -628,5 +689,93 @@
         }
       ]
     }
-  ]
+  ],
+  "param_tree": {
+    "by_id": {
+      "document": "console",
+      "catalog": "modules.json",
+      "set": {
+        "endpoint": "/set",
+        "path_key": "path",
+        "value_key": "value"
+      },
+      "read_endpoint": "/doc",
+      "kind_labels": {
+        "trim": "Trim",
+        "mute": "Mute",
+        "fader": "Fader",
+        "pan": "Pan",
+        "gain": "Gain",
+        "filter": "Filtre",
+        "eq4": "EQ 4 bandes",
+        "comp": "Compresseur",
+        "gate": "Gate",
+        "limiter": "Limiteur",
+        "delay": "Retard"
+      },
+      "roots": [
+        {
+          "list": "strips",
+          "kind": "strip",
+          "label": "Tranche",
+          "children": [
+            {
+              "chain": "chain"
+            },
+            {
+              "list": "sends",
+              "label": "Départs",
+              "ref": {
+                "list": "buses",
+                "field": "bus"
+              },
+              "field": {
+                "level_db": "send.level_db"
+              }
+            },
+            {
+              "object": "direct_out",
+              "label": "Sortie directe",
+              "children": [
+                {
+                  "chain": "chain"
+                }
+              ]
+            },
+            {
+              "object": "mixminus_out",
+              "label": "N-1",
+              "children": [
+                {
+                  "chain": "chain"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "list": "buses",
+          "kind": "bus",
+          "label": "Bus",
+          "children": [
+            {
+              "chain": "chain"
+            },
+            {
+              "list": "sources",
+              "label": "Sources matrice",
+              "key_field": "bus",
+              "ref": {
+                "list": "buses",
+                "field": "bus"
+              },
+              "field": {
+                "level_db": "matrix_source.level_db"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
 }
