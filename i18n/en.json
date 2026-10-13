@@ -1,0 +1,7 @@
+{
+  "type.audio_console.badge": "Console",
+  "type.audio_console.label": "Audio console",
+  "type.audio_console.cfg.console.label": "Console document",
+  "type.audio_console.cfg.console.help": "Console structure (strips, buses, chains). Source of truth persisted by the orchestrator; changed through /structure/apply, never typed by hand.",
+  "type.audio_console.cfg.log_level.label": "Log level"
+}

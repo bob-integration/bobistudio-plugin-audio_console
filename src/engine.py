@@ -1,0 +1,1013 @@
+"""Moteur de la console audio (lot 2.3) : plan compilé + exécution par blocs. PUR (numpy en
+entrée, numpy en sortie) : aucune E/S MXL, c'est l'affaire d'un adaptateur ultérieur.
+
+    plan = compile_plan(doc, lib, dsp, previous=ancien_plan)
+    sorties = plan.process({"flux": float32 (canaux, bloc)})     # UN index commun à tous les flux
+    plan.set("strips.<sid>.chain.<eid>.params.gain_db", -6.0)     # réglage à chaud (rampe)
+    plan.meters()
+
+Spécification : docs/chantiers/CONSOLE_AUDIO.md § 3, 5, 6, 7.3.
+
+Conventions
+- Une tranche mono reste mono jusqu'au `pan` (mono → stéréo, loi −3 dB ; stéréo : balance). Sans
+  pan, un départ mono vers un bus stéréo prend la même loi au centre (−3 dB) ; un départ stéréo
+  vers un bus mono fait la moyenne (0,5 par canal).
+- Les dynamiques (comp, gate, limiteur) sont par canal, NON liées (le noyau traite un canal).
+- Compensation = propriété de la SORTIE, pas du bus : tout ce qui entre dans un bus (départs,
+  groupes → master, sources de matrice) est TOUJOURS aligné sur le chemin le plus long de ce bus.
+  Une sortie « aligned » reçoit en plus le retard qui la ramène au chemin aligné maximal ; une
+  sortie « minimal » ne reçoit rien.
+- Verrou : `process` et `set` se sérialisent (le C relâche le GIL ; un coefficient modifié en
+  cours d'appel serait lu déchiré).
+
+Deux exécuteurs (paramètre `executor` de compile_plan) :
+- "python" (défaut, RÉFÉRENCE) : liste d'Op.run, un appel ctypes par primitive ;
+- "c" : la même structure en une table plate d'enregistrements (`plan.table`, dtype OP_DTYPE) que
+  `dsp_plan_run` (tools/audio_plan.c) parcourt en UN appel par bloc. Aucun repli silencieux : si
+  la table ne peut pas être construite ou si le .so n'a pas le bon ABI, compile_plan LÈVE.
+  La table est immuable ; `set` écrit dans les tableaux qu'elle pointe (coefficients, cibles de
+  gain, drapeaux), sous le verrou. Les deux exécuteurs partagent états, gains et compteurs : même
+  entrée => même sortie AU BIT (mêmes noyaux, mêmes conversions double -> float).
+
+Forme du plan (pour l'exécuteur C en UN appel, § 5) : `plan.ops` est la liste ORDONNÉE
+d'enregistrements Op(kind, ncalls, ...) ; chaque tampon est un bloc (canaux, B) float32 d'un
+pool unique remis à zéro d'un coup, chaque état est un tableau float64/float32 possédé par le
+plan et adressé par id (`plan.states`). Convertir `ops` en table de structs C ne demande aucune
+information qui ne soit déjà ici ; le coût mesuré de l'exécuteur Python est dans
+tools/bench_engine.py.
+"""
+import ctypes
+import math
+import threading
+import zlib
+
+import numpy as np
+
+try:
+    from . import console_model as cm
+except ImportError:                                  # utilisé comme module de tête (tests)
+    import console_model as cm
+
+_VP, _I, _F, _D = ctypes.c_void_p, ctypes.c_int, ctypes.c_float, ctypes.c_double
+GEN_TONE_HZ = 1000.0
+PLAN_ABI = 2                                    # doit égaler dsp_plan_abi_version() du .so
+OP_DTYPE = np.dtype([("i", np.int32, 8), ("d", np.float64, 2), ("p", np.uint64, 6)])   # 96 octets
+(OP_INPUT, OP_GEN_TONE, OP_GEN_PINK, OP_GAIN, OP_PAN, OP_BIQUAD, OP_EQ4, OP_COMP, OP_GATE,
+ OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER) = range(1, 18)
+_SIGS = {
+    "gain_ramp": (None, [_VP, _VP, _I, _F, _F]),
+    "mix_add": (None, [_VP, _VP, _I, _F, _F]),
+    "mix_add64": (None, [_VP, _VP, _I, _F, _F]),            # accumulateur de bus float64
+    "acc_add": (None, [_VP, _VP, _I]),
+    "sub_gain": (None, [_VP, _VP, _VP, _I, _F, _F]),
+    "sub_gain64": (None, [_VP, _VP, _VP, _I, _F, _F]),
+    "f64_to_f32": (None, [_VP, _VP, _I]),
+    "over": (None, [_VP, _I, _VP]),
+    "pan_mono_add64": (None, [_VP, _VP, _VP, _I, _F, _F, _F, _F]),
+    "biquad": (None, [_VP, _VP, _I, _VP, _VP]),
+    "biquad_chain": (None, [_VP, _VP, _I, _VP, _VP, _I]),
+    "comp": (None, [_VP, _VP, _I, _VP, _VP]),
+    "gate": (None, [_VP, _VP, _I, _VP, _VP]),
+    "limiter": (None, [_VP, _VP, _I, _I, _VP, _VP]),
+    "delay": (None, [_VP, _VP, _I, _VP, _I, _I, _VP]),
+    "pan_mono_add": (None, [_VP, _VP, _VP, _I, _F, _F, _F, _F]),
+    "balance_add": (None, [_VP, _VP, _VP, _VP, _I, _F, _F, _F, _F]),
+    "peak": (_F, [_VP, _I]),
+    "sumsq": (_D, [_VP, _I]),
+    "corr_accum": (None, [_VP, _VP, _I, _VP]),
+    "kweight_energy": (_D, [_VP, _I, _VP]),
+    "sine": (None, [_VP, _I, _F, _F, _VP]),
+    "pink": (None, [_VP, _I, _F, _VP]),
+}
+
+
+class PlanError(ValueError):
+    """Document refusé : `errors` = liste {code, path, message} de console_model.validate."""
+
+    def __init__(self, errors):
+        self.errors = errors
+        super().__init__("; ".join("%s %s" % (e["code"], e["path"]) for e in errors[:5]))
+
+
+class StructureChange(ValueError):
+    """Le réglage change une latence : c'est une reconfiguration de structure (§ 7), pas un réglage."""
+
+
+class Fast:
+    """Fonctions du noyau avec argtypes (pointeurs en int) : évite la vérification de chaque appel."""
+
+    def __init__(self, dsp):
+        for name, (res, args) in _SIGS.items():
+            f = dsp.lib["dsp_" + name]            # objet neuf, n'altère pas le Dsp partagé
+            f.argtypes, f.restype = args, res
+            setattr(self, name, f)
+
+
+class CountingFast(Fast):
+    """Mêmes fonctions, avec comptage (et enregistrement optionnel) des appels — diagnostic."""
+
+    def __init__(self, dsp, record=False):
+        super().__init__(dsp)
+        self.n = 0
+        self.calls = [] if record else None
+        for name in _SIGS:
+            setattr(self, name, self._wrap(getattr(self, name)))
+
+    def _wrap(self, f):
+        def g(*a):
+            self.n += 1
+            if self.calls is not None:
+                self.calls.append((f, a))
+            return f(*a)
+        return g
+
+
+class Buf:
+    """Bloc (canaux, B) float32. `zero` : appartient au pool remis à zéro à chaque bloc."""
+    __slots__ = ("nch", "B", "arr", "p", "rows", "off")
+
+    def __init__(self, nch, B, zero=False, pool=None):
+        self.nch, self.B, self.off = nch, B, None
+        if zero:
+            self.off = pool.reserve(nch * B)
+            self.arr = self.rows = self.p = None
+        else:
+            self.bind(np.zeros((nch, B), np.float32))
+
+    def bind(self, arr):
+        self.arr = arr
+        self.rows = [arr[c] for c in range(self.nch)]
+        self.p = [int(r.ctypes.data) for r in self.rows]
+
+
+class _Pool:
+    def __init__(self, dtype=np.float32):
+        self.bufs, self.size, self.dtype = [], 0, dtype
+
+    def reserve(self, n):
+        o = self.size
+        self.size += n
+        return o
+
+    def finish(self):
+        self.mem = np.zeros(max(self.size, 1), self.dtype)
+
+
+class Gain:
+    """{courant, cible} dans un float64[2] : lisible par le noyau C (adresse dans la table)."""
+    __slots__ = ("a",)
+
+    def __init__(self, v):
+        self.a = np.array([v, v], np.float64)
+
+    cur = property(lambda self: float(self.a[0]), lambda self, v: self.a.__setitem__(0, v))
+    target = property(lambda self: float(self.a[1]), lambda self, v: self.a.__setitem__(1, v))
+
+
+class Op:
+    """`emit()` (appelé après la pose des tampons) renvoie les enregistrements C de l'opération."""
+    __slots__ = ("kind", "run", "ncalls", "path", "emit")
+
+    def __init__(self, kind, run, ncalls, path="", emit=None):
+        self.kind, self.run, self.ncalls, self.path, self.emit = kind, run, ncalls, path, emit
+
+
+def _row(code, i=(), d=(), p=()):
+    return (code, tuple(i), tuple(d), tuple(p))
+
+
+def _addr(a):
+    return int(a.ctypes.data)
+
+
+class _Ctl:
+    """Point d'entrée d'un réglage : params (dict du document), specs, rafraîchissement."""
+
+    def __init__(self, params, specs, refresh, strip_params=True, latency_param=None, ref=None):
+        self.params, self.specs, self.refresh = params, specs, refresh
+        self.strip_params, self.latency_param = strip_params, latency_param
+
+
+def db_lin(db):
+    return 0.0 if db <= -120.0 else 10.0 ** (db / 20.0)
+
+
+def _dbfs(x):
+    return 20.0 * math.log10(x) if x > 1e-6 else -120.0
+
+
+def compile_plan(doc, lib, dsp, sample_rate=48000, block_samples=None, previous=None,
+                 meters=True, fast=None, tolerate=(), executor="python"):
+    """Valide + canonicalise `doc` puis compile. `tolerate` : codes de validation acceptés
+    (réservé aux règles de modèle que le moteur dépasse déjà, ex. compensation_not_allowed).
+    `executor` : "python" (référence) ou "c" (un appel par bloc, lève si indisponible)."""
+    try:
+        d = cm.canonicalize(doc, lib)
+    except (TypeError, AttributeError, KeyError) as e:
+        raise PlanError([{"code": "bad_document", "path": "", "message": str(e)}])
+    errs = [e for e in cm.validate(d, lib) if e["code"] not in tolerate]
+    if errs:
+        raise PlanError(errs)
+    return Plan(d, lib, dsp, sample_rate, block_samples, previous, meters, fast, executor)
+
+
+class Plan:
+    def __init__(self, doc, lib, dsp, sample_rate, block_samples, previous, meters, fast,
+                 executor="python"):
+        if executor not in ("python", "c"):
+            raise ValueError("executor : 'python' ou 'c'")
+        if executor == "c" and fast is not None:
+            raise ValueError("fast= (instrumentation ctypes) n'a pas de sens avec l'exécuteur C")
+        self.executor = executor
+        if executor == "c":
+            self.dsp = dsp
+            self._check_c_abi()
+        self.doc, self.lib, self.dsp, self.fs = doc, lib, dsp, sample_rate
+        self.B = int(block_samples or doc["block_samples"])
+        self.F = fast or Fast(dsp)
+        self.metering = meters
+        self.lock = threading.RLock()
+        self.states = {}
+        self.reused = set()
+        self._prev = {}
+        if previous is not None and previous.fs == sample_rate:
+            self._prev = previous.states
+        self._pool = _Pool()
+        self._pool64 = _Pool(np.float64)         # accumulateurs de bus : somme en double, UN arrondi vers float32
+        self.over = {}                           # oid -> slot float64[4] du témoin de dépassement
+        self.ops, self.ctl, self.slots = [], {}, {}
+        self.outputs = {}                        # oid -> (Buf)
+        self.latency = {}                        # oid -> latence de traitement (échantillons)
+        self.inputs_needed = set()
+        self._inputs = {}
+        self._keep = []                          # tableaux auxiliaires pointés par la table
+        self._r128_post = []
+        self._build()
+        if executor == "c":
+            self._build_table()
+
+    # ------------------------------------------------------------------ états réutilisables
+    def _st(self, key, sig, make):
+        prev = self._prev.get(key)
+        if prev is not None and prev[0] == sig:
+            obj = prev[1]
+            self.reused.add(key)
+        else:
+            obj = make()
+        self.states[key] = (sig, obj)
+        return obj
+
+    def _buf(self, nch, zero=False):
+        b = Buf(nch, self.B, zero, self._pool)
+        if zero:
+            self._pool.bufs.append(b)
+        return b
+
+    def _buf64(self, nch):
+        """Accumulateur float64 (nch, B), remis à zéro à chaque bloc."""
+        b = Buf(nch, self.B, True, self._pool64)
+        self._pool64.bufs.append(b)
+        return b
+
+    # ------------------------------------------------------------------ latences
+    def _latency_tables(self):
+        d, lib, fs = self.doc, self.lib, self.fs
+        buses = {b["id"]: b for b in d["buses"]}
+        lat1 = lambda el: cm.module_latency_samples(el, lib, fs)
+        latc = lambda chain: sum(lat1(e) for e in chain or [])
+
+        def tap(s, after):
+            if after == cm.INPUT:
+                return 0
+            t = 0
+            for e in s["chain"]:
+                t += lat1(e)
+                if e["id"] == after:
+                    break
+            return t
+        feeds, groups_to = {}, {}
+        for s in d["strips"]:
+            for x in s["sends"]:
+                feeds.setdefault(x["bus"], []).append(tap(s, x["after"]))
+        for b in buses.values():
+            if b["kind"] == "group":
+                for t in b.get("route_to", []):
+                    groups_to.setdefault(t, []).append(b["id"])
+        memo = {}
+
+        def bus_in(bid):
+            b = buses[bid]
+            if b["kind"] == "matrix":
+                ins = [bus_out(x["bus"]) for x in b["sources"] if x["bus"] in buses]
+            else:
+                ins = list(feeds.get(bid, [])) + [bus_out(g) for g in groups_to.get(bid, [])]
+            return max(ins, default=0)
+
+        def bus_out(bid):
+            if bid not in memo:
+                b = buses[bid]
+                memo[bid] = bus_in(bid) + (0 if b["kind"] == "mixminus" else latc(b["chain"]))
+            return memo[bid]
+        self._in_lat = {bid: bus_in(bid) for bid in buses}
+        self._out_lat = {bid: bus_out(bid) for bid in buses}
+        outs = []                                # (oid, mode, chemin) — la compensation est celle de la SORTIE
+        for b in d["buses"]:
+            if b.get("output") and b["kind"] != "mixminus":
+                outs.append((b["id"], b.get("compensation", "aligned"), bus_out(b["id"])))
+        for s in d["strips"]:
+            dr = s.get("direct_out")
+            if dr:
+                outs.append((s["id"] + "/direct_out", dr.get("compensation", "aligned"),
+                             tap(s, dr["after"]) + latc(dr["chain"])))
+            mo = s.get("mixminus_out")
+            if mo:
+                outs.append((s["id"] + "/mixminus_out", mo.get("compensation", "aligned"),
+                             bus_in(mo["bus"]) + latc(mo["chain"])))
+        self._max_aligned = max((p for _, m, p in outs if m == "aligned"), default=0)
+        self._out_path = {oid: (m, p) for oid, m, p in outs}
+        M = lib["console"]["read_margin_samples"]
+        self.margin = M
+        for oid, m, p in outs:
+            self.latency[oid] = self._max_aligned if m == "aligned" else p
+
+    # ------------------------------------------------------------------ fabrication des opérations
+    def _mixer(self, ws, wb):
+        """f(src, dst, g0, g1) : dst(float64) += g·src(float32) avec conversion de largeur."""
+        mix, pan, B = self.F.mix_add64, self.F.pan_mono_add64, self.B
+        if ws == wb:
+            def f(s, dd, g0, g1):
+                for c in range(ws):
+                    mix(s.p[c], dd.p[c], B, g0, g1)
+        elif ws == 1:
+            def f(s, dd, g0, g1):
+                pan(s.p[0], dd.p[0], dd.p[1], B, 0.0, 0.0, g0, g1)       # centre : −3 dB
+        else:
+            def f(s, dd, g0, g1):
+                mix(s.p[0], dd.p[0], B, 0.5 * g0, 0.5 * g1)
+                mix(s.p[1], dd.p[0], B, 0.5 * g0, 0.5 * g1)
+        return f
+
+    def _delay_run(self, key, src, dst, d):
+        """Ligne à retard par canal src → dst (d > 0). Retourne run()."""
+        nch, B = src.nch, self.B
+        rings = self._st(key, ("delay", nch, d), lambda: [self.dsp_delay_state(d) for _ in range(nch)])
+        dl = self.F.delay
+        rp = [(int(r.ctypes.data), int(p.ctypes.data)) for r, p in rings]
+        size = d + 1
+
+        def run():
+            for c in range(nch):
+                dl(src.p[c], dst.p[c], B, rp[c][0], size, d, rp[c][1])
+        run.emit = lambda: [_row(OP_DELAY, (size, d), (), (src.p[c], dst.p[c], rp[c][0], rp[c][1]))
+                            for c in range(nch)]
+        return run
+
+    def dsp_delay_state(self, d):
+        return self.dsp_mod.delay_state(d)
+
+    @property
+    def dsp_mod(self):
+        import sys
+        return sys.modules[type(self.dsp).__module__]
+
+    def _gain_op(self, gain, buf, path):
+        ramp, B = self.F.gain_ramp, self.B
+
+        def run():
+            g0, g1 = gain.cur, gain.target
+            if g0 != 1.0 or g1 != 1.0:
+                for p in buf.p:
+                    ramp(p, p, B, g0, g1)
+            gain.cur = g1
+        return Op("gain", run, buf.nch, path,
+                  lambda: [_row(OP_GAIN, (buf.nch,), (), (buf.p[0], _addr(gain.a)))])
+
+    def _chain(self, chain, cur, path, slot, tap_cb=None, lat=0):
+        """Opérations d'une chaîne ; retourne (ops, tampon courant, latence cumulée).
+        `tap_cb(eid, cur, lat, ops)` est appelé avant le 1er élément (eid = « input ») et après chaque."""
+        ops = []
+        F, B, fs = self.F, self.B, self.fs
+        if tap_cb:
+            tap_cb(cm.INPUT, cur, lat, ops)
+        for el in chain:
+            eid, kind, p = el["id"], el["kind"], el["params"]
+            key = "%s.chain.%s" % (path, eid)
+            nch = cur.nch
+            if kind in ("trim", "mute", "fader") or (kind == "module" and el["type"] == "gain"):
+                if kind == "mute":
+                    tgt = lambda p=p: 0.0 if p["on"] else 1.0
+                elif kind == "module":
+                    tgt = lambda p=p: db_lin(p["gain_db"]) * (-1.0 if p["invert"] else 1.0)
+                else:
+                    tgt = lambda p=p: db_lin(p["gain_db"])
+                g = self._st(eid, ("gain",), lambda tgt=tgt: Gain(tgt()))
+                refresh = lambda g=g, tgt=tgt: setattr(g, "target", tgt())
+                refresh()
+                spec = (self.lib["modules"]["gain"] if kind == "module" else self.lib["elements"][kind])
+                self.ctl[key] = _Ctl(p, spec["params"], refresh)
+                ops.append(self._gain_op(g, cur, key))
+            elif kind == "pan":
+                pos = self._st(eid, ("gain",), lambda: Gain(p["pos"]))
+                refresh = lambda pos=pos, p=p: setattr(pos, "target", float(p["pos"]))
+                refresh()
+                self.ctl[key] = _Ctl(p, self.lib["elements"]["pan"]["params"], refresh)
+                dst = self._buf(2, zero=True)
+                src, mono = cur, nch == 1
+                pm, ba = F.pan_mono_add, F.balance_add
+
+                def run(pos=pos, src=src, dst=dst, mono=mono):
+                    if mono:
+                        pm(src.p[0], dst.p[0], dst.p[1], B, pos.cur, pos.target, 1.0, 1.0)
+                    else:
+                        ba(src.p[0], src.p[1], dst.p[0], dst.p[1], B, pos.cur, pos.target, 1.0, 1.0)
+                    pos.cur = pos.target
+                emit = lambda src=src, dst=dst, mono=mono, pos=pos: [
+                    _row(OP_PAN, (int(mono),), (), (src.p[0], dst.p[0], _addr(pos.a)))]
+                ops.append(Op("pan", run, 1, key, emit))
+                cur = dst
+            else:
+                ops += self._module(el, key, cur, slot)
+            lat += cm.module_latency_samples(el, self.lib, fs)
+            if tap_cb:
+                tap_cb(eid, cur, lat, ops)
+        return ops, cur, lat
+
+    def _module(self, el, key, cur, slot):
+        t, p, eid = el["type"], el["params"], el["id"]
+        spec = self.lib["modules"][t]
+        dm, F, B, fs, nch = self.dsp_mod, self.F, self.B, self.fs, cur.nch
+        ops = []
+        lat_param = spec["latency"].get("param") if spec["latency"]["kind"] == "param_ms" else None
+
+        def reg(refresh):
+            self.ctl[key] = _Ctl(p, spec["params"], refresh, latency_param=lat_param)
+        ptr = lambda a: int(a.ctypes.data)
+        if t == "filter":
+            coef = np.zeros((1, 5), np.float64)
+            zs = self._st(eid, ("biquad", nch, 1), lambda: [dm.biquad_state(1) for _ in range(nch)])
+
+            def refresh():
+                f = dm.highpass if p["mode"] == "hpf" else dm.lowpass
+                coef[0] = f(p["freq"], p["q"], fs)
+            refresh()
+            reg(refresh)
+            cp, zp, bq = ptr(coef), [ptr(z) for z in zs], F.biquad
+
+            def run():
+                for c in range(nch):
+                    bq(cur.p[c], cur.p[c], B, cp, zp[c])
+            ops.append(Op("biquad", run, nch, key,
+                          lambda: [_row(OP_BIQUAD, (), (), (cur.p[c], cp, zp[c])) for c in range(nch)]))
+        elif t == "eq4":
+            coef = np.zeros((4, 5), np.float64)
+            act = np.zeros(1, np.int32)
+            zs = self._st(eid, ("biquad", nch, 4), lambda: [dm.biquad_state(4) for _ in range(nch)])
+
+            def refresh():
+                en = False
+                for i, b in enumerate(("b1", "b2", "b3", "b4")):
+                    bp = p[b]
+                    if bp["enabled"]:
+                        en = True
+                        fn = {"peak": dm.peaking, "lowshelf": dm.lowshelf, "highshelf": dm.highshelf}[bp["type"]]
+                        coef[i] = fn(bp["freq"], bp["gain"], bp["q"], fs)
+                    else:
+                        coef[i] = (1.0, 0.0, 0.0, 0.0, 0.0)
+                act[0] = int(en)
+            refresh()
+            reg(refresh)
+            cp, zp, bc = ptr(coef), [ptr(z) for z in zs], F.biquad_chain
+
+            def run():
+                if act[0]:
+                    for c in range(nch):
+                        bc(cur.p[c], cur.p[c], B, cp, zp[c], 4)
+            ops.append(Op("eq4", run, nch, key,
+                          lambda: [_row(OP_EQ4, (), (), (cur.p[c], cp, zp[c], _addr(act))) for c in range(nch)]))
+        elif t in ("comp", "gate"):
+            prm = np.zeros(7 if t == "comp" else 6, np.float64)
+            if t == "comp":
+                mk = lambda: [dm.comp_state() for _ in range(nch)]
+
+                def refresh():
+                    prm[:] = dm.comp_params(p["threshold"], p["ratio"], p["knee_db"], p["attack_ms"],
+                                            p["release_ms"], p["makeup_db"])
+            else:
+                mk = lambda: [dm.gate_state(p["range_db"]) for _ in range(nch)]
+
+                def refresh():
+                    prm[:] = dm.gate_params(p["threshold"], p["range_db"], p["attack_ms"],
+                                            p["hold_ms"], p["release_ms"])
+            sts = self._st(eid, (t, nch), mk)
+            refresh()
+            reg(refresh)
+            pp, sp, fn = ptr(prm), [ptr(s) for s in sts], getattr(F, t)
+
+            def run():
+                for c in range(nch):
+                    fn(cur.p[c], cur.p[c], B, pp, sp[c])
+                if slot is not None:
+                    if t == "comp":
+                        slot[3] = max(slot[3], max(s[2] for s in sts))
+                    else:
+                        slot[4] = max(slot[4], -min(s[3] for s in sts))
+            code = OP_COMP if t == "comp" else OP_GATE
+            ops.append(Op(t, run, nch, key,
+                          lambda: [_row(code, (), (), (cur.p[c], pp, sp[c], _addr(slot) if slot is not None else 0))
+                                   for c in range(nch)]))
+        elif t == "limiter":
+            L = int(round(p["lookahead_ms"] * fs / 1000.0))
+            prm = np.zeros(2, np.float64)
+            sts = self._st(eid, ("limiter", nch, L), lambda: [dm.limiter_state(L) for _ in range(nch)])
+
+            def refresh():
+                prm[:] = dm.limiter_params(db_lin(p["ceiling_db"]), p["release_ms"])
+            refresh()
+            reg(refresh)
+            pp, sp, lm = ptr(prm), [ptr(s) for s in sts], F.limiter
+
+            def run():
+                for c in range(nch):
+                    lm(cur.p[c], cur.p[c], B, L, pp, sp[c])
+                if slot is not None:
+                    slot[3] = max(slot[3], max(-20.0 * math.log10(max(s[3], 1e-9)) for s in sts))
+            ops.append(Op("limiter", run, nch, key,
+                          lambda: [_row(OP_LIMITER, (L,), (), (cur.p[c], pp, sp[c], _addr(slot) if slot is not None else 0))
+                                   for c in range(nch)]))
+        elif t == "delay":
+            d = int(round(p["ms"] * fs / 1000.0))
+            reg(lambda: None)
+            if d > 0:
+                dr = self._delay_run(eid, cur, cur, d)
+                ops.append(Op("delay", dr, nch, key, dr.emit))
+        else:
+            raise PlanError([{"code": "unknown_module", "path": key, "message": t}])
+        return ops
+
+    # ------------------------------------------------------------------ construction
+    def _build(self):
+        d, B, lib = self.doc, self.B, self.lib
+        self._latency_tables()
+        buses = {b["id"]: b for b in d["buses"]}
+        acc = {b["id"]: self._buf64(b["width"]) for b in d["buses"]}          # sommes (float64)
+        bus32 = {b["id"]: self._buf(b["width"], zero=True) for b in d["buses"] if b["kind"] != "mixminus"}
+        contrib = {}
+        for s in d["strips"]:
+            mo = s.get("mixminus_out")
+            if mo:
+                contrib[(s["id"], mo["bus"])] = self._buf64(buses[mo["bus"]]["width"])
+        self.slots = {}
+        strip_ops, direct_ops = [], []
+
+        for s in d["strips"]:
+            sid, w = s["id"], s["width"]
+            slot = self.slots.setdefault(("strip", sid), np.zeros(5))
+            miss = self._st("missing:" + sid, ("cnt",), lambda: np.zeros(1, np.int64))
+            sp = "strips.%s" % sid
+            buf0 = self._buf(w)
+            strip_ops.append(self._input_op(s, buf0, miss))
+            by_tap = {}
+            for x in s["sends"]:
+                by_tap.setdefault(x["after"], []).append(x)
+            dout = s.get("direct_out")
+            dcopy = []
+
+            def tap_cb(eid, cur, lat, ops, s=s, by_tap=by_tap, dout=dout, dcopy=dcopy):
+                for x in by_tap.get(eid, []):
+                    ops.append(self._send_op(s, x, cur, lat, acc, contrib, buses))
+                if dout and dout["after"] == eid:
+                    cp = self._buf(cur.nch)
+                    arr = cp.arr
+                    src = cur
+                    ops.append(Op("copy", lambda src=src, arr=arr: np.copyto(arr, src.arr), 1, sp + ".direct_out",
+                                  lambda src=src, cp=cp: [_row(OP_COPY, (src.nch * B,), (), (src.p[0], cp.p[0]))]))
+                    dcopy.append((cp, lat))
+            ops, cur, lat = self._chain(s["chain"], buf0, sp, slot, tap_cb)
+            strip_ops += ops
+            if self.metering:
+                strip_ops.append(self._meter_op(cur, slot, None, None))
+            if dout:
+                cp, tl = dcopy[0]
+                dslot = self.slots.setdefault(("direct", sid), np.zeros(5))
+                ops, dcur, _ = self._chain(dout["chain"], cp, sp + ".direct_out", dslot, None, tl)
+                direct_ops.append((sid + "/direct_out", ops, dcur))
+        self.ops += strip_ops
+        for oid, ops, dcur in direct_ops:
+            self.ops += ops
+            self._finish_output(oid, dcur)
+
+        stages = cm.execution_order(d)
+        for gid in stages[1]:                    # groupes : chaîne puis routage ALIGNÉ vers les masters
+            b = buses[gid]
+            self._bus_ops(b, acc[gid], bus32[gid])
+            for mid in b.get("route_to", []):
+                dl = self._in_lat[mid] - self._out_lat[gid]
+                self._route(gid + ">" + mid, bus32[gid], acc[mid], None, dl)
+            if b.get("output"):
+                self._finish_output(gid, bus32[gid])
+        for bid in stages[2]:
+            b = buses[bid]
+            if b["kind"] == "mixminus":
+                for s in d["strips"]:
+                    mo = s.get("mixminus_out")
+                    if mo and mo["bus"] == bid:
+                        self._nminus_ops(s, mo, acc[bid], contrib[(s["id"], bid)])
+                continue
+            self._bus_ops(b, acc[bid], bus32[bid])
+            if b.get("output"):
+                self._finish_output(bid, bus32[bid])
+        for bid in stages[3]:
+            b = buses[bid]
+            for x in b["sources"]:
+                if x["bus"] in buses:
+                    g = self._st("src:%s:%s" % (bid, x["bus"]), ("gain",), lambda x=x: Gain(db_lin(x["level_db"])))
+                    refresh = lambda g=g, x=x: setattr(g, "target", db_lin(x["level_db"]))
+                    refresh()
+                    self.ctl["buses.%s.sources.%s" % (bid, x["bus"])] = _Ctl(
+                        x, {"level_db": lib["fields"]["matrix_source.level_db"]}, refresh, strip_params=False)
+                    dl = self._in_lat[bid] - self._out_lat[x["bus"]]
+                    self._route("%s<%s" % (bid, x["bus"]), bus32[x["bus"]], acc[bid], g, dl)
+            self._bus_ops(b, acc[bid], bus32[bid])
+            if b.get("output"):
+                self._finish_output(bid, bus32[bid])
+        for pool in (self._pool, self._pool64):
+            pool.finish()
+            for b in pool.bufs:
+                b.bind(pool.mem[b.off:b.off + b.nch * B].reshape(b.nch, B))
+        self._runs = [o.run for o in self.ops]
+
+    def _input_op(self, s, buf, miss):
+        inp, B = s["input"], self.B
+        sid = s["id"]
+        if inp["kind"] == "generator":
+            lvl = db_lin(inp["level_dbfs"])
+            gen = self.F
+            if inp["gen"] == "tone":
+                ph = self._st("gen:" + sid, ("tone",), lambda: self.dsp_mod.sine_state())
+                pph = int(ph.ctypes.data)
+
+                def run():
+                    gen.sine(buf.p[0], B, lvl, GEN_TONE_HZ, pph)
+                    for c in range(1, buf.nch):
+                        np.copyto(buf.rows[c], buf.rows[0])
+                emit = lambda: [_row(OP_GEN_TONE, (buf.nch,), (lvl, GEN_TONE_HZ), (buf.p[0], pph))]
+            else:
+                st = self._st("gen:" + sid, ("pink",), lambda: self.dsp_mod.pink_state(zlib.crc32(sid.encode()) or 1))
+                pst = int(st.ctypes.data)
+
+                def run():
+                    gen.pink(buf.p[0], B, lvl, pst)
+                    for c in range(1, buf.nch):
+                        np.copyto(buf.rows[c], buf.rows[0])
+                emit = lambda: [_row(OP_GEN_PINK, (buf.nch,), (lvl,), (buf.p[0], pst))]
+
+            def refresh_lvl():
+                pass
+            return Op("generator", run, 1, "strips.%s.input" % sid, emit)
+        flow, chs = inp["flow"], list(inp["channels"])
+        self.inputs_needed.add(flow)
+        need = (max(chs) + 1) if chs else 1
+        plan = self
+        chs_a = np.array(chs, np.int32)
+        self._keep.append(chs_a)
+
+        def run():
+            arr = plan._inputs.get(flow)
+            if arr is not None:
+                arr = np.asarray(arr, np.float32)
+                if arr.ndim == 2 and arr.shape[1] == B and arr.shape[0] >= need:
+                    for i, c in enumerate(chs):
+                        np.copyto(buf.rows[i], arr[c])
+                    return
+            buf.arr.fill(0.0)
+            miss[0] += 1
+        return Op("input", run, 0, "strips.%s.input" % sid,
+                  lambda: [_row(OP_INPUT, (plan._flow_idx[flow], need, len(chs)), (),
+                                (buf.p[0], _addr(miss), _addr(chs_a)))])
+
+    def _send_op(self, s, x, cur, lat, acc, contrib, buses):
+        bus = buses[x["bus"]]
+        bid = bus["id"]
+        g = self._st(x["id"], ("gain",), lambda: Gain(db_lin(x["level_db"])))
+        refresh = lambda: setattr(g, "target", db_lin(x["level_db"]))
+        refresh()
+        self.ctl["strips.%s.sends.%s" % (s["id"], x["id"])] = _Ctl(
+            x, {"level_db": self.lib["fields"]["send.level_db"]}, refresh, strip_params=False)
+        dl = self._in_lat[bid] - lat
+        src = cur
+        pre = None
+        if dl > 0:
+            tmp = self._buf(cur.nch)
+            pre = self._delay_run(x["id"] + "/align", cur, tmp, dl)
+            src = tmp
+        dst_main = acc[bid]
+        cb = contrib.get((s["id"], bid))
+        mixer = self._mixer(src.nch, bus["width"])
+        accadd, bw = self.F.acc_add, bus["width"]
+
+        def emit():
+            rows = pre.emit() if pre else []
+            return rows + [_row(OP_MIX, (src.nch, bus["width"], int(cb is not None)), (),
+                                (src.p[0], dst_main.p[0], cb.p[0] if cb is not None else 0, _addr(g.a)))]
+
+        def run():
+            if pre:
+                pre()
+            g0, g1 = g.cur, g.target
+            if g0 != 0.0 or g1 != 0.0:
+                if cb is None:
+                    mixer(src, dst_main, g0, g1)
+                else:
+                    mixer(src, cb, g0, g1)
+                    for c in range(bw):
+                        accadd(cb.p[c], dst_main.p[c], self.B)
+            g.cur = g1
+        return Op("send", run, 2 * src.nch + (bus["width"] if cb else 0), "strips.%s.sends.%s" % (s["id"], x["id"]), emit)
+
+    def _route(self, key, src, dst, g, dl):
+        """dst += g·src (g None = 1), source retardée de `dl` pour l'alignement dans le bus."""
+        mixer = self._mixer(src.nch, dst.nch)
+        s2, pre = src, None
+        if dl > 0:
+            s2 = self._buf(src.nch)
+            pre = self._delay_run(key + "/align", src, s2, dl)
+
+        def emit():
+            rows = pre.emit() if pre else []
+            return rows + [_row(OP_MIX, (s2.nch, dst.nch, 0), (),
+                                (s2.p[0], dst.p[0], 0, _addr(g.a) if g is not None else 0))]
+
+        def run():
+            if pre:
+                pre()
+            if g is None:
+                mixer(s2, dst, 1.0, 1.0)
+            else:
+                g0, g1 = g.cur, g.target
+                if g0 != 0.0 or g1 != 0.0:
+                    mixer(s2, dst, g0, g1)
+                g.cur = g1
+        self.ops.append(Op("route", run, 2 * src.nch, key, emit))
+
+    def _bus_ops(self, b, acc64, buf):
+        """Convertit la somme float64 du bus (UN arrondi) vers `buf` float32, puis joue la chaîne."""
+        bid = b["id"]
+        slot = self.slots.setdefault(("bus", bid), np.zeros(5))
+        n, cv = acc64.nch * self.B, self.F.f64_to_f32
+        self.ops.append(Op("conv", lambda: cv(acc64.p[0], buf.p[0], n), 1, "buses.%s" % bid,
+                           lambda: [_row(OP_CONV, (n,), (), (acc64.p[0], buf.p[0]))]))
+        ops, _, _ = self._chain(b["chain"], buf, "buses.%s" % bid, slot)
+        self.ops += ops
+        if self.metering:
+            extra = None
+            if b["width"] == 2:
+                extra = self._st("corr:" + bid, ("corr",), lambda: self.dsp_mod.corr_state())
+            r128 = None
+            if b["kind"] == "master":
+                r128 = self._r128(bid, buf.nch)
+            self.ops.append(self._meter_op(buf, slot, extra, r128))
+
+    def _r128(self, bid, nch):
+        dm = self.dsp_mod
+        if 4800 % self.B:
+            return None
+        return self._st("r128:" + bid, ("r128", nch, self.B),
+                        lambda: (dm.R128(self.B), [dm.kweight_state() for _ in range(nch)]))
+
+    def _meter_op(self, buf, slot, corr, r128):
+        F, B = self.F, self.B
+        pk, ss, ca, ke = F.peak, F.sumsq, F.corr_accum, F.kweight_energy
+        if r128:
+            r, kst = r128
+            kp = [int(k.ctypes.data) for k in kst]
+        cp = int(corr.ctypes.data) if corr is not None else None
+        en = None
+        if r128:
+            en = np.zeros(buf.nch, np.float64)           # énergies K du bloc, écrites par le C
+            kpa = np.array(kp, np.uint64)
+            self._keep += [en, kpa]
+            self._r128_post.append((r, en))
+
+        def run():
+            m = slot[0]
+            t = 0.0
+            for p in buf.p:
+                v = pk(p, B)
+                if v > m:
+                    m = v
+                t += ss(p, B)
+            slot[0] = m
+            slot[1] += t
+            slot[2] += B * buf.nch
+            if cp is not None:
+                ca(buf.p[0], buf.p[1], B, cp)
+            if r128:
+                r.add_block([ke(buf.p[c], B, kp[c]) for c in range(buf.nch)])
+        return Op("meter", run, 2 * buf.nch + (1 if cp else 0) + (buf.nch if r128 else 0), "",
+                  lambda: [_row(OP_METER, (buf.nch,), (),
+                                (buf.p[0], _addr(slot), cp or 0, _addr(kpa) if r128 else 0, _addr(en) if r128 else 0))])
+
+    def _nminus_ops(self, s, mo, total, cb):
+        """Sortie N-1 : somme propre − contribution propre, puis la chaîne de la sortie."""
+        B = self.B
+        out = self._buf(total.nch)
+        sub = self.F.sub_gain64               # somme et contribution float64, un seul arrondi
+
+        def run():
+            for c in range(total.nch):
+                sub(total.p[c], cb.p[c], out.p[c], B, 1.0, 1.0)
+        self.ops.append(Op("nminus", run, total.nch, "strips.%s.mixminus_out" % s["id"],
+                           lambda: [_row(OP_NMINUS, (total.nch,), (), (total.p[0], cb.p[0], out.p[0]))]))
+        path = "strips.%s.mixminus_out" % s["id"]
+        slot = self.slots.setdefault(("mm", s["id"]), np.zeros(5))
+        ops, cur, _ = self._chain(mo["chain"], out, path, slot)
+        self.ops += ops
+        self._finish_output(s["id"] + "/mixminus_out", cur)
+
+    def _finish_output(self, oid, buf):
+        mode, path = self._out_path[oid]
+        extra = self._max_aligned - path if mode == "aligned" else 0
+        if extra > 0:
+            dst = self._buf(buf.nch)
+            dr = self._delay_run(oid + "/outdelay", buf, dst, extra)
+            self.ops.append(Op("outdelay", dr, buf.nch, oid, dr.emit))
+            buf = dst
+        self.outputs[oid] = buf
+        slot = self.over[oid] = np.zeros(4)      # {compte, verrou, crête linéaire, max par appel}
+        sp, ov, B = _addr(slot), self.F.over, self.B
+
+        def run():
+            for p in buf.p:
+                ov(p, B, sp)
+        self.ops.append(Op("over", run, buf.nch, oid,
+                           lambda: [_row(OP_OVER, (), (), (buf.p[c], sp)) for c in range(buf.nch)]))
+
+    # ------------------------------------------------------------------ table C
+    def _check_c_abi(self):
+        """Résout dsp_plan_run ; LÈVE si le .so ne convient pas : pas de repli."""
+        lib = getattr(self.dsp, "lib", None)
+        try:
+            lib.dsp_plan_abi_version.restype = _I
+            lib.dsp_plan_op_size.restype = _I
+            run_fn = lib.dsp_plan_run
+        except (AttributeError, TypeError):
+            raise RuntimeError("noyau sans exécuteur de plan (dsp_plan_run) : rebuild de tools/build_dsp.sh")
+        if lib.dsp_plan_abi_version() != PLAN_ABI or lib.dsp_plan_op_size() != OP_DTYPE.itemsize:
+            raise RuntimeError("ABI de l'exécuteur de plan inattendue : v%d, %d octets (attendu v%d, %d)"
+                               % (lib.dsp_plan_abi_version(), lib.dsp_plan_op_size(), PLAN_ABI, OP_DTYPE.itemsize))
+        run_fn.restype = _I
+        run_fn.argtypes = [_VP, _I, _VP, ctypes.c_int64, _VP, ctypes.c_int64, _I, _VP, _VP, _I]
+        self._run_fn = run_fn
+
+    def _build_table(self):
+        """Table plate des opérations pour dsp_plan_run (immuable ensuite)."""
+        self._flow_names = sorted(self.inputs_needed)
+        self._flow_idx = {f: i for i, f in enumerate(self._flow_names)}
+        rows = []
+        for o in self.ops:
+            if o.emit is None:
+                raise RuntimeError("opération %s (%s) sans enregistrement C" % (o.kind, o.path))
+            rows += o.emit()
+        tab = np.zeros(max(len(rows), 1), OP_DTYPE)
+        for k, (code, i, d, p) in enumerate(rows):
+            if len(i) > 7 or len(d) > 2 or len(p) > 6:
+                raise RuntimeError("enregistrement trop large : code %d" % code)
+            tab["i"][k, 0] = code
+            tab["i"][k, 1:1 + len(i)] = i
+            tab["d"][k, :len(d)] = d
+            tab["p"][k, :len(p)] = p
+        self.table, self.nrows = tab, len(rows)
+        self._fp = np.zeros(max(len(self._flow_names), 1), np.uint64)
+        self._fr = np.zeros(max(len(self._flow_names), 1), np.int32)
+        self._tab_p, self._pool_p = _addr(tab), _addr(self._pool.mem)
+        self._pool64_p = _addr(self._pool64.mem)
+        self._fp_p, self._fr_p = _addr(self._fp), _addr(self._fr)
+
+    def _process_c(self, inputs):
+        B, fp, fr, keep = self.B, self._fp, self._fr, []
+        for i, f in enumerate(self._flow_names):
+            arr = inputs.get(f)
+            fp[i], fr[i] = 0, 0
+            if arr is not None:
+                arr = np.ascontiguousarray(arr, np.float32)
+                if arr.ndim == 2 and arr.shape[1] == B:
+                    keep.append(arr)
+                    fp[i], fr[i] = arr.ctypes.data, arr.shape[0]
+        rc = self._run_fn(self._tab_p, self.nrows, self._pool_p, self._pool.mem.size,
+                          self._pool64_p, self._pool64.mem.size, B,
+                          self._fp_p, self._fr_p, len(self._flow_names))
+        if rc:
+            raise RuntimeError("dsp_plan_run : opération %d inconnue" % (-rc - 1))
+        for r, en in self._r128_post:
+            r.add_block(en)
+
+    # ------------------------------------------------------------------ exécution
+    def process(self, inputs):
+        """inputs : {flux: float32 (canaux, B)} pour UN index commun. Flux absent/court = silence
+        de la tranche + compteur. Retourne {id_sortie: float32 (largeur, B)}."""
+        with self.lock:
+            if self.executor == "c":
+                self._process_c(inputs)
+            else:
+                self._inputs = inputs
+                self._pool.mem.fill(0.0)
+                self._pool64.mem.fill(0.0)
+                old = self.dsp.ftz_enter()           # FTZ|DAZ comme l'exécuteur C, restauré en sortie
+                try:
+                    for r in self._runs:
+                        r()
+                finally:
+                    self.dsp.ftz_leave(old)
+            return {oid: b.arr.copy() for oid, b in self.outputs.items()}
+
+    # ------------------------------------------------------------------ réglages à chaud
+    def set(self, path, value):
+        """Réglage par chemin (console_model.param_paths). Retourne la valeur acceptée. Les gains
+        montent en rampe sur le bloc suivant ; un paramètre qui change une latence lève
+        StructureChange. Valeur hors bornes : ValueError."""
+        parts = path.split(".")
+        for n in range(len(parts) - 1, 0, -1):
+            ctl = self.ctl.get(".".join(parts[:n]))
+            if ctl is not None:
+                rest = parts[n:]
+                break
+        else:
+            raise ValueError("chemin inconnu : %s" % path)
+        if ctl.strip_params:
+            if rest[0] != "params":
+                raise ValueError("chemin inconnu : %s" % path)
+            rest = rest[1:]
+        try:
+            s = ctl.specs
+            for k in rest[:-1]:
+                s = s[k]["params"]
+            spec = s[rest[-1]]
+        except (KeyError, IndexError, TypeError):
+            raise ValueError("chemin inconnu : %s" % path)
+        errs = []
+        cm._check_value(spec, value, path, errs)
+        if errs:
+            raise ValueError("; ".join("%s %s" % (e["code"], e["message"]) for e in errs))
+        if ctl.latency_param and rest[0] == ctl.latency_param:
+            raise StructureChange("%s change une latence : reconfiguration de structure" % path)
+        if spec["type"] == "float":
+            value = float(value)
+        elif spec["type"] == "int":
+            value = int(value)
+        with self.lock:
+            node = ctl.params
+            for k in rest[:-1]:
+                node = node[k]
+            node[rest[-1]] = value
+            ctl.refresh()
+        return value
+
+    # ------------------------------------------------------------------ mesures
+    def meters(self, reset=True):
+        out = {"strips": {}, "buses": {}, "outputs": {}}
+        with self.lock:
+            for (kind, eid), sl in self.slots.items():
+                if kind not in ("strip", "bus"):
+                    continue
+                rms = math.sqrt(sl[1] / sl[2]) if sl[2] else 0.0
+                m = {"peak_db": _dbfs(sl[0]), "rms_db": _dbfs(rms), "gr_db": sl[3], "gate_db": sl[4]}
+                if kind == "strip":
+                    m["missing_blocks"] = int(self.states["missing:" + eid][1][0])
+                    out["strips"][eid] = m
+                else:
+                    cs = self.states.get("corr:" + eid)
+                    if cs is not None:
+                        m["correlation"] = self.dsp_mod.correlation(cs[1])
+                    rs = self.states.get("r128:" + eid)
+                    if rs is not None:
+                        r = rs[1][0]
+                        f = lambda v: None if v == -math.inf else v
+                        m["lufs_m"], m["lufs_s"], m["lufs_i"] = f(r.momentary()), f(r.short_term()), f(r.integrated())
+                    out["buses"][eid] = m
+                if reset:
+                    sl[:] = 0.0
+                    if kind == "bus" and ("corr:" + eid) in self.states:
+                        self.states["corr:" + eid][1][:] = 0.0
+            # témoin de dépassement 0 dBFS : compte et surcrête depuis la dernière lecture ;
+            # le drapeau « over » est VERROUILLÉ jusqu'à reset_over()
+            for oid, sl in self.over.items():
+                out["outputs"][oid] = {"over": bool(sl[1]), "over_count": int(sl[0]),
+                                       "over_db": 20.0 * math.log10(sl[2]) if sl[2] > 1.0 else 0.0,
+                                       "over_block_max": int(sl[3])}
+                if reset:
+                    sl[0] = sl[2] = sl[3] = 0.0
+        return out
+
+    def reset_over(self):
+        """Lève le verrou « over » de toutes les sorties (et remet les comptes à zéro)."""
+        with self.lock:
+            for sl in self.over.values():
+                sl[:] = 0.0
+
+    def op_summary(self):
+        """{kind: (nombre, appels ctypes statiques)} — pour dimensionner un exécuteur C."""
+        s = {}
+        for o in self.ops:
+            n, c = s.get(o.kind, (0, 0))
+            s[o.kind] = (n + 1, c + o.ncalls)
+        return s

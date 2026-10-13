@@ -1,0 +1,10 @@
+{
+  "version": "0.1.0",
+  "changelog": [
+    {
+      "version": "0.1.0",
+      "date": "2026-10-12",
+      "notes": "Première version déployable (lot 2.4 hors ligne). Console audio dont la structure est un document : tranches, bus (groupe, master, aux, matrice, N-1), chaînes de traitement ordonnées, noyau DSP en C livré en base64 (refus de démarrer sans lui, aucun repli numpy), exécuteur C en un appel par bloc. Lecture de tous les flux au MÊME index TAI, sorties à index explicite contigu libérées par tranches de 1 ms, entrée absente = silence + compteur. Contrôle :8082 (/state, /set, /mute, /structure/validate, /structure/apply avec version et saut de latence). Livraison de code par `files` du manifeste. Manque (lot 2.5) : câblage des sorties dérivées du document, param_tree par id, persistance générique du proxy, interface."
+    }
+  ]
+}

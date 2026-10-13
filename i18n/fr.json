@@ -1,0 +1,7 @@
+{
+  "type.audio_console.badge": "Console",
+  "type.audio_console.label": "Console audio",
+  "type.audio_console.cfg.console.label": "Document de console",
+  "type.audio_console.cfg.console.help": "Structure de la console (tranches, bus, chaînes). Source de vérité persistée par l'orchestrateur ; modifiée par /structure/apply, jamais saisie à la main.",
+  "type.audio_console.cfg.log_level.label": "Niveau de journal"
+}

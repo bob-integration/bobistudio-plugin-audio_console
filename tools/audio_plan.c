@@ -1,0 +1,206 @@
+/* audio_plan.c — exécuteur de plan de la console audio : UN appel C par bloc (CONSOLE_AUDIO.md § 5).
+ *
+ * Python (engine.py) compile la structure en une table plate d'opérations ; dsp_plan_run la parcourt
+ * pour un bloc. Aucun état statique : tampons, états, coefficients, gains et compteurs sont des
+ * tableaux possédés par Python, adressés par pointeur absolu dans la table. La table est immuable
+ * après construction : un réglage à chaud (set) écrit dans les tableaux pointés (coefficients,
+ * cibles de gain), sous le verrou du plan, jamais dans la table.
+ * Chaque opération appelle EXACTEMENT les mêmes noyaux, avec les mêmes arguments (conversions
+ * double -> float comprises), que l'exécuteur Python de référence : résultat identique au bit.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#include <math.h>
+#include "audio_dsp.h"
+
+#define PLAN_ABI 2   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ */
+
+enum {
+    OP_INPUT = 1, OP_GEN_TONE, OP_GEN_PINK, OP_GAIN, OP_PAN, OP_BIQUAD, OP_EQ4, OP_COMP, OP_GATE,
+    OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER
+};
+
+/* Enregistrement d'opération (96 octets, sans remplissage). i[0] = code. Les pointeurs sont des
+ * adresses absolues ; « base » d'un tampon = adresse de sa 1re rangée (rangées contiguës de B). */
+typedef struct {
+    int32_t i[8];
+    double d[2];
+    uint64_t p[6];
+} PlanOp;
+
+int dsp_plan_abi_version(void) { return PLAN_ABI; }
+int dsp_plan_op_size(void) { return (int)sizeof(PlanOp); }
+
+#define PF(k) ((float *)(uintptr_t)o->p[k])
+#define PD(k) ((double *)(uintptr_t)o->p[k])
+
+/* dst(float64) += g·src avec conversion de largeur (miroir de Plan._mixer) : les sommes de bus
+ * sont accumulées en double, arrondies UNE fois vers float32 par OP_CONV. */
+static void mixw(const float *s, double *d, int ws, int wb, int B, double g0, double g1) {
+    if (ws == wb) {
+        for (int c = 0; c < ws; c++) dsp_mix_add64(s + (size_t)c * B, d + (size_t)c * B, B, (float)g0, (float)g1);
+    } else if (ws == 1) {
+        dsp_pan_mono_add64(s, d, d + B, B, 0.0f, 0.0f, (float)g0, (float)g1);    /* centre : −3 dB */
+    } else {
+        dsp_mix_add64(s, d, B, (float)(0.5 * g0), (float)(0.5 * g1));
+        dsp_mix_add64(s + B, d, B, (float)(0.5 * g0), (float)(0.5 * g1));
+    }
+}
+
+static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr, const int32_t *flow_rows);
+
+/* Retourne 0, ou -(1 + index) de l'opération au code inconnu. flow_ptr[f] : adresse du bloc
+ * (rangées, B) float32 contigu du flux f, 0 = absent/invalide ; flow_rows[f] : nombre de rangées.
+ * pool : tampons float32 ; pool64 : accumulateurs de bus float64. Tous deux remis à zéro ici.
+ * FTZ|DAZ est posé sur le fil appelant pour la durée de l'appel puis RESTAURÉ (rien ne fuit). */
+int dsp_plan_run(const void *ops_, int nops, float *pool, int64_t pool_floats,
+                 double *pool64, int64_t pool64_doubles, int B,
+                 const uint64_t *flow_ptr, const int32_t *flow_rows, int nflows) {
+    (void)nflows;
+    memset(pool, 0, (size_t)pool_floats * sizeof(float));
+    memset(pool64, 0, (size_t)pool64_doubles * sizeof(double));
+    uint32_t csr = dsp_ftz_enter();
+    int rc = plan_run((const PlanOp *)ops_, nops, B, flow_ptr, flow_rows);
+    dsp_ftz_leave(csr);
+    return rc;
+}
+
+static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr, const int32_t *flow_rows) {
+    for (int k = 0; k < nops; k++) {
+        const PlanOp *o = &ops[k];
+        switch (o->i[0]) {
+        case OP_INPUT: {                       /* i1 flux, i2 need, i3 nb canaux ; p0 dst, p1 compteur, p2 canaux */
+            float *dst = PF(0);
+            const int32_t *chs = (const int32_t *)(uintptr_t)o->p[2];
+            int f = o->i[1];
+            if (f >= 0 && flow_ptr[f] && flow_rows[f] >= o->i[2]) {
+                const float *src = (const float *)(uintptr_t)flow_ptr[f];
+                for (int i = 0; i < o->i[3]; i++) memcpy(dst + (size_t)i * B, src + (size_t)chs[i] * B, (size_t)B * sizeof(float));
+            } else {
+                memset(dst, 0, (size_t)o->i[3] * B * sizeof(float));
+                (*(int64_t *)(uintptr_t)o->p[1])++;
+            }
+            break;
+        }
+        case OP_GEN_TONE: {                    /* i1 nb canaux ; d0 amp, d1 Hz ; p0 dst, p1 phase */
+            float *dst = PF(0);
+            dsp_sine(dst, B, (float)o->d[0], (float)o->d[1], PD(1));
+            for (int c = 1; c < o->i[1]; c++) memcpy(dst + (size_t)c * B, dst, (size_t)B * sizeof(float));
+            break;
+        }
+        case OP_GEN_PINK: {                    /* i1 nb canaux ; d0 rms ; p0 dst, p1 état */
+            float *dst = PF(0);
+            dsp_pink(dst, B, (float)o->d[0], PD(1));
+            for (int c = 1; c < o->i[1]; c++) memcpy(dst + (size_t)c * B, dst, (size_t)B * sizeof(float));
+            break;
+        }
+        case OP_GAIN: {                        /* i1 nb canaux ; p0 tampon, p1 gain {cur,cible} */
+            double *g = PD(1);
+            double g0 = g[0], g1 = g[1];
+            if (g0 != 1.0 || g1 != 1.0)
+                for (int c = 0; c < o->i[1]; c++) {
+                    float *x = PF(0) + (size_t)c * B;
+                    dsp_gain_ramp(x, x, B, (float)g0, (float)g1);
+                }
+            g[0] = g1;
+            break;
+        }
+        case OP_PAN: {                         /* i1 mono ; p0 src, p1 dst, p2 pos {cur,cible} */
+            double *g = PD(2);
+            const float *s = PF(0);
+            float *d = PF(1);
+            if (o->i[1]) dsp_pan_mono_add(s, d, d + B, B, (float)g[0], (float)g[1], 1.0f, 1.0f);
+            else dsp_balance_add(s, s + B, d, d + B, B, (float)g[0], (float)g[1], 1.0f, 1.0f);
+            g[0] = g[1];
+            break;
+        }
+        case OP_BIQUAD: {                      /* p0 tampon (en place), p1 coef, p2 état */
+            float *x = PF(0);
+            dsp_biquad(x, x, B, PD(1), PD(2));
+            break;
+        }
+        case OP_EQ4: {                         /* p0 tampon, p1 coef(4x5), p2 état(8), p3 actif(int32) */
+            float *x = PF(0);
+            if (*(const int32_t *)(uintptr_t)o->p[3]) dsp_biquad_chain(x, x, B, PD(1), PD(2), 4);
+            break;
+        }
+        case OP_COMP: case OP_GATE: {          /* p0 tampon, p1 params, p2 état, p3 slot de mesure (0 = aucun) */
+            float *x = PF(0);
+            double *st = PD(2), *slot = PD(3);
+            if (o->i[0] == OP_COMP) {
+                dsp_comp(x, x, B, PD(1), st);
+                if (slot && st[2] > slot[3]) slot[3] = st[2];
+            } else {
+                dsp_gate(x, x, B, PD(1), st);
+                if (slot && -st[3] > slot[4]) slot[4] = -st[3];
+            }
+            break;
+        }
+        case OP_LIMITER: {                     /* i1 L ; p0 tampon, p1 params, p2 état, p3 slot */
+            float *x = PF(0);
+            double *st = PD(2), *slot = PD(3);
+            dsp_limiter(x, x, B, o->i[1], PD(1), st);
+            if (slot) {
+                double v = -20.0 * log10(st[3] > 1e-9 ? st[3] : 1e-9);
+                if (v > slot[3]) slot[3] = v;
+            }
+            break;
+        }
+        case OP_DELAY:                         /* i1 taille, i2 retard ; p0 in, p1 out, p2 anneau, p3 pos */
+            dsp_delay(PF(0), PF(1), B, PF(2), o->i[1], o->i[2], (int32_t *)(uintptr_t)o->p[3]);
+            break;
+        case OP_COPY:                          /* i1 nb floats ; p0 src, p1 dst */
+            memcpy(PF(1), PF(0), (size_t)o->i[1] * sizeof(float));
+            break;
+        case OP_MIX: {                         /* i1 ws, i2 wb, i3 cb? ; p0 src (f32), p1 dst (f64), p2 cb (f64), p3 gain (0 = 1 fixe) */
+            double *g = PD(3);
+            double g0 = 1.0, g1 = 1.0;
+            if (g) { g0 = g[0]; g1 = g[1]; }
+            if (!g || g0 != 0.0 || g1 != 0.0) {
+                if (o->i[3]) {
+                    mixw(PF(0), PD(2), o->i[1], o->i[2], B, g0, g1);
+                    for (int c = 0; c < o->i[2]; c++)
+                        dsp_acc_add(PD(2) + (size_t)c * B, PD(1) + (size_t)c * B, B);
+                } else mixw(PF(0), PD(1), o->i[1], o->i[2], B, g0, g1);
+            }
+            if (g) g[0] = g1;
+            break;
+        }
+        case OP_NMINUS:                        /* i1 nb canaux ; p0 somme (f64), p1 contribution (f64), p2 sortie (f32) */
+            for (int c = 0; c < o->i[1]; c++)
+                dsp_sub_gain64(PD(0) + (size_t)c * B, PD(1) + (size_t)c * B, PF(2) + (size_t)c * B, B, 1.0f, 1.0f);
+            break;
+        case OP_METER: {                       /* i1 nb canaux ; p0 tampon, p1 slot{crête,Σ²,n,..}, p2 corr(0), p3 états K(0), p4 énergies K */
+            double *slot = PD(1);
+            double m = slot[0], t = 0.0;
+            for (int c = 0; c < o->i[1]; c++) {
+                const float *x = PF(0) + (size_t)c * B;
+                double v = (double)dsp_peak(x, B);
+                if (v > m) m = v;
+                t += dsp_sumsq(x, B);
+            }
+            slot[0] = m;
+            slot[1] += t;
+            slot[2] += (double)B * o->i[1];
+            if (o->p[2]) dsp_corr_accum(PF(0), PF(0) + B, B, PD(2));
+            if (o->p[3]) {
+                const uint64_t *kp = (const uint64_t *)(uintptr_t)o->p[3];
+                double *en = PD(4);
+                for (int c = 0; c < o->i[1]; c++)
+                    en[c] = dsp_kweight_energy(PF(0) + (size_t)c * B, B, (double *)(uintptr_t)kp[c]);
+            }
+            break;
+        }
+        case OP_CONV:                          /* i1 nb floats ; p0 src (f64), p1 dst (f32) : l'unique arrondi du bus */
+            dsp_f64_to_f32(PD(0), PF(1), o->i[1]);
+            break;
+        case OP_OVER:                          /* p0 rangée de sortie, p1 slot{compte,verrou,crête,max/appel} */
+            dsp_over(PF(0), B, PD(1));
+            break;
+        default:
+            return -(1 + k);
+        }
+    }
+    return 0;
+}

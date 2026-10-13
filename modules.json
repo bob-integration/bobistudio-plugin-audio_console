@@ -1,0 +1,515 @@
+{
+ "version": 1,
+ "console": {
+  "sample_rate": 48000,
+  "block_samples": {
+   "type": "int",
+   "min": 16,
+   "max": 4800,
+   "default": 240,
+   "unit": "samples"
+  },
+  "read_margin_samples": 48
+ },
+ "elements": {
+  "trim": {
+   "scope": [
+    "strip"
+   ],
+   "params": {
+    "gain_db": {
+     "type": "float",
+     "min": -24,
+     "max": 24,
+     "step": 0.1,
+     "unit": "dB",
+     "default": 0.0
+    }
+   },
+   "latency": {
+    "kind": "none"
+   }
+  },
+  "mute": {
+   "scope": [
+    "strip",
+    "bus"
+   ],
+   "params": {
+    "on": {
+     "type": "bool",
+     "default": false
+    }
+   },
+   "latency": {
+    "kind": "none"
+   }
+  },
+  "fader": {
+   "scope": [
+    "strip",
+    "bus"
+   ],
+   "params": {
+    "gain_db": {
+     "type": "float",
+     "min": -120,
+     "max": 12,
+     "step": 0.1,
+     "unit": "dB",
+     "default": 0.0
+    }
+   },
+   "latency": {
+    "kind": "none"
+   },
+   "note": "-120 dB = moins l'infini"
+  },
+  "pan": {
+   "scope": [
+    "strip"
+   ],
+   "params": {
+    "pos": {
+     "type": "float",
+     "min": -1,
+     "max": 1,
+     "step": 0.01,
+     "unit": "",
+     "default": 0.0
+    }
+   },
+   "latency": {
+    "kind": "none"
+   }
+  }
+ },
+ "fields": {
+  "send.level_db": {
+   "type": "float",
+   "min": -120,
+   "max": 12,
+   "step": 0.1,
+   "unit": "dB",
+   "default": 0.0
+  },
+  "matrix_source.level_db": {
+   "type": "float",
+   "min": -120,
+   "max": 12,
+   "step": 0.1,
+   "unit": "dB",
+   "default": 0.0
+  }
+ },
+ "modules": {
+  "gain": {
+   "params": {
+    "gain_db": {
+     "type": "float",
+     "min": -48,
+     "max": 48,
+     "step": 0.1,
+     "unit": "dB",
+     "default": 0.0
+    },
+    "invert": {
+     "type": "bool",
+     "default": false
+    }
+   },
+   "latency": {
+    "kind": "none"
+   }
+  },
+  "filter": {
+   "params": {
+    "mode": {
+     "type": "enum",
+     "options": [
+      "hpf",
+      "lpf"
+     ],
+     "default": "hpf"
+    },
+    "freq": {
+     "type": "float",
+     "min": 10,
+     "max": 20000,
+     "step": 1,
+     "unit": "Hz",
+     "default": 80.0
+    },
+    "q": {
+     "type": "float",
+     "min": 0.1,
+     "max": 10,
+     "step": 0.001,
+     "unit": "",
+     "default": 0.707
+    }
+   },
+   "latency": {
+    "kind": "none"
+   }
+  },
+  "eq4": {
+   "params": {
+    "b1": {
+     "type": "group",
+     "params": {
+      "type": {
+       "type": "enum",
+       "options": [
+        "peak",
+        "lowshelf",
+        "highshelf"
+       ],
+       "default": "lowshelf"
+      },
+      "freq": {
+       "type": "float",
+       "min": 20,
+       "max": 20000,
+       "step": 1,
+       "unit": "Hz",
+       "default": 100.0
+      },
+      "gain": {
+       "type": "float",
+       "min": -18,
+       "max": 18,
+       "step": 0.1,
+       "unit": "dB",
+       "default": 0.0
+      },
+      "q": {
+       "type": "float",
+       "min": 0.1,
+       "max": 18,
+       "step": 0.01,
+       "unit": "",
+       "default": 1.0
+      },
+      "enabled": {
+       "type": "bool",
+       "default": false
+      }
+     }
+    },
+    "b2": {
+     "type": "group",
+     "params": {
+      "type": {
+       "type": "enum",
+       "options": [
+        "peak",
+        "lowshelf",
+        "highshelf"
+       ],
+       "default": "peak"
+      },
+      "freq": {
+       "type": "float",
+       "min": 20,
+       "max": 20000,
+       "step": 1,
+       "unit": "Hz",
+       "default": 500.0
+      },
+      "gain": {
+       "type": "float",
+       "min": -18,
+       "max": 18,
+       "step": 0.1,
+       "unit": "dB",
+       "default": 0.0
+      },
+      "q": {
+       "type": "float",
+       "min": 0.1,
+       "max": 18,
+       "step": 0.01,
+       "unit": "",
+       "default": 1.0
+      },
+      "enabled": {
+       "type": "bool",
+       "default": false
+      }
+     }
+    },
+    "b3": {
+     "type": "group",
+     "params": {
+      "type": {
+       "type": "enum",
+       "options": [
+        "peak",
+        "lowshelf",
+        "highshelf"
+       ],
+       "default": "peak"
+      },
+      "freq": {
+       "type": "float",
+       "min": 20,
+       "max": 20000,
+       "step": 1,
+       "unit": "Hz",
+       "default": 2000.0
+      },
+      "gain": {
+       "type": "float",
+       "min": -18,
+       "max": 18,
+       "step": 0.1,
+       "unit": "dB",
+       "default": 0.0
+      },
+      "q": {
+       "type": "float",
+       "min": 0.1,
+       "max": 18,
+       "step": 0.01,
+       "unit": "",
+       "default": 1.0
+      },
+      "enabled": {
+       "type": "bool",
+       "default": false
+      }
+     }
+    },
+    "b4": {
+     "type": "group",
+     "params": {
+      "type": {
+       "type": "enum",
+       "options": [
+        "peak",
+        "lowshelf",
+        "highshelf"
+       ],
+       "default": "highshelf"
+      },
+      "freq": {
+       "type": "float",
+       "min": 20,
+       "max": 20000,
+       "step": 1,
+       "unit": "Hz",
+       "default": 8000.0
+      },
+      "gain": {
+       "type": "float",
+       "min": -18,
+       "max": 18,
+       "step": 0.1,
+       "unit": "dB",
+       "default": 0.0
+      },
+      "q": {
+       "type": "float",
+       "min": 0.1,
+       "max": 18,
+       "step": 0.01,
+       "unit": "",
+       "default": 1.0
+      },
+      "enabled": {
+       "type": "bool",
+       "default": false
+      }
+     }
+    }
+   },
+   "latency": {
+    "kind": "none"
+   }
+  },
+  "comp": {
+   "params": {
+    "threshold": {
+     "type": "float",
+     "min": -60,
+     "max": 0,
+     "step": 0.1,
+     "unit": "dB",
+     "default": -18.0
+    },
+    "ratio": {
+     "type": "float",
+     "min": 1,
+     "max": 20,
+     "step": 0.1,
+     "unit": ":1",
+     "default": 2.0
+    },
+    "attack_ms": {
+     "type": "float",
+     "min": 0.1,
+     "max": 200,
+     "step": 0.1,
+     "unit": "ms",
+     "default": 10.0
+    },
+    "release_ms": {
+     "type": "float",
+     "min": 5,
+     "max": 2000,
+     "step": 1,
+     "unit": "ms",
+     "default": 100.0
+    },
+    "makeup_db": {
+     "type": "float",
+     "min": 0,
+     "max": 24,
+     "step": 0.1,
+     "unit": "dB",
+     "default": 0.0
+    },
+    "knee_db": {
+     "type": "float",
+     "min": 0,
+     "max": 24,
+     "step": 0.1,
+     "unit": "dB",
+     "default": 0.0
+    }
+   },
+   "latency": {
+    "kind": "none"
+   }
+  },
+  "gate": {
+   "params": {
+    "threshold": {
+     "type": "float",
+     "min": -90,
+     "max": 0,
+     "step": 0.1,
+     "unit": "dB",
+     "default": -50.0
+    },
+    "range_db": {
+     "type": "float",
+     "min": 0,
+     "max": 90,
+     "step": 0.1,
+     "unit": "dB",
+     "default": 40.0
+    },
+    "attack_ms": {
+     "type": "float",
+     "min": 0.1,
+     "max": 100,
+     "step": 0.1,
+     "unit": "ms",
+     "default": 1.0
+    },
+    "hold_ms": {
+     "type": "float",
+     "min": 0,
+     "max": 2000,
+     "step": 1,
+     "unit": "ms",
+     "default": 50.0
+    },
+    "release_ms": {
+     "type": "float",
+     "min": 5,
+     "max": 2000,
+     "step": 1,
+     "unit": "ms",
+     "default": 150.0
+    }
+   },
+   "latency": {
+    "kind": "none"
+   }
+  },
+  "limiter": {
+   "params": {
+    "ceiling_db": {
+     "type": "float",
+     "min": -24,
+     "max": 0,
+     "step": 0.1,
+     "unit": "dB",
+     "default": -1.0
+    },
+    "lookahead_ms": {
+     "type": "float",
+     "min": 0,
+     "max": 20,
+     "step": 0.1,
+     "unit": "ms",
+     "default": 1.0
+    },
+    "release_ms": {
+     "type": "float",
+     "min": 5,
+     "max": 1000,
+     "step": 1,
+     "unit": "ms",
+     "default": 50.0
+    }
+   },
+   "latency": {
+    "kind": "param_ms",
+    "param": "lookahead_ms"
+   }
+  },
+  "delay": {
+   "params": {
+    "ms": {
+     "type": "float",
+     "min": 0,
+     "max": 1000,
+     "step": 0.01,
+     "unit": "ms",
+     "default": 0.0
+    }
+   },
+   "latency": {
+    "kind": "param_ms",
+    "param": "ms"
+   }
+  }
+ },
+ "inputs": {
+  "flow": {
+   "fields": {
+    "flow": {
+     "type": "string"
+    },
+    "channels": {
+     "type": "int_list"
+    }
+   }
+  },
+  "generator": {
+   "fields": {
+    "gen": {
+     "type": "enum",
+     "options": [
+      "tone",
+      "pink"
+     ],
+     "default": "tone"
+    },
+    "level_dbfs": {
+     "type": "float",
+     "min": -90,
+     "max": 0,
+     "step": 0.1,
+     "unit": "dBFS",
+     "default": -20.0
+    }
+   },
+   "note": "tone = 1 kHz"
+  }
+ }
+}

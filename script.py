@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BOBI SAS, France
+"""Console audio modulaire — GABARIT MINCE.
+
+Tout le code vit dans les modules poussés à côté de ce script (`files` du manifeste, sous
+/opt/script/audio_console/) : console_model, dsp, engine, mxl_io, runtime, control. Ce fichier ne
+fait que : décoder le noyau C (base64 -> /tmp, écriture atomique), refuser de démarrer s'il ne se
+charge pas, importer les modules et lancer la console.
+
+PAS DE REPLI NUMPY : un noyau absent ou inutilisable ne fait pas tourner la console « en moins
+bien », il l'empêche de démarrer — et le DIT, sur :8080 et :8082, au lieu de laisser un conteneur
+qui redémarre sans explication (ou pire, une console à une fraction de la cadence).
+
+⚠ Gabarit `str.format` : trois substitutions seulement, toute accolade littérale est DOUBLÉE.
+"""
+import base64
+import hashlib
+import json
+import os
+import signal
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+CONFIG = {config}
+HOSTNAME = "{hostname}"
+PLUGIN_VERSION = "{plugin_version}"
+
+# Chemins servis sur :8082 — LES MÊMES que control.endpoints du manifeste (src/control.py les
+# sert ; la liste est répétée ici pour que le démarrage puisse comparer et le dire).
+ENDPOINTS = ("/state", "/doc", "/mutables", "/set", "/mute", "/structure/validate", "/structure/apply")
+
+
+def log(msg):
+    print("audio_console: %s" % msg, flush=True)
+
+
+def decode_kernel():
+    """Décode audio_dsp.so.b64 en /tmp (fichier temporaire puis os.replace : jamais de .so tronqué
+    vu par un autre processus). Retourne (chemin, infos). Lève si le CPU ne convient pas."""
+    with open(os.path.join(HERE, "audio_dsp.so.b64"), "r") as f:
+        raw = base64.b64decode(f.read())
+    try:
+        with open(os.path.join(HERE, "kernel.json")) as f:
+            meta = json.load(f)
+    except Exception:
+        meta = {{"arch": "avx2"}}                  # à défaut, l'hypothèse de flotte (cf. build_dsp.sh)
+    if meta.get("arch") == "avx2":
+        flags = ""
+        try:
+            with open("/proc/cpuinfo") as f:
+                flags = f.read()
+        except OSError:
+            pass
+        if " avx2" not in flags:
+            raise RuntimeError("le noyau est construit en AVX2 et ce CPU n'a pas AVX2 — un .so AVX2 se "
+                               "charge puis meurt en SIGILL au premier appel. Reconstruire avec "
+                               "DSP_ARCH=\"\" sh tools/make_kernel.sh (scalaire)")
+    sha = hashlib.sha256(raw).hexdigest()
+    dest = os.path.join(tempfile.gettempdir(), "audio_dsp_%s.so" % sha[:12])
+    fd, tmp = tempfile.mkstemp(dir=tempfile.gettempdir(), suffix=".so.part")
+    with os.fdopen(fd, "wb") as f:
+        f.write(raw)
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, dest)
+    return dest, {{"path": dest, "sha256": sha, "arch": meta.get("arch"), "bytes": len(raw)}}
+
+
+def _serve(port, get, post):
+    class H(BaseHTTPRequestHandler):
+        def _send(self, code, obj):
+            body = json.dumps(obj, default=str).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self._send(*get(self.path))
+
+        def do_POST(self):
+            self._send(*post(self.path))
+
+        def log_message(self, *a):
+            pass
+    srv = HTTPServer(("", port), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def serve_failure(err, info, block):
+    """Console impossible à démarrer : l'erreur est publiée, le processus reste vivant."""
+    log("DÉMARRAGE REFUSÉ : %s" % err)
+    payload = {{"error": err, "running": False, "fps": 0, "plugin_version": PLUGIN_VERSION,
+               "hostname": HOSTNAME, "kernel": info}}
+    get = lambda p: (200, payload)
+    post = lambda p: (503, payload)
+    s1 = _serve(int(CONFIG.get("metrics_port", 8080)), get, post)
+    s2 = _serve(int(CONFIG.get("control_port", 8082)), get, post)
+    if not block:
+        return {{"failed": err, "servers": (s1, s2)}}
+    while True:
+        time.sleep(3600)
+
+
+def main(block=True):
+    info = {{"ok": False}}
+    try:
+        so_path, info = decode_kernel()
+        from audio_console import console_model as cm
+        from audio_console import dsp, runtime, mxl_io, control
+        dsp_obj = dsp.load(so_path)
+        info["ok"] = True
+        info["abi"] = dsp.ABI
+    except Exception as e:
+        return serve_failure("noyau DSP indisponible : %s: %s" % (type(e).__name__, e), info, block)
+    lib = cm.load_library(os.path.join(HERE, "modules.json"))
+    doc = CONFIG.get("console")
+    try:
+        import bobimxl
+        io = mxl_io.Io(bobimxl, os.environ.get("MXL_DOMAIN") or "/dev/shm/mxl", log=log)
+        cons = runtime.Console(io, dsp_obj, lib, doc, HOSTNAME, kernel=info, log=log)
+    except Exception as e:
+        errs = getattr(e, "errors", None)
+        return serve_failure("document de console refusé ou MXL indisponible : %s: %s %s"
+                             % (type(e).__name__, e, json.dumps(errs, default=str) if errs else ""),
+                             info, block)
+
+    def _sigbus(signum, frame):
+        io.bus_error.set()                 # les flux sont rouverts au prochain bloc (jamais mourir ici)
+    try:
+        signal.signal(signal.SIGBUS, _sigbus)
+    except ValueError:                     # hors thread principal (tests)
+        pass
+    ctl = control.Control(cons, PLUGIN_VERSION, HOSTNAME)
+    if set(ENDPOINTS) != set(control.SERVED):
+        log("ATTENTION : endpoints du script et de control.py différents : %s" % sorted(set(ENDPOINTS) ^ set(control.SERVED)))
+    threading.Thread(target=cons.run_forever, daemon=True).start()
+    threading.Thread(target=cons.run_pacer, daemon=True).start()
+    ok = lambda p: (200, {{"ok": True, "ignored": True}})
+    s1 = control.serve(int(CONFIG.get("metrics_port", 8080)), lambda p: (200, ctl.metrics()),
+                       lambda p, b: ok(p))
+    s2 = control.serve(int(CONFIG.get("control_port", 8082)), ctl.get, ctl.post)
+    log("%s démarrée : %d tranche(s), %d bus, bloc %d, noyau %s"
+        % (PLUGIN_VERSION, len(cons.doc()["strips"]), len(cons.doc()["buses"]),
+           cons.plan.B, info.get("arch")))
+    if not block:
+        return {{"console": cons, "control": ctl, "io": io, "servers": (s1, s2)}}
+    while True:
+        time.sleep(3600)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,541 @@
+"""Modèle de données de la console audio : ids, validation, forme canonique, latence.
+
+Bibliothèque seule (stdlib, fonctions pures, aucune E/S hors lecture de `modules.json`). Le
+même fichier est lu par l'orchestrateur (arbre de macros, console éteinte) et par le conteneur.
+Spécification : docs/chantiers/CONSOLE_AUDIO.md, § 3 et § 6.
+
+Document : {version, block_samples, strips[], buses[], zones[]}. Voir `validate` pour les règles ;
+chaque règle a UN code stable (testé un par un dans tests/verif_console_modele.py).
+
+Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
+  tranche  : {id, label, width, input, chain[], sends[], direct_out|null, mixminus_out|null}
+  input    : {kind:"flow", flow, channels[]}  ou  {kind:"generator", gen:"tone"|"pink", level_dbfs}
+  send     : {id, bus, after, level_db}        `after` = id d'un élément de LA chaîne, ou "input"
+  direct_out    : {after, chain[], compensation}
+  mixminus_out  : {bus, chain[], compensation}   (chaîne APRÈS la soustraction)
+  bus      : {id, kind, label, width, chain[], output, compensation?, route_to[]?, sources[]?}
+  matrix   : sources = [{bus, level_db}]
+"""
+import copy
+import json
+import os
+import re
+import secrets
+
+_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
+_ID_RE = re.compile(r"^[a-z0-9]+$")
+
+PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT = "s_", "b_", "e_"
+PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE = "m_", "x_", "z_"
+PREFIXES = (PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT, PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE)
+
+BUS_KINDS = ("group", "master", "aux", "matrix", "mixminus")
+SEND_TARGETS = ("group", "master", "aux", "mixminus")      # jamais une matrice
+MATRIX_SOURCES = ("master", "group", "aux")
+SLOT_ELEMENTS = ("trim", "mute", "fader", "pan")           # éléments uniques
+COMPENSATIONS = ("aligned", "minimal")
+INPUT = "input"                                            # point de prélèvement « à l'entrée »
+
+
+def new_id(prefix, taken=()):
+    """Id aléatoire court préfixé, absent de `taken`. Si `taken` est un set, l'id y est ajouté."""
+    if prefix not in PREFIXES:
+        raise ValueError("préfixe inconnu : %r" % (prefix,))
+    while True:
+        cand = prefix + "".join(secrets.choice(_ALPHABET) for _ in range(4))
+        if cand not in taken:
+            if hasattr(taken, "add"):
+                taken.add(cand)
+            return cand
+
+
+def load_library(path=None):
+    """Charge la bibliothèque de modules (par défaut ../modules.json)."""
+    if path is None:
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "modules.json")
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+# ───────────────────────── validation ─────────────────────────
+
+def _err(errs, code, path, message):
+    errs.append({"code": code, "path": path, "message": message})
+
+
+def _is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _check_value(spec, v, path, errs):
+    t = spec.get("type")
+    if t == "bool":
+        if not isinstance(v, bool):
+            _err(errs, "bad_param_type", path, "booléen attendu")
+    elif t == "enum":
+        if v not in spec["options"]:
+            _err(errs, "bad_enum", path, "valeur hors de %s" % (spec["options"],))
+    elif t in ("float", "int"):
+        if not _is_num(v) or (t == "int" and not (isinstance(v, int) or float(v).is_integer())):
+            _err(errs, "bad_param_type", path, "%s attendu" % t)
+        elif not (spec["min"] <= v <= spec["max"]):     # NaN échoue aussi
+            _err(errs, "param_out_of_range", path,
+                 "%r hors de [%s, %s]" % (v, spec["min"], spec["max"]))
+
+
+def _check_params(specs, params, path, errs):
+    if not isinstance(params, dict):
+        _err(errs, "bad_param_type", path, "objet attendu")
+        return
+    for k, v in params.items():
+        p = "%s.%s" % (path, k)
+        spec = specs.get(k)
+        if spec is None:
+            _err(errs, "unknown_param", p, "paramètre inconnu")
+        elif spec.get("type") == "group":
+            _check_params(spec["params"], v, p, errs)
+        else:
+            _check_value(spec, v, p, errs)
+
+
+def _chain_items(item):
+    """Éléments d'une chaîne : (liste, chemin) pour tout objet portant une chaîne."""
+    return item.get("chain") if isinstance(item.get("chain"), list) else []
+
+
+def _check_chain(chain, path, scope, lib, errs, seen):
+    """scope = "strip" | "bus". `seen` : set d'ids (unicité globale, préfixe) géré par l'appelant."""
+    kinds_seen = set()
+    for n, el in enumerate(chain):
+        p = "%s.%d" % (path, n)
+        if not isinstance(el, dict):
+            _err(errs, "bad_element", p, "objet attendu")
+            continue
+        kind = el.get("kind")
+        _check_id(el.get("id"), PREFIX_MODULE if kind == "module" else PREFIX_ELEMENT, p, errs, seen)
+        if kind == "module":
+            spec = lib["modules"].get(el.get("type"))
+            if spec is None:
+                _err(errs, "unknown_module", p, "type de module inconnu : %r" % (el.get("type"),))
+                continue
+            _check_params(spec["params"], el.get("params", {}), p + ".params", errs)
+        elif kind in lib["elements"]:
+            spec = lib["elements"][kind]
+            if scope not in spec["scope"]:
+                _err(errs, "element_not_allowed", p, "%s interdit dans ce type de chaîne" % kind)
+            if kind in kinds_seen:
+                _err(errs, "unique_element", p, "%s déjà présent dans la chaîne" % kind)
+            kinds_seen.add(kind)
+            _check_params(spec["params"], el.get("params", {}), p + ".params", errs)
+        else:
+            _err(errs, "unknown_element_kind", p, "kind inconnu : %r" % (kind,))
+
+
+def _check_id(v, prefix, path, errs, seen):
+    if not isinstance(v, str) or not v:
+        _err(errs, "missing_id", path, "id absent")
+        return
+    if not v.startswith(prefix) or not _ID_RE.match(v[len(prefix):] or "!"):
+        _err(errs, "bad_prefix", path, "id %r : préfixe %s + [a-z0-9]+ attendu" % (v, prefix))
+    if v in seen:
+        _err(errs, "duplicate_id", path, "id %r déjà utilisé" % v)
+    seen.add(v)
+
+
+def _check_compensation(obj, allow_minimal, path, errs):
+    c = obj.get("compensation", "aligned")
+    if c not in COMPENSATIONS:
+        _err(errs, "bad_compensation", path + ".compensation", "aligned|minimal attendu")
+    elif c == "minimal" and not allow_minimal:
+        _err(errs, "compensation_not_allowed", path + ".compensation",
+             "« minimal » réservé aux sorties qui ne reviennent pas au programme "
+             "(aux, groupe, sortie directe, sortie N-1)")
+
+
+def _check_input(inp, width, path, lib, errs):
+    if not isinstance(inp, dict):
+        _err(errs, "bad_input", path, "objet attendu")
+        return
+    kind = inp.get("kind", "flow" if "flow" in inp else None)
+    if kind == "flow":
+        ch = inp.get("channels")
+        if not isinstance(inp.get("flow"), str) or not inp.get("flow"):
+            _err(errs, "bad_input", path + ".flow", "flux absent")
+        if (not isinstance(ch, list) or not all(isinstance(c, int) and not isinstance(c, bool) and c >= 0
+                                                for c in ch)):
+            _err(errs, "bad_input", path + ".channels", "liste d'indices >= 0 attendue")
+        elif isinstance(width, int) and len(ch) != width:
+            _err(errs, "width_channels", path + ".channels",
+                 "%d canal(aux) pour une largeur %d" % (len(ch), width))
+    elif kind == "generator":
+        f = lib["inputs"]["generator"]["fields"]
+        _check_params({"gen": f["gen"], "level_dbfs": f["level_dbfs"]},
+                      {k: v for k, v in inp.items() if k != "kind"}, path, errs)
+    else:
+        _err(errs, "bad_input", path, "kind d'entrée inconnu : %r" % (kind,))
+
+
+def validate(doc, library):
+    """Valide un document ; retourne une liste d'erreurs {code, path, message} (vide = valide).
+
+    Codes : bad_document, bad_block_samples, missing_id, bad_prefix, duplicate_id, bad_width,
+    bad_input, width_channels, unknown_module, unknown_element_kind, element_not_allowed,
+    unique_element, unknown_param, bad_param_type, bad_enum, param_out_of_range,
+    unknown_bus_kind, send_bus_unknown, send_target_kind, send_tap_unknown, out_tap_unknown,
+    route_target_unknown, route_target_kind, route_to_not_allowed, matrix_source_unknown,
+    matrix_source_kind, mixminus_has_chain, mixminus_bus_output, mixminus_out_without_send,
+    mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown.
+    La topologie est acyclique par construction (étages fixes) : seules les règles de genre
+    sont imposées, il n'y a pas de détection de cycle."""
+    errs = []
+    if not isinstance(doc, dict) or not isinstance(doc.get("strips", []), list) \
+            or not isinstance(doc.get("buses", []), list) or not isinstance(doc.get("zones", []), list):
+        _err(errs, "bad_document", "", "document {strips[], buses[], zones[]} attendu")
+        return errs
+    cons = library["console"]["block_samples"]
+    bs = doc.get("block_samples", cons["default"])
+    if not (isinstance(bs, int) and not isinstance(bs, bool) and cons["min"] <= bs <= cons["max"]):
+        _err(errs, "bad_block_samples", "block_samples", "entier dans [%d, %d] attendu" % (cons["min"], cons["max"]))
+
+    seen = set()
+    strips = [s for s in doc.get("strips", []) if isinstance(s, dict)]
+    buses = [b for b in doc.get("buses", []) if isinstance(b, dict)]
+    bus_kind = {b.get("id"): b.get("kind") for b in buses}
+
+    # 1re passe : buses (ids + genre), pour que les références de tranches se résolvent
+    for n, b in enumerate(buses):
+        p = "buses.%d" % n
+        _check_id(b.get("id"), PREFIX_BUS, p, errs, seen)
+        kind = b.get("kind")
+        if kind not in BUS_KINDS:
+            _err(errs, "unknown_bus_kind", p + ".kind", "kind inconnu : %r" % (kind,))
+            continue
+        if b.get("width", 1) not in (1, 2) or isinstance(b.get("width"), bool):
+            _err(errs, "bad_width", p + ".width", "1 ou 2 attendu")
+        if kind == "mixminus":
+            if _chain_items(b):
+                _err(errs, "mixminus_has_chain", p + ".chain", "le N-1 est une somme propre, sans chaîne")
+            if b.get("output"):
+                _err(errs, "mixminus_bus_output", p + ".output",
+                     "les sorties N-1 sont par tranche (mixminus_out)")
+        else:
+            _check_chain(_chain_items(b), p + ".chain", "bus", library, errs, seen)
+            _check_compensation(b, kind in ("aux", "group"), p, errs)
+        if kind == "group":
+            for m, t in enumerate(b.get("route_to", [])):
+                if t not in bus_kind:
+                    _err(errs, "route_target_unknown", "%s.route_to.%d" % (p, m), "bus %r inconnu" % (t,))
+                elif bus_kind[t] != "master":
+                    _err(errs, "route_target_kind", "%s.route_to.%d" % (p, m), "un groupe route vers des masters")
+        elif b.get("route_to"):
+            _err(errs, "route_to_not_allowed", p + ".route_to", "%s n'a pas de route_to" % kind)
+        if kind == "matrix":
+            for m, s in enumerate(b.get("sources", [])):
+                sp = "%s.sources.%d" % (p, m)
+                src = s.get("bus") if isinstance(s, dict) else None
+                if src not in bus_kind:
+                    _err(errs, "matrix_source_unknown", sp, "bus %r inconnu" % (src,))
+                elif bus_kind[src] not in MATRIX_SOURCES:
+                    _err(errs, "matrix_source_kind", sp, "une matrice se nourrit de master|group|aux")
+                _check_params({"level_db": library["fields"]["matrix_source.level_db"], "bus": {"type": "str"}},
+                              {k: v for k, v in (s or {}).items() if k != "bus"} if isinstance(s, dict) else {},
+                              sp, errs)
+        elif b.get("sources"):
+            _err(errs, "matrix_source_kind", p + ".sources", "seule une matrice a des sources")
+
+    # 2e passe : tranches
+    for n, s in enumerate(strips):
+        p = "strips.%d" % n
+        _check_id(s.get("id"), PREFIX_STRIP, p, errs, seen)
+        w = s.get("width", 1)
+        if w not in (1, 2) or isinstance(w, bool):
+            _err(errs, "bad_width", p + ".width", "1 ou 2 attendu")
+        _check_input(s.get("input", {}), w, p + ".input", library, errs)
+        chain = _chain_items(s)
+        _check_chain(chain, p + ".chain", "strip", library, errs, seen)
+        taps = {e.get("id") for e in chain if isinstance(e, dict)} | {INPUT}
+        sent_to = set()
+        for m, x in enumerate(s.get("sends", [])):
+            xp = "%s.sends.%d" % (p, m)
+            _check_id(x.get("id"), PREFIX_SEND, xp, errs, seen)
+            if x.get("after") not in taps:
+                _err(errs, "send_tap_unknown", xp + ".after",
+                     "%r n'est ni « input » ni un élément de cette tranche" % (x.get("after"),))
+            tgt = x.get("bus")
+            if tgt not in bus_kind:
+                _err(errs, "send_bus_unknown", xp + ".bus", "bus %r inconnu" % (tgt,))
+            elif bus_kind[tgt] not in SEND_TARGETS:
+                _err(errs, "send_target_kind", xp + ".bus", "une tranche n'envoie pas vers %s" % bus_kind[tgt])
+            else:
+                sent_to.add(tgt)
+            _check_params({"level_db": library["fields"]["send.level_db"]},
+                          {k: v for k, v in x.items() if k in ("level_db",)}, xp, errs)
+        d = s.get("direct_out")
+        if d:
+            dp = p + ".direct_out"
+            if d.get("after") not in taps:
+                _err(errs, "out_tap_unknown", dp + ".after", "point de prélèvement inconnu")
+            _check_chain(_chain_items(d), dp + ".chain", "bus", library, errs, seen)
+            _check_compensation(d, True, dp, errs)
+        mo = s.get("mixminus_out")
+        if mo:
+            mp = p + ".mixminus_out"
+            tgt = mo.get("bus")
+            if bus_kind.get(tgt) != "mixminus":
+                _err(errs, "mixminus_out_target_kind", mp + ".bus", "bus N-1 attendu")
+            elif tgt not in sent_to:
+                _err(errs, "mixminus_out_without_send", mp + ".bus",
+                     "la tranche n'envoie pas vers %s" % tgt)
+            _check_chain(_chain_items(mo), mp + ".chain", "bus", library, errs, seen)
+            _check_compensation(mo, True, mp, errs)
+
+    for n, z in enumerate(doc.get("zones", [])):
+        p = "zones.%d" % n
+        _check_id(z.get("id"), PREFIX_ZONE, p, errs, seen)
+        known = {s.get("id") for s in strips} | set(bus_kind)
+        for m, mem in enumerate(z.get("members", [])):
+            if mem not in known:
+                _err(errs, "zone_member_unknown", "%s.members.%d" % (p, m), "membre %r inconnu" % (mem,))
+    return errs
+
+
+# ───────────────────────── forme canonique ─────────────────────────
+
+def _all_ids(doc):
+    out = set()
+
+    def walk(o):
+        if isinstance(o, dict):
+            v = o.get("id")
+            if isinstance(v, str):
+                out.add(v)
+            for x in o.values():
+                walk(x)
+        elif isinstance(o, list):
+            for x in o:
+                walk(x)
+    walk(doc)
+    return out
+
+
+def _fill(specs, params):
+    params = dict(params) if isinstance(params, dict) else {}
+    for k, spec in specs.items():
+        if spec.get("type") == "group":
+            params[k] = _fill(spec["params"], params.get(k))
+        elif k not in params:
+            params[k] = spec["default"]
+    return params
+
+
+def _canon_chain(chain, lib, taken):
+    out = []
+    for el in chain or []:
+        el = dict(el)
+        if not el.get("id"):
+            el["id"] = new_id(PREFIX_MODULE if el.get("kind") == "module" else PREFIX_ELEMENT, taken)
+        spec = (lib["modules"].get(el.get("type")) if el.get("kind") == "module"
+                else lib["elements"].get(el.get("kind")))
+        if spec:
+            el["params"] = _fill(spec["params"], el.get("params"))
+        out.append(el)
+    return out
+
+
+def canonicalize(doc, library):
+    """Nouveau document : défauts de la bibliothèque, ids manquants attribués, ordre conservé.
+    Idempotent : canonicalize(canonicalize(d)) == canonicalize(d). Les champs inconnus passent."""
+    d = copy.deepcopy(doc)
+    taken = _all_ids(d)
+    c = library["console"]
+    d.setdefault("version", 1)
+    d.setdefault("block_samples", c["block_samples"]["default"])
+    d.setdefault("zones", [])
+    for z in d["zones"]:
+        z.setdefault("id", new_id(PREFIX_ZONE, taken))
+        z.setdefault("label", "")
+        z.setdefault("members", [])
+    for b in d.setdefault("buses", []):
+        b.setdefault("id", new_id(PREFIX_BUS, taken))
+        b.setdefault("label", "")
+        b.setdefault("width", 1)
+        k = b.get("kind")
+        if k != "mixminus":
+            b["chain"] = _canon_chain(b.get("chain"), library, taken)
+            b.setdefault("output", k != "group")
+            b.setdefault("compensation", "aligned")
+        else:
+            b.setdefault("chain", [])
+        if k == "group":
+            b.setdefault("route_to", [])
+        if k == "matrix":
+            b["sources"] = [dict(s, level_db=s.get("level_db", 0.0)) for s in b.get("sources", [])]
+    gen = library["inputs"]["generator"]["fields"]
+    for s in d.setdefault("strips", []):
+        s.setdefault("id", new_id(PREFIX_STRIP, taken))
+        s.setdefault("label", "")
+        s.setdefault("width", 1)
+        inp = s["input"] = dict(s.get("input") or {})
+        if "kind" not in inp:
+            inp["kind"] = "flow"
+        if inp["kind"] == "flow":
+            inp.setdefault("flow", "")
+            inp.setdefault("channels", [])
+        elif inp["kind"] == "generator":
+            inp.setdefault("gen", gen["gen"]["default"])
+            inp.setdefault("level_dbfs", gen["level_dbfs"]["default"])
+        s["chain"] = _canon_chain(s.get("chain"), library, taken)
+        s["sends"] = [dict(x, id=x.get("id") or new_id(PREFIX_SEND, taken),
+                           level_db=x.get("level_db", library["fields"]["send.level_db"]["default"]))
+                      for x in s.get("sends", [])]
+        for key in ("direct_out", "mixminus_out"):
+            o = s.get(key)
+            if o:
+                o = dict(o)
+                o["chain"] = _canon_chain(o.get("chain"), library, taken)
+                o.setdefault("compensation", "aligned")
+                s[key] = o
+            else:
+                s[key] = None
+    return d
+
+
+# ───────────────────────── ordre de calcul ─────────────────────────
+
+def execution_order(doc):
+    """Étages fixes : [[tranches], [groupes], [masters + aux + N-1], [matrices]] (ids, ordre du document)."""
+    def of(*kinds):
+        return [b["id"] for k in kinds for b in doc.get("buses", []) if b.get("kind") == k]
+    return [[s["id"] for s in doc.get("strips", [])], of("group"), of("master", "aux", "mixminus"), of("matrix")]
+
+
+# ───────────────────────── latence ─────────────────────────
+
+def module_latency_samples(el, library, sample_rate=48000):
+    """Latence (échantillons) d'un élément de chaîne, selon la règle de la bibliothèque."""
+    if el.get("kind") == "module":
+        spec = library["modules"].get(el.get("type"))
+    else:
+        spec = library["elements"].get(el.get("kind"))
+    rule = (spec or {}).get("latency", {"kind": "none"})
+    if rule["kind"] == "param_ms":
+        spec_p = spec["params"][rule["param"]]
+        ms = (el.get("params") or {}).get(rule["param"], spec_p["default"])
+        return int(round(ms * sample_rate / 1000.0))
+    return 0
+
+
+def latency_report(doc, library, sample_rate=48000, block_samples=None, read_margin_samples=None):
+    """Latence de chaque sortie : {id_sortie: {mode, latency_samples, latency_ms}}.
+
+    Ids de sortie : l'id du bus (si `output`, hors N-1), "<sid>/direct_out", "<sid>/mixminus_out".
+    Latence de chemin P(sortie) = somme des latences de module de la tranche jusqu'au point de
+    prélèvement (inclus), puis à chaque bus traversé : max des entrées (les chemins plus courts
+    sont retardés pour s'aligner dans le bus) + latence de sa chaîne. Direct : tranche jusqu'au
+    prélèvement + chaîne de la sortie. N-1 : max des départs vers le bus + chaîne de la sortie.
+    Avec B = bloc, M = marge de lecture :
+      D = B + M + max P(sorties alignées)          (0 s'il n'y en a pas)
+      sortie alignée  : latence = D
+      sortie minimale : latence = B + M + P(sortie)
+    La compensation est une propriété de la SORTIE, pas du bus : une sortie « minimale » ne
+    compte pas dans D. Cas du groupe (décision 2026-10-12) : sa sortie MXL propre peut être
+    minimale, mais son alimentation des masters reste alignée — son chemin compte dans D par
+    celui du master qu'il alimente (bus_in du master)."""
+    B = block_samples or doc.get("block_samples") or library["console"]["block_samples"]["default"]
+    M = library["console"]["read_margin_samples"] if read_margin_samples is None else read_margin_samples
+    lat = lambda chain: sum(module_latency_samples(e, library, sample_rate) for e in chain or [])
+    buses = {b["id"]: b for b in doc.get("buses", [])}
+    strips = doc.get("strips", [])
+
+    def tap(s, after):
+        total = 0
+        if after == INPUT:
+            return 0
+        for e in s.get("chain", []):
+            total += module_latency_samples(e, library, sample_rate)
+            if e.get("id") == after:
+                break
+        return total
+
+    feeds = {}                      # bus -> [latence des départs de tranche]
+    for s in strips:
+        for x in s.get("sends", []):
+            feeds.setdefault(x["bus"], []).append(tap(s, x["after"]))
+    groups_to = {}                  # master -> [groupes]
+    for b in buses.values():
+        if b.get("kind") == "group":
+            for t in b.get("route_to", []):
+                groups_to.setdefault(t, []).append(b["id"])
+    memo = {}
+
+    def bus_in(bid):
+        b = buses[bid]
+        if b["kind"] == "matrix":
+            ins = [bus_out(x["bus"]) for x in b.get("sources", []) if x.get("bus") in buses]
+        else:
+            ins = list(feeds.get(bid, [])) + [bus_out(g) for g in groups_to.get(bid, [])]
+        return max(ins, default=0)
+
+    def bus_out(bid):
+        if bid not in memo:
+            b = buses[bid]
+            memo[bid] = bus_in(bid) + (0 if b["kind"] == "mixminus" else lat(b.get("chain")))
+        return memo[bid]
+
+    outs = []                       # (id, mode, chemin)
+    for b in doc.get("buses", []):
+        if b.get("output") and b["kind"] != "mixminus":
+            outs.append((b["id"], b.get("compensation", "aligned"), bus_out(b["id"])))
+    for s in strips:
+        d = s.get("direct_out")
+        if d:
+            outs.append((s["id"] + "/direct_out", d.get("compensation", "aligned"),
+                         tap(s, d["after"]) + lat(d.get("chain"))))
+        mo = s.get("mixminus_out")
+        if mo and mo.get("bus") in buses:
+            outs.append((s["id"] + "/mixminus_out", mo.get("compensation", "aligned"),
+                         bus_in(mo["bus"]) + lat(mo.get("chain"))))
+    D = B + M + max((p for _, m, p in outs if m == "aligned"), default=0)
+    rep = {}
+    for oid, mode, path in outs:
+        n = D if mode == "aligned" else B + M + path
+        rep[oid] = {"mode": mode, "latency_samples": n, "latency_ms": n * 1000.0 / sample_rate}
+    return rep
+
+
+# ───────────────────────── adressage ─────────────────────────
+
+def _flat(prefix, params):
+    for k, v in params.items():
+        if isinstance(v, dict):
+            for p in _flat("%s.%s" % (prefix, k), v):
+                yield p
+        else:
+            yield "%s.%s" % (prefix, k)
+
+
+def _chain_paths(prefix, chain):
+    for e in chain or []:
+        yield from _flat("%s.chain.%s.params" % (prefix, e["id"]), e.get("params") or {})
+
+
+def param_paths(doc):
+    """Chemins d'adressage STABLES (par id, jamais par position) des paramètres réglables.
+    À appeler sur un document canonique (défauts remplis) pour avoir la liste complète.
+      strips.<sid>.chain.<eid>.params.<p>        strips.<sid>.sends.<xid>.level_db
+      strips.<sid>.direct_out.chain.<eid>.params.<p>   strips.<sid>.mixminus_out.chain.<eid>.params.<p>
+      buses.<bid>.chain.<eid>.params.<p>         buses.<bid>.sources.<src_bus_id>.level_db
+    Un module à groupes (eq4) donne params.<groupe>.<p>."""
+    out = []
+    for s in doc.get("strips", []):
+        sp = "strips.%s" % s["id"]
+        out += _chain_paths(sp, s.get("chain"))
+        out += ["%s.sends.%s.level_db" % (sp, x["id"]) for x in s.get("sends", [])]
+        for key in ("direct_out", "mixminus_out"):
+            if s.get(key):
+                out += _chain_paths("%s.%s" % (sp, key), s[key].get("chain"))
+    for b in doc.get("buses", []):
+        bp = "buses.%s" % b["id"]
+        out += _chain_paths(bp, b.get("chain"))
+        out += ["%s.sources.%s.level_db" % (bp, x["bus"]) for x in b.get("sources", [])]
+    return out
