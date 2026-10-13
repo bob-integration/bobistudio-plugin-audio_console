@@ -369,7 +369,7 @@
       zb.on("change", (v) => { ZUI.open = !!v; if (ZUI.open) loadZoneData().then(render); else render(); });
       shell.zb = zb;
     }
-    {
+    if (!PUBLIC) {   // monitoring (listen, talkback) is operators' business: never on a public page
       const mb = BC().create("toggle", div("ac-zbtn", views), { label: T("monitoring", "Monitoring"), value: MON.open });
       mb.on("change", (v) => { MON.open = !!v; render(); });
     }
@@ -1348,7 +1348,7 @@
     MON.micMeter = MON.lstMeter = null; MON.syncLst = MON.syncMic = null;
     if (!MEL) return;
     MEL.innerHTML = "";
-    MEL.hidden = !MON.open;
+    MEL.hidden = !MON.open || PUBLIC;
     if (MEL.hidden) return;
     const box = div("ac-mon", MEL);
     const lb = listenBus(), tb = DOC.talkback;

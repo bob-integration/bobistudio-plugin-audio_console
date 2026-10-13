@@ -1,6 +1,11 @@
 {
-  "version": "0.4.1",
+  "version": "0.4.2",
   "changelog": [
+    {
+      "version": "0.4.2",
+      "date": "2026-10-13",
+      "notes": "Page publique : section Monitoring retirée (bouton et panneau). L'écoute et l'ordre restent réservés aux utilisateurs connectés ; aucun flux n'est relayé par /p/<jeton>."
+    },
     {
       "version": "0.4.1",
       "date": "2026-10-13",
