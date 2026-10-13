@@ -14,16 +14,17 @@
 #include <math.h>
 #include "audio_dsp.h"
 
-#define PLAN_ABI 3   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
+#define PLAN_ABI 4   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
                         3 : slots de mesure à 13 doubles (par canal), OP_BP_SAVE/OP_BP_MIX (bypass),
-                            OP_MIXF (ordre vers une sortie N-1), canal et drapeau bypass dans OP_COMP/GATE/LIMITER */
+                            OP_MIXF (ordre vers une sortie N-1), canal et drapeau bypass dans OP_COMP/GATE/LIMITER ;
+                        4 : OP_MONO (moniteur d'écoute) */
 /* Slot de mesure (double[13]) : 0 crête, 1 Σ², 2 n, 3 GR max, 4 gate max,
  * 5..6 crête par canal, 7..8 Σ² par canal, 9..10 GR par canal, 11..12 gate par canal. */
 
 enum {
     OP_INPUT = 1, OP_GEN_TONE, OP_GEN_PINK, OP_GAIN, OP_PAN, OP_BIQUAD, OP_EQ4, OP_COMP, OP_GATE,
     OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER,
-    OP_BP_SAVE, OP_BP_MIX, OP_MIXF
+    OP_BP_SAVE, OP_BP_MIX, OP_MIXF, OP_MONO
 };
 
 /* Enregistrement d'opération (96 octets, sans remplissage). i[0] = code. Les pointeurs sont des
@@ -192,6 +193,12 @@ static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr
             double g0 = g[0], g1 = g[1];
             if (g0 != 0.0 || g1 != 0.0) mixw32(PF(0), PF(1), o->i[1], o->i[2], B, g0, g1);
             g[0] = g1;
+            break;
+        }
+        case OP_MONO: {                        /* d0 k ; p0 tampon stéréo (2 rangées), p1 poids mono {cur,cible} */
+            double *g = PD(1);
+            dsp_mono_xfade(PF(0), PF(0) + B, B, (float)g[0], (float)g[1], (float)o->d[0]);
+            g[0] = g[1];
             break;
         }
         case OP_DELAY:                         /* i1 taille, i2 retard ; p0 in, p1 out, p2 anneau, p3 pos */

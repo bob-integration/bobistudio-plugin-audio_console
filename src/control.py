@@ -12,6 +12,12 @@ socket. `serve(...)` en fait des serveurs HTTP. Les chemins sont ceux que le man
     POST /mute                 {id, on}
     POST /structure/validate   {doc, base_version?} -> document canonique ou erreurs
     POST /structure/apply      {doc, base_version, accept_latency_jump?}
+    GET  /listen.pcm[?ch=1]    FLUX : sortie du bus d'écoute (après contrôles de moniteur), int16 LE entrelacé
+                               stéréo 48 kHz (`?ch=1` : mono), HTTP/1.0 à fermeture délimitée (pas de
+                               Content-Length, pas de chunked), un morceau de 480 trames par bloc de 10 ms,
+                               depuis le bord vif. 4 écouteurs au plus (503), 404 sans bus d'écoute.
+    POST /talk.pcm?seq=<n>&ch=1  micro du navigateur : int16 LE mono 48 kHz, 240..4800 trames
+                               (octet-stream). 204 ; 400 (taille/seq/ch) ; 409 (ordre pas de type web) ; 413.
 """
 import json
 import threading
@@ -24,6 +30,11 @@ except ImportError:
 
 APPLY_WAIT_S = 2.0
 SERVED = ("/state", "/doc", "/mutables", "/set", "/mute", "/structure/validate", "/structure/apply")
+# flux binaires : déclarés dans `control.streams` du manifeste (pas dans `control.endpoints`, qui sont du JSON)
+STREAMS = ("/listen.pcm", "/talk.pcm")
+LISTEN_CONTENT_TYPE = "audio/L16;rate=48000;channels=2"
+TALK_MAX_BYTES = 2 * 4800                                 # 4800 trames int16 ; au-delà : 413
+TALK_BODY_LIMIT = 65536                                   # lu au plus (le manifeste borne à max_bytes)
 
 
 class Control:
@@ -63,6 +74,48 @@ class Control:
             return 200, {"options": [{"value": k, "label": v["label"], "kind": v["kind"]}
                                      for k, v in self.c.mutable().items()]}
         return 404, {"error": "inconnu"}
+
+    # ------------------------------------------------------------------ flux audio
+    @staticmethod
+    def _query(path):
+        from urllib.parse import parse_qs
+        return {k: v[-1] for k, v in parse_qs(path.partition("?")[2]).items()}
+
+    def open_listen(self, path):
+        """Ouvre un écouteur : (200, client) ou (code, erreur JSON). Le serveur écrit les octets de `client.get()`."""
+        q = self._query(path)
+        if q.get("ch", "2") not in ("1", "2"):
+            return 400, {"error": "ch : 1 ou 2"}
+        with self.c.cl:
+            has = self.c.plan.listen_out is not None
+        if not has:
+            return 404, {"error": "no_listen_bus"}
+        cl = self.c.listen_hub.open(mono=q.get("ch") == "1")
+        if cl is None:
+            return 503, {"error": "too_many_listeners", "max": self.c.listen_hub.max_clients}
+        return 200, cl
+
+    def post_raw(self, path, body):
+        """POST /talk.pcm : corps binaire int16 mono. 204 | 400 | 409 | 413."""
+        q = self._query(path)
+        if q.get("ch", "1") != "1":
+            return 400, {"error": "ch : 1 (mono)"}
+        try:
+            seq = int(q["seq"])
+        except (KeyError, ValueError):
+            return 400, {"error": "seq entier requis"}
+        with self.c.cl:
+            tb = self.c._latest().doc.get("talkback")
+        if not (isinstance(tb, dict) and tb["input"].get("kind") == "web"):
+            return 409, {"error": "talkback_not_web"}
+        if len(body) > TALK_MAX_BYTES:
+            return 413, {"error": "too_big", "max_bytes": TALK_MAX_BYTES}
+        if len(body) % 2:
+            return 400, {"error": "octets pairs attendus (int16)"}
+        import numpy as np
+        if not self.c.talk_jb.put(seq, np.frombuffer(body, "<i2")):
+            return 400, {"error": "240..4800 trames attendues"}
+        return 204, None
 
     # ------------------------------------------------------------------ écriture
     def post(self, path, body):
@@ -109,8 +162,33 @@ class Control:
         return 200, {"ok": True, "done": done}
 
 
-def _handler(get, post):
+def _handler(get, post, open_stream=None, post_raw=None):
     class H(BaseHTTPRequestHandler):
+        def _stream(self):
+            """Flux PCM : HTTP/1.0, corps délimité par la fermeture. Un client lent perd de l'audio (file
+            bornée côté hub) ; un client mort est détecté à l'écriture (délai de 5 s)."""
+            code, cl = open_stream(self.path)
+            if code != 200:
+                self._send(code, cl)
+                return
+            try:
+                self.connection.settimeout(5.0)
+                self.send_response(200)
+                self.send_header("Content-Type", LISTEN_CONTENT_TYPE.replace("channels=2", "channels=1") if cl.mono
+                                 else LISTEN_CONTENT_TYPE)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                while True:
+                    data = cl.get(1.0)
+                    if data is not None:
+                        self.wfile.write(data)
+            except OSError:
+                pass
+            finally:
+                cl.close()
+                self.close_connection = True
+
         def _send(self, code, obj):
             body = json.dumps(obj, default=str).encode()
             self.send_response(code)
@@ -121,11 +199,37 @@ def _handler(get, post):
 
         def do_GET(self):
             try:
+                if open_stream and self.path.split("?", 1)[0] == "/listen.pcm":
+                    self._stream()
+                    return
                 self._send(*get(self.path))
             except Exception as e:
                 self._send(500, {"error": "%s: %s" % (type(e).__name__, e)})
 
+        def _raw(self):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
+            if n < 0 or n > TALK_BODY_LIMIT:
+                self.close_connection = True
+                self._send(413 if n > 0 else 400, {"error": "too_big" if n > 0 else "bad_length"})
+                return
+            code, obj = post_raw(self.path, self.rfile.read(n))
+            if obj is None:
+                self.send_response(code)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            else:
+                self._send(code, obj)
+
         def do_POST(self):
+            if post_raw and self.path.split("?", 1)[0] == "/talk.pcm":
+                try:
+                    self._raw()
+                except Exception as e:
+                    self._send(500, {"error": "%s: %s" % (type(e).__name__, e)})
+                return
             try:
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n) or b"{}")
@@ -142,9 +246,10 @@ def _handler(get, post):
     return H
 
 
-def serve(port, get, post, bind=""):
-    """Serveur HTTP (thread démon). Retourne le serveur (port 0 = éphémère : `.server_address`)."""
-    srv = ThreadingHTTPServer((bind, port), _handler(get, post))
+def serve(port, get, post, bind="", open_stream=None, post_raw=None):
+    """Serveur HTTP THREADÉ (un fil par requête : un flux d'écoute ne bloque jamais le contrôle).
+    Thread démon. Retourne le serveur (port 0 = éphémère : `.server_address`)."""
+    srv = ThreadingHTTPServer((bind, port), _handler(get, post, open_stream, post_raw))
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv

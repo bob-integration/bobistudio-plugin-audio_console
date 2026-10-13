@@ -177,3 +177,23 @@
 .ac-lbar-src { font-family: var(--font-mono); font-size: 0.8em; color: var(--text-muted); }
 .ac-lbar-k { display: flex; flex-direction: column; align-items: center; }
 .ac-lbar-kl { font-size: 0.62em; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); }
+
+/* ── Monitoring (écoute + ordre) ── */
+.ac-mon { display: flex; flex-wrap: wrap; gap: var(--space-4, 1rem); padding: var(--space-3, 0.75rem); background: var(--bg-elev);
+  border: 1px solid var(--border-soft); border-radius: var(--radius); }
+.ac-mon-sec { flex: 1 1 26rem; display: flex; flex-direction: column; gap: var(--space-3, 0.75rem); min-width: 0; }
+.ac-mon-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3, 0.75rem) var(--space-4, 1rem); }
+.ac-mon-src { display: flex; flex-direction: column; gap: 0.3rem; }
+.ac-mon-pfl { font-family: var(--font-mono); font-size: 0.8em; color: var(--text-muted); min-height: 1.2em; }
+.ac-mon-meter { --ctl-len: 14rem; }
+.ac-mon-flow { font-size: 0.85em; color: var(--text-muted); }
+.ac-mon-flow code { font-family: var(--font-mono); color: var(--text); }
+.ac-mon-flow a { color: var(--accent); }
+.ac-mon-browser { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding: var(--space-2, 0.5rem) var(--space-3, 0.75rem);
+  border: 1px solid var(--border-soft); border-radius: var(--radius-small); }
+.ac-mon-vol { min-width: 12rem; }
+.ac-mon-stats { display: flex; flex-wrap: wrap; gap: var(--space-3, 0.75rem); }
+.ac-mon-msg { font-size: 0.85em; color: var(--text-muted); min-height: 1.2em; }
+.ac-mon-err { color: var(--status-warning-fg); }
+.ac-mon-orders { align-items: center; }
+.ac-mon-web { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); }

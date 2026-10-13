@@ -18,7 +18,9 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
   matrix   : sources = [{bus, level_db}]
   module   : params.bypass (bool, vivant) : passe-plat à latence INCHANGÉE (cf. engine.py)
   listen   : bus d'écoute (au plus un) ; reçoit le PFL des tranches/bus (`pfl`) AVANT fader, sinon `fallback`
-  talkback : {input:{kind:"flow", flow, channels[1|2]}, level_db, dim_db}   (optionnel, document entier)
+  talkback : {input:{kind:"flow", flow, channels[1|2]} | {kind:"web", channels:[0]}, level_db, dim_db}   (optionnel)
+  écoute   : bus `listen` = {level_db, dim, dim_db, mono, cut} (contrôles de moniteur, appliqués EN SORTIE du bus) ;
+             document : `listen_mode` "pfl" | "afl" (prise PFL avant fader, AFL = fin de chaîne : ce qui va au mix)
 """
 import copy
 import json
@@ -40,6 +42,8 @@ SLOT_ELEMENTS = ("trim", "mute", "fader", "pan")           # éléments uniques
 COMPENSATIONS = ("aligned", "minimal")
 PFL_KINDS = ("group", "master", "aux", "matrix")          # bus qui portent `pfl` (une chaîne, donc un fader)
 LISTEN = "listen"
+LISTEN_FIELDS = ("level_db", "dim", "dim_db", "mono", "cut")   # contrôles de moniteur du bus d'écoute
+LISTEN_MOMENTARY = ("dim", "cut")                              # jamais persistés (cf. without_momentary)
 INPUT = "input"                                            # point de prélèvement « à l'entrée »
 
 
@@ -190,8 +194,12 @@ def _check_talkback(tb, library, errs):
         return
     inp = tb.get("input", {})
     ip = "talkback.input"
-    if not isinstance(inp, dict) or inp.get("kind", "flow") != "flow":
-        _err(errs, "bad_input", ip, "entrée de type flux attendue (le micro du navigateur viendra plus tard)")
+    if isinstance(inp, dict) and inp.get("kind") == "web":
+        # micro du navigateur : audio reçu en HTTP (POST /talk.pcm), mono 48 kHz, un seul canal
+        if inp.get("channels", [0]) != [0]:
+            _err(errs, "talkback_channels", ip + ".channels", "micro web : un seul canal, [0]")
+    elif not isinstance(inp, dict) or inp.get("kind", "flow") != "flow":
+        _err(errs, "bad_input", ip, "entrée de type flux ou web attendue")
     else:
         ch = inp.get("channels", [0])
         if not isinstance(inp.get("flow", ""), str):
@@ -256,6 +264,8 @@ def validate(doc, library):
             _check_chain(_chain_items(b), p + ".chain", "bus", library, errs, seen)
             _check_compensation(b, kind in ("aux", "group", LISTEN), p, errs)
         if kind == LISTEN:
+            _check_params({k: library["fields"]["listen." + k] for k in LISTEN_FIELDS},
+                          {k: b[k] for k in LISTEN_FIELDS if k in b}, p, errs)
             n_listen += 1
             if n_listen > 1:
                 _err(errs, "listen_bus_multiple", p, "au plus un bus d'écoute par console")
@@ -350,6 +360,8 @@ def validate(doc, library):
     tb = doc.get("talkback")
     if tb is not None:
         _check_talkback(tb, library, errs)
+    if "listen_mode" in doc:
+        _check_params({"listen_mode": library["fields"]["listen_mode"]}, {"listen_mode": doc["listen_mode"]}, "", errs)
 
     for n, z in enumerate(doc.get("zones", [])):
         p = "zones.%d" % n
@@ -431,6 +443,8 @@ def canonicalize(doc, library):
             b.setdefault("chain", [])
         if k == LISTEN:
             b.setdefault("fallback", "")
+            for f in LISTEN_FIELDS:
+                b.setdefault(f, library["fields"]["listen." + f]["default"])
         if k in PFL_KINDS:
             b.setdefault("pfl", False)
         if k == "group":
@@ -476,9 +490,13 @@ def canonicalize(doc, library):
         if inp["kind"] == "flow":
             inp.setdefault("flow", "")
             inp.setdefault("channels", [0])
+        elif inp["kind"] == "web":
+            inp.setdefault("channels", [0])
         tb["input"] = inp
         tb.setdefault("level_db", f["talkback.level_db"]["default"])
         tb.setdefault("dim_db", f["talkback.dim_db"]["default"])
+    if any(b.get("kind") == LISTEN for b in d.get("buses", [])):
+        d.setdefault("listen_mode", library["fields"]["listen_mode"]["default"])
     return d
 
 
@@ -493,6 +511,12 @@ def pfl_tap(chain):
             return prev
         prev = e.get("id")
     return prev
+
+
+def afl_tap(chain):
+    """Point de prélèvement de l'AFL : FIN de chaîne (après fader et pan = ce qui part vers le mix).
+    Respecte le mute (contrairement au PFL). Chaîne vide : INPUT."""
+    return chain[-1].get("id") if chain else INPUT
 
 
 def carry_momentary(new, old):
@@ -513,12 +537,16 @@ def carry_momentary(new, old):
         o = live_b.get(b.get("id"))
         if has_listen and o is not None and o.get("pfl") is True and b.get("kind") in PFL_KINDS:
             b["pfl"] = True
+        if b.get("kind") == LISTEN and o is not None and o.get("kind") == LISTEN:
+            for f in LISTEN_MOMENTARY:           # dim / cut tenus survivent à une édition de structure
+                if o.get(f) is True:
+                    b[f] = True
     return new
 
 
 # états MOMENTANÉS : ne se persistent pas (un ORDRE ouvert ne doit pas revenir après un redémarrage)
 def without_momentary(doc):
-    """Copie du document où `pfl` (tranches, bus) et `mixminus_out.talk` sont ramenés à faux."""
+    """Copie du document où `pfl` (tranches, bus), `mixminus_out.talk` et `dim` / `cut` de l'écoute sont ramenés à faux."""
     d = copy.deepcopy(doc)
     for s in d.get("strips", []):
         if "pfl" in s:
@@ -528,6 +556,10 @@ def without_momentary(doc):
     for b in d.get("buses", []):
         if "pfl" in b:
             b["pfl"] = False
+        if b.get("kind") == LISTEN:
+            for f in LISTEN_MOMENTARY:
+                if f in b:
+                    b[f] = False
     return d
 
 
@@ -617,6 +649,7 @@ def latency_report(doc, library, sample_rate=48000, block_samples=None, read_mar
     if listen:                      # PFL : des départs STATIQUES (prélevés que le PFL soit actif ou non)
         for s in strips:
             feeds.setdefault(listen, []).append(tap(s, pfl_tap(s.get("chain"))))
+            feeds[listen].append(tap(s, afl_tap(s.get("chain"))))     # AFL : fin de chaîne (statique aussi)
     groups_to = {}                  # master -> [groupes]
     for b in buses.values():
         if b.get("kind") == "group":
@@ -632,8 +665,8 @@ def latency_report(doc, library, sample_rate=48000, block_samples=None, read_mar
             ins = list(feeds.get(bid, [])) + [bus_out(g) for g in groups_to.get(bid, [])]
         if b["kind"] == LISTEN:     # PFL de bus (avant fader) + repli : alignés entre eux, comme tout bus
             ins += [bus_in(o["id"]) + sum(module_latency_samples(e, library, sample_rate)
-                                          for e in _upto(o.get("chain"), pfl_tap(o.get("chain"))))
-                    for o in buses.values() if o["kind"] in PFL_KINDS]
+                                          for e in _upto(o.get("chain"), t(o.get("chain"))))
+                    for o in buses.values() if o["kind"] in PFL_KINDS for t in (pfl_tap, afl_tap)]
             if b.get("fallback") in buses:
                 ins.append(bus_out(b["fallback"]))
         return max(ins, default=0)
@@ -687,6 +720,7 @@ def param_paths(doc):
       strips.<sid>.chain.<eid>.params.<p>        strips.<sid>.sends.<xid>.level_db | .on
       strips.<sid>.chain.<eid>.params.bypass     (tout module)     strips.<sid>.mixminus_out.talk
       strips.<sid>.pfl  buses.<bid>.pfl          (s'il y a un bus d'écoute)     talkback.level_db | .dim_db
+      buses.<lid>.level_db | dim | dim_db | mono | cut (bus d'écoute)     listen_mode
       strips.<sid>.direct_out.chain.<eid>.params.<p>   strips.<sid>.mixminus_out.chain.<eid>.params.<p>
       buses.<bid>.chain.<eid>.params.<p>         buses.<bid>.sources.<src_bus_id>.level_db
     Un module à groupes (eq4) donne params.<groupe>.<p>."""
@@ -709,6 +743,10 @@ def param_paths(doc):
         out += ["%s.sources.%s.level_db" % (bp, x["bus"]) for x in b.get("sources", [])]
         if has_listen and b.get("kind") in PFL_KINDS:
             out.append("%s.pfl" % bp)
+        if b.get("kind") == LISTEN:
+            out += ["%s.%s" % (bp, f) for f in LISTEN_FIELDS]
+    if has_listen:
+        out.append("listen_mode")
     if isinstance(doc.get("talkback"), dict):
         out += ["talkback.level_db", "talkback.dim_db"]
     return out

@@ -3,7 +3,7 @@
   "type": "audio_console",
   "label": "Console audio",
   "runtime": "docker",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -309,7 +309,12 @@
           "output": true,
           "compensation": "minimal",
           "fallback": "b_pgm",
-          "chain": []
+          "chain": [],
+          "level_db": 0.0,
+          "dim": false,
+          "dim_db": -20.0,
+          "mono": false,
+          "cut": false
         }
       ],
       "talkback": {
@@ -322,7 +327,8 @@
         },
         "level_db": 0.0,
         "dim_db": -20.0
-      }
+      },
+      "listen_mode": "pfl"
     },
     "log_level": "info"
   },
@@ -707,7 +713,21 @@
         ],
         "permission": "console.build"
       }
-    }
+    },
+    "streams": [
+      {
+        "path": "/listen.pcm",
+        "method": "GET",
+        "perm": "read",
+        "content_type": "audio/L16;rate=48000;channels=2"
+      },
+      {
+        "path": "/talk.pcm",
+        "method": "POST",
+        "perm": "operate",
+        "max_bytes": 65536
+      }
+    ]
   },
   "actions": [
     {
@@ -737,6 +757,24 @@
           "key": "id",
           "label": "Tranche ou bus",
           "options_endpoint": "/mutables"
+        }
+      ]
+    },
+    {
+      "id": "listen_mode",
+      "label": "Mode d'écoute (PFL / AFL)",
+      "endpoint": "/set",
+      "body": {
+        "path": "listen_mode"
+      },
+      "params": [
+        {
+          "key": "value",
+          "label": "Mode",
+          "options": [
+            "pfl",
+            "afl"
+          ]
         }
       ]
     }
@@ -876,6 +914,33 @@
               },
               "field": {
                 "level_db": "matrix_source.level_db"
+              }
+            },
+            {
+              "label": "Moniteur",
+              "fields": {
+                "level_db": {
+                  "field": "listen.level_db",
+                  "label": "Niveau"
+                },
+                "dim": {
+                  "field": "listen.dim",
+                  "label": "Dim",
+                  "live": "/doc?live=1"
+                },
+                "dim_db": {
+                  "field": "listen.dim_db",
+                  "label": "Atténuation dim"
+                },
+                "mono": {
+                  "field": "listen.mono",
+                  "label": "Mono"
+                },
+                "cut": {
+                  "field": "listen.cut",
+                  "label": "Cut",
+                  "live": "/doc?live=1"
+                }
               }
             }
           ]

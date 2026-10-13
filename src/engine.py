@@ -27,6 +27,12 @@ Conventions
 - Écoute (bus `listen`, au plus un) : chaque tranche et chaque bus (group/master/aux/matrix) a un départ
   PFL permanent, pris AVANT le premier mute/fader (`console_model.pfl_tap`), gain 0/1 en rampe selon son
   `pfl` ; tant qu'AUCUN n'est actif le bus porte le `fallback` (gain en rampe inverse). Étage final.
+  AFL (`listen_mode` = "afl") : même départ permanent, mais pris en FIN de chaîne (après fader et pan =
+  ce qui part vers le mix ; le mute est donc entendu). Les deux prises existent toujours (alignées
+  statiquement) : seul leur gain 0/1 en rampe suit le mode, rien d'autre ne bouge. Prises confondues
+  (aucun mute/fader avant la fin de chaîne) : un seul départ.
+  Contrôles de moniteur (bus d'écoute, EN SORTIE de sa chaîne) : mono (fondu enchaîné vers (L+R)·2^-1/2),
+  puis un gain unique en rampe = cut ? 0 : level × (dim ? dim_db : 1).
 - Ordre (`talkback`) : source = flux MXL, lue comme une entrée de tranche. Par sortie N-1 : programme
   × gain d'atténuation (dim_db si `talk`) + ordre × level_db, APRÈS la soustraction, la chaîne de sortie
   et le retard d'alignement (l'ordre n'est jamais retardé ni traité), juste avant le témoin « over ».
@@ -65,15 +71,18 @@ except ImportError:                                  # utilisé comme module de 
 
 _VP, _I, _F, _D = ctypes.c_void_p, ctypes.c_int, ctypes.c_float, ctypes.c_double
 GEN_TONE_HZ = 1000.0
-PLAN_ABI = 3                                    # doit égaler dsp_plan_abi_version() du .so
+WEB_FLOW = "@web_talkback"                      # flux d'entrée fictif de l'ordre « web » (fourni par le runtime, jamais lu sur MXL)
+MONO_K = float(np.float32(2.0 ** -0.5))         # moniteur MONO : (L+R)·k, loi −3 dB du moteur
+PLAN_ABI = 4                                    # doit égaler dsp_plan_abi_version() du .so
 SLOT_N = 13        # slot de mesure : 0 crête, 1 Σ², 2 n, 3 GR, 4 gate, 5-6 crête/canal, 7-8 Σ²/canal, 9-10 GR/canal, 11-12 gate/canal
 OP_DTYPE = np.dtype([("i", np.int32, 8), ("d", np.float64, 2), ("p", np.uint64, 6)])   # 96 octets
 (OP_INPUT, OP_GEN_TONE, OP_GEN_PINK, OP_GAIN, OP_PAN, OP_BIQUAD, OP_EQ4, OP_COMP, OP_GATE,
  OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER,
- OP_BP_SAVE, OP_BP_MIX, OP_MIXF) = range(1, 21)
+ OP_BP_SAVE, OP_BP_MIX, OP_MIXF, OP_MONO) = range(1, 22)
 _SIGS = {
     "gain_ramp": (None, [_VP, _VP, _I, _F, _F]),
     "xfade": (None, [_VP, _VP, _I, _F, _F]),
+    "mono_xfade": (None, [_VP, _VP, _I, _F, _F, _F]),
     "mix_add": (None, [_VP, _VP, _I, _F, _F]),
     "mix_add64": (None, [_VP, _VP, _I, _F, _F]),            # accumulateur de bus float64
     "acc_add": (None, [_VP, _VP, _I]),
@@ -258,6 +267,10 @@ class Plan:
         self._tb_refresh = []                    # rafraîchissements des gains d'ordre (niveau/atténuation vivants)
         self._pfl_nodes = []                     # nœuds du document qui portent `pfl`
         self._listen_refresh = lambda: None
+        self._solo = {}                          # id du nœud -> (gain PFL, gain AFL ou None)
+        self._solo_refresh = []                  # rafraîchissements des gains PFL/AFL (changement de listen_mode)
+        self.listen_out = None                   # tampon de sortie du bus d'écoute (après contrôles de moniteur)
+        self.talk_web = False                    # l'ordre vient du navigateur (flux fictif WEB_FLOW)
         self.outputs = {}                        # oid -> (Buf)
         self.latency = {}                        # oid -> latence de traitement (échantillons)
         self.inputs_needed = set()
@@ -315,6 +328,7 @@ class Plan:
         if listen:                               # PFL : départs statiques (cf. console_model.latency_report)
             for s in d["strips"]:
                 feeds.setdefault(listen["id"], []).append(tap(s, cm.pfl_tap(s["chain"])))
+                feeds[listen["id"]].append(tap(s, cm.afl_tap(s["chain"])))
         for b in buses.values():
             if b["kind"] == "group":
                 for t in b.get("route_to", []):
@@ -328,8 +342,8 @@ class Plan:
             else:
                 ins = list(feeds.get(bid, [])) + [bus_out(g) for g in groups_to.get(bid, [])]
             if b["kind"] == cm.LISTEN:
-                ins += [bus_in(o["id"]) + latc(cm._upto(o["chain"], cm.pfl_tap(o["chain"])))
-                        for o in buses.values() if o["kind"] in cm.PFL_KINDS]
+                ins += [bus_in(o["id"]) + latc(cm._upto(o["chain"], tp(o["chain"])))
+                        for o in buses.values() if o["kind"] in cm.PFL_KINDS for tp in (cm.pfl_tap, cm.afl_tap)]
                 if b.get("fallback") in buses:
                     ins.append(bus_out(b["fallback"]))
             return max(ins, default=0)
@@ -699,6 +713,8 @@ class Plan:
                     dcopy.append((cp, lat))
             ops, cur, lat = self._chain(s["chain"], buf0, sp, slot, tap_cb)
             strip_ops += ops
+            if listen and pfl_after != cm.afl_tap(s["chain"]):       # AFL : fin de chaîne (cf. _pfl_op)
+                strip_ops.append(self._pfl_op(s, sp, cur, lat, afl=True))
             self._slot_nch[("strip", sid)] = cur.nch
             if self.metering:
                 strip_ops.append(self._meter_op(cur, slot, None, None))
@@ -760,6 +776,10 @@ class Plan:
             self._bus_ops(b, acc[bid], bus32[bid])
             if b.get("output"):
                 self._finish_output(bid, bus32[bid])
+            self.listen_out = self.outputs.get(bid) if b.get("output") else bus32[bid]
+        if listen is not None:                   # `listen_mode` : racine du document (chemin à un seul segment)
+            self.ctl[""] = _Ctl(d, {"listen_mode": lib["fields"]["listen_mode"]},
+                                lambda: [fn() for fn in self._solo_refresh], strip_params=False)
         for pool in (self._pool, self._pool64):
             pool.finish()
             for b in pool.bufs:
@@ -911,8 +931,12 @@ class Plan:
                 if eid == pfl_after:
                     ops.append(self._pfl_op(b, "buses.%s" % b["id"], cur, lat))
             tap_cb = pfl_tap_cb
-        ops, _, _ = self._chain(b["chain"], buf, "buses.%s" % bid, slot, tap_cb, lat0)
+        ops, cur, lat = self._chain(b["chain"], buf, "buses.%s" % bid, slot, tap_cb, lat0)
         self.ops += ops
+        if tap_cb is not None and cm.pfl_tap(b["chain"]) != cm.afl_tap(b["chain"]):
+            self.ops.append(self._pfl_op(b, "buses.%s" % bid, cur, lat, afl=True))
+        if b["kind"] == cm.LISTEN:
+            self.ops += self._monitor_ops(b, cur)
         if self.metering:
             extra = None
             if b["width"] == 2:
@@ -986,19 +1010,64 @@ class Plan:
         self._finish_output(s["id"] + "/mixminus_out", cur, self._talk_ctl(s, mo))
 
     # ------------------------------------------------------------------ écoute (PFL) et ordre
-    def _pfl_op(self, node, path, cur, lat):
-        """Départ PFL permanent de `node` (tranche ou bus) vers le bus d'écoute, pris en `cur`
-        (latence `lat`). Gain 0/1 en rampe selon node["pfl"] ; commande `<path>.pfl`."""
+    def _solo_target(self, node, tap, same):
+        """Gain cible (0/1) d'un départ d'écoute : `pfl` du nœud ET prise choisie par `listen_mode`.
+        Prises confondues (`same`) : un seul départ, indifférent au mode."""
+        if not node["pfl"]:
+            return 0.0
+        return 1.0 if same or self.doc["listen_mode"] == tap else 0.0
+
+    def _pfl_op(self, node, path, cur, lat, afl=False):
+        """Départ d'écoute permanent de `node` (tranche ou bus) vers le bus d'écoute : prise PFL (avant le
+        premier mute/fader) ou, avec afl=True, prise AFL (fin de chaîne = ce qui va au mix), pris en `cur`
+        (latence `lat`). Gain 0/1 en rampe selon node["pfl"] et listen_mode ; commande `<path>.pfl`.
+        Les deux départs d'un nœud existent TOUJOURS (alignés statiquement) : changer de mode ne fait que
+        permuter deux gains, aucune autre sortie ne bouge."""
         listen, owner = self._listen, node["id"]
-        g = self._st(owner + "/pfl", ("gain",), lambda: Gain(1.0 if node["pfl"] else 0.0))
-        self._pfl_nodes.append(node)
+        chain = node.get("chain") or []
+        same = cm.pfl_tap(chain) == cm.afl_tap(chain)
+        tap = "afl" if afl else "pfl"
+        g = self._st(owner + "/" + tap, ("gain",), lambda: Gain(self._solo_target(node, tap, same)))
+        if not afl:
+            self._pfl_nodes.append(node)
+
+            def refresh_all():
+                for n_, t_, g_ in self._solo[owner]:
+                    g_.target = self._solo_target(node, t_, same)
+                self._listen_refresh()
+            self._solo[owner] = []
+            self._solo_refresh.append(refresh_all)
+            self.ctl[path] = _Ctl(node, {"pfl": self.lib["fields"]["pfl"]}, refresh_all, strip_params=False)
+        self._solo[owner].append((owner, tap, g))
+        g.target = self._solo_target(node, tap, same)
+        return self._feed("pfl", path + "." + tap, owner + "/" + tap + "/align", g, cur, lat, listen, self._acc)
+
+    def _monitor_ops(self, b, buf):
+        """Contrôles de moniteur du bus d'écoute, EN SORTIE de sa chaîne (donc avant la mesure et la sortie) :
+        mono (fondu enchaîné vers (L+R)·MONO_K, stéréo seulement) puis UN gain en rampe
+        = cut ? 0 : level × (dim ? dim_db : 1). Défauts (0 dB, rien d'actif) : aucune opération coûteuse."""
+        bid, path, f = b["id"], "buses.%s" % b["id"], self.lib["fields"]
+        gt = lambda: 0.0 if b["cut"] else db_lin(b["level_db"]) * (db_lin(b["dim_db"]) if b["dim"] else 1.0)
+        mt = lambda: 1.0 if (b["mono"] and buf.nch == 2) else 0.0
+        gg = self._st("listen_gain:" + bid, ("gain",), lambda: Gain(gt()))
+        mg = self._st("listen_mono:" + bid, ("gain",), lambda: Gain(mt()))
 
         def refresh():
-            g.target = 1.0 if node["pfl"] else 0.0
-            self._listen_refresh()
-        g.target = 1.0 if node["pfl"] else 0.0
-        self.ctl[path] = _Ctl(node, {"pfl": self.lib["fields"]["pfl"]}, refresh, strip_params=False)
-        return self._feed("pfl", path + ".pfl", owner + "/pfl/align", g, cur, lat, listen, self._acc)
+            gg.target, mg.target = gt(), mt()
+        refresh()
+        self.ctl[path] = _Ctl(b, {k: f["listen." + k] for k in cm.LISTEN_FIELDS}, refresh, strip_params=False)
+        ops = []
+        if buf.nch == 2:
+            mono, B = self.F.mono_xfade, self.B
+
+            def run():
+                m0, m1 = mg.cur, mg.target
+                mono(buf.p[0], buf.p[1], B, m0, m1, MONO_K)
+                mg.cur = m1
+            ops.append(Op("monitor_mono", run, 1, path + ".mono",
+                          lambda: [_row(OP_MONO, (), (MONO_K,), (buf.p[0], _addr(mg.a)))]))
+        ops.append(self._gain_op(gg, buf, path + ".level"))
+        return ops
 
     def _build_talkback_input(self, strip_ops):
         """Entrée de l'ordre : lue comme une entrée de tranche (inputs_needed), à l'index commun.
@@ -1011,11 +1080,14 @@ class Plan:
         f = self.lib["fields"]
         self.ctl["talkback"] = _Ctl(tb, {"level_db": f["talkback.level_db"], "dim_db": f["talkback.dim_db"]},
                                     lambda: [fn() for fn in self._tb_refresh], strip_params=False)
-        if not tb["input"].get("flow") or not any(s.get("mixminus_out") for s in d["strips"]):
+        web = tb["input"].get("kind") == "web"
+        self.talk_web = web
+        if (not web and not tb["input"].get("flow")) or not any(s.get("mixminus_out") for s in d["strips"]):
             return
         self._tbbuf = self._buf(len(tb["input"]["channels"]))
         miss = self._st("missing:talkback", ("cnt",), lambda: np.zeros(1, np.int64))
-        strip_ops.append(self._input_op({"id": "talkback", "input": tb["input"]}, self._tbbuf, miss))
+        inp = ({"kind": "flow", "flow": WEB_FLOW, "channels": [0]} if web else tb["input"])
+        strip_ops.append(self._input_op({"id": "talkback", "input": inp}, self._tbbuf, miss))
         slot = self.slots.setdefault(("talkback", "tb"), np.zeros(SLOT_N))
         self._slot_nch[("talkback", "tb")] = self._tbbuf.nch
         if self.metering:
@@ -1160,7 +1232,7 @@ class Plan:
         montent en rampe sur le bloc suivant ; un paramètre qui change une latence lève
         StructureChange. Valeur hors bornes : ValueError."""
         parts = path.split(".")
-        for n in range(len(parts) - 1, 0, -1):
+        for n in range(len(parts) - 1, -1, -1):          # n = 0 : la racine du document (clé "")
             ctl = self.ctl.get(".".join(parts[:n]))
             if ctl is not None:
                 rest = parts[n:]
@@ -1256,17 +1328,26 @@ class Plan:
         if self._listen is not None:
             on_s = [s["id"] for s in d["strips"] if s.get("pfl")]
             on_b = [b["id"] for b in d["buses"] if b.get("pfl")]
-            out["listen"] = {"bus": self._listen["id"], "fallback": self._listen.get("fallback") or None,
+            lb = self._listen
+            out["listen"] = {"bus": lb["id"], "fallback": lb.get("fallback") or None,
+                             "mode": d["listen_mode"], "level_db": lb["level_db"], "dim": lb["dim"],
+                             "dim_db": lb["dim_db"], "mono": lb["mono"], "cut": lb["cut"],
                              "pfl_strips": on_s, "pfl_buses": on_b,
                              "source": "pfl" if (on_s or on_b) else ("fallback" if self._listen.get("fallback") else "none")}
         tb = d.get("talkback")
         if isinstance(tb, dict):
             wired = self._tbbuf is not None
-            out["talkback"] = {"flow": tb["input"].get("flow", ""), "channels": list(tb["input"]["channels"]),
+            out["talkback"] = {"kind": tb["input"].get("kind", "flow"), "flow": tb["input"].get("flow", ""),
+                               "channels": list(tb["input"]["channels"]),
                                "wired": wired, "level_db": tb["level_db"], "dim_db": tb["dim_db"],
                                "active": [s["id"] for s in d["strips"]
                                           if wired and (s.get("mixminus_out") or {}).get("talk")]}
         return out
+
+    def listen_block(self):
+        """Copie du dernier bloc du bus d'écoute (largeur, B) float32, après contrôles de moniteur ; None sans
+        bus d'écoute. À appeler depuis le fil qui appelle `process` (le tampon est réécrit au bloc suivant)."""
+        return None if self.listen_out is None else self.listen_out.arr.copy()
 
     def reset_over(self):
         """Lève le verrou « over » de toutes les sorties (et remet les comptes à zéro)."""

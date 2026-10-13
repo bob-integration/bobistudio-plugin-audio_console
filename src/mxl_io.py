@@ -19,6 +19,7 @@ ainsi que l'horloge TAI. Toute la politique « jamais bloquer, jamais muet » es
 import collections
 import math
 import threading
+import time
 
 import numpy as np
 
@@ -333,3 +334,241 @@ class Pacer:
                     p.put(s + pos, arr[:, pos:pos + k])
             done += 1
             self.chunks += 1
+
+
+# ═══ flux audio HTTP : écoute (bus d'écoute -> navigateur) et ordre web (navigateur -> entrée de l'ordre) ═══
+# Dans ce module pour être livré avec lui (aucun fichier de plus dans `files` du manifeste). PUR : le HTTP est
+# dans control.py, les appels `push` / `pull` dans runtime.py.
+# Contrat de /listen.pcm : int16 petit-boutiste entrelacé stéréo 48 kHz, un morceau par bloc de 10 ms (480
+# trames) depuis le bord vif ; un client lent perd de l'audio (le plus ancien) et ne ralentit jamais le moteur.
+CHUNK_FRAMES = 480                 # 10 ms
+MAX_LISTENERS = 4
+CLIENT_QUEUE = 100                 # morceaux gardés par client (1 s) ; au-delà on jette le plus ancien
+
+TALK_TARGET_MS = 60.0
+TALK_MAX_MS = 250.0
+TALK_TIMEOUT_MS = 200.0
+TALK_MIN_FRAMES, TALK_MAX_FRAMES = 240, 4800
+TALK_RESYNC_SEQ = 1000             # saut de numéro de séquence au-delà duquel on resynchronise (client relancé)
+
+
+def to_pcm16(x):
+    """float32 (n,) ou (2, n) -> int16 (entrelacé si 2 rangées). Arrondi au plus proche, saturé."""
+    y = np.rint(np.clip(np.asarray(x, np.float32) * 32768.0, -32768.0, 32767.0)).astype(np.int16)
+    return y if y.ndim == 1 else np.ascontiguousarray(y.T).reshape(-1)
+
+
+class ListenClient:
+    def __init__(self, hub, mono):
+        self.hub, self.mono = hub, mono
+        self.q = collections.deque()
+        self.cv = threading.Condition()
+        self.dropped = 0
+        self.closed = False
+
+    def _put(self, data):
+        with self.cv:
+            if len(self.q) >= CLIENT_QUEUE:
+                self.q.popleft()               # client lent : on perd le plus ancien, le bord vif reste proche
+                self.dropped += 1
+            self.q.append(data)
+            self.cv.notify()
+
+    def get(self, timeout=1.0):
+        with self.cv:
+            if not self.q and not self.closed:
+                self.cv.wait(timeout)
+            return self.q.popleft() if self.q else None
+
+    def close(self):
+        self.closed = True
+        self.hub._remove(self)
+
+
+class ListenHub:
+    """Distribue les blocs du bus d'écoute à au plus MAX_LISTENERS clients, par morceaux de 480 trames."""
+
+    def __init__(self, max_clients=MAX_LISTENERS):
+        self.max_clients = max_clients
+        self.lock = threading.Lock()
+        self.clients = []
+        self._carry = np.zeros((2, 0), np.float32)
+        self.chunks = 0
+        self.dropped = 0                # morceaux perdus par des clients lents (cumul, clients partis compris)
+
+    def open(self, mono=False):
+        """Nouveau client au bord vif, ou None s'il y a déjà max_clients écouteurs."""
+        with self.lock:
+            if len(self.clients) >= self.max_clients:
+                return None
+            c = ListenClient(self, mono)
+            if not self.clients:
+                self._carry = np.zeros((2, 0), np.float32)       # repart d'un bord de morceau
+            self.clients.append(c)
+            return c
+
+    def _remove(self, c):
+        with self.lock:
+            if c in self.clients:
+                self.clients.remove(c)
+                self.dropped += c.dropped
+
+    def count(self):
+        return len(self.clients)
+
+    def push(self, block):
+        """block : float32 (largeur 1|2, B). Jamais bloquant (verrou bref, files bornées)."""
+        if not self.clients:
+            return
+        b = np.asarray(block, np.float32)
+        if b.shape[0] == 1:
+            b = np.concatenate([b, b])
+        with self.lock:
+            clients = list(self.clients)
+            self._carry = np.concatenate([self._carry, b], axis=1) if self._carry.shape[1] else b
+            while self._carry.shape[1] >= CHUNK_FRAMES:
+                ch, self._carry = self._carry[:, :CHUNK_FRAMES], self._carry[:, CHUNK_FRAMES:]
+                stereo = to_pcm16(ch).tobytes()
+                mono = None
+                self.chunks += 1
+                for c in clients:
+                    if c.mono:
+                        if mono is None:
+                            mono = to_pcm16(0.5 * (ch[0] + ch[1])).tobytes()
+                        c._put(mono)
+                    else:
+                        c._put(stereo)
+
+    def stats(self):
+        with self.lock:
+            return {"clients": len(self.clients), "max": self.max_clients, "chunks": self.chunks,
+                    "dropped": self.dropped + sum(c.dropped for c in self.clients)}
+
+
+class TalkJitter:
+    """Tampon de gigue de l'ordre web. Les paquets (numéro de séquence + int16 mono) sont remis en ordre ;
+    la lecture démarre quand `target_ms` sont en tampon, et s'arrête (silence + compteur) quand il se vide,
+    puis RE-ARME le préremplissage. Au-delà de `max_ms` on jette les paquets les plus anciens (overflow).
+    Sans paquet depuis `timeout_ms` : source inactive, silence, tampon vidé (un redémarrage ne rejoue pas
+    de l'audio périmé). `clock` injectable (tests)."""
+
+    def __init__(self, target_ms=TALK_TARGET_MS, max_ms=TALK_MAX_MS, timeout_ms=TALK_TIMEOUT_MS,
+                 clock=time.monotonic):
+        self.target = int(target_ms * FS / 1000)
+        self.max = int(max_ms * FS / 1000)
+        self.timeout = timeout_ms / 1000.0
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.reset_counters()
+        self._clear()
+
+    def reset_counters(self):
+        self.packets = self.underruns = self.overflows = 0
+        self.lost = self.late = self.resyncs = self.rejected = 0
+        self.last_seq = None
+
+    def _clear(self):
+        self.pkts = {}                 # seq -> int16 (n,)
+        self.cur = np.zeros(0, np.float32)     # échantillons du paquet en cours de lecture
+        self.next_seq = None
+        self.playing = False
+        self.started = False            # la lecture a déjà démarré une fois (avant : un numéro plus bas recule le départ)
+        self.last_rx = None
+
+    def _buffered(self):
+        return self.cur.size + sum(p.size for p in self.pkts.values())
+
+    # ------------------------------------------------------------------ côté réseau
+    def put(self, seq, samples):
+        """Un paquet. Retourne False s'il est rejeté (taille hors 240..4800 trames)."""
+        x = np.asarray(samples, np.int16)
+        if not (TALK_MIN_FRAMES <= x.size <= TALK_MAX_FRAMES):
+            with self.lock:
+                self.rejected += 1
+            return False
+        now = self.clock()
+        with self.lock:
+            if self.last_rx is not None and now - self.last_rx > self.timeout:
+                self._clear()                              # source revenue après un silence : repart à neuf
+            self.last_rx = now
+            self.packets += 1
+            self.last_seq = seq
+            if self.next_seq is None:
+                self.next_seq = seq
+            elif abs(seq - self.next_seq) > TALK_RESYNC_SEQ:
+                self.resyncs += 1                          # client relancé (numérotation repartie)
+                self._clear()
+                self.last_rx = now
+                self.next_seq = seq
+            if seq < self.next_seq and not self.started and seq not in self.pkts:
+                self.next_seq = seq                        # désordre AVANT le départ de la lecture : on recule le départ
+            if seq < self.next_seq or seq in self.pkts:
+                self.late += 1                             # déjà passé ou en double
+                return True
+            self.pkts[seq] = x
+            while self._buffered() > self.max:             # overflow : le plus ancien part
+                old = min(self.pkts) if self.pkts else None
+                if old is None:
+                    self.cur = self.cur[self.cur.size - self.max:]
+                else:
+                    del self.pkts[old]
+                    if old == self.next_seq:
+                        self.next_seq = old + 1
+                self.overflows += 1
+            return True
+
+    # ------------------------------------------------------------------ côté moteur
+    def active(self):
+        return self.last_rx is not None and self.clock() - self.last_rx <= self.timeout
+
+    def _refill(self):
+        """Amène le prochain paquet dans `cur` ; True si fait. Un trou (paquet manquant) est abandonné quand
+        le tampon contient déjà de quoi lire au-delà : on compte `lost` et on saute."""
+        if not self.pkts:
+            return False
+        if self.next_seq in self.pkts:
+            p = self.pkts.pop(self.next_seq)
+            self.next_seq += 1
+        else:
+            nxt = min(self.pkts)
+            if self._buffered() < self.target:             # on attend encore le retardataire
+                return False
+            self.lost += nxt - self.next_seq
+            p = self.pkts.pop(nxt)
+            self.next_seq = nxt + 1
+        self.cur = np.concatenate([self.cur, p.astype(np.float32) / 32768.0])
+        return True
+
+    def pull(self, n):
+        """n échantillons float32 (silence quand il n'y a rien à jouer)."""
+        out = np.zeros(n, np.float32)
+        with self.lock:
+            if self.last_rx is None:
+                return out
+            if self.clock() - self.last_rx > self.timeout:
+                self._clear()                              # inactive : silence, tampon rendu
+                return out
+            if not self.playing:
+                if self._buffered() < self.target:
+                    return out
+                self.playing = self.started = True
+            filled = 0
+            while filled < n:
+                if self.cur.size == 0 and not self._refill():
+                    break
+                k = min(n - filled, self.cur.size)
+                out[filled:filled + k] = self.cur[:k]
+                self.cur = self.cur[k:]
+                filled += k
+            if filled < n:                                 # vide en plein jeu : sous-alimentation
+                self.underruns += 1
+                self.playing = False
+        return out
+
+    def stats(self):
+        with self.lock:
+            return {"active": self.active(), "buffer_ms": round(self._buffered() * 1000.0 / FS, 2),
+                    "playing": self.playing, "packets": self.packets, "underruns": self.underruns,
+                    "overflows": self.overflows, "lost": self.lost, "late": self.late,
+                    "resyncs": self.resyncs, "rejected": self.rejected, "last_seq": self.last_seq,
+                    "target_ms": self.target * 1000.0 / FS, "max_ms": self.max * 1000.0 / FS}

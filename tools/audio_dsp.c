@@ -20,8 +20,9 @@
 #define M_PI 3.14159265358979323846
 #endif
 #define DSP_FS 48000.0
-#define DSP_ABI 4   /* 2 : + dsp_plan_run ; 3 : + accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ;
-                       4 : + dsp_xfade (bypass de module), mesures par canal, PFL/écoute, ordre (talkback) */
+#define DSP_ABI 5   /* 2 : + dsp_plan_run ; 3 : + accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ;
+                       4 : + dsp_xfade (bypass de module), mesures par canal, PFL/écoute, ordre (talkback) ;
+                       5 : + dsp_mono_xfade (contrôle MONO du moniteur d'écoute) */
 #define LOG2_10_OVER_20 0.16609640474436813 /* 10^(x/20) = 2^(x * ce facteur) */
 #define DB_PER_LOG2 6.020599913279624       /* 20*log10(v) = 6.0206 * log2(v) */
 
@@ -78,6 +79,22 @@ void dsp_xfade(float *io, const float *dry, int n, float w0, float w1) {
     for (int i = 0; i < n; i++) {
         const float a = w0 + step * (float)(i + 1);
         io[i] = io[i] * a + dry[i] * (1.0f - a);
+    }
+}
+
+/* Moniteur MONO (bus d'écoute stéréo, en place) : s = k·(L+R) ; chaque canal passe de lui-même à s par un
+ * fondu enchaîné de poids m(i) = m0 + (m1-m0)*(i+1)/n (même rampe que dsp_gain_ramp : dernier échantillon =
+ * m1 exactement). Mono établi (m == 1) : sortie = s EXACTE ; stéréo établi (m0 == m1 == 0) : rien n'est touché
+ * (pas même une multiplication par 1 : un NaN reste où il est). k = 2^-1/2 (loi −3 dB du moteur). */
+void dsp_mono_xfade(float *l, float *r, int n, float m0, float m1, float k) {
+    if (m0 == 0.0f && m1 == 0.0f) return;
+    const float step = (m1 - m0) / (float)n;
+    for (int i = 0; i < n; i++) {
+        const float m = m0 + step * (float)(i + 1);
+        const float s = k * (l[i] + r[i]);
+        const float a = 1.0f - m;
+        l[i] = l[i] * a + s * m;
+        r[i] = r[i] * a + s * m;
     }
 }
 

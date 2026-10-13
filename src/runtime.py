@@ -101,6 +101,8 @@ class Console:
         self._stop = threading.Event()
         self.running = False
         self.pacer = mxl_io.Pacer(io)
+        self.listen_hub = mxl_io.ListenHub()       # /listen.pcm : sortie du bus d'écoute vers le navigateur
+        self.talk_jb = mxl_io.TalkJitter()         # /talk.pcm : micro du navigateur (ordre « web »)
         self.margin = lib["console"]["read_margin_samples"]
         self.r0 = None
         self.history = {}
@@ -166,10 +168,19 @@ class Console:
         t0 = time.perf_counter()
         inputs = {}
         for flow in plan.inputs_needed:
+            if flow == engine.WEB_FLOW:             # ordre web : tampon de gigue, pas un flux MXL (silence si inactif)
+                inputs[flow] = self.talk_jb.pull(B)[None, :]
+                continue
             a = io.read(flow, self.r0, B)
             if a is not None:
                 inputs[flow] = a
+        if plan.talk_web and engine.WEB_FLOW not in plan.inputs_needed:
+            self.talk_jb.pull(B)                    # ordre web non câblé : le tampon est quand même vidé (pas d'overflow)
         outs = plan.process(inputs)
+        if self.listen_hub.count():
+            blk = plan.listen_block()
+            if blk is not None:
+                self.listen_hub.push(blk)
         self.pacer.push(self.r0 + B + M, outs, mxl_io.chunk_size(B))
         dt = time.perf_counter() - t0
         self.r0 += B
@@ -329,6 +340,16 @@ class Console:
                     "latency_jump": jumps, "reused": sorted(plan.reused)}
 
     # ------------------------------------------------------------------ état publié
+    def _live(self, plan):
+        """`plan.live_state()` complété de ce que le moteur ignore : flux d'écoute servis, tampon de gigue web."""
+        ls = plan.live_state()
+        if ls["listen"] is not None:
+            ls["listen"]["stream"] = self.listen_hub.stats()
+        if ls["talkback"] is not None and plan.talk_web:
+            tj = self.talk_jb.stats()
+            ls["talkback"].update({"source_active": tj.pop("active")}, **tj)
+        return ls
+
     def state(self):
         with self.cl:
             plan, pend = self.plan, self._pending
@@ -363,7 +384,7 @@ class Console:
             "executor": plan.executor,
             # fonctions vivantes : modules bypassés, départs coupés, écoute (PFL actifs, source), ordre
             # (câblé ?, sorties N-1 qui reçoivent l'ordre) ; None si le document n'en porte pas
-            **plan.live_state(),
+            **self._live(plan),
             "kernel": self.kernel,
             "running": self.running,
         }

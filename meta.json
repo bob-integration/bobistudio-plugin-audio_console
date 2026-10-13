@@ -1,6 +1,11 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.0",
   "changelog": [
+    {
+      "version": "0.4.0",
+      "date": "2026-10-13",
+      "notes": "Section Monitoring. Moniteur d'écoute : niveau (−∞..+10 dB), dim + atténuation, mono (loi −3 dB), cut, sur le bus listen ; listen_mode PFL | AFL (AFL = fin de chaîne ; prises alignées statiquement, changer de mode ne déplace aucune autre sortie). dim et cut momentanés, non persistés. Ordre depuis le micro du navigateur : talkback.input {kind:\"web\"}, tampon de gigue 60/250 ms, silence après 200 ms. Flux HTTP déclarés (control.streams) : GET /listen.pcm (int16 LE stéréo 48 kHz, 10 ms par morceau, 4 écouteurs) et POST /talk.pcm. Interface : panneau Monitoring (écoute, écoute dans le navigateur, ordre au micro MXL ou navigateur). Noyau ABI 5 (dsp_mono_xfade)."
+    },
     {
       "version": "0.3.0",
       "date": "2026-10-13",

@@ -19,6 +19,23 @@
   "use strict";
 
   const TYPE = "audio_console";
+
+  // ★ ONE TABLE for every engine path / stream the monitoring section relies on (assumed names:
+  // adjust here only). Bus paths take the listen bus id.
+  const PATHS = {
+    listenLevel: (id) => "buses." + id + ".level_db",
+    listenDim: (id) => "buses." + id + ".dim",
+    listenDimDb: (id) => "buses." + id + ".dim_db",
+    listenMono: (id) => "buses." + id + ".mono",
+    listenCut: (id) => "buses." + id + ".cut",
+    listenMode: "listen_mode",              // "pfl" | "afl"   (console level)
+    talkLevel: "talkback.level_db",
+    talkDim: "talkback.dim_db",
+    talkOf: (base) => base + ".mixminus_out.talk",
+    listenStream: "/listen.pcm",            // GET  audio/L16;rate=48000;channels=2, chunked
+    talkStream: "/talk.pcm",                // POST ?seq=N&ch=1, int16 LE mono 48 kHz, 20 ms
+    cablesPage: "/cables",
+  };
   let EL = null, VMID = null, BASE = null, PUBLIC = false, TOAST = () => {};
   let DOC = null, STATE = null;          // live document, last /state
   let VIEW = "console";                  // "console" (compact, default) | "detail" | "chain"
@@ -30,7 +47,8 @@
   let ME = { restricted: false, zones: [] };        // /api/console-zones/<vmid>/me
   let CURDIS = false;                                // controls being built are not operable by this user
   const ZUI = { open: false, users: [], groups: [], grants: null, err: null, sel: {}, draft: "" };
-  let ZEL = null, lastMeAt = 0;
+  let ZEL = null, MEL = null, lastMeAt = 0;
+  const MON = { open: false, micMeter: null, lstMeter: null, stat: null };
 
   // ★ PUBLIC-PAGE CONTRACT: every URL goes through api().
   // Orchestrator zone API: NOT behind the plugin proxy, so it does not exist on a public page.
@@ -284,7 +302,7 @@
     const needsTalk = opts.needsTalk, dis0 = PUBLIC || CURDIS;
     const inst = mk("toggle", host, Object.assign({ mode: "momentary" }, opts));
     if (needsTalk) TEXTS.push(() => inst.setDisabled(dis0 || !talkOk()));
-    inst.on("change", (on) => { if (on) HELD.add(path); else HELD.delete(path); sendSet(path, !!on); });
+    inst.on("change", (on) => { if (on) HELD.add(path); else HELD.delete(path); sendSet(path, !!on); micGate(); });
     SYNC.push(() => { if (HELD.has(path) || writing(path)) return; const v = getAt(DOC, path); if (v !== undefined) inst.set(!!v); });
     return inst;
   }
@@ -351,8 +369,14 @@
       zb.on("change", (v) => { ZUI.open = !!v; if (ZUI.open) loadZoneData().then(render); else render(); });
       shell.zb = zb;
     }
+    {
+      const mb = BC().create("toggle", div("ac-zbtn", views), { label: T("monitoring", "Monitoring"), value: MON.open });
+      mb.on("change", (v) => { MON.open = !!v; render(); });
+    }
     ZEL = div("ac-zhost", root); ZEL.hidden = true;
     root.insertBefore(ZEL, ELV);
+    MEL = div("ac-zhost", root); MEL.hidden = true;
+    root.insertBefore(MEL, ELV);
     shell.stat = {
       cpu: BC().create("readout", EL.querySelector("#ac-r-cpu"), { label: T("st.cpu", "CPU"), unit: "%", precision: 1 }),
       late: BC().create("readout", EL.querySelector("#ac-r-late"), { label: T("st.late", "Blocs en retard"), precision: 0 }),
@@ -377,6 +401,7 @@
     CURDIS = false;
     if (VIEW === "chain") renderChain(ELV, false); else if (VIEW === "detail") renderDetail(); else renderCompact();
     renderZones();
+    renderMonitor();
     syncAll();
     if (STATE) applyState(STATE);
     if (fid) { const n = ELV.querySelector('.ac-blk[data-id="' + fid + '"], .ac-st-label[data-id="' + fid + '"]'); if (n) n.focus({ preventScroll: true }); }
@@ -1126,6 +1151,345 @@
     CTLS.push(cb); cb.on("change", (on) => { if (on) doCreate(); });
   }
 
+
+  // ═══ Browser audio: listening (GET stream -> speakers) and microphone talkback (-> POST) ═════════
+  // Ring buffer shared by the AudioWorklet (its source is Ring.toString()) and the ScriptProcessor
+  // fallback. Interleaved stereo float32; ~60 ms jitter target; above ~150 ms it drops to the live edge.
+  class Ring {
+    constructor(frames) { this.buf = new Float32Array(frames * 2); this.cap = frames; this.r = 0; this.w = 0; this.n = 0;
+      this.target = 2880; this.maxF = 7200; this.primed = false; this.under = 0; this.dropped = 0; }
+    push(f) {
+      const nf = f.length >> 1;
+      for (let i = 0; i < nf; i++) {
+        if (this.n >= this.cap) { this.r = (this.r + 1) % this.cap; this.n--; }
+        this.buf[this.w * 2] = f[i * 2]; this.buf[this.w * 2 + 1] = f[i * 2 + 1];
+        this.w = (this.w + 1) % this.cap; this.n++;
+      }
+      if (this.n > this.maxF) { const d = this.n - this.target; this.r = (this.r + d) % this.cap; this.n -= d; this.dropped++; }
+    }
+    pull(L, R) {
+      const len = L.length;
+      if (!this.primed) { if (this.n >= this.target) this.primed = true; else { L.fill(0); R.fill(0); return; } }
+      for (let i = 0; i < len; i++) {
+        if (this.n <= 0) { this.primed = false; this.under++; for (; i < len; i++) { L[i] = 0; R[i] = 0; } return; }
+        L[i] = this.buf[this.r * 2]; R[i] = this.buf[this.r * 2 + 1];
+        this.r = (this.r + 1) % this.cap; this.n--;
+      }
+    }
+  }
+  const LISTEN_WORKLET = Ring.toString() + `
+    class LP extends AudioWorkletProcessor {
+      constructor() { super(); this.ring = new Ring(48000); this.t = 0; this.port.onmessage = (e) => this.ring.push(e.data); }
+      process(i, o) { const out = o[0]; this.ring.pull(out[0], out[1] || out[0]); this.t += out[0].length;
+        if (this.t >= 4800) { this.t = 0; this.port.postMessage({ n: this.ring.n, u: this.ring.under, d: this.ring.dropped }); } return true; }
+    }
+    registerProcessor("ac-listen", LP);`;
+  const MIC_WORKLET = `
+    class MP extends AudioWorkletProcessor {
+      process(i) { const c = i[0] && i[0][0]; if (c) this.port.postMessage(c.slice()); return true; }
+    }
+    registerProcessor("ac-mic", MP);`;
+  const workletURL = (src) => URL.createObjectURL(new Blob([src], { type: "application/javascript" }));
+  const secure = () => !!window.isSecureContext && !!window.AudioContext;
+  const dbToGain = (db) => (db === -Infinity || db <= -90 ? 0 : Math.pow(10, db / 20));
+
+  const LST = { on: false, abort: null, ctx: null, node: null, gain: null, ring: null, bufMs: 0, under: 0, dropped: 0, err: "",
+    vol: 0, muted: false, mode: "", poll: null };
+  async function listenStart() {
+    if (LST.on) return;
+    LST.err = ""; LST.on = true; LST.under = 0; LST.dropped = 0; LST.bufMs = 0;
+    LST.abort = new AbortController();
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      LST.ctx = new Ctx({ sampleRate: 48000, latencyHint: "interactive" });
+      LST.gain = LST.ctx.createGain(); LST.gain.connect(LST.ctx.destination); applyListenGain();
+      if (secure() && LST.ctx.audioWorklet) {
+        try {
+          await LST.ctx.audioWorklet.addModule(workletURL(LISTEN_WORKLET));
+          LST.node = new AudioWorkletNode(LST.ctx, "ac-listen", { outputChannelCount: [2] });
+          LST.node.port.onmessage = (e) => { LST.bufMs = e.data.n / 48; LST.under = e.data.u; LST.dropped = e.data.d; };
+          LST.mode = "worklet";
+        } catch (e) { LST.node = null; }
+      }
+      if (!LST.node) {
+        LST.ring = new Ring(48000);
+        LST.node = LST.ctx.createScriptProcessor(1024, 0, 2);
+        LST.node.onaudioprocess = (e) => LST.ring.pull(e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1));
+        LST.poll = setInterval(() => { LST.bufMs = LST.ring.n / 48; LST.under = LST.ring.under; LST.dropped = LST.ring.dropped; }, 250);
+        LST.mode = "script";
+      }
+      LST.node.connect(LST.gain);
+      const resp = await fetch(api(PATHS.listenStream), { signal: LST.abort.signal, cache: "no-store" });
+      if (!resp.ok || !resp.body) throw new Error("HTTP " + resp.status);
+      const rd = resp.body.getReader();
+      let carry = new Uint8Array(0);
+      for (;;) {
+        const { value, done } = await rd.read();
+        if (done) break;
+        let u8 = value;
+        if (carry.length) { u8 = new Uint8Array(carry.length + value.length); u8.set(carry); u8.set(value, carry.length); }
+        const n = u8.length - (u8.length % 4);
+        carry = u8.slice(n);
+        const dv = new DataView(u8.buffer, u8.byteOffset, n);
+        const f = new Float32Array(n / 2);
+        for (let i = 0; i < f.length; i++) f[i] = dv.getInt16(i * 2, true) / 32768;
+        if (LST.mode === "worklet") LST.node.port.postMessage(f, [f.buffer]); else LST.ring.push(f);
+      }
+      if (LST.on) LST.err = T("lst.ended", "Flux terminé");
+    } catch (e) {
+      if (!(e && e.name === "AbortError")) LST.err = String(e && e.message || e);
+    }
+    listenStop(true);
+  }
+  function listenStop(keepErr) {
+    LST.on = false;
+    if (LST.abort) { try { LST.abort.abort(); } catch (e) { /* done */ } LST.abort = null; }
+    if (LST.poll) { clearInterval(LST.poll); LST.poll = null; }
+    try { if (LST.node) LST.node.disconnect(); } catch (e) { /* done */ }
+    try { if (LST.ctx) LST.ctx.close(); } catch (e) { /* done */ }
+    LST.node = null; LST.ctx = null; LST.gain = null; LST.ring = null; LST.bufMs = 0;
+    if (!keepErr) LST.err = "";
+    if (MON.syncLst) MON.syncLst();
+  }
+  function applyListenGain() { if (LST.gain) LST.gain.gain.value = LST.muted ? 0 : dbToGain(LST.vol); }
+  const listenLatencyMs = () => LST.ctx ? LST.bufMs + 1000 * ((LST.ctx.baseLatency || 0) + (LST.ctx.outputLatency || 0)) : 0;
+
+  // Microphone talkback: 48 kHz mono int16, one POST every 20 ms (960 frames), <= 3 in flight.
+  const MIC = { armed: false, sending: false, ctx: null, stream: null, node: null, src: null, q: [], qn: 0, seq: 0, inflight: 0,
+    sent: 0, dropped: 0, err: "", lastPeak: -120 };
+  const talkActive = () => { for (const p of HELD) if (/\.mixminus_out\.talk$/.test(p)) return true; return TALK.latch; };
+  const TALK = { latch: false };
+  function micGate() {
+    MIC.sending = talkActive();
+    const tb = DOC && DOC.talkback;
+    if (MIC.sending && tb && tb.input && tb.input.kind === "web" && !MIC.armed && !PUBLIC) micArm();
+  }
+  async function micArm() {
+    if (MIC.armed || PUBLIC) return;
+    MIC.err = "";
+    if (!secure() || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+      MIC.err = "secure"; if (MON.syncMic) MON.syncMic(); return;
+    }
+    MIC.armed = true;
+    try {
+      MIC.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+      if (!MIC.armed) { MIC.stream.getTracks().forEach((t) => t.stop()); return; }
+      MIC.ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000 });
+      MIC.src = MIC.ctx.createMediaStreamSource(MIC.stream);
+      let ok = false;
+      if (MIC.ctx.audioWorklet) {
+        try {
+          await MIC.ctx.audioWorklet.addModule(workletURL(MIC_WORKLET));
+          MIC.node = new AudioWorkletNode(MIC.ctx, "ac-mic", { numberOfOutputs: 0 });
+          MIC.node.port.onmessage = (e) => micSamples(e.data);
+          MIC.src.connect(MIC.node); ok = true;
+        } catch (e) { MIC.node = null; }
+      }
+      if (!ok) {
+        MIC.node = MIC.ctx.createScriptProcessor(1024, 1, 1);
+        MIC.node.onaudioprocess = (e) => micSamples(new Float32Array(e.inputBuffer.getChannelData(0)));
+        MIC.src.connect(MIC.node);
+        const z = MIC.ctx.createGain(); z.gain.value = 0; MIC.node.connect(z); z.connect(MIC.ctx.destination);   // keeps the node pulled
+      }
+    } catch (e) {
+      MIC.err = (e && e.name === "NotAllowedError") ? "denied" : String(e && e.message || e);
+      micDisarm(true);
+    }
+    if (MON.syncMic) MON.syncMic();
+  }
+  function micDisarm(keepErr) {
+    MIC.armed = false;
+    try { if (MIC.node) MIC.node.disconnect(); } catch (e) { /* done */ }
+    try { if (MIC.stream) MIC.stream.getTracks().forEach((t) => t.stop()); } catch (e) { /* done */ }
+    try { if (MIC.ctx) MIC.ctx.close(); } catch (e) { /* done */ }
+    MIC.ctx = MIC.stream = MIC.node = MIC.src = null; MIC.q = []; MIC.qn = 0;
+    if (!keepErr) MIC.err = "";
+    if (MON.micMeter) MON.micMeter.set({ peak: [-120], rms: [-120] });
+    if (MON.syncMic) MON.syncMic();
+  }
+  function micSamples(f32) {
+    let pk = 0; for (let i = 0; i < f32.length; i++) { const a = Math.abs(f32[i]); if (a > pk) pk = a; }
+    MIC.lastPeak = pk > 1e-6 ? 20 * Math.log10(pk) : -120;
+    if (MON.micMeter) MON.micMeter.set({ peak: [MIC.lastPeak], rms: [MIC.lastPeak - 6] });
+    if (!MIC.sending) { MIC.q = []; MIC.qn = 0; return; }
+    const ratio = MIC.ctx ? MIC.ctx.sampleRate / 48000 : 1;
+    let x = f32;
+    if (Math.abs(ratio - 1) > 1e-3) {            // linear resample to 48 kHz
+      const n = Math.floor(f32.length / ratio); x = new Float32Array(n);
+      for (let i = 0; i < n; i++) { const p = i * ratio, k = Math.floor(p), fr = p - k; x[i] = f32[k] * (1 - fr) + (f32[k + 1] !== undefined ? f32[k + 1] : f32[k]) * fr; }
+    }
+    MIC.q.push(x); MIC.qn += x.length;
+    while (MIC.qn >= 960) {
+      const pkt = new Int16Array(960); let fill = 0;
+      while (fill < 960) {
+        const h = MIC.q[0], need = 960 - fill;
+        const take = Math.min(need, h.length);
+        for (let i = 0; i < take; i++) { const v = Math.max(-1, Math.min(1, h[i])); pkt[fill + i] = v < 0 ? v * 32768 : v * 32767; }
+        fill += take; MIC.qn -= take;
+        if (take === h.length) MIC.q.shift(); else MIC.q[0] = h.subarray(take);
+      }
+      micPost(pkt);
+    }
+  }
+  function micPost(pkt) {
+    const seq = MIC.seq++;
+    if (MIC.inflight >= 3) { MIC.dropped++; return; }            // backlogged: drop, never queue
+    MIC.inflight++;
+    fetch(api(PATHS.talkStream) + "?seq=" + seq + "&ch=1", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: pkt.buffer })
+      .then(() => { MIC.sent++; }).catch(() => { MIC.dropped++; }).finally(() => { MIC.inflight--; });
+  }
+
+  // ═══ Monitoring panel (button in the top bar) ═════════════════════════════════════════════════
+  const PFL_KINDS = ["group", "master", "aux", "matrix"];
+  function renderMonitor() {
+    MON.micMeter = MON.lstMeter = null; MON.syncLst = MON.syncMic = null;
+    if (!MEL) return;
+    MEL.innerHTML = "";
+    MEL.hidden = !MON.open;
+    if (MEL.hidden) return;
+    const box = div("ac-mon", MEL);
+    const lb = listenBus(), tb = DOC.talkback;
+    // ── Écoute ──
+    const L = div("ac-mon-sec", box);
+    div("ac-zones-title", L, esc(T("mon.listen", "Écoute")) + (lb ? " · " + esc(lb.label || lb.id) : ""));
+    if (!lb) div("ac-zones-note", L, esc(T("mon.no_listen", "Aucun bus d'écoute dans cette console (kind « listen »).")));
+    if (lb && !PUBLIC) {
+      const g1 = div("ac-mon-row", L);
+      // source: PFL list + clear
+      const src = div("ac-mon-src", g1);
+      div("ac-sec", src, esc(T("mon.source", "Source")));
+      const pl = div("ac-mon-pfl", src);
+      TEXTS.push(() => {
+        const l = STATE && STATE.listen; if (!l) { pl.textContent = ""; return; }
+        const ids = (l.pfl_strips || []).concat(l.pfl_buses || []);
+        pl.textContent = ids.length ? ids.map((i) => { const it = findItem(i); return it ? (it.o.label || i) : i; }).join(" · ")
+          : (l.source === "fallback" ? fmt(T("listen.fallback", "repli : {b}"), { b: busLabel(l.fallback) }) : T("listen.none", "rien"));
+      });
+      const clr = mk("toggle", div("", src), { label: T("mon.clear_pfl", "Effacer les PFL"), mode: "momentary", size: "small", tone: "warn" });
+      clr.on("change", (on) => { if (!on) return;
+        const l = STATE && STATE.listen; if (!l) return;
+        (l.pfl_strips || []).forEach((i) => sendSet("strips." + i + ".pfl", false));
+        (l.pfl_buses || []).forEach((i) => sendSet("buses." + i + ".pfl", false)); });
+      bindParam("buttons", div("", g1), { label: T("mon.mode", "Mode"), value: "pfl",
+        options: [{ value: "pfl", label: "PFL" }, { value: "afl", label: "AFL" }] }, PATHS.listenMode, { k: "mode", type: "enum" });
+      const fbs = (DOC.buses || []).filter((b) => PFL_KINDS.indexOf(b.kind) >= 0);
+      const fb = mk("select", div("", g1), { label: T("mon.fallback", "Repli (sans PFL)"),
+        options: [{ value: "", label: "—" }].concat(fbs.map((b) => ({ value: b.id, label: b.label || b.id }))), value: lb.fallback || "" });
+      fb.on("change", (v) => editStructure((nd) => { const l = (nd.buses || []).find((b) => b.kind === "listen"); if (!l) return false;
+        if (v) l.fallback = v; else delete l.fallback; }));
+      // monitor controls
+      const g2 = div("ac-mon-row", L);
+      bindParam("knob", div("", g2), knobOpts({ min: -60, max: 12, step: 0.1, unit: "dB", def: 0 }, { label: T("mon.level", "Niveau") }), PATHS.listenLevel(lb.id), { k: "level_db" });
+      // the dim knob's push = dim on/off
+      const dimKnob = bindParam("knob", div("", g2), knobOpts({ min: -60, max: 0, step: 0.1, unit: "dB", def: -20 }, { label: T("mon.dim_db", "Atténuation"), push: { value: !!lb.dim } }),
+        PATHS.listenDimDb(lb.id), { k: "dim_db" });
+      dimKnob.on("push", (on) => sendSet(PATHS.listenDim(lb.id), !!on));
+      SYNC.push(() => { const d = getAt(DOC, PATHS.listenDim(lb.id)); if (d !== undefined && !writing(PATHS.listenDim(lb.id))) dimKnob.setPush(!!d); });
+      bindFlag(div("", g2), PATHS.listenMono(lb.id), { label: T("mon.mono", "MONO"), size: "small" }, null);
+      bindFlag(div("", g2), PATHS.listenCut(lb.id), { label: T("mon.cut", "CUT"), size: "small", tone: "danger" }, null);
+    }
+    if (lb) {
+      const g3 = div("ac-mon-row", L);
+      const mh = div("ac-mon-meter ctl-dense ctl-tight", g3);
+      const lm = mk("meter", div("", mh), { channels: 2, orientation: "horizontal", floor: -60, ceil: 0, warnAt: -12, errAt: -3, readout: false, label: T("mon.meter", "Niveau d'écoute") });
+      METERS.push({ inst: lm, kind: "bus", id: lb.id });
+      const fl = div("ac-mon-flow", g3);
+      const flow = (STATE && STATE.hostname ? STATE.hostname : "console") + "_" + lb.id;
+      fl.innerHTML = '<span class="ac-sec">' + esc(T("mon.out_flow", "Flux de sortie")) + '</span> <code>' + esc(flow) + "</code>" +
+        (PUBLIC ? "" : ' · <a href="' + esc(PATHS.cablesPage) + '">' + esc(T("mon.cables", "Page Câbles")) + "</a>");
+      // browser listening
+      const bl = div("ac-mon-browser", L);
+      div("ac-sec", bl, esc(T("mon.browser", "Écouter dans le navigateur")));
+      const row = div("ac-mon-row", bl);
+      const bt = BC().create("toggle", div("", row), { label: T("mon.listen_btn", "Écouter"), value: LST.on, tone: "ok" });
+      CTLS.push(bt);
+      bt.on("change", (on) => { if (on) listenStart(); else listenStop(); });
+      const vol = BC().create("fader", div("ac-mon-vol", row), { orientation: "horizontal", min: -Infinity, max: 6, scale: "db", unit: "dB", default: 0, value: LST.vol, label: T("mon.volume", "Volume"), ticks: [] });
+      CTLS.push(vol); vol.on("input", (v) => { LST.vol = v; applyListenGain(); });
+      const mu = BC().create("toggle", div("", row), { label: T("mon.mute", "MUTE"), tone: "danger", size: "small", value: LST.muted });
+      CTLS.push(mu); mu.on("change", (v) => { LST.muted = !!v; applyListenGain(); });
+      const st = div("ac-mon-stats", bl);
+      const rb = BC().create("readout", div("", st), { label: T("mon.buffer", "Tampon"), unit: "ms", precision: 0 });
+      const rl = BC().create("readout", div("", st), { label: T("mon.latency", "Latence"), unit: "ms", precision: 0 });
+      const ru = BC().create("readout", div("", st), { label: T("mon.underruns", "Coupures"), precision: 0 });
+      CTLS.push(rb, rl, ru);
+      const msg = div("ac-mon-msg", bl);
+      MON.syncLst = () => {
+        bt.set(LST.on);
+        rb.set(LST.bufMs); rl.set(listenLatencyMs()); ru.set(LST.under);
+        const e = !secure() ? T("mon.insecure_note", "Mode compatibilité (ScriptProcessor) : interface sans HTTPS.") : "";
+        msg.textContent = LST.err ? fmt(T("mon.error", "Erreur : {m}"), { m: LST.err }) : (LST.on ? (LST.mode === "worklet" ? "AudioWorklet" : "ScriptProcessor") + (e && LST.mode === "script" ? " — " + e : "") : "");
+        msg.classList.toggle("ac-mon-err", !!LST.err);
+      };
+      TEXTS.push(() => MON.syncLst && MON.syncLst());
+      MON.syncLst();
+    }
+    if (PUBLIC) return;
+    // ── Ordre ──
+    const O = div("ac-mon-sec", box);
+    div("ac-zones-title", O, esc(T("mon.talk", "Ordre (talkback)")));
+    if (!tb) {
+      div("ac-zones-note", O, esc(T("mon.no_talk", "Pas d'ordre configuré dans cette console.")));
+      const cb = BC().create("toggle", div("", O), { label: T("mon.create_talk", "Créer l'ordre"), mode: "momentary", size: "small" });
+      CTLS.push(cb); cb.on("change", (on) => { if (on) editStructure((nd) => { nd.talkback = { input: { kind: "flow", flow: "", channels: [1] }, level_db: 0, dim_db: -20 }; }); });
+      return;
+    }
+    const kind = (tb.input && tb.input.kind) || "flow";
+    const o1 = div("ac-mon-row", O);
+    const sk = mk("buttons", div("", o1), { label: T("mon.talk_src", "Source de l'ordre"), value: kind,
+      options: [{ value: "flow", label: T("mon.src_flow", "Flux MXL") }, { value: "web", label: T("mon.src_web", "Micro du navigateur") }] });
+    sk.on("change", (v) => { if (v && v !== kind) editStructure((nd) => { nd.talkback.input.kind = v; if (v === "web") nd.talkback.input.channels = [1]; }); });
+    if (kind === "flow") {
+      const fi = document.createElement("input");
+      fi.type = "text"; fi.className = "ac-zinput"; fi.value = (tb.input && tb.input.flow) || ""; fi.placeholder = T("mon.flow_name", "Nom du flux MXL");
+      fi.setAttribute("aria-label", T("mon.flow_name", "Nom du flux MXL"));
+      fi.addEventListener("change", () => { const v = fi.value.trim(); if (v !== ((tb.input && tb.input.flow) || "")) editStructure((nd) => { nd.talkback.input.flow = v; }); });
+      fi.addEventListener("keydown", (ev) => { if (ev.key === "Enter") fi.blur(); });
+      div("ac-mon-flowin", o1).appendChild(fi);
+      div("ac-mon-flow", o1, '<a href="' + esc(PATHS.cablesPage) + '">' + esc(T("mon.cables", "Page Câbles")) + "</a>");
+    } else {
+      const wb = div("ac-mon-web", O);
+      const note = div("ac-mon-msg", wb);
+      const row = div("ac-mon-row", wb);
+      const arm = BC().create("toggle", div("", row), { label: T("mon.arm", "Armer le micro"), value: MIC.armed, tone: "ok" });
+      CTLS.push(arm);
+      arm.on("change", (on) => { if (on) micArm(); else micDisarm(); });
+      const mm = BC().create("meter", div("ac-mon-meter ctl-dense ctl-tight", row), { channels: 1, orientation: "horizontal", floor: -60, ceil: 0, warnAt: -12, errAt: -3, readout: false, label: T("mon.mic_meter", "Niveau du micro") });
+      CTLS.push(mm); MON.micMeter = mm;
+      MON.syncMic = () => {
+        arm.set(MIC.armed);
+        const msgs = { secure: T("mon.mic_https", "Le micro du navigateur exige l'interface en HTTPS — Réglages → Sécurité → Accès web"),
+          denied: T("mon.mic_denied", "Accès au micro refusé par le navigateur") };
+        note.textContent = MIC.err ? (msgs[MIC.err] || fmt(T("mon.error", "Erreur : {m}"), { m: MIC.err })) : (!secure() ? msgs.secure : "");
+        note.classList.toggle("ac-mon-err", !!(MIC.err || !secure()));
+      };
+      MON.syncMic();
+    }
+    const o2 = div("ac-mon-row", O);
+    bindParam("knob", div("", o2), knobOpts({ min: -60, max: 12, step: 0.1, unit: "dB", def: 0 }, { label: T("mon.level", "Niveau") }), PATHS.talkLevel, { k: "level_db" });
+    bindParam("knob", div("", o2), knobOpts({ min: -60, max: 0, step: 0.1, unit: "dB", def: -20 }, { label: T("mon.dim_prog", "Atténuation programme") }), PATHS.talkDim, { k: "dim_db" });
+    // ORDRE per N-1 destination + "all" + latched mode
+    const o3 = div("ac-mon-row ac-mon-orders", O);
+    const dests = (DOC.strips || []).filter((x) => x.mixminus_out);
+    dests.forEach((x) => bindMomentary(div("", o3), PATHS.talkOf("strips." + x.id), { label: (x.label || x.id), tone: "warn", needsTalk: true }));
+    const all = mk("toggle", div("", o3), { label: T("mon.all", "ORDRE à tous"), mode: "momentary", tone: "warn" });
+    TEXTS.push(() => all.setDisabled(PUBLIC || !talkOk()));
+    all.on("change", (on) => { dests.forEach((x) => { const p = PATHS.talkOf("strips." + x.id); if (on) HELD.add(p); else HELD.delete(p); sendSet(p, !!on); }); micGate(); });
+    const lat = mk("toggle", div("", o3), { label: T("mon.latch", "Talk verrouillé"), value: TALK.latch, tone: "warn" });
+    lat.on("change", (on) => { TALK.latch = !!on; dests.forEach((x) => sendSet(PATHS.talkOf("strips." + x.id), !!on)); micGate(); });
+    // link stats
+    const o4 = div("ac-mon-row", O);
+    const stat = (label, unit, f, prec) => { const r = mk("readout", div("", o4), { label, unit, precision: prec || 0 });
+      READS.push({ inst: r, f: (s) => { const v = s.talkback && s.talkback[f]; return v == null ? 0 : v; } }); };
+    stat(T("mon.buffer", "Tampon"), "ms", "buffer_ms", 0);
+    stat(T("mon.underruns", "Coupures"), "", "underruns");
+    stat(T("mon.overflows", "Débordements"), "", "overflows");
+    stat(T("mon.packets", "Paquets"), "", "packets");
+    const ls = div("ac-mon-msg", o4);
+    TEXTS.push(() => { const t = STATE && STATE.talkback; ls.textContent = t ? (t.kind || kind) + " · " + (t.wired ? T("mon.wired", "câblé") : T("talkback_off", "non câblé")) + (t.active && t.active.length ? " · ORDRE → " + t.active.map((i) => { const it = findItem(i); return it ? (it.o.label || i) : i; }).join(", ") : "") : ""; });
+  }
+
+
   // ═══ Data flow: state poll + document sync ═══════════════════════════════════════════════════
   function syncAll() {
     SYNC.forEach((f) => { try { f(); } catch (e) { /* control gone */ } });
@@ -1197,6 +1561,7 @@
   }
   function unmount() {
     alive = false;
+    listenStop(); micDisarm();
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
     resetRegistries();
     if (EL) EL.innerHTML = "";

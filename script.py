@@ -147,7 +147,8 @@ def main(block=True):
     ok = lambda p: (200, {{"ok": True, "ignored": True}})
     s1 = control.serve(int(CONFIG.get("metrics_port", 8080)), lambda p: (200, ctl.metrics()),
                        lambda p, b: ok(p))
-    s2 = control.serve(int(CONFIG.get("control_port", 8082)), ctl.get, ctl.post)
+    s2 = control.serve(int(CONFIG.get("control_port", 8082)), ctl.get, ctl.post,
+                       open_stream=ctl.open_listen, post_raw=ctl.post_raw)
     log("%s démarrée : %d tranche(s), %d bus, bloc %d, noyau %s"
         % (PLUGIN_VERSION, len(cons.doc()["strips"]), len(cons.doc()["buses"]),
            cons.plan.B, info.get("arch")))

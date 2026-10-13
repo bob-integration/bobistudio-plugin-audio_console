@@ -8,6 +8,7 @@ void dsp_gain_ramp(const float *in, float *out, int n, float g0, float g1);
 void dsp_mix_add(const float *in, float *out, int n, float g0, float g1);
 void dsp_mix_add64(const float *in, double *out, int n, float g0, float g1);
 void dsp_xfade(float *io, const float *dry, int n, float w0, float w1);
+void dsp_mono_xfade(float *l, float *r, int n, float m0, float m1, float k);
 void dsp_acc_add(const double *in, double *out, int n);
 void dsp_sub_gain64(const double *sum, const double *contrib, float *out, int n, float g0, float g1);
 void dsp_f64_to_f32(const double *in, float *out, int n);
