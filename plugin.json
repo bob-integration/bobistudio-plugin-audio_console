@@ -777,5 +777,11 @@
         }
       ]
     }
+  },
+  "ui": {
+    "control_html": "control.html",
+    "control_js": "control.js",
+    "control_css": "control.css",
+    "public_page": true
   }
 }

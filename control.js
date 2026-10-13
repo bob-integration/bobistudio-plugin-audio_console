@@ -1,0 +1,857 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BOBI SAS, France
+//
+// Operator UI of the audio console (plugin audio_console).
+// The orchestrator calls window.MXLPlugins.audio_console.mount(el, vmid, ctx).
+//
+// Two views of the SAME document (CONSOLE_AUDIO.md §3, §12):
+//   * "console"  (view D) — operation: one column per strip / bus, controls in fixed places.
+//   * "chain"    (view A) — signal-order editor of ONE strip or bus (structure edits).
+//
+// Rules this file follows:
+//   * every control comes from the shared catalogue (BobiControls) — no private control styling;
+//   * ONE function builds every URL (`api`) — public-page contract (ctx.base);
+//   * settings (values) go through /set (last write wins, coalesced per path);
+//   * structure edits build a NEW document -> /structure/validate -> /structure/apply with
+//     base_version; stale_version (409) reloads the document and says what changed;
+//   * paths are addressed by ID (strips.<sid>.chain.<eid>.params.<p>), never by position.
+(function () {
+  "use strict";
+
+  const TYPE = "audio_console";
+  let EL = null, VMID = null, BASE = null, PUBLIC = false, TOAST = () => {};
+  let DOC = null, STATE = null;          // live document, last /state
+  let VIEW = "console";                  // "console" | "chain"
+  let CUR = null;                        // id of the strip / bus edited in the chain view
+  let SEL = null;                        // {kind:"block"|"tap"|"input", id} selection in the chain view
+  let alive = false, pollTimer = null, polling = false, docBusy = false, lastDocAt = 0;
+  let editBusy = false, notice = null;
+
+  // ★ PUBLIC-PAGE CONTRACT: every URL goes through api().
+  const api = (p) => BASE ? (BASE + "/plugin" + p) : ("/api/containers/" + VMID + "/plugin" + p);
+
+  const T = (k, fb) => {
+    const key = "plugin.audio_console." + k;
+    const v = window.I18N && window.I18N[key];
+    return (v && v !== key) ? v : fb;
+  };
+  const fmt = (s, o) => String(s).replace(/\{(\w+)\}/g, (m, k) => (o && o[k] != null ? o[k] : m));
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const BC = () => window.BobiControls;
+  const num = (v, o) => BC().fmtNumber(v, o);
+
+  // ─── Library mirror (modules.json is not served by the control API: a gap, see report) ─────
+  const DB = { unit: "dB" };
+  const MODS = {
+    gain: { params: [
+      { k: "gain_db", min: -48, max: 48, step: 0.1, unit: "dB", def: 0 },
+      { k: "invert", type: "bool", def: false }] },
+    filter: { params: [
+      { k: "mode", type: "enum", options: ["hpf", "lpf"], def: "hpf" },
+      { k: "freq", min: 10, max: 20000, unit: "Hz", scale: "log", def: 80 },
+      { k: "q", min: 0.1, max: 10, step: 0.01, def: 0.707 }] },
+    eq4: { bands: ["b1", "b2", "b3", "b4"], params: [
+      { k: "type", type: "enum", options: ["peak", "lowshelf", "highshelf"], def: "peak" },
+      { k: "freq", min: 20, max: 20000, unit: "Hz", scale: "log", def: 1000 },
+      { k: "gain", min: -18, max: 18, step: 0.1, unit: "dB", def: 0 },
+      { k: "q", min: 0.1, max: 18, step: 0.01, def: 1 },
+      { k: "enabled", type: "bool", def: false }] },
+    comp: { params: [
+      { k: "threshold", min: -60, max: 0, step: 0.5, unit: "dB", def: -18 },
+      { k: "ratio", min: 1, max: 20, step: 0.1, unit: ":1", def: 3 },
+      { k: "attack_ms", min: 0.1, max: 200, step: 0.1, unit: "ms", def: 10 },
+      { k: "release_ms", min: 5, max: 2000, step: 1, unit: "ms", def: 120 },
+      { k: "makeup_db", min: 0, max: 24, step: 0.1, unit: "dB", def: 0 },
+      { k: "knee_db", min: 0, max: 24, step: 0.1, unit: "dB", def: 0 }] },
+    gate: { params: [
+      { k: "threshold", min: -90, max: 0, step: 0.5, unit: "dB", def: -50 },
+      { k: "range_db", min: 0, max: 90, step: 0.5, unit: "dB", def: 40 },
+      { k: "attack_ms", min: 0.1, max: 100, step: 0.1, unit: "ms", def: 2 },
+      { k: "hold_ms", min: 0, max: 2000, step: 1, unit: "ms", def: 50 },
+      { k: "release_ms", min: 5, max: 2000, step: 1, unit: "ms", def: 150 }] },
+    limiter: { params: [
+      { k: "ceiling_db", min: -24, max: 0, step: 0.1, unit: "dB", def: -1 },
+      { k: "lookahead_ms", min: 0, max: 20, step: 0.1, unit: "ms", def: 1, structural: true },
+      { k: "release_ms", min: 5, max: 1000, step: 1, unit: "ms", def: 50 }] },
+    delay: { params: [
+      { k: "ms", min: 0, max: 1000, step: 0.1, unit: "ms", def: 0, structural: true }] },
+  };
+  const MOD_ORDER = ["filter", "eq4", "comp", "gate", "limiter", "delay", "gain"];
+  const MOD_LABEL = (t) => T("mod." + t, ({ filter: "Filtre", eq4: "EQ 4 bandes", comp: "Compresseur",
+    gate: "Gate", limiter: "Limiteur", delay: "Retard", gain: "Gain / polarité" })[t] || t);
+  const FIXED_LABEL = (k) => ({ trim: T("el.trim", "Trim"), mute: T("el.mute", "Mute"),
+    fader: T("el.fader", "Fader"), pan: T("el.pan", "Pan") })[k] || k;
+  const SP_TRIM = { k: "gain_db", min: -24, max: 24, step: 0.1, unit: "dB", def: 0 };
+  const SP_PAN = { k: "pos", min: -1, max: 1, step: 0.01, def: 0 };
+  const SP_FADER = { k: "gain_db", min: -Infinity, max: 10, scale: "db", unit: "dB", def: 0, inf: true };
+  const SP_SEND = { k: "level_db", min: -Infinity, max: 10, scale: "db", unit: "dB", def: 0, inf: true };
+  const WIRE_FLOOR = -120;
+  const toWire = (v, sp) => (sp && sp.inf && v === -Infinity ? WIRE_FLOOR : v);
+  const fromWire = (v, sp) => (sp && sp.inf && typeof v === "number" && v <= WIRE_FLOOR ? -Infinity : v);
+
+  // ─── HTTP ───────────────────────────────────────────────────────────────────────────────────
+  async function getJSON(p) {
+    const r = await fetch(api(p), { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  }
+  async function post(p, body) {
+    const r = await fetch(api(p), { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}) });
+    let b = null;
+    try { b = await r.json(); } catch (e) { b = { error: "http_" + r.status }; }
+    return { status: r.status, ok: r.ok, body: b || {} };
+  }
+
+  // ─── Id-based path access on the document ──────────────────────────────────────────────────
+  function stepInto(cur, part) {
+    if (Array.isArray(cur)) return cur.find((x) => x && (x.id === part || x.bus === part));
+    return cur == null ? undefined : cur[part];
+  }
+  function getAt(doc, path) {
+    let cur = doc;
+    for (const p of path.split(".")) { cur = stepInto(cur, p); if (cur === undefined) return undefined; }
+    return cur;
+  }
+  function setAt(doc, path, value) {
+    const parts = path.split(".");
+    let cur = doc;
+    for (let i = 0; i < parts.length - 1; i++) { cur = stepInto(cur, parts[i]); if (cur == null) return false; }
+    cur[parts[parts.length - 1]] = value;
+    return true;
+  }
+
+  // ─── Settings writes: last write wins, coalesced per path, one request in flight per path ──
+  const pend = new Map(), busy = new Set();
+  const writing = (path) => pend.has(path) || busy.has(path);
+  function sendSet(path, value) {
+    if (PUBLIC) return;
+    setAt(DOC, path, value);
+    pend.set(path, value);
+    flushSet(path);
+  }
+  async function flushSet(path) {
+    if (busy.has(path)) return;
+    busy.add(path);
+    try {
+      while (pend.has(path)) {
+        const v = pend.get(path); pend.delete(path);
+        let r;
+        try { r = await post("/set", { path, value: v }); } catch (e) { toastErr(e.message); continue; }
+        if (!r.ok) {
+          const m = r.body && (r.body.message || r.body.error) || ("HTTP " + r.status);
+          if (r.status === 409 && r.body.error === "structure_change")
+            toastErr(T("err.structure_change", "Ce réglage change une latence : passez par une modification de structure."));
+          else toastErr(fmt(T("err.set", "Réglage refusé ({m})"), { m }));
+          fetchDoc(true);
+        }
+      }
+    } finally { busy.delete(path); }
+  }
+  function toastErr(m) { TOAST(m, "error"); }
+
+  // ─── Registries for the current rendering ──────────────────────────────────────────────────
+  let CTLS = [], SYNC = [], METERS = [], READS = [], TEXTS = [];
+  function resetRegistries() {
+    CTLS.forEach((c) => { try { c.destroy(); } catch (e) { /* already gone */ } });
+    CTLS = []; SYNC = []; METERS = []; READS = []; TEXTS = [];
+  }
+  function mk(kind, host, opts) {
+    const inst = BC().create(kind, host, opts);
+    if (PUBLIC) inst.setDisabled(true);
+    CTLS.push(inst);
+    return inst;
+  }
+  function div(cls, parent, html) {
+    const d = document.createElement("div");
+    if (cls) d.className = cls;
+    if (html != null) d.innerHTML = html;
+    if (parent) parent.appendChild(d);
+    return d;
+  }
+
+  function knobOpts(sp, extra) {
+    const o = { draw: "index", min: sp.min, max: sp.max, unit: sp.unit || "", default: sp.def };
+    if (sp.step) o.step = sp.step;
+    if (sp.scale) o.scale = sp.scale;
+    return Object.assign(o, extra || {});
+  }
+  const specLabel = (sp) => T("p." + sp.k, ({ gain_db: "Gain", invert: "Inverser", mode: "Mode", freq: "Fréq.", q: "Q",
+    type: "Type", gain: "Gain", enabled: "Actif", threshold: "Seuil", ratio: "Ratio", attack_ms: "Attaque",
+    release_ms: "Relâche", makeup_db: "Makeup", knee_db: "Genou", range_db: "Plage", hold_ms: "Maintien",
+    ceiling_db: "Plafond", lookahead_ms: "Anticipation", ms: "Retard", pos: "Pan", level_db: "Niveau" })[sp.k] || sp.k);
+
+  // A control bound to one document path.
+  function bindParam(kind, host, opts, path, sp) {
+    const cur = getAt(DOC, path);
+    const o = Object.assign({}, opts);
+    if (cur !== undefined) o.value = fromWire(cur, sp);
+    const inst = mk(kind, host, o);
+    if (sp.structural) {
+      inst.on("change", (v) => editStructure((nd) => { setAt(nd, path, toWire(v, sp)); }));
+    } else {
+      inst.on("input", (v) => sendSet(path, toWire(v, sp)));
+    }
+    SYNC.push(() => {
+      if (writing(path)) return;
+      const v = getAt(DOC, path);
+      if (v !== undefined) inst.set(fromWire(v, sp));
+    });
+    return inst;
+  }
+
+  // One control for one parameter spec (bool -> toggle, enum -> buttons, number -> index knob).
+  function paramControl(host, path, sp, extra) {
+    if (sp.type === "bool") return bindParam("toggle", host, Object.assign({ label: specLabel(sp), size: "small" }, extra), path, sp);
+    if (sp.type === "enum") {
+      return bindParam("buttons", host, Object.assign({ label: specLabel(sp),
+        options: sp.options.map((v) => ({ value: v, label: T("opt." + v, v.toUpperCase()) })) }, extra), path, sp);
+    }
+    return bindParam("knob", host, knobOpts(sp, Object.assign({ label: specLabel(sp) }, extra)), path, sp);
+  }
+
+  // Send: level knob with its integrated push = "on". The wire has no separate on/off: off is the
+  // floor (-120 dB = -inf); the level is remembered client-side to come back where it was.
+  const SENDMEM = {};
+  function bindSend(host, base, x, label) {
+    const path = base + ".sends." + x.id + ".level_db";
+    const lvl = fromWire(x.level_db, SP_SEND);
+    if (lvl !== -Infinity) SENDMEM[x.id] = lvl;
+    const inst = mk("knob", host, knobOpts(SP_SEND, { label, push: { value: lvl !== -Infinity },
+      value: lvl === -Infinity ? (SENDMEM[x.id] != null ? SENDMEM[x.id] : 0) : lvl }));
+    inst.on("input", (v) => { if (inst.getPush()) { SENDMEM[x.id] = v; sendSet(path, toWire(v, SP_SEND)); } });
+    inst.on("push", (on) => {
+      if (on) { const v = SENDMEM[x.id] != null ? SENDMEM[x.id] : 0; inst.set(v); sendSet(path, v); }
+      else { SENDMEM[x.id] = inst.get(); sendSet(path, WIRE_FLOOR); }
+    });
+    SYNC.push(() => {
+      if (writing(path)) return;
+      const v = getAt(DOC, path);
+      if (v === undefined) return;
+      const w = fromWire(v, SP_SEND);
+      inst.setPush(w !== -Infinity);
+      if (w !== -Infinity) { SENDMEM[x.id] = w; inst.set(w); }
+    });
+    return inst;
+  }
+
+  // ─── Document helpers ──────────────────────────────────────────────────────────────────────
+  const itemsOf = () => [].concat(
+    (DOC.strips || []).map((o) => ({ t: "strip", o })),
+    (DOC.buses || []).map((o) => ({ t: "bus", o })));
+  const baseOf = (it) => (it.t === "strip" ? "strips." : "buses.") + it.o.id;
+  const findItem = (id) => itemsOf().find((i) => i.o.id === id);
+  const elOf = (o, kind) => (o.chain || []).find((e) => e.kind === kind);
+  const busLabel = (id) => { const b = (DOC.buses || []).find((x) => x.id === id); return b ? (b.label || b.id) : id; };
+  const compLabel = (m) => T("comp." + (m || "aligned"), ({ aligned: "aligné", minimal: "direct" })[m || "aligned"] || m);
+  const busKindLabel = (k) => T("bus." + k, ({ group: "groupe", master: "master", aux: "aux", matrix: "matrice", mixminus: "N-1" })[k] || k);
+  const rid = (p) => p + "_" + Math.random().toString(36).slice(2, 7);
+
+  function summary(e) {
+    const p = e.params || {};
+    switch (e.type) {
+      case "filter": return String(p.mode || "hpf").toUpperCase() + " " + num(p.freq, { scale: "log", unit: "Hz" });
+      case "eq4": { const n = ["b1", "b2", "b3", "b4"].filter((b) => p[b] && p[b].enabled).length;
+        return fmt(T("sum.bands", "{n} bande(s) actives"), { n }); }
+      case "comp": return num(p.ratio, { precision: 1 }) + ":1 · " + num(p.threshold, { unit: "dB", precision: 0 });
+      case "gate": return num(p.threshold, { unit: "dB", precision: 0 });
+      case "limiter": return num(p.ceiling_db, { unit: "dBTP", precision: 1 });
+      case "delay": return num(p.ms, { unit: "ms", precision: 1 });
+      case "gain": return num(p.gain_db, { unit: "dB", precision: 1 }) + (p.invert ? " ⌀" : "");
+      default: return "";
+    }
+  }
+  function fixedText(e) {
+    const p = e.params || {};
+    if (e.kind === "trim") return num(p.gain_db, { unit: "dB", precision: 1 });
+    if (e.kind === "fader") return num(fromWire(p.gain_db, SP_FADER), { unit: "dB", precision: 1 });
+    if (e.kind === "pan") return Math.abs(p.pos) < 0.005 ? "C" : (p.pos < 0 ? "L" : "R") + Math.round(Math.abs(p.pos) * 100);
+    if (e.kind === "mute") return p.on ? T("muted", "coupé") : "";
+    return "";
+  }
+
+  // ═══ Shell ════════════════════════════════════════════════════════════════════════════════════
+  let ELV = null;   // view host
+  function shell() {
+    EL.innerHTML = "";
+    const root = div("ac-root", EL);
+    const top = div("ac-top", root);
+    const views = div("ac-views", top);
+    const stat = div("ac-stat", top);
+    stat.innerHTML = '<span class="ac-conn" id="ac-conn"></span><span class="ac-ver" id="ac-ver"></span>' +
+      '<span class="ac-read" id="ac-r-cpu"></span><span class="ac-read" id="ac-r-late"></span><span class="ac-read" id="ac-r-d"></span>';
+    const nt = div("ac-notice", root); nt.id = "ac-notice"; nt.hidden = true;
+    ELV = div("ac-view", root);
+    ELV.id = "ac-view";
+    // The view switch, outside the per-render registry (it survives a re-render).
+    const sw = BC().create("buttons", views, { options: [
+      { value: "console", label: T("view.console", "Console") },
+      { value: "chain", label: T("view.chain", "Ordre du signal") }], value: VIEW });
+    sw.on("change", (v) => { if (v) setView(v); });
+    shell.sw = sw;
+    shell.stat = {
+      cpu: BC().create("readout", EL.querySelector("#ac-r-cpu"), { label: T("st.cpu", "CPU"), unit: "%", precision: 1 }),
+      late: BC().create("readout", EL.querySelector("#ac-r-late"), { label: T("st.late", "Blocs en retard"), precision: 0 }),
+      d: BC().create("readout", EL.querySelector("#ac-r-d"), { label: T("st.latency", "Latence D"), unit: "ms", precision: 1 }),
+    };
+  }
+
+  function setView(v, id) {
+    VIEW = v;
+    if (id) { CUR = id; SEL = null; }
+    try { localStorage.setItem("ac_view", v); } catch (e) { /* private window */ }
+    if (shell.sw) shell.sw.set(v);
+    render();
+  }
+
+  function render() {
+    if (!ELV || !DOC) return;
+    const ae = document.activeElement, fid = ae && ae.classList && ae.classList.contains("ac-blk") ? ae.dataset.id : null;
+    resetRegistries();
+    ELV.innerHTML = "";
+    if (VIEW === "chain") renderChain(); else renderConsole();
+    syncAll();
+    if (STATE) applyState(STATE);
+    if (fid) { const n = ELV.querySelector('.ac-blk[data-id="' + fid + '"]'); if (n) n.focus({ preventScroll: true }); }
+  }
+
+  // ═══ View D — console ═════════════════════════════════════════════════════════════════════════
+  function renderConsole() {
+    const wrap = div("ac-cons ctl-dense", ELV);
+    const strips = div("ac-cons-group", wrap), buses = div("ac-cons-group ac-cons-buses", wrap);
+    (DOC.strips || []).forEach((s) => column(strips, { t: "strip", o: s }));
+    (DOC.buses || []).forEach((b) => column(buses, { t: "bus", o: b }));
+    if (!(DOC.strips || []).length && !(DOC.buses || []).length)
+      div("ac-empty", wrap, esc(T("empty", "La console est vide.")));
+  }
+
+  function column(parent, it) {
+    const o = it.o, base = baseOf(it);
+    const col = div("ac-col ac-col--" + it.t, parent);
+    col.dataset.id = o.id;
+    const head = div("ac-col-head", col);
+    const title = document.createElement("button");
+    title.type = "button"; title.className = "ac-col-title";
+    title.textContent = o.label || o.id;
+    title.title = T("open_chain", "Ouvrir l'ordre du signal");
+    title.addEventListener("click", () => setView("chain", o.id));
+    head.appendChild(title);
+    const sub = it.t === "strip"
+      ? (o.input && o.input.flow ? o.input.flow + (o.input.channels ? " · " + o.input.channels.map((c) => c + 1).join("-") : "")
+         : (o.input && o.input.kind === "generator" ? T("generator", "Générateur") + " " + (o.input.gen || "") : ""))
+      : busKindLabel(o.kind) + (o.output ? " · " + T("out", "sortie") : "");
+    div("ac-col-sub", head, esc(sub));
+
+    div("ac-sec", col, esc(T("chain", "Chaîne")));
+    const chain = div("ac-chain", col);
+    const taps = (after) => {
+      (o.sends || []).filter((x) => x.after === after).forEach((x) => {
+        const row = div("ac-tap ac-tap--send", chain);
+        div("ac-tap-lbl", row, "↳ " + esc(busLabel(x.bus)));
+        bindSend(div("ac-tap-ctl", row), base, x, "");
+      });
+      if (o.direct_out && o.direct_out.after === after) {
+        div("ac-tap ac-tap--direct", chain, '<span class="ac-tap-lbl">↳ ' + esc(T("direct", "Sortie directe")) + "</span>");
+      }
+    };
+    taps("input");
+    (o.chain || []).forEach((e) => {
+      if (e.kind === "module") {
+        const row = div("ac-mod", chain);
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "ac-mod-btn";
+        b.innerHTML = '<span class="ac-mod-name">' + esc(MOD_LABEL(e.type)) + '</span><span class="ac-mod-sum"></span>';
+        b.addEventListener("click", () => { setView("chain", o.id); selectBlock(e.id); });
+        row.appendChild(b);
+        const sumEl = b.querySelector(".ac-mod-sum");
+        TEXTS.push(() => { const cur = getAt(DOC, base + ".chain." + e.id); if (cur) sumEl.textContent = summary(cur); });
+        if (e.type === "comp" || e.type === "gate") {
+          const g = mk("grmeter", div("ac-mod-gr", row), { orientation: "horizontal", max: 20, readout: false, ticks: [0, 6, 12, 20],
+            label: T("gr", "Réduction") });
+          METERS.push({ inst: g, kind: it.t, id: o.id, field: e.type === "gate" ? "gate_db" : "gr_db", gr: true });
+        }
+      } else {
+        const row = div("ac-fixed ac-fixed--" + e.kind, chain);
+        div("ac-fixed-lbl", row, esc(FIXED_LABEL(e.kind)));
+        if (e.kind === "trim") {
+          bindParam("knob", div("ac-fixed-ctl", row), knobOpts(SP_TRIM, { label: "" }), base + ".chain." + e.id + ".params.gain_db", SP_TRIM);
+        } else {
+          const v = div("ac-fixed-val", row);
+          TEXTS.push(() => { const cur = getAt(DOC, base + ".chain." + e.id); if (cur) v.textContent = fixedText(cur); });
+        }
+      }
+      taps(e.id);
+    });
+    div("ac-grow", col);
+
+    // N-1 output box (strips with a mix-minus output): talkback button when present.
+    if (o.mixminus_out) {
+      const nb = div("ac-nm", col);
+      div("ac-sec", nb, esc(T("mixminus", "Sortie N-1")));
+      div("ac-nm-to", nb, esc(busLabel(o.mixminus_out.bus)) + " · " + esc(compLabel(o.mixminus_out.compensation)));
+      // The talkback endpoint does not exist in the control API yet: the button is present, disabled.
+      const tb = BC().create("toggle", nb, { label: T("talkback", "ORDRE"), mode: "momentary", tone: "warn", disabled: true });
+      CTLS.push(tb);
+      nb.title = T("talkback_na", "Ordre (talkback) : pas encore exposé par le moteur");
+    }
+
+    // Fixed places: pan, mute, fader + meter at the bottom.
+    const pan = elOf(o, "pan"), mute = elOf(o, "mute"), fad = elOf(o, "fader");
+    const fx = div("ac-fixedzone", col);
+    const panHost = div("ac-slot ac-slot--pan", fx);
+    if (pan) bindParam("knob", panHost, knobOpts(SP_PAN, { label: FIXED_LABEL("pan"), zero: 0 }), base + ".chain." + pan.id + ".params.pos", SP_PAN);
+    const muteHost = div("ac-slot ac-slot--mute", fx);
+    if (mute) {
+      const mp = base + ".chain." + mute.id + ".params.on";
+      const m = mk("toggle", muteHost, { label: FIXED_LABEL("mute").toUpperCase(), tone: "danger", value: !!getAt(DOC, mp) });
+      m.on("change", (on) => { if (PUBLIC) return; setAt(DOC, mp, on); mutePending[o.id] = Date.now();
+        post("/mute", { id: o.id, on }).then((r) => { if (!r.ok) { toastErr(T("err.mute", "Mute refusé")); fetchDoc(true); } }); });
+      SYNC.push(() => { if (Date.now() - (mutePending[o.id] || 0) < 800) return; const v = getAt(DOC, mp); if (v !== undefined) m.set(!!v); });
+    }
+    const fz = div("ac-faderrow", col);
+    const mh = div("ac-meter", fz);
+    METERS.push({ inst: mk("meter", mh, { channels: 1, floor: -60, ceil: 0, warnAt: -12, errAt: -3, readout: false, holdMs: 1500,
+      label: T("meter", "Niveau") }), kind: it.t, id: o.id });
+    const fh = div("ac-fader", fz);
+    if (fad) bindParam("fader", fh, { min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: "" },
+      base + ".chain." + fad.id + ".params.gain_db", SP_FADER);
+
+    if (it.t === "bus") {
+      const rd = div("ac-busread", col);
+      if (o.kind === "master") {
+        const l = mk("readout", div("", rd), { label: "LUFS M", unit: "LUFS", precision: 1, value: -120 });
+        READS.push({ inst: l, f: (s) => { const m = s.meters && s.meters.buses && s.meters.buses[o.id]; return m && m.lufs_m != null ? m.lufs_m : -Infinity; } });
+      }
+      if (o.width === 2) {
+        const c = mk("readout", div("", rd), { label: T("corr", "Corrélation"), precision: 2, value: 0 });
+        READS.push({ inst: c, f: (s) => { const m = s.meters && s.meters.buses && s.meters.buses[o.id]; return m && m.correlation != null ? m.correlation : 0; } });
+      }
+      (o.sources || []).forEach((src) => {
+        const sp = Object.assign({}, SP_SEND, { k: "level_db" });
+        bindParam("knob", div("ac-src", rd), knobOpts(sp, { label: busLabel(src.bus) }), base + ".sources." + src.bus + ".level_db", sp);
+      });
+    }
+    const mm = ((STATE && STATE.missing) || {})[o.id];
+    if (it.t === "strip") {
+      const mi = div("ac-missing", col);
+      TEXTS.push(() => { const k = ((STATE && STATE.missing) || {})[o.id] || 0; mi.textContent = k ? fmt(T("missing", "{n} bloc(s) manquant(s)"), { n: k }) : ""; mi.hidden = !k; });
+    }
+    void mm;
+  }
+  const mutePending = {};
+
+  // ═══ View A — signal-order editor ═════════════════════════════════════════════════════════════
+  function selectBlock(id) { SEL = { kind: "block", id }; if (VIEW === "chain") { render(); } }
+
+  function renderChain() {
+    const list = itemsOf();
+    if (!list.length) { div("ac-empty", ELV, esc(T("empty", "La console est vide."))); return; }
+    if (!CUR || !findItem(CUR)) CUR = list[0].o.id;
+    const it = findItem(CUR), o = it.o, base = baseOf(it);
+
+    const bar = div("ac-chbar", ELV);
+    const pick = BC().create("select", div("ac-pick", bar), { label: T("edit_target", "Tranche / bus"),
+      options: list.map((x) => ({ value: x.o.id, label: (x.t === "strip" ? "" : "▸ ") + (x.o.label || x.o.id) })), value: CUR });
+    CTLS.push(pick);
+    pick.on("change", (v) => { CUR = v; SEL = null; render(); });
+    const lat = div("ac-chlat", bar);
+    TEXTS.push(() => {
+      const L = STATE && STATE.latency, r = L && (L[o.id] || L[o.id + "/direct_out"] || L[o.id + "/mixminus_out"]);
+      lat.textContent = r ? compLabel(r.mode) + " · " + num(r.latency_ms, { unit: "ms", precision: 1 }) : "";
+    });
+
+    // Module palette (drag onto a gap, or click to insert after the selection / at the end).
+    if (!PUBLIC) {
+      const pal = div("ac-pal", ELV);
+      div("ac-sec", pal, esc(T("palette", "Modules à glisser")));
+      const pb = BC().create("buttons", div("", pal), { multiple: true, options: MOD_ORDER.map((t) => ({ value: t, label: MOD_LABEL(t) })) });
+      CTLS.push(pb);
+      const btns = pal.querySelectorAll(".ctl-btnrow__row > button");
+      btns.forEach((b, i) => {
+        const type = MOD_ORDER[i];
+        b.draggable = true;
+        b.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/plain", "mod:" + type); ev.dataTransfer.effectAllowed = "copy"; });
+        b.addEventListener("click", () => { pb.set([]); insertModule(type, null); });
+      });
+      if (it.t === "strip") {
+        const adds = (DOC.buses || []).filter((b) => ["master", "group", "aux", "mixminus"].includes(b.kind));
+        if (adds.length) {
+          const row = div("ac-addsend", pal);
+          let sendTo = adds[0].id;
+          const sel = BC().create("select", div("", row), { label: T("add_send_to", "Nouveau départ vers"),
+            options: adds.map((b) => ({ value: b.id, label: b.label || b.id })), value: sendTo });
+          CTLS.push(sel); sel.on("change", (v) => { sendTo = v; });
+          const ab = BC().create("toggle", div("", row), { label: T("add_send", "Ajouter un départ"), mode: "momentary", size: "small" });
+          CTLS.push(ab); ab.on("change", (on) => { if (on) addSend(sendTo); });
+        }
+      }
+    }
+
+    // The signal row.
+    const scroll = div("ac-sig-scroll", ELV);
+    const row = div("ac-sig", scroll);
+    const gap = (idx) => {
+      const g = div("ac-gap", row); g.dataset.idx = idx;
+      g.addEventListener("dragover", (ev) => { if (PUBLIC) return; ev.preventDefault(); g.classList.add("over"); });
+      g.addEventListener("dragleave", () => g.classList.remove("over"));
+      g.addEventListener("drop", (ev) => { ev.preventDefault(); g.classList.remove("over"); onDropGap(ev, idx); });
+      return g;
+    };
+    const tapsUnder = (host, after) => {
+      const t = div("ac-taps", host);
+      (o.sends || []).filter((x) => x.after === after).forEach((x) => {
+        const c = document.createElement("div");
+        c.setAttribute("role", "button"); c.tabIndex = 0; c.className = "ac-tapchip" + (SEL && SEL.kind === "tap" && SEL.id === x.id ? " sel" : "");
+        c.draggable = !PUBLIC;
+        c.dataset.tap = x.id;
+        c.innerHTML = '<span class="ac-tapchip-bus">' + esc(busLabel(x.bus)) + '</span><span class="ac-tapchip-lvl">' +
+          esc(num(fromWire(x.level_db, SP_SEND), { unit: "dB", precision: 1 })) + "</span>";
+        c.addEventListener("click", () => { SEL = { kind: "tap", id: x.id }; render(); });
+        c.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); SEL = { kind: "tap", id: x.id }; render(); } });
+        c.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/plain", "tap:" + x.id); ev.dataTransfer.effectAllowed = "move"; });
+        t.appendChild(c);
+      });
+      if (o.direct_out && o.direct_out.after === after) {
+        const c = div("ac-tapchip ac-tapchip--direct", t, esc(T("direct", "Sortie directe")));
+        void c;
+      }
+    };
+    const dropOnBlock = (node, after) => {
+      node.addEventListener("dragover", (ev) => { if (PUBLIC) return; ev.preventDefault(); node.classList.add("over"); });
+      node.addEventListener("dragleave", () => node.classList.remove("over"));
+      node.addEventListener("drop", (ev) => {
+        ev.preventDefault(); node.classList.remove("over");
+        const d = ev.dataTransfer.getData("text/plain");
+        if (d.startsWith("tap:")) moveTap(d.slice(4), after);
+      });
+    };
+
+    // Input block.
+    const inb = div("ac-col-blk", row);
+    const inBlock = div("ac-blk ac-blk--input" + (SEL && SEL.kind === "input" ? " sel" : ""), inb,
+      '<span class="ac-blk-k">' + esc(T("input", "Entrée")) + '</span><span class="ac-blk-n">' +
+      esc(o.input ? (o.input.flow || (o.input.kind === "generator" ? T("generator", "Générateur") : "—")) : busKindLabel(o.kind)) + "</span>");
+    dropOnBlock(inBlock, "input");
+    tapsUnder(inb, "input");
+
+    const chain = o.chain || [];
+    chain.forEach((e, i) => {
+      gap(i);
+      const colb = div("ac-col-blk", row);
+      const mod = e.kind === "module";
+      const blk = document.createElement("div");
+      blk.className = "ac-blk ac-blk--" + (mod ? "module" : "fixed") + (SEL && SEL.kind === "block" && SEL.id === e.id ? " sel" : "");
+      blk.dataset.id = e.id; blk.tabIndex = 0; blk.draggable = !PUBLIC;
+      blk.innerHTML = '<span class="ac-blk-k">' + esc(mod ? T("module", "Module") : T("strip_el", "Tranche")) + '</span><span class="ac-blk-n">' +
+        esc(mod ? MOD_LABEL(e.type) : FIXED_LABEL(e.kind)) + '</span><span class="ac-blk-v">' + esc(mod ? summary(e) : fixedText(e)) + "</span>";
+      blk.addEventListener("click", () => { SEL = { kind: "block", id: e.id }; render(); });
+      blk.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); SEL = { kind: "block", id: e.id }; render(); }
+        else if (ev.altKey && ev.key === "ArrowLeft") { ev.preventDefault(); moveBlock(e.id, -1); }
+        else if (ev.altKey && ev.key === "ArrowRight") { ev.preventDefault(); moveBlock(e.id, +1); }
+      });
+      blk.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/plain", "blk:" + e.id); ev.dataTransfer.effectAllowed = "move"; });
+      dropOnBlock(blk, e.id);
+      colb.appendChild(blk);
+      tapsUnder(colb, e.id);
+    });
+    gap(chain.length);
+    div("ac-blk ac-blk--end", div("ac-col-blk", row), '<span class="ac-blk-k">' + esc(T("end", "fin de chaîne")) + "</span>");
+
+    renderPanel(it);
+  }
+
+  function renderPanel(it) {
+    const o = it.o, base = baseOf(it);
+    const panel = div("ac-panel", ELV);
+    if (!SEL) { div("ac-panel-hint", panel, esc(T("panel_hint", "Sélectionnez un bloc ou un départ. Glissez pour réordonner (Alt+←/→ au clavier)."))); return; }
+    const head = div("ac-panel-head", panel);
+    const ctl = div("ac-panel-ctl", panel);
+    const acts = div("ac-panel-acts", head);
+    if (SEL.kind === "block") {
+      const idx = (o.chain || []).findIndex((e) => e.id === SEL.id);
+      const e = o.chain[idx];
+      if (!e) { SEL = null; return; }
+      const mod = e.kind === "module";
+      div("ac-panel-title", head, esc(mod ? MOD_LABEL(e.type) : FIXED_LABEL(e.kind)));
+      if (!PUBLIC) {
+        const mkBtn = (label, tone, fn, disabled) => {
+          const b = BC().create("toggle", div("", acts), { label, mode: "momentary", size: "small", tone, disabled: !!disabled });
+          CTLS.push(b); b.on("change", (on) => { if (on) fn(); });
+        };
+        mkBtn("◀ " + T("earlier", "Avancer"), undefined, () => moveBlock(e.id, -1), idx <= 0);
+        mkBtn(T("later", "Reculer") + " ▶", undefined, () => moveBlock(e.id, +1), idx >= o.chain.length - 1);
+        if (mod) mkBtn(T("remove", "Retirer"), "danger", () => removeBlock(e.id));
+      }
+      const pb = base + ".chain." + e.id + ".params";
+      if (mod) {
+        const spec = MODS[e.type];
+        if (!spec) { div("", ctl, esc(T("no_editor", "Pas d'éditeur pour ce module."))); return; }
+        if (spec.bands) {
+          spec.bands.forEach((band) => {
+            const g = div("ac-band", ctl);
+            div("ac-sec", g, esc(T("band", "Bande") + " " + band.slice(1)));
+            spec.params.forEach((sp) => {
+              const path = pb + "." + band + "." + sp.k;
+              if (sp.k === "enabled") return;
+              if (sp.k === "freq") {
+                // frequency + integrated push = band enabled
+                const on = !!getAt(DOC, pb + "." + band + ".enabled");
+                const kn = mk("knob", div("ac-pctl", g), knobOpts(sp, { label: specLabel(sp), push: { value: on }, value: getAt(DOC, path) }));
+                kn.on("input", (v) => sendSet(path, v));
+                kn.on("push", (v) => sendSet(pb + "." + band + ".enabled", v));
+                SYNC.push(() => { if (writing(path)) return; const v = getAt(DOC, path); if (v !== undefined) kn.set(v);
+                  const en = getAt(DOC, pb + "." + band + ".enabled"); if (en !== undefined && !writing(pb + "." + band + ".enabled")) kn.setPush(!!en); });
+              } else paramControl(div("ac-pctl", g), path, sp, {});
+            });
+          });
+        } else {
+          spec.params.forEach((sp) => paramControl(div("ac-pctl", ctl), pb + "." + sp.k, sp, {}));
+        }
+        if (e.type === "delay" || e.type === "limiter")
+          div("ac-panel-note", ctl, esc(T("structural_note", "Ce réglage change une latence : il passe par une modification de structure (validation puis application).")));
+      } else if (e.kind === "trim") paramControl(div("ac-pctl", ctl), pb + ".gain_db", SP_TRIM, {});
+      else if (e.kind === "pan") bindParam("knob", div("ac-pctl", ctl), knobOpts(SP_PAN, { label: FIXED_LABEL("pan"), zero: 0 }), pb + ".pos", SP_PAN);
+      else if (e.kind === "fader") bindParam("fader", div("ac-pctl ac-pctl--wide", ctl), { orientation: "horizontal", min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: FIXED_LABEL("fader") }, pb + ".gain_db", SP_FADER);
+      else if (e.kind === "mute") bindParam("toggle", div("ac-pctl", ctl), { label: FIXED_LABEL("mute").toUpperCase(), tone: "danger" }, pb + ".on", { k: "on", type: "bool" });
+    } else if (SEL.kind === "tap") {
+      const x = (o.sends || []).find((s) => s.id === SEL.id);
+      if (!x) { SEL = null; return; }
+      div("ac-panel-title", head, esc(T("send_to", "Départ vers") + " " + busLabel(x.bus)));
+      div("ac-panel-sub", head, esc(T("tap_after", "pris après") + " : " + tapLabel(o, x.after)));
+      if (!PUBLIC) {
+        const b = BC().create("toggle", div("", acts), { label: T("remove", "Retirer"), mode: "momentary", size: "small", tone: "danger" });
+        CTLS.push(b); b.on("change", (on) => { if (on) removeSend(x.id); });
+      }
+      bindSend(div("ac-pctl", ctl), base, x, T("p.level_db", "Niveau"));
+    } else {
+      div("ac-panel-title", head, esc(T("input", "Entrée")));
+      div("ac-panel-sub", head, esc(o.input ? JSON.stringify(o.input) : ""));
+    }
+  }
+  function tapLabel(o, after) {
+    if (after === "input") return T("input", "Entrée");
+    const e = (o.chain || []).find((x) => x.id === after);
+    return e ? (e.kind === "module" ? MOD_LABEL(e.type) : FIXED_LABEL(e.kind)) : after;
+  }
+
+  // ─── Structure edits (build a new document) ───────────────────────────────────────────────────
+  const curOf = (nd) => { const it = (nd.strips || []).find((s) => s.id === CUR) || (nd.buses || []).find((b) => b.id === CUR); return it; };
+
+  function moveBlock(id, delta) {
+    editStructure((nd) => {
+      const c = curOf(nd).chain, i = c.findIndex((e) => e.id === id), j = i + delta;
+      if (i < 0 || j < 0 || j >= c.length) return false;
+      c.splice(j, 0, c.splice(i, 1)[0]);
+    });
+  }
+  function moveBlockTo(id, idx) {
+    editStructure((nd) => {
+      const c = curOf(nd).chain, i = c.findIndex((e) => e.id === id);
+      if (i < 0) return false;
+      const el = c.splice(i, 1)[0];
+      c.splice(idx > i ? idx - 1 : idx, 0, el);
+      if (JSON.stringify(c.map((e) => e.id)) === JSON.stringify(curOf(DOC).chain.map((e) => e.id))) return false;
+    });
+  }
+  function insertModule(type, idx) {
+    const spec = MODS[type]; if (!spec) return;
+    editStructure((nd) => {
+      const c = curOf(nd).chain;
+      const params = {};
+      if (spec.bands) spec.bands.forEach((b) => { params[b] = {}; spec.params.forEach((sp) => { params[b][sp.k] = sp.def; }); });
+      else spec.params.forEach((sp) => { params[sp.k] = sp.def; });
+      const e = { id: rid("m"), kind: "module", type, params };
+      let at = idx;
+      if (at == null) { const s = SEL && SEL.kind === "block" ? c.findIndex((x) => x.id === SEL.id) : -1; at = s >= 0 ? s + 1 : c.length; }
+      c.splice(at, 0, e);
+      SEL = { kind: "block", id: e.id };
+    });
+  }
+  function removeBlock(id) {
+    editStructure((nd) => {
+      const it = curOf(nd), c = it.chain, i = c.findIndex((e) => e.id === id);
+      if (i < 0 || c[i].kind !== "module") return false;
+      const prev = i > 0 ? c[i - 1].id : "input";
+      (it.sends || []).forEach((x) => { if (x.after === id) x.after = prev; });
+      if (it.direct_out && it.direct_out.after === id) it.direct_out.after = prev;
+      c.splice(i, 1);
+      SEL = null;
+    });
+  }
+  function moveTap(id, after) {
+    editStructure((nd) => {
+      const x = (curOf(nd).sends || []).find((s) => s.id === id);
+      if (!x || x.after === after) return false;
+      x.after = after;
+    });
+  }
+  function addSend(bus) {
+    editStructure((nd) => {
+      const it = curOf(nd), c = it.chain || [];
+      const s = SEL && SEL.kind === "block" ? SEL.id : (c.length ? c[c.length - 1].id : "input");
+      const x = { id: rid("x"), bus, after: s, level_db: 0 };
+      (it.sends = it.sends || []).push(x);
+      SEL = { kind: "tap", id: x.id };
+    });
+  }
+  function removeSend(id) {
+    editStructure((nd) => {
+      const it = curOf(nd);
+      it.sends = (it.sends || []).filter((x) => x.id !== id);
+      SEL = null;
+    });
+  }
+  function onDropGap(ev, idx) {
+    const d = ev.dataTransfer.getData("text/plain");
+    if (d.startsWith("blk:")) moveBlockTo(d.slice(4), idx);
+    else if (d.startsWith("mod:")) insertModule(d.slice(4), idx);
+  }
+
+  // validate -> (ask for latency jumps) -> apply, always with base_version.
+  async function editStructure(mutator) {
+    if (PUBLIC || editBusy || !DOC) return;
+    const nd = clone(DOC), savedSel = SEL;
+    if (mutator(nd) === false) { SEL = savedSel; return; }
+    editBusy = true;
+    try {
+      const base_version = DOC.version;
+      let v = await post("/structure/validate", { doc: nd, base_version });
+      if (!v.ok) return await structureFailure(v);
+      const jumps = v.body.latency_jump || [];
+      let accept = false;
+      if (jumps.length) {
+        if (!(await askJumps(jumps))) { return; }
+        accept = true;
+      }
+      let a = await post("/structure/apply", { doc: nd, base_version, accept_latency_jump: accept });
+      if (!a.ok && a.body.error === "latency_jump") {
+        if (!(await askJumps(a.body.latency_jump || []))) return;
+        a = await post("/structure/apply", { doc: nd, base_version, accept_latency_jump: true });
+      }
+      if (!a.ok) return await structureFailure(a);
+      showNotice("ok", [fmt(T("applied", "Structure appliquée (version {v})."), { v: a.body.version })]);
+      await fetchDoc(true);
+    } catch (e) {
+      showNotice("error", [fmt(T("err.network", "Erreur réseau : {m}"), { m: e.message })]);
+    } finally { editBusy = false; render(); }
+  }
+  async function structureFailure(r) {
+    const b = r.body || {};
+    if (b.error === "stale_version" || r.status === 409 && b.applied_version != null && b.error !== "latency_jump") {
+      const ch = (b.changed || []).map((c) => (c.label || c.id) + " (" + T("chg." + c.change, c.change) + ")");
+      await fetchDoc(true);
+      showNotice("warn", [fmt(T("stale", "La console a changé entre-temps (version {v}) : document rechargé, refaites votre modification."), { v: b.applied_version })].concat(ch));
+      return;
+    }
+    const errs = (b.errors || []).map((e) => e.code + (e.path ? " · " + e.path : "") + (e.message ? " — " + e.message : ""));
+    showNotice("error", [T("invalid", "Structure refusée :")].concat(errs.length ? errs : [b.error || ("HTTP " + r.status)]));
+  }
+
+  // Notice bar (errors, stale version, latency-jump confirmation).
+  function showNotice(kind, lines, buttons) {
+    notice = { kind, lines };
+    const n = document.getElementById("ac-notice");
+    if (!n) return;
+    n.className = "ac-notice ac-notice--" + kind;
+    n.innerHTML = "";
+    const ul = div("ac-notice-lines", n);
+    lines.forEach((l, i) => div(i === 0 ? "ac-notice-first" : "", ul, esc(l)));
+    const acts = div("ac-notice-acts", n);
+    (buttons || [{ label: T("dismiss", "Fermer"), fn: () => hideNotice() }]).forEach((b) => {
+      const t = BC().create("toggle", div("", acts), { label: b.label, mode: "momentary", size: "small", tone: b.tone });
+      t.on("change", (on) => { if (on) b.fn(); });
+    });
+    n.hidden = false;
+    if (kind === "ok") setTimeout(() => { if (notice && notice.lines === lines) hideNotice(); }, 4000);
+  }
+  function hideNotice() { notice = null; const n = document.getElementById("ac-notice"); if (n) { n.hidden = true; n.innerHTML = ""; } }
+  function askJumps(jumps) {
+    return new Promise((resolve) => {
+      const lines = [T("jump_title", "Cette modification décale la latence de sortie :")].concat(jumps.map((j) =>
+        (j.output || "") + " : " + num(j.before_ms, { unit: "ms", precision: 1 }) + " → " + num(j.after_ms, { unit: "ms", precision: 1 })));
+      showNotice("warn", lines, [
+        { label: T("accept_jump", "Accepter le saut"), tone: "warn", fn: () => { hideNotice(); resolve(true); } },
+        { label: T("cancel", "Annuler"), fn: () => { hideNotice(); resolve(false); } }]);
+    });
+  }
+
+  // ═══ Data flow: state poll + document sync ═══════════════════════════════════════════════════
+  function syncAll() {
+    SYNC.forEach((f) => { try { f(); } catch (e) { /* control gone */ } });
+    TEXTS.forEach((f) => { try { f(); } catch (e) { /* node gone */ } });
+  }
+  function applyState(s) {
+    const set = (id, txt) => { const e = EL && EL.querySelector(id); if (e) e.textContent = txt; };
+    set("#ac-conn", s.running ? T("running", "En marche") : T("stopped", "Arrêtée"));
+    const ce = EL && EL.querySelector("#ac-conn");
+    if (ce) { ce.classList.toggle("ok", !!s.running); ce.classList.toggle("bad", !s.running); ce.title = s.last_error || ""; }
+    set("#ac-ver", "v" + (DOC ? DOC.version : (s.structure || {}).applied_version));
+    if (shell.stat) {
+      shell.stat.cpu.set(((s.cpu || {}).load || 0) * 100);
+      shell.stat.late.set(s.late_blocks || 0);
+      shell.stat.d.set(s.d_ms == null ? 0 : s.d_ms);
+    }
+    const M = s.meters || {};
+    METERS.forEach((m) => {
+      const g = (M[m.kind === "bus" ? "buses" : "strips"] || {})[m.id];
+      if (!g) return;
+      if (m.gr) m.inst.set(Math.abs(g[m.field] || 0));
+      else m.inst.set({ peak: [g.peak_db], rms: [g.rms_db] });
+    });
+    READS.forEach((r) => r.inst.set(r.f(s)));
+    TEXTS.forEach((f) => { try { f(); } catch (e) { /* node gone */ } });
+    if (s.mutes) { /* mute state flows through the document sync */ }
+  }
+
+  async function fetchDoc(force) {
+    if (docBusy || !alive) return;
+    docBusy = true;
+    try {
+      const d = await getJSON("/doc");
+      const first = !DOC, changed = !DOC || d.version !== DOC.version;
+      if (changed && !first && (editBusy || document.querySelector(".ctl-dragging"))) { return; }
+      DOC = d; lastDocAt = Date.now();
+      if (first || changed) render(); else syncAll();
+    } catch (e) { /* the poll shows the connection state */ } finally { docBusy = false; }
+  }
+
+  async function poll() {
+    if (!alive || polling) return;
+    polling = true;
+    try {
+      const s = await getJSON("/state");
+      STATE = s;
+      if (!DOC || ((s.structure || {}).applied_version !== DOC.version) || Date.now() - lastDocAt > 1500) await fetchDoc();
+      applyState(s);
+    } catch (e) {
+      const ce = EL && EL.querySelector("#ac-conn");
+      if (ce) { ce.textContent = T("unreachable", "Console injoignable"); ce.classList.remove("ok"); ce.classList.add("bad"); }
+    } finally {
+      polling = false;
+      if (alive) pollTimer = setTimeout(poll, 100);       // ~10 Hz, never a second request in flight
+    }
+  }
+
+  function mount(el, vmid, ctx) {
+    EL = el; VMID = vmid; BASE = (ctx && ctx.base) || null; PUBLIC = !!BASE;
+    TOAST = (ctx && ctx.toast) || (() => {});
+    DOC = null; STATE = null; SEL = null; CUR = null; alive = true; polling = false; docBusy = false;
+    try { const v = localStorage.getItem("ac_view"); if (v === "console" || v === "chain") VIEW = v; } catch (e) { /* ignored */ }
+    el.classList.add("ac-mounted");
+    shell();
+    poll();
+  }
+  function unmount() {
+    alive = false;
+    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    resetRegistries();
+    if (EL) EL.innerHTML = "";
+    EL = null; VMID = null; BASE = null; PUBLIC = false; DOC = null; STATE = null; ELV = null;
+  }
+
+  window.MXLPlugins = window.MXLPlugins || {};
+  window.MXLPlugins[TYPE] = { mount, unmount };
+})();
