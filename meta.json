@@ -1,6 +1,11 @@
 {
-  "version": "0.4.0",
+  "version": "0.4.1",
   "changelog": [
+    {
+      "version": "0.4.1",
+      "date": "2026-10-13",
+      "notes": "Ordre web : correction de dérive du tampon de gigue — au-dessus de cible + 30 ms pendant 100 ms, 10 ms retirés avec un fondu de 1 ms ; jamais d'étirement (sous la cible, l'underrun est compté). Compteur talkback.trims."
+    },
     {
       "version": "0.4.0",
       "date": "2026-10-13",

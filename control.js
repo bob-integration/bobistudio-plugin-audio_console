@@ -33,7 +33,7 @@
     talkDim: "talkback.dim_db",
     talkOf: (base) => base + ".mixminus_out.talk",
     listenStream: "/listen.pcm",            // GET  audio/L16;rate=48000;channels=2, chunked
-    talkStream: "/talk.pcm",                // POST ?seq=N&ch=1, int16 LE mono 48 kHz, 20 ms
+    talkStream: "/talk.pcm",                // POST ?seq=N&ch=1, int16 LE mono 48 kHz, 40 ms
     cablesPage: "/cables",
   };
   let EL = null, VMID = null, BASE = null, PUBLIC = false, TOAST = () => {};
@@ -1254,7 +1254,10 @@
   function applyListenGain() { if (LST.gain) LST.gain.gain.value = LST.muted ? 0 : dbToGain(LST.vol); }
   const listenLatencyMs = () => LST.ctx ? LST.bufMs + 1000 * ((LST.ctx.baseLatency || 0) + (LST.ctx.outputLatency || 0)) : 0;
 
-  // Microphone talkback: 48 kHz mono int16, one POST every 20 ms (960 frames), <= 3 in flight.
+  // Microphone talkback: 48 kHz mono int16, one POST every 40 ms (1920 frames), <= 6 in flight.
+  // 40 ms et non 20 : chaque POST traverse l'orchestrateur (~10-15 ms mesurés sur banc) ; 25 req/s
+  // tiennent là où 50 décrochaient (paquets perdus, sous-alimentation du tampon côté console).
+  const MIC_FRAMES = 1920;
   const MIC = { armed: false, sending: false, ctx: null, stream: null, node: null, src: null, q: [], qn: 0, seq: 0, inflight: 0,
     sent: 0, dropped: 0, err: "", lastPeak: -120 };
   const talkActive = () => { for (const p of HELD) if (/\.mixminus_out\.talk$/.test(p)) return true; return TALK.latch; };
@@ -1319,10 +1322,10 @@
       for (let i = 0; i < n; i++) { const p = i * ratio, k = Math.floor(p), fr = p - k; x[i] = f32[k] * (1 - fr) + (f32[k + 1] !== undefined ? f32[k + 1] : f32[k]) * fr; }
     }
     MIC.q.push(x); MIC.qn += x.length;
-    while (MIC.qn >= 960) {
-      const pkt = new Int16Array(960); let fill = 0;
-      while (fill < 960) {
-        const h = MIC.q[0], need = 960 - fill;
+    while (MIC.qn >= MIC_FRAMES) {
+      const pkt = new Int16Array(MIC_FRAMES); let fill = 0;
+      while (fill < MIC_FRAMES) {
+        const h = MIC.q[0], need = MIC_FRAMES - fill;
         const take = Math.min(need, h.length);
         for (let i = 0; i < take; i++) { const v = Math.max(-1, Math.min(1, h[i])); pkt[fill + i] = v < 0 ? v * 32768 : v * 32767; }
         fill += take; MIC.qn -= take;
@@ -1333,7 +1336,7 @@
   }
   function micPost(pkt) {
     const seq = MIC.seq++;
-    if (MIC.inflight >= 3) { MIC.dropped++; return; }            // backlogged: drop, never queue
+    if (MIC.inflight >= 6) { MIC.dropped++; return; }            // backlogged: drop, never queue
     MIC.inflight++;
     fetch(api(PATHS.talkStream) + "?seq=" + seq + "&ch=1", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: pkt.buffer })
       .then(() => { MIC.sent++; }).catch(() => { MIC.dropped++; }).finally(() => { MIC.inflight--; });

@@ -349,6 +349,10 @@ TALK_TARGET_MS = 60.0
 TALK_MAX_MS = 250.0
 TALK_TIMEOUT_MS = 200.0
 TALK_MIN_FRAMES, TALK_MAX_FRAMES = 240, 4800
+TALK_TRIM_MARGIN_MS = 30.0         # dérive : tampon > cible + marge ...
+TALK_TRIM_DWELL_MS = 100.0         # ... pendant ce temps de lecture => on retire TALK_TRIM_MS d'audio
+TALK_TRIM_MS = 10.0
+TALK_XFADE = 48                    # fondu enchaîné (1 ms) sur la jointure : pas de clic
 TALK_RESYNC_SEQ = 1000             # saut de numéro de séquence au-delà duquel on resynchronise (client relancé)
 
 
@@ -449,6 +453,11 @@ class TalkJitter:
     """Tampon de gigue de l'ordre web. Les paquets (numéro de séquence + int16 mono) sont remis en ordre ;
     la lecture démarre quand `target_ms` sont en tampon, et s'arrête (silence + compteur) quand il se vide,
     puis RE-ARME le préremplissage. Au-delà de `max_ms` on jette les paquets les plus anciens (overflow).
+    CORRECTION DE DÉRIVE (horloge de l'émetteur plus rapide que la nôtre) : si le tampon reste au-dessus de
+    cible + 30 ms pendant 100 ms de lecture, on retire 10 ms d'audio (fondu enchaîné de 1 ms sur la jointure)
+    et on recommence tant que c'est nécessaire ; le tampon se range donc entre la cible et ~cible + 50 ms
+    (le pas des paquets de 20 ms fait une dent de scie). Jamais d'étirement : sous la cible on ne fait rien
+    (émetteur lent : le tampon se vide, sous-alimentation comptée, silence, préremplissage réarmé).
     Sans paquet depuis `timeout_ms` : source inactive, silence, tampon vidé (un redémarrage ne rejoue pas
     de l'audio périmé). `clock` injectable (tests)."""
 
@@ -464,7 +473,7 @@ class TalkJitter:
 
     def reset_counters(self):
         self.packets = self.underruns = self.overflows = 0
-        self.lost = self.late = self.resyncs = self.rejected = 0
+        self.lost = self.late = self.resyncs = self.rejected = self.trims = 0
         self.last_seq = None
 
     def _clear(self):
@@ -472,6 +481,8 @@ class TalkJitter:
         self.cur = np.zeros(0, np.float32)     # échantillons du paquet en cours de lecture
         self.next_seq = None
         self.playing = False
+        self.above = 0                  # échantillons lus tandis que le tampon dépassait cible + marge
+        self.xf = None                  # restes de l'ancienne continuité, à fondre dans le prochain bloc
         self.started = False            # la lecture a déjà démarré une fois (avant : un numéro plus bas recule le départ)
         self.last_rx = None
 
@@ -539,6 +550,33 @@ class TalkJitter:
         self.cur = np.concatenate([self.cur, p.astype(np.float32) / 32768.0])
         return True
 
+    def _take(self, k):
+        """k échantillons du flux (silence si le tampon est à sec)."""
+        o = np.zeros(k, np.float32)
+        f = 0
+        while f < k:
+            if self.cur.size == 0 and not self._refill():
+                break
+            j = min(k - f, self.cur.size)
+            o[f:f + j] = self.cur[:j]
+            self.cur = self.cur[j:]
+            f += j
+        return o
+
+    def _drift(self, n):
+        """Tampon durablement trop plein : retire 10 ms (jamais d'étirement, cf. docstring de la classe)."""
+        trim = int(TALK_TRIM_MS * FS / 1000)
+        if self._buffered() <= self.target + int(TALK_TRIM_MARGIN_MS * FS / 1000) + trim + TALK_XFADE:
+            self.above = 0
+            return
+        self.above += n
+        if self.above < int(TALK_TRIM_DWELL_MS * FS / 1000):
+            return
+        self.above = 0
+        self.xf = self._take(TALK_XFADE)                   # ce qui aurait suivi ...
+        self._take(trim)                                   # ... puis 10 ms jetées
+        self.trims += 1
+
     def pull(self, n):
         """n échantillons float32 (silence quand il n'y a rien à jouer)."""
         out = np.zeros(n, np.float32)
@@ -560,6 +598,13 @@ class TalkJitter:
                 out[filled:filled + k] = self.cur[:k]
                 self.cur = self.cur[k:]
                 filled += k
+            if self.xf is not None:
+                m = min(len(self.xf), n)
+                w = (np.arange(1, m + 1, dtype=np.float32) / (len(self.xf) + 1))
+                out[:m] = self.xf[:m] * (1.0 - w) + out[:m] * w
+                self.xf = None
+            if filled == n:
+                self._drift(n)
             if filled < n:                                 # vide en plein jeu : sous-alimentation
                 self.underruns += 1
                 self.playing = False
@@ -569,6 +614,6 @@ class TalkJitter:
         with self.lock:
             return {"active": self.active(), "buffer_ms": round(self._buffered() * 1000.0 / FS, 2),
                     "playing": self.playing, "packets": self.packets, "underruns": self.underruns,
-                    "overflows": self.overflows, "lost": self.lost, "late": self.late,
+                    "overflows": self.overflows, "trims": self.trims, "lost": self.lost, "late": self.late,
                     "resyncs": self.resyncs, "rejected": self.rejected, "last_seq": self.last_seq,
                     "target_ms": self.target * 1000.0 / FS, "max_ms": self.max * 1000.0 / FS}
