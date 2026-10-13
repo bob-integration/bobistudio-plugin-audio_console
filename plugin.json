@@ -656,6 +656,26 @@
         "apply": "/structure/apply",
         "validate": "/structure/validate"
       }
+    },
+    "zones": {
+      "param": "console",
+      "set": {
+        "endpoint": "/set",
+        "batch": "sets",
+        "path_field": "path",
+        "owner": "^(?:strips|buses)\\.([^.]+)"
+      },
+      "mute": {
+        "endpoint": "/mute",
+        "id_field": "id"
+      },
+      "structure": {
+        "endpoints": [
+          "/structure/validate",
+          "/structure/apply"
+        ],
+        "permission": "console.build"
+      }
     }
   },
   "actions": [
