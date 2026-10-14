@@ -1,6 +1,11 @@
 {
-  "version": "0.4.4",
+  "version": "0.4.5",
   "changelog": [
+    {
+      "version": "0.4.5",
+      "date": "2026-10-14",
+      "notes": "Vue Configuration refaite : la FORME de la console seulement (tranches : nombre, ordre, nom long et court, mono/stéréo, source ; bus : type, nom, largeur, latence). Toutes les tranches en petit avec vu-mètre et état de la source (présente, attendue et absente, aucune, coupée), blocs de 8 ou 16, pages de 64 ; le bloc choisi en grandes cartes. Glisser pour réordonner (appui long au doigt), sélection multiple (mono/stéréo, renommer en série, supprimer), ajout de 1 à 64 tranches avec modèle de nom et position, duplication. Page Bus rangée par type. Tout bus a une sortie (un groupe ancien sans sortie en reçoit une). Nom court (`short`) sur tranches et bus. Ordre du signal : glisser au doigt sur écran tactile (le glisser-déposer du navigateur ne marchait pas sur iPad). Départs, sorties directes, retours N-1, affectations de groupe et sources de matrice ne sont plus dans la configuration (exploitation, à venir)."
+    },
     {
       "version": "0.4.4",
       "date": "2026-10-14",

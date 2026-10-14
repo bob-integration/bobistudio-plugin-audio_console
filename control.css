@@ -203,3 +203,107 @@
 .ac-integ-val { font-family: var(--font-mono); font-size: 0.78em; color: var(--text-muted); min-width: 19ch; font-variant-numeric: tabular-nums; }
 .ac-integ-val.ac-integ--run { color: var(--status-warning-fg); }
 .ac-integ-btns { display: flex; gap: 2px; }
+
+/* ── Vue Configuration : composition (tranches, bus) ── */
+.ac-cfg { display: flex; flex-direction: column; gap: var(--space-3, 0.75rem); }
+.ac-cfg-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem) var(--space-4, 1rem); }
+.ac-cfg-sum { color: var(--text-muted); }
+.ac-cfg-warn { color: var(--status-warning-fg); }
+.ac-cfg-tools { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2, 0.5rem) var(--space-3, 0.75rem); margin-left: auto; }
+.ac-cfg-hint { color: var(--text-muted); font-size: 0.85em; }
+.ac-cfg-none { color: var(--status-warning-fg); font-family: var(--font-base); }
+.ac-cfg-name { min-width: 0; width: 100%; box-sizing: border-box; }
+.ac-cfg-short { font-family: var(--font-mono); }
+.ac-cfg-kind { font-size: 0.78em; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+  padding: 0.1rem 0.45rem; border-radius: var(--radius-small); background: var(--accent-soft); }
+.ac-derived { color: var(--text-muted); }
+
+/* Vue d'ensemble : toutes les tranches en petit, par blocs */
+.ac-ov { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding: var(--space-3, 0.75rem);
+  background: var(--bg-elev); border: 1px solid var(--border-soft); border-radius: var(--radius); }
+.ac-ov-blocks { display: flex; flex-wrap: wrap; gap: var(--space-2, 0.5rem); align-items: flex-end; }
+.ac-ov-block { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.3rem; border: 1px solid var(--border-soft); border-radius: var(--radius-small); }
+.ac-ov-block.sel { border: 2px solid var(--accent); background: var(--accent-soft); }
+.ac-ov-lab { all: unset; cursor: pointer; font-family: var(--font-mono); font-size: 0.75em; color: var(--text-muted); }
+.ac-ov-lab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ac-ov-block.sel .ac-ov-lab { color: var(--accent); font-weight: 600; }
+.ac-ov-row { display: flex; gap: 2px; }
+.ac-ov-legend { color: var(--text-muted); font-size: 0.78em; }
+.ac-ov-addbus { display: flex; align-items: flex-end; gap: var(--space-2, 0.5rem); }
+.ac-mini { width: 2.1rem; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 3px 2px; background: var(--bg); border: 1px solid transparent; border-radius: 3px; cursor: grab; touch-action: none; user-select: none; }
+.ac-mini--bus { width: 3.3rem; cursor: pointer; }
+.ac-mini.sel { border-color: var(--accent); }
+.ac-mini--lift { opacity: 0.35; border: 1px dashed var(--accent); }
+.ac-mini.ac-drop-before { box-shadow: -3px 0 0 var(--accent); }
+.ac-mini.ac-drop-after { box-shadow: 3px 0 0 var(--accent); }
+.ac-mini-n { font-family: var(--font-mono); font-size: 0.68em; color: var(--text-muted); }
+.ac-mini-vu { --ctl-len: 2.6rem; --ctl-w: 5px; display: flex; justify-content: center; }
+.ac-mini-vu .ctl-vu__clips { display: none; }
+.ac-mini-name { width: 100%; font-size: 0.62em; line-height: 1.15; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: clip; }
+.ac-mini-bar { width: 100%; height: 3px; border-radius: 1px; background: var(--border); }
+.ac-k-ok { background: var(--status-running-fg); }
+.ac-k-gen { background: var(--status-running-fg); }
+.ac-k-wait { background: var(--status-warning-fg); }
+.ac-k-none { background: var(--border); }
+.ac-k-mute { background: var(--status-error-fg); }
+.ac-kt-wait { color: var(--status-warning-fg); }
+.ac-kt-none { color: var(--text-muted); }
+.ac-ghost { position: fixed; z-index: 1000; pointer-events: none; padding: 0.3rem 0.6rem; font-size: 0.85em; font-weight: 600;
+  background: var(--bg-elev); border: 1px solid var(--accent); border-radius: var(--radius-small); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); }
+.ac-ov-pages { display: flex; flex-wrap: wrap; gap: var(--space-2, 0.5rem); }
+.ac-ov-page { all: unset; cursor: pointer; display: flex; flex-direction: column; gap: 0.2rem; padding: 0.3rem 0.5rem;
+  border: 1px solid var(--border-soft); border-radius: var(--radius-small); font-size: 0.8em; }
+.ac-ov-page.sel { border: 2px solid var(--accent); }
+.ac-ov-page:focus-visible { outline: 2px solid var(--accent); }
+.ac-ov-page-lab { font-family: var(--font-mono); font-weight: 600; }
+.ac-ov-ticks { display: flex; gap: 1px; }
+.ac-ov-ticks .ac-tick { width: 2px; height: 0.8rem; }
+
+/* Bloc choisi en grand */
+.ac-cfg-nav { display: flex; align-items: center; gap: var(--space-2, 0.5rem); }
+.ac-cfg-navlab { font-weight: 600; }
+.ac-cards { display: grid; grid-template-columns: repeat(var(--ac-cards, 8), minmax(9.5rem, 1fr)); gap: var(--space-2, 0.5rem); overflow-x: auto; padding-bottom: 2px; }
+.ac-cards--bus { grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); }
+.ac-card { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); min-width: 0; box-sizing: border-box; padding: var(--space-2, 0.5rem);
+  background: var(--bg-elev); border: 1px solid var(--border-soft); border-radius: var(--radius-small); }
+.ac-card.sel { border-color: var(--accent); background: var(--accent-soft); }
+.ac-card--add { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; justify-content: center; min-height: 8rem;
+  border: 1px dashed var(--border); border-radius: var(--radius-small); color: var(--accent); font-weight: 600; }
+.ac-card--add:focus-visible { outline: 2px solid var(--accent); }
+.ac-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2, 0.5rem); }
+.ac-card-n { font-family: var(--font-mono); font-size: 1.2em; color: var(--text-muted); }
+.ac-card-cb { accent-color: var(--accent); width: 1rem; height: 1rem; }
+.ac-card-body { display: flex; gap: var(--space-2, 0.5rem); }
+.ac-card-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+.ac-card-short { display: flex; align-items: center; gap: 0.35rem; }
+.ac-card-flow { font-family: var(--font-mono); font-size: 0.82em; overflow-wrap: anywhere; }
+.ac-card-st { font-size: 0.8em; color: var(--text-muted); }
+.ac-card-foot { display: flex; justify-content: space-between; gap: 2px; margin-top: auto; }
+.ac-card .ac-mini-vu { --ctl-w: 7px; align-self: flex-start; }
+
+/* Sélection, ajout */
+.ac-selbar, .ac-addpanel { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem) var(--space-3, 0.75rem);
+  padding: var(--space-2, 0.5rem) var(--space-3, 0.75rem); border: 1px solid var(--accent); border-radius: var(--radius-small); background: var(--accent-soft); }
+.ac-selbar-txt { font-weight: 600; }
+.ac-selbar-acts, .ac-addpanel-acts { display: flex; flex-wrap: wrap; gap: var(--space-2, 0.5rem); margin-left: auto; }
+.ac-selbar-form { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); }
+.ac-selbar-form .ac-cfg-name { width: 16rem; }
+.ac-addpanel { flex-direction: column; align-items: stretch; background: var(--bg-elev); }
+.ac-addpanel-title { font-weight: 600; }
+.ac-addpanel-grid { display: grid; grid-template-columns: max-content 1fr; gap: var(--space-2, 0.5rem) var(--space-3, 0.75rem); align-items: center; }
+.ac-addpanel-val { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); }
+.ac-addpanel-val .ac-cfg-name { width: 16rem; }
+
+/* Glisser au doigt (Ordre du signal, écran tactile) : pas de menu d'appui long ni de sélection de texte */
+.ac-pdrag { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.ac-pdrag--lift { opacity: 0.4; }
+
+/* Écran tactile (référence : iPad) — cibles de 44 px pour ce que la mise en page dessine elle-même ;
+   les contrôles du catalogue ont déjà leur règle (controls.css). */
+@media (pointer: coarse) {
+  .ac-ov-lab { display: block; padding: 0.6rem 0.4rem; min-height: 44px; box-sizing: border-box; }
+  .ac-mini { width: 2.5rem; }
+  .ac-card-cb { width: 1.6rem; height: 1.6rem; }
+  .ac-ov-page { min-height: 44px; }
+}

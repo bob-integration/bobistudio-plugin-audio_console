@@ -7,6 +7,7 @@
 // Two views of the SAME document (CONSOLE_AUDIO.md §3, §12):
 //   * "console"  (view D) — operation: one column per strip / bus, controls in fixed places.
 //   * "chain"    (view A) — signal-order editor of ONE strip or bus (structure edits).
+//   * "config"   — the SHAPE of the console: strips (count, order, names, width, source) and buses.
 //
 // Rules this file follows:
 //   * every control comes from the shared catalogue (BobiControls) — no private control styling;
@@ -38,7 +39,7 @@
   };
   let EL = null, VMID = null, BASE = null, PUBLIC = false, TOAST = () => {};
   let DOC = null, STATE = null;          // live document, last /state
-  let VIEW = "console";                  // "console" (compact, default) | "detail" | "chain"
+  let VIEW = "console";                  // "console" (compact, default) | "detail" | "chain" | "config"
   let DOCK_OPEN = true;
   let CUR = null;                        // id of the strip / bus edited in the chain view
   let SEL = null;                        // {kind:"block"|"tap"|"input", id} selection in the chain view
@@ -391,7 +392,8 @@
     const sw = BC().create("buttons", div("ac-vsw", views), { options: [
       { value: "console", label: T("view.console", "Console") },
       { value: "detail", label: T("view.detail", "Vue détaillée") },
-      { value: "chain", label: T("view.chain", "Ordre du signal") }], value: VIEW });
+      { value: "chain", label: T("view.chain", "Ordre du signal") }].concat(PUBLIC ? [] : [
+      { value: "config", label: T("view.config", "Configuration") }]), value: VIEW });
     sw.on("change", (v) => { if (v) setView(v); });
     shell.sw = sw;
     if (!PUBLIC) {
@@ -429,7 +431,9 @@
     resetRegistries();
     ELV.innerHTML = "";
     CURDIS = false;
-    if (VIEW === "chain") renderChain(ELV, false); else if (VIEW === "detail") renderDetail(); else renderCompact();
+    if (VIEW === "config" && PUBLIC) VIEW = "console";
+    if (VIEW === "chain") renderChain(ELV, false); else if (VIEW === "detail") renderDetail();
+    else if (VIEW === "config") renderConfig(); else renderCompact();
     renderZones();
     renderMonitor();
     syncAll();
@@ -758,8 +762,9 @@
       const btns = pal.querySelectorAll(".ctl-btnrow__row > button");
       btns.forEach((b, i) => {
         const type = MOD_ORDER[i];
-        b.draggable = true;
+        b.draggable = !COARSE();
         b.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/plain", "mod:" + type); ev.dataTransfer.effectAllowed = "copy"; });
+        if (COARSE()) pointerDraggable(b, "mod:" + type, MOD_LABEL(type));
         b.addEventListener("click", () => { pb.set([]); insertModule(type, null); });
       });
       if (it.t === "strip") {
@@ -780,7 +785,7 @@
     const scroll = div("ac-sig-scroll", host);
     const row = div("ac-sig", scroll);
     const gap = (idx) => {
-      const g = div("ac-gap", row); g.dataset.idx = idx;
+      const g = div("ac-gap", row); g.dataset.idx = idx; g.dataset.gap = idx;
       g.addEventListener("dragover", (ev) => { if (PUBLIC) return; ev.preventDefault(); g.classList.add("over"); });
       g.addEventListener("dragleave", () => g.classList.remove("over"));
       g.addEventListener("drop", (ev) => { ev.preventDefault(); g.classList.remove("over"); onDropGap(ev, idx); });
@@ -791,8 +796,9 @@
       (o.sends || []).filter((x) => x.after === after).forEach((x) => {
         const c = document.createElement("div");
         c.setAttribute("role", "button"); c.tabIndex = 0; c.className = "ac-tapchip" + (SEL && SEL.kind === "tap" && SEL.id === x.id ? " sel" : "");
-        c.draggable = !PUBLIC;
+        c.draggable = !PUBLIC && !COARSE();
         c.dataset.tap = x.id;
+        if (!PUBLIC && COARSE()) pointerDraggable(c, "tap:" + x.id, busLabel(x.bus));
         c.innerHTML = '<span class="ac-tapchip-bus">' + esc(busLabel(x.bus)) + '</span><span class="ac-tapchip-lvl">' +
           esc(num(fromWire(x.level_db, SP_SEND), { unit: "dB", precision: 1 })) + "</span>";
         c.addEventListener("click", () => { SEL = { kind: "tap", id: x.id }; render(); });
@@ -806,6 +812,7 @@
       }
     };
     const dropOnBlock = (node, after) => {
+      node.dataset.drop = after;
       node.addEventListener("dragover", (ev) => { if (PUBLIC) return; ev.preventDefault(); node.classList.add("over"); });
       node.addEventListener("dragleave", () => node.classList.remove("over"));
       node.addEventListener("drop", (ev) => {
@@ -830,7 +837,8 @@
       const mod = e.kind === "module";
       const blk = document.createElement("div");
       blk.className = "ac-blk ac-blk--" + (mod ? "module" : "fixed") + (SEL && SEL.kind === "block" && SEL.id === e.id ? " sel" : "");
-      blk.dataset.id = e.id; blk.tabIndex = 0; blk.draggable = !PUBLIC;
+      blk.dataset.id = e.id; blk.tabIndex = 0; blk.draggable = !PUBLIC && !COARSE();
+      if (!PUBLIC && COARSE()) pointerDraggable(blk, "blk:" + e.id, mod ? MOD_LABEL(e.type) : FIXED_LABEL(e.kind));
       blk.innerHTML = '<span class="ac-blk-k">' + esc(mod ? T("module", "Module") : T("strip_el", "Tranche")) + '</span><span class="ac-blk-n">' +
         esc(mod ? MOD_LABEL(e.type) : FIXED_LABEL(e.kind)) + '</span><span class="ac-blk-v">' + esc(mod ? summary(e) : fixedText(e)) + "</span>";
       blk.addEventListener("click", () => { SEL = { kind: "block", id: e.id }; render(); });
@@ -993,10 +1001,75 @@
       SEL = null;
     });
   }
-  function onDropGap(ev, idx) {
-    const d = ev.dataTransfer.getData("text/plain");
-    if (d.startsWith("blk:")) moveBlockTo(d.slice(4), idx);
-    else if (d.startsWith("mod:")) insertModule(d.slice(4), idx);
+  function onDropGap(ev, idx) { dropPayload(ev.dataTransfer.getData("text/plain"), { gap: idx }); }
+  function dropPayload(d, where) {
+    if (where.gap != null) {
+      if (d.startsWith("blk:")) moveBlockTo(d.slice(4), where.gap);
+      else if (d.startsWith("mod:")) insertModule(d.slice(4), where.gap);
+    } else if (where.after != null && d.startsWith("tap:")) moveTap(d.slice(4), where.after);
+  }
+
+  // ★ HTML5 drag-and-drop does not work with a finger (measured on iPad, 2026-10-14: nothing moves).
+  // On a touch-first screen the signal-order view drags with POINTER events: a long press picks up
+  // the block (a finger), a 6 px move does (trackpad / mouse); releasing over a gap or a block drops
+  // it exactly as the HTML5 path would. Page scrolling is blocked only while something is held.
+  const COARSE = () => !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+  let PD = null;
+  function pointerDraggable(el, payload, label) {
+    el.classList.add("ac-pdrag");
+    el.addEventListener("touchmove", (ev) => { if (PD) ev.preventDefault(); }, { passive: false });
+    el.addEventListener("pointerdown", (ev) => {
+      if (PUBLIC || ev.button !== 0 || PD) return;
+      const x0 = ev.clientX, y0 = ev.clientY, touch = ev.pointerType !== "mouse";
+      let timer = touch ? setTimeout(() => start(ev), 350) : null, moved = false;
+      const start = (e) => {
+        timer = null;
+        PD = { payload, ghost: div("ac-ghost ctl-dragging", document.body, esc(label || "")), over: null, where: null };
+        el.classList.add("ac-pdrag--lift");
+        track(e);
+      };
+      const track = (e) => {
+        PD.ghost.style.left = (e.clientX + 14) + "px"; PD.ghost.style.top = (e.clientY + 10) + "px";
+        const hit = document.elementFromPoint(e.clientX, e.clientY);
+        let t = hit && hit.closest && hit.closest(payload.startsWith("tap:") ? "[data-drop]" : "[data-gap]");
+        if (!t && !payload.startsWith("tap:") && ELV) {        // gaps are thin: take the nearest one on the row
+          let bd = 60;
+          ELV.querySelectorAll("[data-gap]").forEach((g) => { const r = g.getBoundingClientRect(), d = Math.abs(e.clientX - (r.left + r.width / 2));
+            if (e.clientY > r.top - 40 && e.clientY < r.bottom + 40 && d < bd) { bd = d; t = g; } });
+        }
+        if (PD.over && PD.over !== t) PD.over.classList.remove("over");
+        PD.over = t || null;
+        if (t) t.classList.add("over");
+        PD.where = !t ? null : t.dataset.gap != null ? { gap: Number(t.dataset.gap) } : { after: t.dataset.drop };
+      };
+      const move = (e) => {
+        if (!PD) {
+          const d = Math.hypot(e.clientX - x0, e.clientY - y0);
+          if (!touch && d > 6) start(e);
+          else if (touch && d > 10 && timer) { clearTimeout(timer); timer = null; moved = true; }
+          return;
+        }
+        e.preventDefault(); track(e);
+      };
+      const end = (cancel) => {
+        window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", cc);
+        if (timer) clearTimeout(timer);
+        void moved;
+        if (!PD) return;
+        const d = PD; PD = null;
+        d.ghost.remove(); el.classList.remove("ac-pdrag--lift");
+        if (d.over) d.over.classList.remove("over");
+        // the click that follows a drag must not also select / insert
+        const swallow = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+        el.addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => el.removeEventListener("click", swallow, { capture: true }), 400);
+        if (!cancel && d.where) dropPayload(d.payload, d.where);
+      };
+      const up = () => end(false), cc = () => end(true);
+      window.addEventListener("pointermove", move, { passive: false });
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", cc);
+    });
   }
 
   // validate -> (ask for latency jumps) -> apply, always with base_version.
@@ -1041,6 +1114,595 @@
     }
     const errs = (b.errors || []).map((e) => e.code + (e.path ? " · " + e.path : "") + (e.message ? " — " + e.message : ""));
     showNotice("error", [T("invalid", "Structure refusée :")].concat(errs.length ? errs : [b.error || ("HTTP " + r.status)]));
+  }
+
+  // ═══ View "config" — the SHAPE of the console ════════════════════════════════════════════════
+  // Decided with the operator (2026-10-14): strips (count, order, long and short name, width,
+  // source) and buses (kind, name, width, latency). Sends, direct / N-1 outputs, group routing and
+  // matrix sources are OPERATION: they are not here. Every bus has an output (console_model).
+  // Layout: every strip as a mini strip (meter + source state), in blocks of 8 or 16, pages of 64
+  // beyond 64; the chosen block as large cards. Every gesture is a structure edit (editStructure:
+  // validate -> apply, permission console.build); a removal says what goes with it, and asks first.
+  const PAGE = 64;
+  const CFG = { page: "strips", size: 8, block: 0, spage: 0, kind: null, show: "short", sel: new Set(), add: null, series: null };
+  const BUS_ORDER = ["master", "aux", "group", "matrix", "mixminus", "listen"];
+  const COMP_KINDS = ["aux", "group", "listen"];             // buses that may run "minimal" (console_model)
+  function idsOf(nd) {
+    const out = new Set();
+    (function walk(o) {
+      if (Array.isArray(o)) o.forEach(walk);
+      else if (o && typeof o === "object") { if (typeof o.id === "string") out.add(o.id); Object.values(o).forEach(walk); }
+    })(nd);
+    return out;
+  }
+  function freshId(p, taken) { let id; do id = rid(p); while (taken.has(id)); taken.add(id); return id; }
+  // Names from a template: "{n}" numbered from 1, skipping names already taken.
+  function seriesLabels(tpl, count, list) {
+    const used = new Set(list.map((x) => x.label)), out = [];
+    tpl = String(tpl || "").trim() || T("cfg.strip_base", "Entrée");
+    if (tpl.indexOf("{n}") < 0) { if (count === 1 && !used.has(tpl)) return [tpl]; tpl += " {n}"; }
+    for (let k = 1; out.length < count; k++) { const l = tpl.split("{n}").join(String(k)); if (!used.has(l)) { out.push(l); used.add(l); } }
+    return out;
+  }
+  // Tap of the default send: the pan (post-fader, where the mix sends sit), else the end.
+  const mixTap = (s) => { const c = s.chain || []; const p = c.find((e) => e.kind === "pan") || c[c.length - 1]; return p ? p.id : "input"; };
+  const fixedChain = (taken, kinds, muted) => kinds.map((k) => ({ id: freshId("e", taken), kind: k, params: k === "mute" ? { on: !!muted } : {} }));
+  // Short name: the one typed, else derived from the long one (shown dimmed: nobody chose it).
+  function shortOf(o) {
+    const own = (o.short || "").trim();
+    if (own) return own;
+    const l = String(o.label || o.id).trim(), m = l.match(/^(.*?)[\s_-]*(\d+)$/);
+    if (l.length <= 7 || !m || !m[1]) return l.slice(0, 7).trim();
+    return (m[1].slice(0, Math.max(2, 6 - m[2].length)).trim() + " " + m[2]).slice(0, 8);   // keeps the number: « Invit 3 »
+  }
+  const isMuted = (o) => { const m = elOf(o, "mute"); return !!(m && m.params && m.params.on); };
+
+  // Source state of a strip: present / expected but absent / none / generator — and muted on top.
+  function srcState(s) {
+    const inp = s.input || {};
+    if (inp.kind === "generator") return { k: "gen", txt: T("cfg.st_gen", "générateur") };
+    if (!inp.flow) return { k: "none", txt: T("cfg.st_none", "pas de source") };
+    const fi = STATE && STATE.inputs && STATE.inputs[inp.flow];
+    if (!fi || fi.state === "absent") return { k: "wait", txt: T("cfg.st_wait", "attendue, absente") };
+    return { k: "ok", txt: T("cfg.st_ok", "présente") };
+  }
+  function stateBar(host, fn) {
+    const bar = div("ac-mini-bar", host);
+    TEXTS.push(() => { const k = fn(); if (bar.dataset.k !== k) { bar.dataset.k = k; bar.className = "ac-mini-bar ac-k-" + k; } });
+    return bar;
+  }
+  const stripKey = (s) => (isMuted(s) ? "mute" : srcState(s).k);
+  function busKey(b) {
+    if (b.kind === "group" && !(b.route_to || []).length) return "wait";
+    if (b.kind === "matrix" && !(b.sources || []).length) return "wait";
+    return "ok";
+  }
+  function meterInto(host, kind, o, len) {
+    const h = div("ac-mini-vu", host);
+    if (len) h.style.setProperty("--ctl-len", len);
+    METERS.push({ inst: mk("meter", h, { channels: o.width === 2 ? 2 : 1, floor: -60, ceil: 0, warnAt: -12, errAt: -3,
+      scale: false, readout: false, holdMs: 1500, label: (o.label || o.id) }), kind, id: o.id });
+  }
+
+  // ── structure edits ──
+  function addStrips(n, w, tpl, afterId) {
+    editStructure((nd) => {
+      const taken = idsOf(nd), master = (nd.buses || []).find((b) => b.kind === "master");
+      let at = afterId ? nd.strips.findIndex((s) => s.id === afterId) + 1 : nd.strips.length;
+      if (at <= 0) at = nd.strips.length;
+      const labels = seriesLabels(tpl, n, nd.strips), news = [];
+      labels.forEach((label) => {
+        // Arrives MUTED: a strip that appears on a master must not go on air before someone decides it.
+        const s = { id: freshId("s", taken), label, short: "", width: w,
+          input: { kind: "flow", flow: "", channels: w === 2 ? [0, 1] : [0] },
+          chain: fixedChain(taken, ["trim", "mute", "fader", "pan"], true), sends: [], direct_out: null, mixminus_out: null };
+        // ... with a send to the first master, else it would stay silent once opened.
+        if (master) s.sends.push({ id: freshId("x", taken), bus: master.id, after: mixTap(s), level_db: 0 });
+        news.push(s);
+      });
+      nd.strips.splice(at, 0, ...news);
+      CFG.goto = at;
+    });
+  }
+  function dupStrip(id) {
+    editStructure((nd) => {
+      const i = nd.strips.findIndex((s) => s.id === id);
+      if (i < 0) return false;
+      const taken = idsOf(nd), c = clone(nd.strips[i]), map = {};
+      const reid = (chain) => (chain || []).forEach((e) => { const n = freshId(e.kind === "module" ? "m" : "e", taken); map[e.id] = n; e.id = n; });
+      c.id = freshId("s", taken);
+      reid(c.chain);
+      (c.sends || []).forEach((x) => { x.id = freshId("x", taken); if (map[x.after]) x.after = map[x.after]; });
+      if (c.direct_out) { if (map[c.direct_out.after]) c.direct_out.after = map[c.direct_out.after]; reid(c.direct_out.chain); }
+      if (c.mixminus_out) { reid(c.mixminus_out.chain); c.mixminus_out.talk = false; }
+      const m = elOf(c, "mute"); if (m) m.params = Object.assign({}, m.params, { on: true });   // arrives muted, like an added one
+      c.pfl = false; c.short = "";
+      c.label = seriesLabels(fmt(T("cfg.copy_of", "{l} (copie)"), { l: c.label || c.id }), 1, nd.strips)[0];
+      nd.strips.splice(i + 1, 0, c);
+    });
+  }
+  function addBus(kind, w) {
+    editStructure((nd) => {
+      const taken = idsOf(nd), masters = nd.buses.filter((b) => b.kind === "master");
+      if (kind === "listen" && nd.buses.some((b) => b.kind === "listen")) return false;
+      const label = seriesLabels(busKindLabel(kind).toUpperCase() + " {n}", 1, nd.buses)[0];
+      const b = { id: freshId("b", taken), kind, label, short: "", width: kind === "mixminus" ? 1 : w };
+      if (kind === "mixminus") b.chain = [];
+      else if (kind === "listen") { b.chain = []; b.output = true; b.compensation = "minimal"; if (masters[0]) b.fallback = masters[0].id; }
+      else {
+        b.chain = fixedChain(taken, ["mute", "fader"], false);
+        b.output = true;
+        if (kind === "group") b.route_to = masters.slice(0, 1).map((m) => m.id);
+        if (kind === "matrix") b.sources = [];
+      }
+      // after the last bus of the same kind, so the kinds stay together
+      let at = -1; nd.buses.forEach((x, k) => { if (x.kind === kind) at = k; });
+      nd.buses.splice(at < 0 ? nd.buses.length : at + 1, 0, b);
+    });
+  }
+  function moveItem(coll, id, delta) {
+    editStructure((nd) => {
+      const a = nd[coll], i = a.findIndex((x) => x.id === id);
+      if (i < 0) return false;
+      let j = i + delta;
+      if (coll === "buses") {      // buses move among their own kind only
+        const same = a.map((x, k) => (x.kind === a[i].kind ? k : -1)).filter((k) => k >= 0), p = same.indexOf(i) + delta;
+        if (p < 0 || p >= same.length) return false;
+        j = same[p];
+        const t = a[i]; a[i] = a[j]; a[j] = t;
+        return;
+      }
+      if (j < 0 || j >= a.length) return false;
+      a.splice(j, 0, a.splice(i, 1)[0]);
+    });
+  }
+  // Moves a set of strips (kept in their order) before / after another strip.
+  function moveStrips(ids, targetId, after) {
+    editStructure((nd) => {
+      const set = new Set(ids), moving = nd.strips.filter((s) => set.has(s.id)), rest = nd.strips.filter((s) => !set.has(s.id));
+      let i = rest.findIndex((s) => s.id === targetId);
+      if (i < 0 || !moving.length) return false;
+      if (after) i++;
+      const out = rest.slice(0, i).concat(moving, rest.slice(i));
+      if (out.every((s, k) => s === nd.strips[k])) return false;
+      nd.strips = out;
+    });
+  }
+  const editItem = (coll, id, fn) => editStructure((nd) => { const o = nd[coll].find((x) => x.id === id); return o ? fn(o, nd) : false; });
+  const editMany = (ids, fn) => editStructure((nd) => { let n = 0; nd.strips.forEach((s) => { if (ids.has(s.id) && fn(s, nd) !== false) n++; }); return n ? undefined : false; });
+  function setWidth(x, v) {
+    if (x.width === v) return false;
+    x.width = v;
+    if (x.input && x.input.kind === "flow") { const c0 = (x.input.channels || [0])[0] || 0; x.input.channels = v === 2 ? [c0, (x.input.channels || [])[1] != null ? x.input.channels[1] : c0 + 1] : [c0]; }
+  }
+
+  // What a removal takes with it — said BEFORE, in the notice bar.
+  function removalImpact(nd, coll, id) {
+    const out = [], zones = (nd.zones || []).filter((z) => (z.members || []).indexOf(id) >= 0);
+    if (coll === "strips") {
+      const s = nd.strips.find((x) => x.id === id);
+      if (s.input.kind === "flow" && s.input.flow) out.push(fmt(T("cfg.imp_input", "son entrée ({f}) est débranchée"), { f: s.input.flow }));
+      if (s.direct_out) out.push(T("cfg.imp_direct", "sa sortie directe disparaît : ce qui la reçoit perd sa source"));
+      if (s.mixminus_out) out.push(T("cfg.imp_nm", "sa sortie N-1 disparaît : ce qui la reçoit perd sa source"));
+    } else {
+      const b = nd.buses.find((x) => x.id === id);
+      const sends = nd.strips.filter((s) => (s.sends || []).some((x) => x.bus === id));
+      if (sends.length) out.push(fmt(T("cfg.imp_sends", "{n} tranche(s) perdent leur départ vers ce bus"), { n: sends.length }));
+      const nm = nd.strips.filter((s) => s.mixminus_out && s.mixminus_out.bus === id);
+      if (nm.length) out.push(fmt(T("cfg.imp_nmouts", "{n} sortie(s) N-1 disparaissent : ce qui les reçoit perd sa source"), { n: nm.length }));
+      const refs = nd.buses.filter((x) => (x.route_to || []).indexOf(id) >= 0 || (x.sources || []).some((s) => s.bus === id) || x.fallback === id);
+      if (refs.length) out.push(fmt(T("cfg.imp_refs", "n'alimente plus : {l}"), { l: refs.map((x) => x.label || x.id).join(", ") }));
+      if (b.output && b.kind !== "mixminus") out.push(T("cfg.imp_out", "son flux de sortie disparaît : ce qui le reçoit perd sa source"));
+      if (b.kind === "listen") out.push(T("cfg.imp_listen", "plus d'écoute ni de PFL"));
+    }
+    if (zones.length) out.push(fmt(T("cfg.imp_zones", "retiré des zones : {l}"), { l: zones.map((z) => z.label || z.id).join(", ") }));
+    return out;
+  }
+  function stripOut(nd, coll, id) {
+    if (coll === "strips") nd.strips = nd.strips.filter((s) => s.id !== id);
+    else {
+      const b = nd.buses.find((x) => x.id === id);
+      nd.buses = nd.buses.filter((x) => x.id !== id);
+      nd.strips.forEach((s) => {
+        s.sends = (s.sends || []).filter((x) => x.bus !== id);
+        if (s.mixminus_out && s.mixminus_out.bus === id) s.mixminus_out = null;
+        if (b.kind === "listen") s.pfl = false;
+      });
+      nd.buses.forEach((x) => {
+        if (x.route_to) x.route_to = x.route_to.filter((t) => t !== id);
+        if (x.sources) x.sources = x.sources.filter((s) => s.bus !== id);
+        if (x.fallback === id) x.fallback = "";
+        if (b.kind === "listen" && "pfl" in x) x.pfl = false;
+      });
+    }
+    (nd.zones || []).forEach((z) => { z.members = (z.members || []).filter((m) => m !== id); });
+  }
+  function askRemove(coll, ids) {
+    const list = ids.map((id) => DOC[coll].find((x) => x.id === id)).filter(Boolean);
+    if (!list.length) return;
+    const lines = [list.length === 1 ? fmt(T("cfg.remove_q", "Supprimer « {l} » ?"), { l: list[0].label || list[0].id })
+      : fmt(T("cfg.remove_many_q", "Supprimer {n} tranches ?"), { n: list.length })];
+    list.forEach((o) => removalImpact(DOC, coll, o.id).forEach((l) => lines.push((list.length > 1 ? (o.label || o.id) + " : " : "") + l)));
+    showNotice("warn", lines, [
+      { label: T("cfg.remove", "Supprimer"), tone: "danger", fn: () => { hideNotice(); list.forEach((o) => CFG.sel.delete(o.id));
+        editStructure((nd) => { list.forEach((o) => stripOut(nd, coll, o.id)); }); } },
+      { label: T("cancel", "Annuler"), fn: () => hideNotice() }]);
+  }
+
+  // ── small builders ──
+  function cfgText(host, value, label, onSet, o) {
+    o = o || {};
+    const inp = document.createElement("input");
+    inp.type = "text"; inp.value = value || ""; inp.className = "ac-zinput ac-cfg-name" + (o.cls ? " " + o.cls : "");
+    inp.setAttribute("aria-label", label);
+    if (o.placeholder) inp.placeholder = o.placeholder;
+    if (o.max) inp.maxLength = o.max;
+    if (PUBLIC) inp.disabled = true;
+    inp.addEventListener("change", () => { const v = inp.value.trim(); if ((v || o.empty) && v !== (value || "")) onSet(v); else inp.value = value || ""; });
+    inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") inp.blur(); });
+    host.appendChild(inp);
+    return inp;
+  }
+  function cfgBtn(host, label, fn, tone, aria) {
+    const b = mk("toggle", div("", host), { label, mode: "momentary", size: "small", tone });
+    if (aria) { const bt = b.el.querySelector("button"); if (bt) { bt.setAttribute("aria-label", aria); bt.title = aria; } }
+    b.on("change", (on) => { if (on) fn(); });
+    return b;
+  }
+  const WIDTH_OPTS = () => [{ value: 1, label: T("cfg.mono", "Mono") }, { value: 2, label: T("cfg.stereo", "Stéréo") }];
+
+  function renderConfig() {
+    const box = div("ac-cfg", ELV);
+    const head = div("ac-cfg-top", box);
+    const pg = BC().create("buttons", div("", head), { value: CFG.page, options: [
+      { value: "strips", label: T("cfg.strips", "Tranches") + " · " + DOC.strips.length },
+      { value: "buses", label: T("cfg.buses", "Bus") + " · " + DOC.buses.length }] });
+    CTLS.push(pg);
+    pg.on("change", (v) => { if (v && v !== CFG.page) { CFG.page = v; render(); } });
+    if (CFG.page === "buses") renderBusPage(box, head); else renderStripPage(box, head);
+  }
+
+  // ── strips page ──
+  function renderStripPage(box, head) {
+    const strips = DOC.strips;
+    const ids = new Set(strips.map((s) => s.id));
+    [...CFG.sel].forEach((id) => { if (!ids.has(id)) CFG.sel.delete(id); });
+    const nSt = strips.filter((s) => s.width === 2).length, nWait = strips.filter((s) => srcState(s).k === "wait").length;
+    const sum = div("ac-cfg-sum", head);
+    sum.textContent = fmt(T("cfg.sum", "{m} mono, {s} stéréo"), { m: strips.length - nSt, s: nSt });
+    if (nWait) div("ac-cfg-warn", sum, " · " + esc(fmt(T("cfg.sum_wait", "{n} source(s) attendue(s)"), { n: nWait })));
+    const tools = div("ac-cfg-tools", head);
+    const sh = mk("buttons", div("", tools), { label: T("cfg.show", "Afficher"), value: CFG.show, options: [
+      { value: "short", label: T("cfg.show_short", "Nom court") }, { value: "long", label: T("cfg.show_long", "Nom long") }] });
+    sh.on("change", (v) => { if (v && v !== CFG.show) { CFG.show = v; render(); } });
+    const sz = mk("buttons", div("", tools), { label: T("cfg.block_size", "Blocs"), value: CFG.size, options: [8, 16].map((k) => ({ value: k, label: String(k) })) });
+    sz.on("change", (v) => { v = Number(v); if (v && v !== CFG.size) { const first = CFG.block * CFG.size; CFG.size = v; CFG.block = Math.floor(first / v); render(); } });
+    cfgBtn(tools, "+ " + T("cfg.strips", "Tranches"), () => { CFG.add = CFG.add || { n: 4, w: 1, tpl: T("cfg.strip_tpl", "Entrée {n}"), after: "" }; render(); }, "ok");
+
+    // a strip added just before this render: show its block
+    if (CFG.goto != null) { CFG.spage = Math.floor(CFG.goto / PAGE); CFG.block = Math.floor((CFG.goto % PAGE) / CFG.size); CFG.goto = null; }
+    const npages = Math.max(1, Math.ceil(strips.length / PAGE));
+    if (CFG.spage >= npages) CFG.spage = npages - 1;
+    const p0 = CFG.spage * PAGE, pageStrips = strips.slice(p0, p0 + PAGE);
+    const nblocks = Math.max(1, Math.ceil(pageStrips.length / CFG.size));
+    if (CFG.block >= nblocks) CFG.block = nblocks - 1;
+
+    const ov = div("ac-ov", box);
+    if (npages > 1) renderStripPages(ov, npages);
+    const blocks = div("ac-ov-blocks", ov);
+    for (let b = 0; b < nblocks; b++) {
+      const part = pageStrips.slice(b * CFG.size, (b + 1) * CFG.size);
+      const bl = div("ac-ov-block" + (b === CFG.block ? " sel" : ""), blocks);
+      const lab = document.createElement("button");
+      lab.type = "button"; lab.className = "ac-ov-lab";
+      lab.textContent = (p0 + b * CFG.size + 1) + "–" + (p0 + b * CFG.size + part.length);
+      lab.setAttribute("aria-pressed", b === CFG.block ? "true" : "false");
+      lab.addEventListener("click", () => { CFG.block = b; render(); });
+      bl.appendChild(lab);
+      const row = div("ac-ov-row", bl);
+      part.forEach((s, k) => miniStrip(row, s, p0 + b * CFG.size + k, b));
+    }
+    if (!strips.length) div("ac-empty", ov, esc(T("empty", "La console est vide.")));
+    div("ac-ov-legend", ov, esc(T("cfg.legend", "Une barre = mono, deux = stéréo · trait : vert source présente, orange attendue et absente, gris aucune source, rouge coupée · glisser une tranche pour la déplacer, Maj+clic pour en sélectionner plusieurs.")));
+
+    if (CFG.add) renderAddPanel(box);
+    renderSelectionBar(box);
+    const part = pageStrips.slice(CFG.block * CFG.size, (CFG.block + 1) * CFG.size);
+    if (part.length) {
+      const nav = div("ac-cfg-nav", box);
+      const first = p0 + CFG.block * CFG.size;
+      const prev = cfgBtn(nav, "◀", () => { if (CFG.block > 0) CFG.block--; else if (CFG.spage > 0) { CFG.spage--; CFG.block = 999; } render(); }, null, T("cfg.prev_block", "Bloc précédent"));
+      prev.setDisabled(first === 0);
+      div("ac-cfg-navlab", nav, esc(fmt(T("cfg.block_title", "Tranches {a} à {b}"), { a: first + 1, b: first + part.length })));
+      const next = cfgBtn(nav, "▶", () => { if (CFG.block < nblocks - 1) CFG.block++; else if (CFG.spage < npages - 1) { CFG.spage++; CFG.block = 0; } render(); }, null, T("cfg.next_block", "Bloc suivant"));
+      next.setDisabled(first + part.length >= strips.length);
+      const cards = div("ac-cards", box);
+      cards.style.setProperty("--ac-cards", CFG.size === 16 ? 8 : CFG.size);
+      part.forEach((s, k) => stripCard(cards, s, first + k));
+      div("ac-cfg-hint", box, esc(T("cfg.cables_hint", "Le flux se choisit sur la page Câbles.")));
+    }
+  }
+  function renderStripPages(host, npages) {
+    const row = div("ac-ov-pages", host);
+    for (let p = 0; p < npages; p++) {
+      const a = p * PAGE, list = DOC.strips.slice(a, a + PAGE);
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.className = "ac-ov-page" + (p === CFG.spage ? " sel" : "");
+      btn.setAttribute("aria-pressed", p === CFG.spage ? "true" : "false");
+      btn.dataset.page = String(p);
+      const nw = list.filter((s) => srcState(s).k === "wait").length;
+      btn.innerHTML = '<span class="ac-ov-page-lab">' + (a + 1) + " – " + (a + list.length) + "</span>" +
+        (nw ? '<span class="ac-cfg-warn">' + esc(fmt(T("cfg.sum_wait", "{n} source(s) attendue(s)"), { n: nw })) + "</span>" : "");
+      const ticks = div("ac-ov-ticks", btn);
+      list.forEach((s) => stateBar(ticks, () => stripKey(s)).classList.add("ac-tick"));
+      btn.addEventListener("click", () => { CFG.spage = p; CFG.block = 0; render(); });
+      row.appendChild(btn);
+    }
+  }
+  function miniStrip(host, s, idx, block) {
+    const m = div("ac-mini" + (CFG.sel.has(s.id) ? " sel" : "") + (s.width === 2 ? " ac-mini--st" : ""), host);
+    m.dataset.id = s.id;
+    m.title = (idx + 1) + " · " + (s.label || s.id) + " · " + srcState(s).txt;
+    div("ac-mini-n", m, String(idx + 1));
+    meterInto(m, "strip", s);
+    const nm = div("ac-mini-name" + (!s.short && CFG.show === "short" ? " ac-derived" : ""), m);
+    nm.textContent = CFG.show === "long" ? (s.label || s.id) : shortOf(s);
+    stateBar(m, () => stripKey(s));
+    if (!PUBLIC) dragSource(m, s.id, block);
+  }
+
+  // ── drag in the overview (pointer events: mouse, pen, and touch after a long press) ──
+  let DRAG = null;
+  function dragSource(el, id, block) {
+    el.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0 || DRAG) return;
+      const x0 = ev.clientX, y0 = ev.clientY, touch = ev.pointerType === "touch";
+      let timer = touch ? setTimeout(() => begin(ev), 350) : null, started = false, moved = false;
+      const begin = (e) => { started = true; timer = null; dragStart(id, e); };
+      const move = (e) => {
+        const d = Math.hypot(e.clientX - x0, e.clientY - y0);
+        if (!started) { if (!touch && d > 6) begin(e); else if (touch && d > 10 && timer) { clearTimeout(timer); timer = null; moved = true; } return; }
+        e.preventDefault(); dragMove(e);
+      };
+      const end = (e, cancel) => {
+        window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", cc);
+        if (timer) clearTimeout(timer);
+        if (started) dragEnd(cancel);
+        else if (!cancel && !moved) miniClick(id, block, e);
+      };
+      const up = (e) => end(e, false), cc = (e) => end(e, true);
+      window.addEventListener("pointermove", move, { passive: false });
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", cc);
+    });
+  }
+  function miniClick(id, block, e) {
+    if (e.shiftKey || e.ctrlKey || e.metaKey) { if (CFG.sel.has(id)) CFG.sel.delete(id); else CFG.sel.add(id); }
+    else CFG.block = block;
+    render();
+  }
+  function dragStart(id, e) {
+    const ids = CFG.sel.has(id) ? DOC.strips.filter((s) => CFG.sel.has(s.id)).map((s) => s.id) : [id];
+    const names = ids.map((x) => { const s = DOC.strips.find((y) => y.id === x); return s ? shortOf(s) : x; });
+    const ghost = div("ac-ghost ctl-dragging", document.body);
+    ghost.textContent = names.slice(0, 4).join(", ") + (names.length > 4 ? " … (" + names.length + ")" : "");
+    ELV.querySelectorAll(".ac-mini").forEach((m) => { if (ids.indexOf(m.dataset.id) >= 0) m.classList.add("ac-mini--lift"); });
+    const esc_ = (ev) => { if (ev.key === "Escape") { DRAG.cancelled = true; dragEnd(true); } };
+    window.addEventListener("keydown", esc_);
+    DRAG = { ids, ghost, target: null, esc: esc_ };
+    dragMove(e);
+  }
+  function dragMove(e) {
+    if (!DRAG) return;
+    DRAG.ghost.style.left = (e.clientX + 14) + "px"; DRAG.ghost.style.top = (e.clientY + 10) + "px";
+    let best = null, bd = Infinity;
+    ELV.querySelectorAll(".ac-mini").forEach((m) => {
+      if (DRAG.ids.indexOf(m.dataset.id) >= 0) return;
+      const r = m.getBoundingClientRect();
+      const dy = e.clientY < r.top ? r.top - e.clientY : e.clientY > r.bottom ? e.clientY - r.bottom : 0;
+      const cx = r.left + r.width / 2, d = dy * 4 + Math.abs(e.clientX - cx);
+      if (d < bd) { bd = d; best = { el: m, after: e.clientX > cx }; }
+    });
+    ELV.querySelectorAll(".ac-drop-before, .ac-drop-after").forEach((m) => m.classList.remove("ac-drop-before", "ac-drop-after"));
+    DRAG.target = best && bd < 160 ? { id: best.el.dataset.id, after: best.after } : null;
+    if (DRAG.target) best.el.classList.add(best.after ? "ac-drop-after" : "ac-drop-before");
+  }
+  function dragEnd(cancel) {
+    if (!DRAG) return;
+    const d = DRAG; DRAG = null;
+    window.removeEventListener("keydown", d.esc);
+    d.ghost.remove();
+    if (cancel || d.cancelled || !d.target) { render(); return; }
+    moveStrips(d.ids, d.target.id, d.target.after);
+  }
+
+  function renderSelectionBar(box) {
+    if (!CFG.sel.size) return;
+    const bar = div("ac-selbar", box);
+    const list = DOC.strips.filter((s) => CFG.sel.has(s.id));
+    div("ac-selbar-txt", bar, esc(fmt(T("cfg.sel_n", "{n} tranche(s) sélectionnée(s)"), { n: list.length })));
+    const acts = div("ac-selbar-acts", bar);
+    cfgBtn(acts, T("cfg.mono", "Mono"), () => editMany(CFG.sel, (x) => setWidth(x, 1)));
+    cfgBtn(acts, T("cfg.stereo", "Stéréo"), () => editMany(CFG.sel, (x) => setWidth(x, 2)));
+    cfgBtn(acts, T("cfg.rename_series", "Renommer en série…"), () => { CFG.series = CFG.series || { tpl: T("cfg.strip_tpl", "Entrée {n}") }; render(); });
+    cfgBtn(acts, T("cfg.remove", "Supprimer"), () => askRemove("strips", list.map((s) => s.id)), "danger");
+    cfgBtn(acts, T("cfg.unselect", "Désélectionner"), () => { CFG.sel.clear(); CFG.series = null; render(); });
+    if (CFG.series) {
+      const f = div("ac-selbar-form", bar);
+      div("ac-sec", f, esc(T("cfg.rename_tpl", "Modèle de nom ({n} = numéro)")));
+      const inp = cfgText(f, CFG.series.tpl, T("cfg.rename_tpl", "Modèle de nom ({n} = numéro)"), (v) => { CFG.series.tpl = v; render(); });
+      inp.addEventListener("input", () => { CFG.series.tpl = inp.value; });
+      const others = DOC.strips.filter((s) => !CFG.sel.has(s.id));
+      div("ac-cfg-hint", f, "→ " + esc(seriesLabels(CFG.series.tpl, list.length, others).slice(0, 4).join(", ") + (list.length > 4 ? " …" : "")));
+      cfgBtn(f, T("cfg.apply", "Appliquer"), () => {
+        const tpl = inp.value, names = seriesLabels(tpl, list.length, others), byId = {};
+        list.forEach((s, k) => { byId[s.id] = names[k]; });
+        CFG.series = null;
+        editMany(CFG.sel, (x) => { if (x.label === byId[x.id]) return false; x.label = byId[x.id]; });
+      }, "ok");
+      cfgBtn(f, T("cancel", "Annuler"), () => { CFG.series = null; render(); });
+    }
+  }
+
+  function renderAddPanel(box) {
+    const A = CFG.add, p = div("ac-addpanel", box);
+    div("ac-addpanel-title", p, esc(T("cfg.add_title", "Ajouter des tranches")));
+    const g = div("ac-addpanel-grid", p);
+    const row = (lab) => { div("ac-sec", g, esc(lab)); return div("ac-addpanel-val", g); };
+    const nr = row(T("cfg.count", "Nombre"));
+    cfgBtn(nr, "−", () => { A.n = Math.max(1, A.n - 1); render(); }, null, T("cfg.less", "Moins"));
+    const rd = BC().create("readout", div("", nr), { precision: 0 }); CTLS.push(rd); rd.set(A.n);
+    cfgBtn(nr, "+", () => { A.n = Math.min(PAGE, A.n + 1); render(); }, null, T("cfg.more", "Plus"));
+    const q = mk("buttons", div("", nr), { value: [1, 2, 4, 8, 16].indexOf(A.n) >= 0 ? A.n : null, options: [1, 2, 4, 8, 16].map((k) => ({ value: k, label: String(k) })) });
+    q.on("change", (v) => { if (v) { A.n = Number(v); render(); } });
+    const w = mk("buttons", div("", row(T("cfg.width", "Largeur"))), { options: WIDTH_OPTS(), value: A.w });
+    w.on("change", (v) => { if (v) A.w = Number(v); });
+    const nm = row(T("cfg.names", "Noms"));
+    const inp = cfgText(nm, A.tpl, T("cfg.names", "Noms"), (v) => { A.tpl = v; render(); });
+    inp.addEventListener("input", () => { A.tpl = inp.value; });
+    div("ac-cfg-hint", nm, "→ " + esc(seriesLabels(A.tpl, Math.min(A.n, 4), DOC.strips).join(", ") + (A.n > 4 ? " …" : "")));
+    const wh = mk("select", div("", row(T("cfg.where", "Où"))), { value: A.after || "", options: [{ value: "", label: T("cfg.at_end", "À la fin") }]
+      .concat(DOC.strips.map((s, k) => ({ value: s.id, label: fmt(T("cfg.after_n", "Après {n} · {l}"), { n: k + 1, l: s.label || s.id }) }))) });
+    wh.on("change", (v) => { A.after = v || ""; });
+    div("ac-cfg-hint", p, esc(T("cfg.add_note", "Elles arrivent coupées, sans source, avec un départ vers le premier master.")));
+    const acts = div("ac-addpanel-acts", p);
+    cfgBtn(acts, fmt(T("cfg.add_n", "Ajouter {n} tranche(s)"), { n: A.n }), () => { CFG.add = null; addStrips(A.n, A.w, A.tpl, A.after); }, "ok");
+    cfgBtn(acts, T("cancel", "Annuler"), () => { CFG.add = null; render(); });
+  }
+
+  function stripCard(host, s, idx) {
+    const c = div("ac-card" + (CFG.sel.has(s.id) ? " sel" : ""), host);
+    c.dataset.id = s.id;
+    const h = div("ac-card-head", c);
+    div("ac-card-n", h, String(idx + 1));
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.className = "ac-card-cb"; cb.checked = CFG.sel.has(s.id); cb.disabled = PUBLIC;
+    cb.setAttribute("aria-label", fmt(T("cfg.select_n", "Sélectionner {l}"), { l: s.label || s.id }));
+    cb.addEventListener("change", () => { if (cb.checked) CFG.sel.add(s.id); else CFG.sel.delete(s.id); render(); });
+    h.appendChild(cb);
+    const body = div("ac-card-body", c);
+    const main = div("ac-card-main", body);
+    cfgText(main, s.label, T("cfg.name", "Nom"), (v) => editItem("strips", s.id, (x) => { x.label = v; }));
+    const sr = div("ac-card-short", main);
+    div("ac-sec", sr, esc(T("cfg.short", "Court")));
+    cfgText(sr, s.short, T("cfg.short_aria", "Nom court"), (v) => editItem("strips", s.id, (x) => { x.short = v; }),
+      { empty: true, placeholder: shortOf(Object.assign({}, s, { short: "" })), max: 12, cls: "ac-cfg-short" });
+    const wd = mk("buttons", div("", main), { label: T("cfg.width", "Largeur"), options: WIDTH_OPTS(), value: s.width });
+    wd.on("change", (v) => { v = Number(v); if (v && v !== s.width) editItem("strips", s.id, (x) => setWidth(x, v)); });
+    const src = mk("buttons", div("", main), { label: T("cfg.source", "Source"), value: s.input.kind,
+      options: [{ value: "flow", label: T("cfg.src_flow", "Flux") }, { value: "generator", label: T("cfg.src_gen", "Générateur") }] });
+    src.on("change", (v) => { if (v && v !== s.input.kind) editItem("strips", s.id, (x) => {
+      x.input = v === "generator" ? { kind: "generator" } : { kind: "flow", flow: "", channels: x.width === 2 ? [0, 1] : [0] };
+    }); });
+    if (s.input.kind === "flow") {
+      if (s.input.flow) div("ac-card-flow", main, esc(s.input.flow));
+      const st = div("ac-card-st", main);
+      TEXTS.push(() => { const x = srcState(s); st.textContent = x.txt; st.className = "ac-card-st ac-kt-" + x.k; });
+      const nch = ((STATE && STATE.inputs && STATE.inputs[s.input.flow]) || {}).channels || 16;
+      const chOpts = Array.from({ length: Math.max(nch, ...(s.input.channels || [0]).map((k) => k + 1)) }, (_, k) => ({ value: k, label: String(k + 1) }));
+      (s.width === 2 ? [T("cfg.ch_l", "Canal G"), T("cfg.ch_r", "Canal D")] : [T("cfg.ch", "Canal")]).forEach((lab, k) => {
+        const ch = mk("select", div("", main), { label: lab, options: chOpts, value: (s.input.channels || [])[k] || 0 });
+        ch.on("change", (v) => editItem("strips", s.id, (x) => { const a = (x.input.channels || []).slice(); a[k] = Number(v); if (a[k] === x.input.channels[k]) return false; x.input.channels = a; }));
+      });
+    } else {
+      const gsel = mk("select", div("", main), { label: T("cfg.gen", "Signal"), value: s.input.gen || "tone",
+        options: [{ value: "tone", label: T("cfg.gen_tone", "Sinus 1 kHz") }, { value: "pink", label: T("cfg.gen_pink", "Bruit rose") }] });
+      gsel.on("change", (v) => editItem("strips", s.id, (x) => { if (x.input.gen === v) return false; x.input.gen = v; }));
+    }
+    meterInto(body, "strip", s, "9rem");
+    const f = div("ac-card-foot", c);
+    const n = DOC.strips.length;
+    cfgBtn(f, "◀", () => moveItem("strips", s.id, -1), null, T("cfg.move_left", "Reculer d'un cran")).setDisabled(idx === 0);
+    cfgBtn(f, "▶", () => moveItem("strips", s.id, +1), null, T("cfg.move_right", "Avancer d'un cran")).setDisabled(idx === n - 1);
+    cfgBtn(f, "⧉", () => dupStrip(s.id), null, T("cfg.duplicate", "Dupliquer"));
+    cfgBtn(f, "✕", () => askRemove("strips", [s.id]), "danger", T("cfg.remove", "Supprimer"));
+  }
+
+  // ── buses page ──
+  function renderBusPage(box, head) {
+    const buses = DOC.buses;
+    const kinds = BUS_ORDER.filter((k) => buses.some((b) => b.kind === k));
+    if (!CFG.kind || BUS_ORDER.indexOf(CFG.kind) < 0) CFG.kind = kinds[0] || "aux";
+    const nTodo = buses.filter((b) => busKey(b) === "wait").length;
+    const sum = div("ac-cfg-sum", head);
+    sum.textContent = fmt(T("cfg.bus_sum", "{n} flux de sortie"), { n: buses.filter((b) => b.kind !== "mixminus").length });
+    if (nTodo) div("ac-cfg-warn", sum, " · " + esc(fmt(T("cfg.bus_todo", "{n} à compléter"), { n: nTodo })));
+    const ov = div("ac-ov", box);
+    const blocks = div("ac-ov-blocks", ov);
+    kinds.forEach((k) => {
+      const list = buses.filter((b) => b.kind === k);
+      const bl = div("ac-ov-block" + (k === CFG.kind ? " sel" : ""), blocks);
+      const lab = document.createElement("button");
+      lab.type = "button"; lab.className = "ac-ov-lab";
+      lab.textContent = busKindLabel(k).toUpperCase() + " · " + list.length;
+      lab.setAttribute("aria-pressed", k === CFG.kind ? "true" : "false");
+      lab.addEventListener("click", () => { CFG.kind = k; render(); });
+      bl.appendChild(lab);
+      const row = div("ac-ov-row", bl);
+      list.forEach((b) => {
+        const m = div("ac-mini ac-mini--bus" + (b.width === 2 ? " ac-mini--st" : ""), row);
+        m.title = (b.label || b.id) + " · " + busKindLabel(b.kind);
+        meterInto(m, "bus", b);
+        const nm = div("ac-mini-name" + (!b.short && CFG.show === "short" ? " ac-derived" : ""), m);
+        nm.textContent = CFG.show === "long" ? (b.label || b.id) : shortOf(b);
+        stateBar(m, () => busKey(b));
+        m.addEventListener("click", () => { CFG.kind = k; render(); });
+      });
+    });
+    const add = div("ac-ov-addbus", blocks);
+    const has = (k) => buses.some((b) => b.kind === k);
+    const ks = mk("select", div("", add), { label: T("cfg.kind", "Type"), value: CFG.newKind || "aux",
+      options: BUS_ORDER.filter((k) => k !== "listen" || !has("listen")).map((k) => ({ value: k, label: busKindLabel(k) })) });
+    ks.on("change", (v) => { CFG.newKind = v; });
+    cfgBtn(add, "+ " + T("cfg.bus_one", "Bus"), () => { CFG.kind = CFG.newKind || "aux"; addBus(CFG.kind, 2); }, "ok");
+    div("ac-ov-legend", ov, esc(T("cfg.bus_legend", "Rangés par type · trait vert : sort sur un flux ; orange : à compléter (groupe sans master, matrice sans source).")));
+
+    const list = buses.filter((b) => b.kind === CFG.kind);
+    const nav = div("ac-cfg-nav", box);
+    div("ac-cfg-navlab", nav, esc(busKindLabel(CFG.kind).toUpperCase() + " · " + list.length));
+    const cards = div("ac-cards ac-cards--bus", box);
+    list.forEach((b, i) => busCard(cards, b, i, list.length));
+    if (CFG.kind !== "listen" || !list.length) {
+      const plus = document.createElement("button");
+      plus.type = "button"; plus.className = "ac-card ac-card--add"; plus.disabled = PUBLIC;
+      plus.textContent = "+ " + busKindLabel(CFG.kind);
+      plus.addEventListener("click", () => addBus(CFG.kind, list.length ? list[list.length - 1].width : 2));
+      cards.appendChild(plus);
+    }
+    const note = { group: T("cfg.note_group", "L'affectation d'un groupe aux masters relève de l'exploitation."),
+      matrix: T("cfg.note_matrix", "Les sources d'une matrice relèvent de l'exploitation."),
+      mixminus: T("cfg.note_nm", "Les retours N-1 se créent sur les tranches des duplex (exploitation)."),
+      listen: T("cfg.listen_note", "Repli, niveau et mode PFL / AFL : section Monitoring.") }[CFG.kind];
+    if (note) div("ac-cfg-hint", box, esc(note));
+  }
+  function busCard(host, b, i, n) {
+    const c = div("ac-card ac-card--bus", host);
+    const h = div("ac-card-head", c);
+    div("ac-cfg-kind", h, esc(busKindLabel(b.kind)));
+    div("ac-zid", h, esc(b.id));
+    const body = div("ac-card-body", c);
+    const main = div("ac-card-main", body);
+    cfgText(main, b.label, T("cfg.name", "Nom"), (v) => editItem("buses", b.id, (x) => { x.label = v; }));
+    const sr = div("ac-card-short", main);
+    div("ac-sec", sr, esc(T("cfg.short", "Court")));
+    cfgText(sr, b.short, T("cfg.short_aria", "Nom court"), (v) => editItem("buses", b.id, (x) => { x.short = v; }),
+      { empty: true, placeholder: shortOf(Object.assign({}, b, { short: "" })), max: 12, cls: "ac-cfg-short" });
+    if (b.kind !== "mixminus") {
+      const wd = mk("buttons", div("", main), { label: T("cfg.width", "Largeur"), options: WIDTH_OPTS(), value: b.width });
+      wd.on("change", (v) => { v = Number(v); if (v && v !== b.width) editItem("buses", b.id, (x) => { x.width = v; }); });
+    }
+    if (COMP_KINDS.indexOf(b.kind) >= 0) {
+      const cp = mk("buttons", div("", main), { label: T("cfg.comp", "Latence"), value: b.compensation || "aligned",
+        options: [{ value: "aligned", label: compLabel("aligned") }, { value: "minimal", label: compLabel("minimal") }] });
+      cp.on("change", (v) => { if (v && v !== (b.compensation || "aligned")) editItem("buses", b.id, (x) => { x.compensation = v; }); });
+    }
+    if (busKey(b) === "wait") div("ac-card-st ac-kt-wait", main, esc(b.kind === "group" ? T("cfg.todo_group", "aucun master : n'alimente rien")
+      : T("cfg.todo_matrix", "aucune source : muette")));
+    meterInto(body, "bus", b, "9rem");
+    const f = div("ac-card-foot", c);
+    cfgBtn(f, "◀", () => moveItem("buses", b.id, -1), null, T("cfg.move_left", "Reculer d'un cran")).setDisabled(i === 0);
+    cfgBtn(f, "▶", () => moveItem("buses", b.id, +1), null, T("cfg.move_right", "Avancer d'un cran")).setDisabled(i === n - 1);
+    cfgBtn(f, "✕", () => askRemove("buses", [b.id]), "danger", T("cfg.remove", "Supprimer"));
   }
 
   // Notice bar (errors, stale version, latency-jump confirmation).
@@ -1586,7 +2248,7 @@
     EL = el; VMID = vmid; BASE = (ctx && ctx.base) || null; PUBLIC = !!BASE;
     TOAST = (ctx && ctx.toast) || (() => {});
     DOC = null; STATE = null; SEL = null; CUR = null; alive = true; polling = false; docBusy = false;
-    try { const v = localStorage.getItem("ac_view2"); if (v === "console" || v === "detail" || v === "chain") VIEW = v; } catch (e) { /* ignored */ }
+    try { const v = localStorage.getItem("ac_view2"); if (v === "console" || v === "detail" || v === "chain" || v === "config") VIEW = v; } catch (e) { /* ignored */ }
     el.classList.add("ac-mounted");
     ME = { restricted: false, zones: [] }; ZUI.open = false; ZUI.grants = null;
     shell();

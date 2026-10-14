@@ -7,6 +7,19 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
 - Sorties : un flux MXL par bus marqué `output`, par sortie directe et par sortie N-1, nommé `<hôte>_<id>`.
 - Latence : chaque sortie publie sa latence et son mode (aligné / minimal) dans `/state`.
 - Une entrée absente ou en retard donne du silence pour la tranche et incrémente son compteur ; rien ne bloque.
+- Composition : vue **Configuration** (droit `console.build`) — la FORME de la console, pas
+  l'exploitation. Page Tranches : toutes les tranches en petit (vu-mètre, état de la source : présente,
+  attendue et absente, aucune, coupée), par blocs de 8 ou 16, pages de 64 au-delà ; le bloc choisi en
+  grandes cartes (nom long, nom court, mono / stéréo, source flux et canaux ou générateur). Glisser une
+  mini-tranche la déplace (appui long au doigt) ; Maj+clic ou la case d'une carte sélectionne, pour
+  passer en mono / stéréo, renommer en série ou supprimer d'un coup. Ajout de 1 à 64 tranches avec un
+  modèle de nom (« Invité {n} ») et une position ; elles arrivent coupées, sans source, avec un départ
+  vers le premier master. Page Bus : rangés par type, mêmes mini-bus ; nom, largeur, latence. Tout bus a
+  une sortie. Départs, sorties directes, retours N-1, affectation des groupes et sources des matrices
+  relèvent de l'exploitation et ne sont pas dans cette vue. Une suppression annonce d'abord ce qu'elle
+  emporte (départs, sorties, zones).
+- Tactile : les glissers (Configuration, Ordre du signal) passent par les événements pointer — appui
+  long au doigt — et non par le glisser-déposer du navigateur, inopérant sur iPad.
 - Contrôle : `/set` (réglage à chaud), `/mute`, `/structure/validate` puis `/structure/apply` (versionné).
 - Le noyau DSP est une bibliothèque C livrée avec le plugin. S'il ne se charge pas (CPU sans AVX2 par
   exemple), la console refuse de démarrer et en donne la raison sur le port 8080.

@@ -8,13 +8,16 @@ Document : {version, block_samples, strips[], buses[], zones[]}. Voir `validate`
 chaque règle a UN code stable (testé un par un dans tests/verif_console_modele.py).
 
 Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
-  tranche  : {id, label, width, input, chain[], sends[], direct_out|null, mixminus_out|null}
+  tranche  : {id, label, short, width, input, chain[], sends[], direct_out|null, mixminus_out|null}
+             short = nom court (afficheurs étroits, pupitres) ; "" = déduit du nom long par l'interface
   input    : {kind:"flow", flow, channels[]}  ou  {kind:"generator", gen:"tone"|"pink", level_dbfs}
   send     : {id, bus, after, level_db, on}    `after` = id d'un élément de LA chaîne, ou "input" ;
                                                on=false : le départ est ramené à zéro (rampe), level_db conservé
   direct_out    : {after, chain[], compensation}
   mixminus_out  : {bus, chain[], compensation, talk}   (chaîne APRÈS la soustraction ; talk = ORDRE, momentané)
-  bus      : {id, kind, label, width, chain[], output, compensation?, route_to[]?, sources[]?, pfl?, fallback?}
+  bus      : {id, kind, label, short, width, chain[], output, compensation?, route_to[]?, sources[]?, pfl?, fallback?}
+             output : TOUJOURS vrai hors N-1 (décision 2026-10-14 : un bus sans sortie n'a pas de raison
+             d'être) — canonicalize l'impose ; le moteur sait encore traiter false (anciens documents)
   matrix   : sources = [{bus, level_db}]
   module   : params.bypass (bool, vivant) : passe-plat à latence INCHANGÉE (cf. engine.py)
   listen   : bus d'écoute (au plus un) ; reçoit le PFL des tranches/bus (`pfl`) AVANT fader, sinon `fallback`
@@ -214,6 +217,14 @@ def _check_talkback(tb, library, errs):
                   {k: v for k, v in tb.items() if k in ("level_db", "dim_db")}, "talkback", errs)
 
 
+SHORT_MAX = 12
+
+
+def _check_short(o, path, errs):
+    if "short" in o and (not isinstance(o["short"], str) or len(o["short"]) > SHORT_MAX):
+        _err(errs, "bad_short", path + ".short", "nom court : texte de %d caractères au plus" % SHORT_MAX)
+
+
 def validate(doc, library):
     """Valide un document ; retourne une liste d'erreurs {code, path, message} (vide = valide).
 
@@ -224,7 +235,7 @@ def validate(doc, library):
     pfl_without_listen_bus, bad_talkback, talkback_channels, unknown_bus_kind, send_bus_unknown, send_target_kind, send_tap_unknown, out_tap_unknown,
     route_target_unknown, route_target_kind, route_to_not_allowed, matrix_source_unknown,
     matrix_source_kind, mixminus_has_chain, mixminus_bus_output, mixminus_out_without_send,
-    mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown.
+    mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short.
     La topologie est acyclique par construction (étages fixes) : seules les règles de genre
     sont imposées, il n'y a pas de détection de cycle."""
     errs = []
@@ -248,6 +259,7 @@ def validate(doc, library):
     for n, b in enumerate(buses):
         p = "buses.%d" % n
         _check_id(b.get("id"), PREFIX_BUS, p, errs, seen)
+        _check_short(b, p, errs)
         kind = b.get("kind")
         if kind not in BUS_KINDS:
             _err(errs, "unknown_bus_kind", p + ".kind", "kind inconnu : %r" % (kind,))
@@ -309,6 +321,7 @@ def validate(doc, library):
     for n, s in enumerate(strips):
         p = "strips.%d" % n
         _check_id(s.get("id"), PREFIX_STRIP, p, errs, seen)
+        _check_short(s, p, errs)
         w = s.get("width", 1)
         if w not in (1, 2) or isinstance(w, bool):
             _err(errs, "bad_width", p + ".width", "1 ou 2 attendu")
@@ -432,11 +445,12 @@ def canonicalize(doc, library):
     for b in d.setdefault("buses", []):
         b.setdefault("id", new_id(PREFIX_BUS, taken))
         b.setdefault("label", "")
+        b.setdefault("short", "")
         b.setdefault("width", 1)
         k = b.get("kind")
         if k != "mixminus":
             b["chain"] = _canon_chain(b.get("chain"), library, taken)
-            b.setdefault("output", k != "group")
+            b["output"] = True                    # tout bus a une sortie (groupes compris)
             # l'écoute est un contrôle : « minimale » par nature (jamais dans D, cf. latency_report)
             b.setdefault("compensation", "minimal" if k == LISTEN else "aligned")
         else:
@@ -455,6 +469,7 @@ def canonicalize(doc, library):
     for s in d.setdefault("strips", []):
         s.setdefault("id", new_id(PREFIX_STRIP, taken))
         s.setdefault("label", "")
+        s.setdefault("short", "")
         s.setdefault("width", 1)
         inp = s["input"] = dict(s.get("input") or {})
         if "kind" not in inp:
