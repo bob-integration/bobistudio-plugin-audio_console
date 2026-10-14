@@ -1,6 +1,11 @@
 {
-  "version": "0.4.2",
+  "version": "0.4.3",
   "changelog": [
+    {
+      "version": "0.4.3",
+      "date": "2026-10-14",
+      "notes": "Correctif : la loudness intégrée (R128) gardait la liste de tous les blocs mesurés depuis le démarrage et la reparcourait 10 fois par seconde. Après 33 h, le moteur saturait son cœur et ne tenait plus que 37 % du temps réel : coupures sur toutes les sorties, écoute comprise. Remplacée par un histogramme de 0,01 LU : coût et mémoire constants."
+    },
     {
       "version": "0.4.2",
       "date": "2026-10-13",

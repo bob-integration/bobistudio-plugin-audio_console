@@ -332,6 +332,11 @@ def highshelf(fc, gain_db, q=0.7071067811865476, fs=FS):
 
 
 # ---------------------------------------------------------------- R128 (EBU Tech 3341 / BS.1770-4)
+_I_ABS_GATE = -70.0             # LUFS, gate absolu
+_I_STEP = 0.01                  # LU par case de l'histogramme de l'intégré
+_I_BINS = int(round((10.0 - _I_ABS_GATE) / _I_STEP))   # au-delà de +10 LUFS : dernière case (puissance exacte)
+
+
 class R128:
     """Loudness sur les énergies K-pondérées par bloc fournies par le noyau.
 
@@ -346,7 +351,14 @@ class R128:
         self.block = block
         self._nb100 = 4800 // block
         self._hist = deque(maxlen=3 * FS // block)   # puissance moyenne (Σ canaux) par bloc
-        self._gated = []                             # puissances de blocs de 400 ms (toutes les 100 ms)
+        # Intégré : HISTOGRAMME des blocs de 400 ms passés par le gate absolu (nombre + somme des
+        # puissances par case de 0,01 LU), pas la liste des blocs. La liste grossissait de 10 entrées
+        # par seconde et integrated() la reparcourait à chaque lecture des vumètres (10/s) : mesuré
+        # sur le banc le 2026-10-14, après 33 h (≈ 1,2 M blocs) le moteur prenait 89 % de son cœur et
+        # ne tenait plus que 37 % du temps réel — coupures sur toutes les sorties. Coût désormais
+        # constant ; erreur ≤ 0,01 LU sur le seuil relatif seulement (somme des puissances exacte).
+        self._icount = np.zeros(_I_BINS, np.int64)
+        self._ipower = np.zeros(_I_BINS, np.float64)
         self._count = 0
 
     @staticmethod
@@ -358,7 +370,12 @@ class R128:
         self._count += 1
         n400 = 400 * FS // 1000 // self.block
         if self._count % self._nb100 == 0 and len(self._hist) >= n400:
-            self._gated.append(self._mean_last(n400))
+            p = self._mean_last(n400)
+            lu = self._lufs(p)
+            if lu > _I_ABS_GATE:
+                k = min(_I_BINS - 1, int((lu - _I_ABS_GATE) / _I_STEP))
+                self._icount[k] += 1
+                self._ipower[k] += p
 
     def _mean_last(self, k):
         h = list(self._hist)[-k:]
@@ -372,9 +389,10 @@ class R128:
         return self._lufs(self._mean_last(len(self._hist))) if self._hist else -math.inf
 
     def integrated(self):
-        g = [p for p in self._gated if self._lufs(p) > -70.0]
-        if not g:
+        n = int(self._icount.sum())
+        if not n:
             return -math.inf
-        rel = self._lufs(sum(g) / len(g)) - 10.0
-        g = [p for p in g if self._lufs(p) > rel]
-        return self._lufs(sum(g) / len(g)) if g else -math.inf
+        rel = self._lufs(float(self._ipower.sum()) / n) - 10.0
+        k = max(0, int(math.floor((rel - _I_ABS_GATE) / _I_STEP + 0.5)))   # 1re case dont le centre passe le gate relatif
+        n = int(self._icount[k:].sum())
+        return self._lufs(float(self._ipower[k:].sum()) / n) if n else -math.inf
