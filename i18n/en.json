@@ -258,5 +258,8 @@
   "plugin.audio_console.cfg.note_matrix": "A matrix's sources are an operation setting.",
   "plugin.audio_console.cfg.note_nm": "N-1 returns are created on the duplex strips (operation).",
   "plugin.audio_console.cfg.todo_group": "no master: feeds nothing",
-  "plugin.audio_console.cfg.todo_matrix": "no source: silent"
+  "plugin.audio_console.cfg.todo_matrix": "no source: silent",
+  "plugin.audio_console.cfg.ll_none": "none",
+  "plugin.audio_console.cfg.ll_long": "Long name → Labels page",
+  "plugin.audio_console.cfg.ll_short": "Short name → Labels page"
 }

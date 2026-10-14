@@ -17,6 +17,9 @@ ordered processing chains), applied live without cutting existing outputs.
   page: grouped by kind, same mini buses; name, width, latency. Every bus has an output. Sends, direct
   outputs, mix-minus returns, group routing and matrix sources are operation settings and are not in
   this view. A removal first states what it takes with it (sends, outputs, zones).
+- Linked labels: "Long name → Labels page" / "Short name → Labels page" (Configuration view) pick
+  the level each output's name fills; an edit on the Labels page renames the bus or strip. An empty
+  short name is derived from the name.
 - Touch: drags (Configuration, Signal order) use pointer events — long press with a finger — not the
   browser's drag-and-drop, which does nothing on an iPad.
 - Control: `/set` (hot parameter), `/mute`, `/structure/validate` then `/structure/apply` (versioned).

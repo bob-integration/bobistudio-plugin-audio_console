@@ -1,6 +1,11 @@
 {
-  "version": "0.4.5",
+  "version": "0.4.6",
   "changelog": [
+    {
+      "version": "0.4.6",
+      "date": "2026-10-14",
+      "notes": "Libellés liés : dans la vue Configuration, « Nom long → page Libellés » et « Nom court → page Libellés » choisissent le niveau de la page Libellés que remplit le nom de chaque sortie (bus, sortie directe, retour N-1). Liés dans les deux sens : renommer dans la console met la page Libellés à jour ; modifier la case sur la page Libellés renomme le bus ou la tranche (console arrêtée : appliqué au redémarrage). Nom court vide : déduit du nom (« Invité 3 » → « Invit 3 »). Document : label_levels {long, short}, niveau 2 à 9 ; manifeste : control.persist.labels et gabarit short des sorties."
+    },
     {
       "version": "0.4.5",
       "date": "2026-10-14",

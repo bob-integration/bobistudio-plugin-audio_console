@@ -257,5 +257,8 @@
   "plugin.audio_console.cfg.note_matrix": "Les sources d'une matrice relèvent de l'exploitation.",
   "plugin.audio_console.cfg.note_nm": "Les retours N-1 se créent sur les tranches des duplex (exploitation).",
   "plugin.audio_console.cfg.todo_group": "aucun master : n'alimente rien",
-  "plugin.audio_console.cfg.todo_matrix": "aucune source : muette"
+  "plugin.audio_console.cfg.todo_matrix": "aucune source : muette",
+  "plugin.audio_console.cfg.ll_none": "aucun",
+  "plugin.audio_console.cfg.ll_long": "Nom long → page Libellés",
+  "plugin.audio_console.cfg.ll_short": "Nom court → page Libellés"
 }

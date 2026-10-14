@@ -4,7 +4,7 @@ Bibliothèque seule (stdlib, fonctions pures, aucune E/S hors lecture de `module
 même fichier est lu par l'orchestrateur (arbre de macros, console éteinte) et par le conteneur.
 Spécification : docs/chantiers/CONSOLE_AUDIO.md, § 3 et § 6.
 
-Document : {version, block_samples, strips[], buses[], zones[]}. Voir `validate` pour les règles ;
+Document : {version, block_samples, strips[], buses[], zones[], label_levels?}. Voir `validate` pour les règles ;
 chaque règle a UN code stable (testé un par un dans tests/verif_console_modele.py).
 
 Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
@@ -15,6 +15,8 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
                                                on=false : le départ est ramené à zéro (rampe), level_db conservé
   direct_out    : {after, chain[], compensation}
   mixminus_out  : {bus, chain[], compensation, talk}   (chaîne APRÈS la soustraction ; talk = ORDRE, momentané)
+  label_levels : {long: 2..9|null, short: 2..9|null} — niveau de la page Libellés que remplit le nom
+             long / court de chaque sortie, LIÉ dans les deux sens (orchestrateur, app/label_sync.py)
   bus      : {id, kind, label, short, width, chain[], output, compensation?, route_to[]?, sources[]?, pfl?, fallback?}
              output : TOUJOURS vrai hors N-1 (décision 2026-10-14 : un bus sans sortie n'a pas de raison
              d'être) — canonicalize l'impose ; le moteur sait encore traiter false (anciens documents)
@@ -235,7 +237,7 @@ def validate(doc, library):
     pfl_without_listen_bus, bad_talkback, talkback_channels, unknown_bus_kind, send_bus_unknown, send_target_kind, send_tap_unknown, out_tap_unknown,
     route_target_unknown, route_target_kind, route_to_not_allowed, matrix_source_unknown,
     matrix_source_kind, mixminus_has_chain, mixminus_bus_output, mixminus_out_without_send,
-    mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short.
+    mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short, bad_label_levels.
     La topologie est acyclique par construction (étages fixes) : seules les règles de genre
     sont imposées, il n'y a pas de détection de cycle."""
     errs = []
@@ -369,6 +371,14 @@ def validate(doc, library):
             _check_compensation(mo, True, mp, errs)
             if "talk" in mo:
                 _check_params({"talk": library["fields"]["mixminus_out.talk"]}, {"talk": mo["talk"]}, mp, errs)
+
+    ll = doc.get("label_levels")
+    if ll is not None:
+        if not isinstance(ll, dict) or set(ll) - {"long", "short"} or not all(
+                v is None or (isinstance(v, int) and not isinstance(v, bool) and 2 <= v <= 9) for v in ll.values()):
+            _err(errs, "bad_label_levels", "label_levels", "{long, short} : niveau 2 à 9 ou null")
+        elif ll.get("long") is not None and ll.get("long") == ll.get("short"):
+            _err(errs, "bad_label_levels", "label_levels", "nom long et nom court sur le même niveau")
 
     tb = doc.get("talkback")
     if tb is not None:

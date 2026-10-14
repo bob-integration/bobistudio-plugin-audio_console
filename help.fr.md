@@ -18,6 +18,9 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   une sortie. Départs, sorties directes, retours N-1, affectation des groupes et sources des matrices
   relèvent de l'exploitation et ne sont pas dans cette vue. Une suppression annonce d'abord ce qu'elle
   emporte (départs, sorties, zones).
+- Libellés liés : « Nom long → page Libellés » / « Nom court → page Libellés » (vue Configuration)
+  choisissent le niveau que remplit le nom de chaque sortie ; une modification sur la page Libellés
+  renomme le bus ou la tranche. Nom court vide = déduit du nom.
 - Tactile : les glissers (Configuration, Ordre du signal) passent par les événements pointer — appui
   long au doigt — et non par le glisser-déposer du navigateur, inopérant sur iPad.
 - Contrôle : `/set` (réglage à chaud), `/mute`, `/structure/validate` puis `/structure/apply` (versionné).

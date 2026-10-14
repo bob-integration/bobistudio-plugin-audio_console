@@ -1359,7 +1359,38 @@
       { value: "buses", label: T("cfg.buses", "Bus") + " · " + DOC.buses.length }] });
     CTLS.push(pg);
     pg.on("change", (v) => { if (v && v !== CFG.page) { CFG.page = v; render(); } });
+    if (!PUBLIC) renderLabelLinks(head);
     if (CFG.page === "buses") renderBusPage(box, head); else renderStripPage(box, head);
+  }
+
+  // Linked labels: the long / short name of every output fills a level of the Labels page, and an
+  // edit there renames the element (orchestrator, app/label_sync.py). The levels are the site's.
+  const LBL = { names: null, busy: false };
+  function loadLabelNames() {
+    if (LBL.names || LBL.busy || BASE) return;
+    LBL.busy = true;
+    fetch("/api/labels/names", { cache: "no-store" }).then((r) => (r.ok ? r.json() : [])).then((n) => {
+      LBL.names = Array.isArray(n) ? n : []; LBL.busy = false; if (VIEW === "config") render();
+    }).catch(() => { LBL.names = []; LBL.busy = false; });
+  }
+  function renderLabelLinks(head) {
+    loadLabelNames();
+    if (!LBL.names) return;
+    const ll = DOC.label_levels || {}, w = div("ac-cfg-links", head);
+    const base = [{ value: "", label: T("cfg.ll_none", "aucun") }];
+    for (let i = 2; i < LBL.names.length; i++) base.push({ value: String(i), label: LBL.names[i] || ("Label " + i) });
+    [["long", T("cfg.ll_long", "Nom long → page Libellés")], ["short", T("cfg.ll_short", "Nom court → page Libellés")]].forEach(([k, lab]) => {
+      const cur = ll[k], opts = base.slice();
+      if (cur && !opts.some((o) => o.value === String(cur))) opts.push({ value: String(cur), label: "Label " + cur });
+      const sel = mk("select", div("", w), { label: lab, options: opts, value: cur ? String(cur) : "" });
+      sel.on("change", (v) => editStructure((nd) => {
+        const x = Object.assign({ long: null, short: null }, nd.label_levels || {}), n = v ? Number(v) : null, other = k === "long" ? "short" : "long";
+        if (x[k] === n) return false;
+        x[k] = n;
+        if (n && x[other] === n) x[other] = null;          // one level carries one name
+        nd.label_levels = x;
+      }));
+    });
   }
 
   // ── strips page ──
@@ -2250,7 +2281,7 @@
     DOC = null; STATE = null; SEL = null; CUR = null; alive = true; polling = false; docBusy = false;
     try { const v = localStorage.getItem("ac_view2"); if (v === "console" || v === "detail" || v === "chain" || v === "config") VIEW = v; } catch (e) { /* ignored */ }
     el.classList.add("ac-mounted");
-    ME = { restricted: false, zones: [] }; ZUI.open = false; ZUI.grants = null;
+    ME = { restricted: false, zones: [] }; ZUI.open = false; ZUI.grants = null; LBL.names = null;
     shell();
     fetchMe();
     poll();

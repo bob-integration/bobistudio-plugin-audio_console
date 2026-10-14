@@ -209,6 +209,7 @@
 .ac-cfg-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem) var(--space-4, 1rem); }
 .ac-cfg-sum { color: var(--text-muted); }
 .ac-cfg-warn { color: var(--status-warning-fg); }
+.ac-cfg-links { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2, 0.5rem) var(--space-3, 0.75rem); }
 .ac-cfg-tools { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2, 0.5rem) var(--space-3, 0.75rem); margin-left: auto; }
 .ac-cfg-hint { color: var(--text-muted); font-size: 0.85em; }
 .ac-cfg-none { color: var(--status-warning-fg); font-family: var(--font-base); }
