@@ -1124,7 +1124,7 @@
   // beyond 64; the chosen block as large cards. Every gesture is a structure edit (editStructure:
   // validate -> apply, permission console.build); a removal says what goes with it, and asks first.
   const PAGE = 64;
-  const CFG = { page: "strips", size: 8, block: 0, spage: 0, kind: null, show: "short", sel: new Set(), add: null, series: null };
+  const CFG = { page: "strips", size: 8, block: 0, spage: 0, kind: null, show: "short", sel: new Set(), add: null, series: null, tray: [], tpl: null, tplOpen: false };
   const BUS_ORDER = ["master", "aux", "group", "matrix", "mixminus", "listen"];
   const COMP_KINDS = ["aux", "group", "listen"];             // buses that may run "minimal" (console_model)
   function idsOf(nd) {
@@ -1393,6 +1393,82 @@
     });
   }
 
+  // ── templates: the starting point of a NEW console (mockup D, decided 2026-10-14) ──
+  // A template sets the SHAPE only — strips and buses. Sends beyond the default one to the first
+  // master, direct outputs and N-1 returns stay operation settings. Applying REPLACES the strips and
+  // buses: what disappears is said first, like a removal.
+  const TEMPLATES = () => [
+    { key: "interview", name: T("tpl.interview", "Interview"), desc: T("tpl.interview_d", "Un animateur, deux invités, un duplex et son N-1."),
+      strips: [[T("tpl.host", "Animateur"), 1], [T("tpl.guest", "Invité") + " 1", 1], [T("tpl.guest", "Invité") + " 2", 1], [T("tpl.duplex", "Duplex"), 1], [T("tpl.jingles", "Jingles"), 2]],
+      buses: [["master", "PGM", 2], ["mixminus", "N-1 " + T("tpl.duplex", "Duplex"), 1], ["listen", T("tpl.listen", "Écoute"), 2]] },
+    { key: "debate", name: T("tpl.debate", "Plateau débat"), desc: T("tpl.debate_d", "Un animateur, cinq invités, un retour plateau."),
+      strips: [[T("tpl.host", "Animateur"), 1]].concat([1, 2, 3, 4, 5].map((k) => [T("tpl.guest", "Invité") + " " + k, 1]), [[T("tpl.jingles", "Jingles"), 2], [T("tpl.music", "Musique"), 2]]),
+      buses: [["master", "PGM", 2], ["aux", T("tpl.stage_return", "Retour plateau"), 2], ["listen", T("tpl.listen", "Écoute"), 2]] },
+    { key: "multiplex", name: T("tpl.multiplex", "Multiplex"), desc: T("tpl.multiplex_d", "Un animateur, quatre duplex, un N-1 par duplex."),
+      strips: [[T("tpl.host", "Animateur"), 1]].concat([1, 2, 3, 4].map((k) => [T("tpl.duplex", "Duplex") + " " + k, 1]), [[T("tpl.jingles", "Jingles"), 2]]),
+      buses: [["master", "PGM", 2]].concat([1, 2, 3, 4].map((k) => ["mixminus", "N-1 " + k, 1]), [["listen", T("tpl.listen", "Écoute"), 2]]) },
+    { key: "empty", name: T("tpl.empty", "Vide"), desc: T("tpl.empty_d", "Un PGM et une écoute, rien d'autre."),
+      strips: [], buses: [["master", "PGM", 2], ["listen", T("tpl.listen", "Écoute"), 2]] }];
+  const tplSummary = (t) => {
+    const m = t.strips.filter((x) => x[1] === 1).length, s = t.strips.length - m;
+    return fmt(T("tpl.sum", "{m} mono · {s} stéréo · {b} bus"), { m, s, b: t.buses.length });
+  };
+  function buildFromTemplate(nd, t) {
+    const taken = idsOf(nd);
+    nd.buses = t.buses.map(([kind, label, w]) => {
+      const b = { id: freshId("b", taken), kind, label, short: "", width: w };
+      if (kind === "mixminus") b.chain = [];
+      else if (kind === "listen") { b.chain = []; b.output = true; b.compensation = "minimal"; }
+      else { b.chain = fixedChain(taken, ["mute", "fader"], false); b.output = true; }
+      return b;
+    });
+    const master = nd.buses.find((b) => b.kind === "master"), lst = nd.buses.find((b) => b.kind === "listen");
+    if (lst && master) lst.fallback = master.id;
+    nd.strips = t.strips.map(([label, w]) => {
+      const s = { id: freshId("s", taken), label, short: "", width: w, input: { kind: "flow", flow: "", channels: w === 2 ? [0, 1] : [0] },
+        chain: fixedChain(taken, ["trim", "mute", "fader", "pan"], true), sends: [], direct_out: null, mixminus_out: null };
+      if (master) s.sends.push({ id: freshId("x", taken), bus: master.id, after: mixTap(s), level_db: 0 });
+      return s;
+    });
+    const ids = new Set(nd.strips.map((s) => s.id).concat(nd.buses.map((b) => b.id)));
+    (nd.zones || []).forEach((z) => { z.members = (z.members || []).filter((m) => ids.has(m)); });
+    if (nd.talkback && nd.talkback.input && nd.talkback.input.kind === "flow") { /* talkback is kept as is */ }
+  }
+  function renderTemplates(box) {
+    const p = div("ac-tpl", box);
+    div("ac-addpanel-title", p, esc(T("tpl.title", "Partir d'un gabarit")));
+    const grid = div("ac-tpl-grid", p);
+    TEMPLATES().forEach((t) => {
+      const c = document.createElement("button");
+      c.type = "button"; c.className = "ac-tpl-card" + (CFG.tpl === t.key ? " sel" : ""); c.disabled = PUBLIC;
+      c.setAttribute("aria-pressed", CFG.tpl === t.key ? "true" : "false");
+      c.innerHTML = '<span class="ac-tpl-name">' + esc(t.name) + '</span><span class="ac-tpl-desc">' + esc(t.desc) +
+        '</span><span class="ac-tpl-sum">' + esc(tplSummary(t)) + "</span>";
+      c.addEventListener("click", () => { CFG.tpl = t.key; render(); });
+      grid.appendChild(c);
+    });
+    const t = TEMPLATES().find((x) => x.key === CFG.tpl);
+    if (t) {
+      const ch = div("ac-tpl-change", p);
+      div("ac-sec", ch, esc(T("tpl.changes", "Ce qui va changer")));
+      div("", ch, esc(fmt(T("tpl.creates", "Crée : {sum}. Les tranches arrivent coupées, sans source, avec un départ vers le PGM."), { sum: tplSummary(t) })));
+      const lost = [];
+      if (DOC.strips.length) lost.push(fmt(T("tpl.lose_strips", "{n} tranche(s) actuelle(s) remplacée(s)"), { n: DOC.strips.length }));
+      if (DOC.buses.length) lost.push(fmt(T("tpl.lose_buses", "{n} bus actuel(s) remplacé(s)"), { n: DOC.buses.length }));
+      const outs = DOC.buses.filter((b) => b.output && b.kind !== "mixminus").length + DOC.strips.filter((s) => s.direct_out).length + DOC.strips.filter((s) => s.mixminus_out).length;
+      if (outs) lost.push(fmt(T("tpl.lose_outs", "{n} flux de sortie disparaissent : ce qui les reçoit perd sa source"), { n: outs }));
+      const wired = DOC.strips.filter((s) => s.input && s.input.flow).length;
+      if (wired) lost.push(fmt(T("tpl.lose_wires", "{n} entrée(s) câblée(s) débranchée(s)"), { n: wired }));
+      if (lost.length) div("ac-tpl-lost", ch, lost.map(esc).join("<br>"));
+      const acts = div("ac-addpanel-acts", ch);
+      cfgBtn(acts, T("cfg.apply", "Appliquer"), () => { const k = t; CFG.tpl = null; CFG.tplOpen = false; CFG.block = 0; CFG.spage = 0;
+        editStructure((nd) => buildFromTemplate(nd, k)); }, lost.length ? "danger" : "ok");
+      cfgBtn(acts, T("cancel", "Annuler"), () => { CFG.tpl = null; CFG.tplOpen = false; render(); });
+    } else if (DOC.strips.length) {
+      cfgBtn(div("ac-addpanel-acts", p), T("cancel", "Annuler"), () => { CFG.tplOpen = false; render(); });
+    }
+  }
+
   // ── strips page ──
   function renderStripPage(box, head) {
     const strips = DOC.strips;
@@ -1408,6 +1484,7 @@
     sh.on("change", (v) => { if (v && v !== CFG.show) { CFG.show = v; render(); } });
     const sz = mk("buttons", div("", tools), { label: T("cfg.block_size", "Blocs"), value: CFG.size, options: [8, 16].map((k) => ({ value: k, label: String(k) })) });
     sz.on("change", (v) => { v = Number(v); if (v && v !== CFG.size) { const first = CFG.block * CFG.size; CFG.size = v; CFG.block = Math.floor(first / v); render(); } });
+    if (!PUBLIC) cfgBtn(tools, T("tpl.open", "Gabarits…"), () => { CFG.tplOpen = !CFG.tplOpen; CFG.tpl = null; render(); });
     cfgBtn(tools, "+ " + T("cfg.strips", "Tranches"), () => { CFG.add = CFG.add || { n: 4, w: 1, tpl: T("cfg.strip_tpl", "Entrée {n}"), after: "" }; render(); }, "ok");
 
     // a strip added just before this render: show its block
@@ -1419,7 +1496,13 @@
     if (CFG.block >= nblocks) CFG.block = nblocks - 1;
 
     const ov = div("ac-ov", box);
-    if (npages > 1) renderStripPages(ov, npages);
+    // Page tabs and the tray share the FIRST row: with 64 strips on a tablet the blocks fill the
+    // screen, and a tray below them would need a scroll while a strip is held.
+    if (npages > 1 || (!PUBLIC && strips.length)) {
+      const top = div("ac-ov-top", ov);
+      if (npages > 1) renderStripPages(top, npages);
+      if (!PUBLIC && strips.length) renderTray(top);
+    }
     const blocks = div("ac-ov-blocks", ov);
     for (let b = 0; b < nblocks; b++) {
       const part = pageStrips.slice(b * CFG.size, (b + 1) * CFG.size);
@@ -1436,6 +1519,7 @@
     if (!strips.length) div("ac-empty", ov, esc(T("empty", "La console est vide.")));
     div("ac-ov-legend", ov, esc(T("cfg.legend", "Une barre = mono, deux = stéréo · trait : vert source présente, orange attendue et absente, gris aucune source, rouge coupée · glisser une tranche pour la déplacer, Maj+clic pour en sélectionner plusieurs.")));
 
+    if (!PUBLIC && (CFG.tplOpen || !strips.length)) renderTemplates(box);
     if (CFG.add) renderAddPanel(box);
     renderSelectionBar(box);
     const part = pageStrips.slice(CFG.block * CFG.size, (CFG.block + 1) * CFG.size);
@@ -1448,7 +1532,6 @@
       const next = cfgBtn(nav, "▶", () => { if (CFG.block < nblocks - 1) CFG.block++; else if (CFG.spage < npages - 1) { CFG.spage++; CFG.block = 0; } render(); }, null, T("cfg.next_block", "Bloc suivant"));
       next.setDisabled(first + part.length >= strips.length);
       const cards = div("ac-cards", box);
-      cards.style.setProperty("--ac-cards", CFG.size === 16 ? 8 : CFG.size);
       part.forEach((s, k) => stripCard(cards, s, first + k));
       div("ac-cfg-hint", box, esc(T("cfg.cables_hint", "Le flux se choisit sur la page Câbles.")));
     }
@@ -1471,7 +1554,7 @@
     }
   }
   function miniStrip(host, s, idx, block) {
-    const m = div("ac-mini" + (CFG.sel.has(s.id) ? " sel" : "") + (s.width === 2 ? " ac-mini--st" : ""), host);
+    const m = div("ac-mini" + (CFG.sel.has(s.id) ? " sel" : "") + (s.width === 2 ? " ac-mini--st" : "") + (CFG.tray.indexOf(s.id) >= 0 ? " ac-mini--intray" : ""), host);
     m.dataset.id = s.id;
     m.title = (idx + 1) + " · " + (s.label || s.id) + " · " + srcState(s).txt;
     div("ac-mini-n", m, String(idx + 1));
@@ -1482,14 +1565,38 @@
     if (!PUBLIC) dragSource(m, s.id, block);
   }
 
+  // ★ The TRAY (dépôt): strips picked up here travel from one page of 64 to another. Decided with the
+  // operator: they STAY IN PLACE and keep working until they are dropped — nothing is « in the air »
+  // if the tray is forgotten. Emptying it simply cancels. Dragging any tray strip moves them all.
+  function renderTray(host) {
+    const ids = new Set(DOC.strips.map((s) => s.id));
+    CFG.tray = CFG.tray.filter((id) => ids.has(id));
+    const t = div("ac-tray" + (CFG.tray.length ? "" : " ac-tray--empty"), host);
+    const lab = div("ac-tray-lab", t);
+    div("ac-sec", lab, esc(T("cfg.tray", "Dépôt") + (CFG.tray.length ? " · " + CFG.tray.length : "")));
+    div("ac-cfg-hint", lab, esc(CFG.tray.length ? T("cfg.tray_full", "restent à leur place tant qu'on ne les a pas posées · glisser pour les poser")
+      : T("cfg.tray_empty", "glisser des tranches ici pour les emporter vers une autre page")));
+    const row = div("ac-ov-row", t);
+    CFG.tray.forEach((id) => {
+      const s = DOC.strips.find((x) => x.id === id), idx = DOC.strips.indexOf(s);
+      const m = div("ac-mini ac-mini--tray" + (s.width === 2 ? " ac-mini--st" : ""), row);
+      m.dataset.tray = id;
+      m.title = (idx + 1) + " · " + (s.label || s.id);
+      div("ac-mini-n", m, String(idx + 1));
+      div("ac-mini-name", m).textContent = shortOf(s);
+      dragSource(m, id, null, true);
+    });
+    if (CFG.tray.length) cfgBtn(t, T("cfg.tray_clear", "Vider"), () => { CFG.tray = []; render(); });
+  }
+
   // ── drag in the overview (pointer events: mouse, pen, and touch after a long press) ──
   let DRAG = null;
-  function dragSource(el, id, block) {
+  function dragSource(el, id, block, fromTray) {
     el.addEventListener("pointerdown", (ev) => {
       if (ev.button !== 0 || DRAG) return;
       const x0 = ev.clientX, y0 = ev.clientY, touch = ev.pointerType === "touch";
       let timer = touch ? setTimeout(() => begin(ev), 350) : null, started = false, moved = false;
-      const begin = (e) => { started = true; timer = null; dragStart(id, e); };
+      const begin = (e) => { started = true; timer = null; dragStart(id, e, fromTray); };
       const move = (e) => {
         const d = Math.hypot(e.clientX - x0, e.clientY - y0);
         if (!started) { if (!touch && d > 6) begin(e); else if (touch && d > 10 && timer) { clearTimeout(timer); timer = null; moved = true; } return; }
@@ -1499,7 +1606,7 @@
         window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", cc);
         if (timer) clearTimeout(timer);
         if (started) dragEnd(cancel);
-        else if (!cancel && !moved) miniClick(id, block, e);
+        else if (!cancel && !moved && !fromTray) miniClick(id, block, e);
       };
       const up = (e) => end(e, false), cc = (e) => end(e, true);
       window.addEventListener("pointermove", move, { passive: false });
@@ -1512,20 +1619,28 @@
     else CFG.block = block;
     render();
   }
-  function dragStart(id, e) {
-    const ids = CFG.sel.has(id) ? DOC.strips.filter((s) => CFG.sel.has(s.id)).map((s) => s.id) : [id];
+  function dragStart(id, e, fromTray) {
+    const ids = fromTray ? DOC.strips.filter((s) => CFG.tray.indexOf(s.id) >= 0).map((s) => s.id)
+      : CFG.sel.has(id) ? DOC.strips.filter((s) => CFG.sel.has(s.id)).map((s) => s.id) : [id];
     const names = ids.map((x) => { const s = DOC.strips.find((y) => y.id === x); return s ? shortOf(s) : x; });
     const ghost = div("ac-ghost ctl-dragging", document.body);
     ghost.textContent = names.slice(0, 4).join(", ") + (names.length > 4 ? " … (" + names.length + ")" : "");
     ELV.querySelectorAll(".ac-mini").forEach((m) => { if (ids.indexOf(m.dataset.id) >= 0) m.classList.add("ac-mini--lift"); });
     const esc_ = (ev) => { if (ev.key === "Escape") { DRAG.cancelled = true; dragEnd(true); } };
     window.addEventListener("keydown", esc_);
-    DRAG = { ids, ghost, target: null, esc: esc_ };
+    DRAG = { ids, ghost, target: null, esc: esc_, fromTray: !!fromTray };
     dragMove(e);
   }
   function dragMove(e) {
     if (!DRAG) return;
     DRAG.ghost.style.left = (e.clientX + 14) + "px"; DRAG.ghost.style.top = (e.clientY + 10) + "px";
+    const hit = document.elementFromPoint(e.clientX, e.clientY), tray = hit && hit.closest && hit.closest(".ac-tray");
+    ELV.querySelectorAll(".ac-tray.over").forEach((x) => { if (x !== tray) x.classList.remove("over"); });
+    if (tray && !DRAG.fromTray) {
+      ELV.querySelectorAll(".ac-drop-before, .ac-drop-after").forEach((m) => m.classList.remove("ac-drop-before", "ac-drop-after"));
+      tray.classList.add("over"); DRAG.target = { tray: true };
+      return;
+    }
     let best = null, bd = Infinity;
     ELV.querySelectorAll(".ac-mini").forEach((m) => {
       if (DRAG.ids.indexOf(m.dataset.id) >= 0) return;
@@ -1544,6 +1659,8 @@
     window.removeEventListener("keydown", d.esc);
     d.ghost.remove();
     if (cancel || d.cancelled || !d.target) { render(); return; }
+    if (d.target.tray) { d.ids.forEach((x) => { if (CFG.tray.indexOf(x) < 0) CFG.tray.push(x); }); render(); return; }
+    if (d.fromTray) CFG.tray = CFG.tray.filter((x) => d.ids.indexOf(x) < 0);
     moveStrips(d.ids, d.target.id, d.target.after);
   }
 

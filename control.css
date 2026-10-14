@@ -261,10 +261,21 @@
 .ac-ov-ticks { display: flex; gap: 1px; }
 .ac-ov-ticks .ac-tick { width: 2px; height: 0.8rem; }
 
+/* Dépôt : tranches emportées d'une page à l'autre (elles restent en place tant qu'on ne les pose pas) */
+.ac-ov-top { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--space-2, 0.5rem); }
+.ac-ov-top .ac-tray { flex: 1 1 18rem; }
+.ac-tray { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem) var(--space-3, 0.75rem);
+  padding: 0.35rem 0.5rem; border: 1px dashed var(--status-running-fg); border-radius: var(--radius-small); }
+.ac-tray--empty { border-color: var(--border); }
+.ac-tray.over { background: var(--accent-soft); border-color: var(--accent); }
+.ac-tray-lab { display: flex; flex-direction: column; gap: 0.1rem; }
+.ac-mini--tray { border-color: var(--status-running-fg); }
+.ac-mini--intray { border: 1px dashed var(--status-running-fg); }
+
 /* Bloc choisi en grand */
 .ac-cfg-nav { display: flex; align-items: center; gap: var(--space-2, 0.5rem); }
 .ac-cfg-navlab { font-weight: 600; }
-.ac-cards { display: grid; grid-template-columns: repeat(var(--ac-cards, 8), minmax(9.5rem, 1fr)); gap: var(--space-2, 0.5rem); overflow-x: auto; padding-bottom: 2px; }
+.ac-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); gap: var(--space-2, 0.5rem); }
 .ac-cards--bus { grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); }
 .ac-card { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); min-width: 0; box-sizing: border-box; padding: var(--space-2, 0.5rem);
   background: var(--bg-elev); border: 1px solid var(--border-soft); border-radius: var(--radius-small); }
@@ -282,6 +293,20 @@
 .ac-card-st { font-size: 0.8em; color: var(--text-muted); }
 .ac-card-foot { display: flex; justify-content: space-between; gap: 2px; margin-top: auto; }
 .ac-card .ac-mini-vu { --ctl-w: 7px; align-self: flex-start; }
+
+/* Gabarits de départ */
+.ac-tpl { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding: var(--space-3, 0.75rem);
+  background: var(--bg-elev); border: 1px solid var(--accent); border-radius: var(--radius-small); }
+.ac-tpl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: var(--space-2, 0.5rem); }
+.ac-tpl-card { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; gap: 0.3rem; min-height: 44px;
+  padding: var(--space-2, 0.5rem) var(--space-3, 0.75rem); border: 1px solid var(--border-soft); border-radius: var(--radius-small); background: var(--bg); }
+.ac-tpl-card.sel { border: 2px solid var(--accent); }
+.ac-tpl-card:focus-visible { outline: 2px solid var(--accent); }
+.ac-tpl-name { font-weight: 600; }
+.ac-tpl-desc { font-size: 0.85em; color: var(--text-muted); }
+.ac-tpl-sum { font-family: var(--font-mono); font-size: 0.78em; color: var(--text-muted); }
+.ac-tpl-change { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); }
+.ac-tpl-lost { padding: var(--space-2, 0.5rem); border: 1px solid var(--status-warning-fg); border-radius: var(--radius-small); color: var(--status-warning-fg); }
 
 /* Sélection, ajout */
 .ac-selbar, .ac-addpanel { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem) var(--space-3, 0.75rem);

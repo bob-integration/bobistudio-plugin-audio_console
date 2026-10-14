@@ -14,15 +14,23 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   mini-tranche la déplace (appui long au doigt) ; Maj+clic ou la case d'une carte sélectionne, pour
   passer en mono / stéréo, renommer en série ou supprimer d'un coup. Ajout de 1 à 64 tranches avec un
   modèle de nom (« Invité {n} ») et une position ; elles arrivent coupées, sans source, avec un départ
-  vers le premier master. Page Bus : rangés par type, mêmes mini-bus ; nom, largeur, latence. Tout bus a
+  vers le premier master. Au-delà de 64 tranches, des pages de 64 ; le DÉPÔT (en haut, à côté des
+  onglets) emporte des tranches d'une page à l'autre — elles restent à leur place et fonctionnent tant
+  qu'on ne les a pas posées, « Vider » annule. Page Bus : rangés par type, mêmes mini-bus ; nom, largeur, latence. Tout bus a
   une sortie. Départs, sorties directes, retours N-1, affectation des groupes et sources des matrices
   relèvent de l'exploitation et ne sont pas dans cette vue. Une suppression annonce d'abord ce qu'elle
   emporte (départs, sorties, zones).
+- Gabarits : « Gabarits… » (ouvert d'office sur une console vide) — Interview, Plateau débat, Multiplex,
+  Vide. Remplace tranches et bus ; ce qui disparaît est annoncé avant d'appliquer. Forme seulement.
 - Libellés liés : « Nom long → page Libellés » / « Nom court → page Libellés » (vue Configuration)
   choisissent le niveau que remplit le nom de chaque sortie ; une modification sur la page Libellés
   renomme le bus ou la tranche. Nom court vide = déduit du nom.
 - Tactile : les glissers (Configuration, Ordre du signal) passent par les événements pointer — appui
   long au doigt — et non par le glisser-déposer du navigateur, inopérant sur iPad.
+- Temps réel : une modification de structure se prépare hors du fil audio (compilation qui cède la main,
+  rapport de latence, copie). Le ramasse-miettes automatique de Python est coupé : un fil d'entretien à
+  priorité basse démonte les plans remplacés et collecte (complète au plus une fois par heure) ;
+  compteurs dans `/state.gc`.
 - Contrôle : `/set` (réglage à chaud), `/mute`, `/structure/validate` puis `/structure/apply` (versionné).
 - Le noyau DSP est une bibliothèque C livrée avec le plugin. S'il ne se charge pas (CPU sans AVX2 par
   exemple), la console refuse de démarrer et en donne la raison sur le port 8080.

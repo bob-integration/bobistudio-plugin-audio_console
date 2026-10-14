@@ -1,6 +1,11 @@
 {
-  "version": "0.4.6",
+  "version": "0.4.7",
   "changelog": [
+    {
+      "version": "0.4.7",
+      "date": "2026-10-14",
+      "notes": "Modifier la structure ne fait plus de trou dans le son. Mesuré sur le banc : 14 blocs en retard pour 6 modifications, avec des salves de 10 à 29 (réordonner, ajouter…) ; maintenant 1 pour 21. Causes et corrections : (1) la bascule de plan, dans le fil audio, recopiait le document et recalculait la latence (8 à 9 ms à 89 tranches pour un budget de 5 ms) : préparé avant, dans le fil de la requête ; (2) un plan remplacé laissait ≈ 32 000 objets en cycles, et la collecte complète du ramasse-miettes qui les récupérait bloquait le fil audio jusqu'à 130 ms : les plans sortis du service sont démontés (Plan.retire), le ramasse-miettes automatique est coupé et confié à un fil d'entretien à priorité basse (jeune génération chaque seconde, intermédiaire toutes les 30 s, complète au plus une fois par heure ; compteurs dans /state.gc) ; (3) sur un seul cœur, la compilation d'un plan (50 à 120 ms de Python) affamait le fil audio : elle cède la main à chaque chaîne, les fils des requêtes passent en priorité basse, intervalle de bascule du GIL 0,5 ms. Vue Configuration : dépôt pour emporter des tranches d'une page de 64 à l'autre (elles restent en place et fonctionnent tant qu'on ne les a pas posées), placé en haut avec les onglets de page. Gabarits de départ (Interview, Plateau débat, Multiplex, Vide) : bouton « Gabarits… », ouvert d'office sur une console vide ; « Ce qui va changer » avant d'appliquer (tranches et bus remplacés, flux de sortie perdus, entrées débranchées) ; un gabarit ne pose que la forme (tranches coupées, sans source, départ vers le PGM). Cartes du bloc : passage à la ligne au lieu d'un défilement horizontal (iPad)."
+    },
     {
       "version": "0.4.6",
       "date": "2026-10-14",

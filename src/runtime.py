@@ -21,7 +21,10 @@ l'état des éléments dont l'id existe) puis le dépose ; `step` le met en serv
 suivant. Un réglage (`set`) vise toujours le plan le plus récent.
 """
 import copy
+import gc
 import json
+import os
+import sys
 import threading
 import time
 import traceback
@@ -39,6 +42,9 @@ FS = mxl_io.FS
 REANCHOR_S = 0.5                # retard au-delà duquel on saute au présent plutôt que rattraper
 METERS_EVERY_S = 0.1
 HISTORY = 16
+RETIRE_AFTER_S = 2.0            # un plan sorti du service est démonté après ce délai (requête en vol)
+FULL_GC_EVERY_S = 3600.0        # collecte COMPLÈTE au plus une fois par heure (elle bloque le fil audio)
+MID_GC_EVERY_S = 30.0           # génération intermédiaire : jusqu'à 9 ms mesurés, donc rare
 
 
 def out_flow_name(hostname, oid):
@@ -104,6 +110,9 @@ class Console:
         self.listen_hub = mxl_io.ListenHub()       # /listen.pcm : sortie du bus d'écoute vers le navigateur
         self.talk_jb = mxl_io.TalkJitter()         # /talk.pcm : micro du navigateur (ordre « web »)
         self.margin = lib["console"]["read_margin_samples"]
+        # Le fil audio partage UN cœur et le GIL avec le fil des requêtes : 0,5 ms au lieu de 5 ms pour
+        # qu'il reprenne la main vite quand une requête calcule (compilation d'un plan, /doc, /state).
+        sys.setswitchinterval(0.0005)
         self.r0 = None
         self.history = {}
         self.meters = {"strips": {}, "buses": {}, "outputs": {}}
@@ -111,6 +120,9 @@ class Console:
         self.blocks = self.late_blocks = self.reanchors = self.errors = 0
         self.last_error = None
         self._err_seen = set()
+        self._retired = []                          # [(instant, plan)] sortis du service, à démonter
+        self._gc_full_at = self._gc_mid_at = time.monotonic()
+        self.gc_stats = {"auto": True, "young": 0, "full": 0, "last_ms": 0.0, "max_ms": 0.0, "retired": 0}
         self._win = [0.0, 0, 0.0]                   # somme des temps de calcul, blocs, max
         self.cpu = {"load": 0.0, "load_max": 0.0, "compute_ms": 0.0}
         self.plan = engine.compile_plan(doc, lib, dsp, fast=fast, executor=executor)
@@ -120,13 +132,22 @@ class Console:
     def _latest(self):
         return self._pending[0] if self._pending else self.plan
 
-    def _installed(self, plan):
-        self.history[plan.doc["version"]] = copy.deepcopy(plan.doc)
-        for v in sorted(self.history)[:-HISTORY]:
-            del self.history[v]
+    def _installed(self, plan, report=None):
+        """Met `plan` en service. Appelé DANS LE FIL AUDIO à la bascule : `report` (rapport de latence)
+        et la copie d'historique sont préparés AVANT, par `apply`, dans le fil de la requête — mesuré le
+        2026-10-14 : copie profonde + rapport = 3,5 ms à 29 tranches, 8 à 9 ms à 89, pour un budget de
+        5 ms par bloc ; faits ici, chaque modification de structure coûtait des blocs en retard."""
+        if report is None:                                   # démarrage : pas encore de fil audio
+            self.history[plan.doc["version"]] = copy.deepcopy(plan.doc)
+            self._trim_history()
+            report = cm.latency_report(plan.doc, self.lib, plan.fs, plan.B, self.margin)
         self.io.sync_outputs({oid: (out_flow_name(self.hostname, oid), b.nch)
                               for oid, b in plan.outputs.items()})
-        self.report = cm.latency_report(plan.doc, self.lib, plan.fs, plan.B, self.margin)
+        self.report = report
+
+    def _trim_history(self):
+        for v in sorted(self.history)[:-HISTORY]:
+            del self.history[v]
 
     def version(self):
         return self._latest().doc["version"]
@@ -145,9 +166,11 @@ class Console:
         io.check_bus_error()
         with self.cl:
             if self._pending:
-                self.plan, _ = self._pending
+                pend = self._pending
+                self._retired.append((time.monotonic(), self.plan))   # démonté hors du fil audio
+                self.plan = pend[0]
                 self._pending = None
-                self._installed(self.plan)
+                self._installed(self.plan, pend[2] if len(pend) > 2 else None)
                 self._swapped.set()
             plan = self.plan
         B, M = plan.B, self.margin
@@ -229,6 +252,56 @@ class Console:
 
     def stop(self):
         self._stop.set()
+
+    # ------------------------------------------------------------------ entretien (fil à priorité basse)
+    def housekeeping(self, now=None):
+        """Une passe d'entretien. ★ Le ramasse-miettes cyclique AUTOMATIQUE est coupé par `run_janitor` :
+        il se déclenche dans n'importe quel fil, fil audio compris, et une collecte complète a bloqué
+        130 ms (mesuré 2026-10-14, 89 tranches : un plan remplacé laissait 32 000 objets en cycles).
+        Ici, hors du fil audio : (1) les plans sortis du service depuis RETIRE_AFTER_S sont démontés
+        (`Plan.retire` casse leurs cycles : le comptage de références les libère) ; (2) une collecte des
+        génération la plus jeune chaque passe (courte), l'intermédiaire toutes les MID_GC_EVERY_S ; (3) une
+        collecte complète au plus toutes les FULL_GC_EVERY_S."""
+        now = time.monotonic() if now is None else now
+        with self.cl:
+            due = [p for t, p in self._retired if now - t >= RETIRE_AFTER_S]
+            self._retired = [(t, p) for t, p in self._retired if now - t < RETIRE_AFTER_S]
+        for p in due:
+            p.retire()
+        self.gc_stats["retired"] += len(due)
+        full = now - self._gc_full_at >= FULL_GC_EVERY_S
+        mid = full or now - self._gc_mid_at >= MID_GC_EVERY_S
+        gen = 2 if full else 1 if mid else 0
+        t0 = time.perf_counter()
+        gc.collect(gen)
+        ms = (time.perf_counter() - t0) * 1000.0
+        if full:
+            self._gc_full_at = now
+            self.gc_stats["full"] += 1
+        if mid:
+            self._gc_mid_at = now
+        self.gc_stats["young"] += 1 if not full else 0
+        self.gc_stats["last_ms"] = round(ms, 2)
+        self.gc_stats["max_ms"] = round(max(self.gc_stats["max_ms"], ms), 2)
+        return len(due)
+
+    def run_janitor(self, every_s=1.0):
+        """Fil d'entretien : priorité basse, ramasse-miettes automatique coupé (objets du démarrage
+        gelés : jamais rescannés), puis `housekeeping` chaque seconde."""
+        try:
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)
+        except (OSError, AttributeError):
+            pass
+        gc.collect()
+        gc.freeze()
+        gc.disable()
+        self.gc_stats["auto"] = False
+        while not self._stop.wait(every_s):
+            try:
+                self.housekeeping()
+            except Exception as e:
+                self.errors += 1
+                self.last_error = "entretien : %s: %s" % (type(e).__name__, e)
 
     # ------------------------------------------------------------------ réglages
     def set(self, path, value):
@@ -331,18 +404,19 @@ class Console:
                 plan = engine.compile_plan(d, self.lib, self.dsp, previous=prev, fast=self.fast, executor=self.executor)
             except engine.PlanError as e:
                 return {"ok": False, "error": "invalid", "errors": e.errors}
-            jumps, _ = self._jumps(plan.doc, plan.B)
+            jumps, report = self._jumps(plan.doc, plan.B)
             if jumps and not accept_latency_jump:
                 return {"ok": False, "error": "latency_jump", "latency_jump": jumps,
                         "applied_version": cur}
             self._swapped.clear()
+            snap = copy.deepcopy(plan.doc)                   # hors du fil audio (cf. _installed)
             with self.cl:
-                self._pending = (plan, plan.doc)
+                self.history[plan.doc["version"]] = snap
+                self._trim_history()
+                self._pending = (plan, plan.doc, report)
             applied = True
             if wait_s and self.running:
                 applied = self._swapped.wait(wait_s)
-            with self.cl:
-                self.history[plan.doc["version"]] = copy.deepcopy(plan.doc)
             return {"ok": True, "version": plan.doc["version"], "swapped": applied,
                     "latency_jump": jumps, "reused": sorted(plan.reused)}
 
@@ -379,6 +453,7 @@ class Console:
             "latency": latency,
             "cpu": dict(self.cpu, block_ms=1000.0 * plan.B / FS),
             "blocks": self.blocks, "late_blocks": self.late_blocks, "reanchors": self.reanchors,
+            "gc": dict(self.gc_stats, retired_pending=len(self._retired)),
             "pacer_pending_samples": self.pacer.pending(), "pacer_chunks": self.pacer.chunks,
             "errors": self.errors, "last_error": self.last_error,
             "meters": meters,

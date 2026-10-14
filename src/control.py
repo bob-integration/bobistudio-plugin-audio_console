@@ -22,8 +22,24 @@ socket. `serve(...)` en fait des serveurs HTTP. Les chemins sont ceux que le man
                                (octet-stream). 204 ; 400 (taille/seq/ch) ; 409 (ordre pas de type web) ; 413.
 """
 import json
+import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+_prio = threading.local()
+
+
+def lower_priority():
+    """Le fil qui sert une requête passe en priorité basse (nice 10), une fois par fil : sur un seul
+    cœur, l'ordonnanceur rend alors la main au fil audio dès qu'il se réveille, au lieu de laisser une
+    compilation de plan finir sa tranche de temps. Monter le nice ne demande aucun privilège."""
+    if getattr(_prio, "done", False):
+        return
+    _prio.done = True
+    try:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)
+    except (OSError, AttributeError):
+        pass
 
 try:
     from . import engine
@@ -217,6 +233,7 @@ def _handler(get, post, open_stream=None, post_raw=None):
             self.wfile.write(body)
 
         def do_GET(self):
+            lower_priority()
             try:
                 if open_stream and self.path.split("?", 1)[0] == "/listen.pcm":
                     self._stream()
@@ -243,6 +260,7 @@ def _handler(get, post, open_stream=None, post_raw=None):
                 self._send(code, obj)
 
         def do_POST(self):
+            lower_priority()
             if post_raw and self.path.split("?", 1)[0] == "/talk.pcm":
                 try:
                     self._raw()

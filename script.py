@@ -144,6 +144,7 @@ def main(block=True):
         log("ATTENTION : endpoints du script et de control.py différents : %s" % sorted(set(ENDPOINTS) ^ set(control.SERVED)))
     threading.Thread(target=cons.run_forever, daemon=True).start()
     threading.Thread(target=cons.run_pacer, daemon=True).start()
+    threading.Thread(target=cons.run_janitor, daemon=True).start()   # plans retirés, ramasse-miettes hors du fil audio
     ok = lambda p: (200, {{"ok": True, "ignored": True}})
     s1 = control.serve(int(CONFIG.get("metrics_port", 8080)), lambda p: (200, ctl.metrics()),
                        lambda p, b: ok(p))

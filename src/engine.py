@@ -60,6 +60,7 @@ tools/bench_engine.py.
 import ctypes
 import math
 import threading
+import time
 import zlib
 
 import numpy as np
@@ -128,6 +129,15 @@ class Fast:
             f = dsp.lib["dsp_" + name]            # objet neuf, n'altère pas le Dsp partagé
             f.argtypes, f.restype = args, res
             setattr(self, name, f)
+
+
+def shared_fast(dsp):
+    """UN `Fast` par noyau, partagé par tous les plans : sans état, et chaque `Fast` neuf laissait
+    des cycles d'objets ctypes (≈ 250 par plan) que seul le ramasse-miettes complet récupère."""
+    f = getattr(dsp, "_shared_fast", None)
+    if f is None:
+        f = dsp._shared_fast = Fast(dsp)
+    return f
 
 
 class CountingFast(Fast):
@@ -251,7 +261,7 @@ class Plan:
             self._check_c_abi()
         self.doc, self.lib, self.dsp, self.fs = doc, lib, dsp, sample_rate
         self.B = int(block_samples or doc["block_samples"])
-        self.F = fast or Fast(dsp)
+        self.F = fast or shared_fast(dsp)
         self.metering = meters
         self.lock = threading.RLock()
         self.states = {}
@@ -446,6 +456,11 @@ class Plan:
     def _chain(self, chain, cur, path, slot, tap_cb=None, lat=0):
         """Opérations d'une chaîne ; retourne (ops, tampon courant, latence cumulée).
         `tap_cb(eid, cur, lat, ops)` est appelé avant le 1er élément (eid = « input ») et après chaque."""
+        # ★ CÈDE LA MAIN au fil audio à chaque chaîne. Compiler un plan, c'est 50 à 120 ms de Python
+        # (89 tranches) dans le fil de la requête ; sur UN cœur (cpuset = 1), le fil audio attendait le
+        # GIL par tranches de plusieurs ms et accumulait du retard (mesuré 2026-10-14 : jusqu'à 150 ms,
+        # blocs en retard à chaque modification de structure). sleep(0) rend le GIL ET le processeur.
+        time.sleep(0)
         ops = []
         F, B, fs = self.F, self.B, self.fs
         if tap_cb:
@@ -1225,6 +1240,15 @@ class Plan:
                 finally:
                     self.dsp.ftz_leave(old)
             return {oid: b.arr.copy() for oid, b in self.outputs.items()}
+
+    def retire(self):
+        """Casse les cycles d'un plan SORTI DU SERVICE (opérations → méthodes liées → plan) pour que le
+        comptage de références le libère sans le ramasse-miettes cyclique : un plan de 89 tranches
+        laissait ≈ 32 000 objets en cycles, et la collecte complète qui les récupérait bloquait le fil
+        audio jusqu'à 130 ms (mesuré 2026-10-14). Les états REPRIS par le plan suivant ne sont pas
+        touchés : celui-ci les référence directement. Après `retire`, le plan est inutilisable."""
+        with self.lock:
+            self.__dict__.clear()
 
     # ------------------------------------------------------------------ réglages à chaud
     def set(self, path, value):
