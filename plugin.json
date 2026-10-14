@@ -3,7 +3,7 @@
   "type": "audio_console",
   "label": "Console audio",
   "runtime": "docker",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -674,13 +674,15 @@
       "/mutables",
       "/set",
       "/mute",
+      "/loudness",
       "/structure/validate",
       "/structure/apply"
     ],
     "read_endpoints": [
       "/state",
       "/doc",
-      "/mutables"
+      "/mutables",
+      "/loudness"
     ],
     "persist": {
       "param": "console",
@@ -775,6 +777,51 @@
             "pfl",
             "afl"
           ]
+        }
+      ]
+    },
+    {
+      "id": "loudness_start",
+      "label": "Démarrer la mesure de loudness intégrée",
+      "endpoint": "/loudness",
+      "body": {
+        "action": "start"
+      },
+      "params": [
+        {
+          "key": "bus",
+          "label": "Bus master",
+          "options_endpoint": "/loudness"
+        }
+      ]
+    },
+    {
+      "id": "loudness_stop",
+      "label": "Arrêter la mesure de loudness intégrée",
+      "endpoint": "/loudness",
+      "body": {
+        "action": "stop"
+      },
+      "params": [
+        {
+          "key": "bus",
+          "label": "Bus master",
+          "options_endpoint": "/loudness"
+        }
+      ]
+    },
+    {
+      "id": "loudness_reset",
+      "label": "Remettre à zéro la mesure de loudness intégrée",
+      "endpoint": "/loudness",
+      "body": {
+        "action": "reset"
+      },
+      "params": [
+        {
+          "key": "bus",
+          "label": "Bus master",
+          "options_endpoint": "/loudness"
         }
       ]
     }

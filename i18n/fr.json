@@ -175,5 +175,8 @@
   "plugin.audio_console.mon.dim_prog": "Atténuation programme",
   "plugin.audio_console.mon.all": "ORDRE à tous",
   "plugin.audio_console.mon.latch": "Talk verrouillé",
-  "plugin.audio_console.mon.wired": "câblé"
+  "plugin.audio_console.mon.wired": "câblé",
+  "plugin.audio_console.integ.err": "Mesure intégrée refusée",
+  "plugin.audio_console.integ.run": "INT",
+  "plugin.audio_console.integ.idle": "LUFS I —"
 }

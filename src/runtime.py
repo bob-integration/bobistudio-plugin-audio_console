@@ -252,6 +252,13 @@ class Console:
                         break
         return out
 
+    def loudness(self, bid, action):
+        """Mesure intégrée (cf. Plan.loudness). Les objets R128 sont partagés entre le plan en service et
+        un plan en attente (états réutilisés) : commander l'un commande l'autre."""
+        with self.cl:
+            plan = self._latest()
+        return plan.loudness(bid, action)
+
     def mute(self, ident, on):
         m = self.mutable().get(ident)
         if m is None:

@@ -1,6 +1,11 @@
 {
-  "version": "0.4.3",
+  "version": "0.5.0",
   "changelog": [
+    {
+      "version": "0.5.0",
+      "date": "2026-10-14",
+      "notes": "Loudness intégrée déclenchée à la main : au repos par défaut, démarrée au début d'un enregistrement (remise à zéro), arrêtée à la fin (valeur et durée figées), effaçable. Bouton INT et ↺ sur chaque master, durée affichée. Endpoint /loudness (GET état et options, POST start|stop|reset, sans bus = tous les masters), publiée dans /state.loudness, actions de macro loudness_start/stop/reset. Jamais persistée. Momentané et court terme mesurent toujours en continu."
+    },
     {
       "version": "0.4.3",
       "date": "2026-10-14",

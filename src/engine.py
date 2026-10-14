@@ -1297,7 +1297,9 @@ class Plan:
                     if rs is not None:
                         r = rs[1][0]
                         f = lambda v: None if v == -math.inf else v
-                        m["lufs_m"], m["lufs_s"], m["lufs_i"] = f(r.momentary()), f(r.short_term()), f(r.integrated())
+                        m["lufs_m"], m["lufs_s"] = f(r.momentary()), f(r.short_term())
+                        ii = r.integ_info()               # intégré : seulement entre départ et arrêt manuels
+                        m["lufs_i"], m["lufs_i_state"], m["lufs_i_s"] = ii["lufs_i"], ii["state"], ii["seconds"]
                     out["buses"][eid] = m
                 if reset:
                     sl[:] = 0.0
@@ -1313,6 +1315,25 @@ class Plan:
                     sl[0] = sl[2] = sl[3] = 0.0
         return out
 
+    def loudness_meters(self):
+        """{id de bus master: R128} — les seuls bus qui portent une mesure de loudness."""
+        return {k[len("r128:"):]: v[1][0] for k, v in self.states.items() if k.startswith("r128:")}
+
+    def loudness(self, bid, action):
+        """Commande de la mesure INTÉGRÉE (start | stop | reset) d'un master, ou de tous (`bid` None).
+        Jamais persistée : une mesure en cours ne survit pas à un redémarrage. KeyError : bus sans
+        mesure ; ValueError : action inconnue."""
+        if action not in ("start", "stop", "reset"):
+            raise ValueError("action : start, stop ou reset")
+        meters = self.loudness_meters()
+        if bid is not None:
+            if bid not in meters:
+                raise KeyError(bid)
+            meters = {bid: meters[bid]}
+        for r in meters.values():
+            getattr(r, "integ_" + action)()
+        return {b: r.integ_info() for b, r in meters.items()}
+
     def live_state(self):
         """État vivant des fonctions de ce lot, lu dans le document (les `set` y écrivent) :
         bypass, PFL / écoute, ordre."""
@@ -1324,7 +1345,8 @@ class Plan:
         out = {"bypassed": [e["id"] for ch in chains for e in ch
                             if e.get("kind") == "module" and e["params"].get("bypass")],
                "sends_off": [x["id"] for s in d["strips"] for x in s["sends"] if not x.get("on", True)],
-               "listen": None, "talkback": None}
+               "listen": None, "talkback": None,
+               "loudness": {b: r.integ_info() for b, r in self.loudness_meters().items()}}
         if self._listen is not None:
             on_s = [s["id"] for s in d["strips"] if s.get("pfl")]
             on_b = [b["id"] for b in d["buses"] if b.get("pfl")]

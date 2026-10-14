@@ -9,6 +9,7 @@ Signal : float32 contigu. États et coefficients : float64 contigus, POSSÉDÉS 
 """
 import ctypes
 import math
+import threading
 from collections import deque
 
 import numpy as np
@@ -357,8 +358,14 @@ class R128:
         # sur le banc le 2026-10-14, après 33 h (≈ 1,2 M blocs) le moteur prenait 89 % de son cœur et
         # ne tenait plus que 37 % du temps réel — coupures sur toutes les sorties. Coût désormais
         # constant ; erreur ≤ 0,01 LU sur le seuil relatif seulement (somme des puissances exacte).
+        # L'intégré ne tourne QUE sur demande (début → fin d'un enregistrement, d'une émission) :
+        # « idle » (rien), « running » (accumule), « stopped » (valeur figée jusqu'au prochain départ).
+        # Momentané et court terme, eux, tournent toujours.
         self._icount = np.zeros(_I_BINS, np.int64)
         self._ipower = np.zeros(_I_BINS, np.float64)
+        self._ilock = threading.Lock()           # commandes (fil HTTP) contre accumulation (moteur)
+        self.integ_state = "idle"
+        self._isteps = 0                         # pas de 100 ms écoulés en mesure (durée affichée)
         self._count = 0
 
     @staticmethod
@@ -369,13 +376,17 @@ class R128:
         self._hist.append(float(np.sum(energies)) / self.block)
         self._count += 1
         n400 = 400 * FS // 1000 // self.block
-        if self._count % self._nb100 == 0 and len(self._hist) >= n400:
+        if self.integ_state == "running" and self._count % self._nb100 == 0 and len(self._hist) >= n400:
             p = self._mean_last(n400)
             lu = self._lufs(p)
-            if lu > _I_ABS_GATE:
-                k = min(_I_BINS - 1, int((lu - _I_ABS_GATE) / _I_STEP))
-                self._icount[k] += 1
-                self._ipower[k] += p
+            with self._ilock:
+                if self.integ_state != "running":
+                    return
+                self._isteps += 1
+                if lu > _I_ABS_GATE:
+                    k = min(_I_BINS - 1, int((lu - _I_ABS_GATE) / _I_STEP))
+                    self._icount[k] += 1
+                    self._ipower[k] += p
 
     def _mean_last(self, k):
         h = list(self._hist)[-k:]
@@ -387,6 +398,34 @@ class R128:
 
     def short_term(self):
         return self._lufs(self._mean_last(len(self._hist))) if self._hist else -math.inf
+
+    def integ_start(self):
+        """Nouvelle mesure : remise à zéro puis accumulation."""
+        with self._ilock:
+            self._icount[:] = 0
+            self._ipower[:] = 0.0
+            self._isteps = 0
+            self.integ_state = "running"
+
+    def integ_stop(self):
+        """Fin de mesure : la valeur reste affichée, figée."""
+        with self._ilock:
+            if self.integ_state == "running":
+                self.integ_state = "stopped"
+
+    def integ_reset(self):
+        with self._ilock:
+            self._icount[:] = 0
+            self._ipower[:] = 0.0
+            self._isteps = 0
+            self.integ_state = "idle"
+
+    def integ_info(self):
+        """{state, lufs_i (None sans mesure ou sous le gate), seconds}."""
+        with self._ilock:
+            v = self.integrated() if self.integ_state != "idle" else -math.inf
+            return {"state": self.integ_state, "lufs_i": None if v == -math.inf else round(v, 2),
+                    "seconds": round(self._isteps * 0.1, 1)}
 
     def integrated(self):
         n = int(self._icount.sum())

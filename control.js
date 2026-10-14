@@ -123,6 +123,36 @@
     if (!r.ok) throw new Error("HTTP " + r.status);
     return r.json();
   }
+  // INTEGRATED loudness: started by hand (start → end of a recording), never running continuously.
+  // The button starts a NEW measurement (reset) or stops it (value frozen); ↺ clears it.
+  const fmtDur = (sec) => { sec = Math.floor(sec || 0); const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, x = sec % 60;
+    return (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(x).padStart(2, "0"); };
+  function integratedControls(host, o) {
+    const info = () => ((STATE && STATE.loudness) || {})[o.id] || { state: "idle", lufs_i: null, seconds: 0 };
+    const val = div("ac-integ-val", host);
+    const send = (action) => post("/loudness", { bus: o.id, action }).then((r) => {
+      if (writeRefused(r)) return;
+      if (!r.ok) toastErr(T("integ.err", "Mesure intégrée refusée"));
+      else { STATE = STATE || {}; STATE.loudness = Object.assign({}, STATE.loudness, (r.body && r.body.buses) || {}); TEXTS.forEach((f) => f()); }
+    });
+    let run = null, rst = null;
+    if (!PUBLIC) {
+      const btns = div("ac-integ-btns", host);
+      run = mk("toggle", btns, { label: T("integ.run", "INT"), size: "small", tone: "warn", value: info().state === "running" });
+      run.on("change", (on) => send(on ? "start" : "stop"));
+      rst = mk("toggle", btns, { label: "↺", mode: "momentary", size: "small" });
+      rst.on("change", (on) => { if (on) send("reset"); });
+      CTLS.push(run, rst);
+    }
+    TEXTS.push(() => {
+      const i = info();
+      if (run) run.set(i.state === "running");
+      val.classList.toggle("ac-integ--run", i.state === "running");
+      val.textContent = i.state === "idle" ? T("integ.idle", "LUFS I —")
+        : "LUFS I " + (i.lufs_i == null ? "—" : i.lufs_i.toFixed(1)) + " · " + fmtDur(i.seconds) + (i.state === "stopped" ? " ■" : "");
+    });
+  }
+
   async function post(p, body) {
     const r = await fetch(api(p), { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body || {}) });
@@ -515,6 +545,7 @@
       if (o.kind === "master") {
         const l = mk("readout", div("", rd), { label: "LUFS M", unit: "LUFS", precision: 1, value: -120 });
         READS.push({ inst: l, f: (s) => { const m = s.meters && s.meters.buses && s.meters.buses[o.id]; return m && m.lufs_m != null ? m.lufs_m : -Infinity; } });
+        integratedControls(div("ac-integ", rd), o);
       }
       if (o.width === 2) {
         const c = mk("readout", div("", rd), { label: T("corr", "Corrélation"), precision: 2, value: 0 });

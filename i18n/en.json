@@ -176,5 +176,8 @@
   "plugin.audio_console.mon.dim_prog": "Programme dim",
   "plugin.audio_console.mon.all": "TALK to all",
   "plugin.audio_console.mon.latch": "Talk latched",
-  "plugin.audio_console.mon.wired": "wired"
+  "plugin.audio_console.mon.wired": "wired",
+  "plugin.audio_console.integ.err": "Integrated measurement refused",
+  "plugin.audio_console.integ.run": "INT",
+  "plugin.audio_console.integ.idle": "LUFS I —"
 }

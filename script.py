@@ -34,7 +34,7 @@ PLUGIN_VERSION = "{plugin_version}"
 
 # Chemins servis sur :8082 — LES MÊMES que control.endpoints du manifeste (src/control.py les
 # sert ; la liste est répétée ici pour que le démarrage puisse comparer et le dire).
-ENDPOINTS = ("/state", "/doc", "/mutables", "/set", "/mute", "/structure/validate", "/structure/apply")
+ENDPOINTS = ("/state", "/doc", "/mutables", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply")
 
 
 def log(msg):

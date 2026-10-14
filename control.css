@@ -197,3 +197,9 @@
 .ac-mon-err { color: var(--status-warning-fg); }
 .ac-mon-orders { align-items: center; }
 .ac-mon-web { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); }
+
+/* Integrated loudness (started by hand) */
+.ac-integ { display: flex; align-items: center; gap: var(--space-1, 0.25rem); flex-wrap: wrap; }
+.ac-integ-val { font-family: var(--font-mono); font-size: 0.78em; color: var(--text-muted); min-width: 19ch; font-variant-numeric: tabular-nums; }
+.ac-integ-val.ac-integ--run { color: var(--status-warning-fg); }
+.ac-integ-btns { display: flex; gap: 2px; }

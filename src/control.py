@@ -10,6 +10,8 @@ socket. `serve(...)` en fait des serveurs HTTP. Les chemins sont ceux que le man
     GET  /mutables             liste vivante des tranches/bus coupables (options de macro)
     POST /set                  {path, value} ou {sets:[{path,value}]} -> valeur ACCEPTÉE
     POST /mute                 {id, on}
+    GET  /loudness             mesure intégrée par master + options de macro (« * » = tous)
+    POST /loudness             {action: start|stop|reset, bus?} — sans bus : tous les masters
     POST /structure/validate   {doc, base_version?} -> document canonique ou erreurs
     POST /structure/apply      {doc, base_version, accept_latency_jump?}
     GET  /listen.pcm[?ch=1]    FLUX : sortie du bus d'écoute (après contrôles de moniteur), int16 LE entrelacé
@@ -29,7 +31,7 @@ except ImportError:
     import engine
 
 APPLY_WAIT_S = 2.0
-SERVED = ("/state", "/doc", "/mutables", "/set", "/mute", "/structure/validate", "/structure/apply")
+SERVED = ("/state", "/doc", "/mutables", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply")
 # flux binaires : déclarés dans `control.streams` du manifeste (pas dans `control.endpoints`, qui sont du JSON)
 STREAMS = ("/listen.pcm", "/talk.pcm")
 LISTEN_CONTENT_TYPE = "audio/L16;rate=48000;channels=2"
@@ -73,6 +75,14 @@ class Control:
         if path == "/mutables":
             return 200, {"options": [{"value": k, "label": v["label"], "kind": v["kind"]}
                                      for k, v in self.c.mutable().items()]}
+        if path == "/loudness":
+            with self.c.cl:
+                plan = self.c._latest()
+            lm = plan.loudness_meters()
+            labels = {b["id"]: b.get("label") or b["id"] for b in plan.doc["buses"]}
+            return 200, {"options": [{"value": "*", "label": "Tous les masters"}] +
+                                    [{"value": b, "label": labels.get(b, b)} for b in lm],
+                         "buses": {b: r.integ_info() for b, r in lm.items()}}
         return 404, {"error": "inconnu"}
 
     # ------------------------------------------------------------------ flux audio
@@ -132,6 +142,15 @@ class Control:
             except KeyError:
                 return 404, {"error": "unknown_mutable", "id": body["id"]}
             return 200, {"ok": True, "id": body["id"], "on": v}
+        if path == "/loudness":
+            bid = body.get("bus")
+            bid = None if bid in (None, "", "*") else str(bid)
+            try:
+                return 200, {"ok": True, "buses": self.c.loudness(bid, body.get("action"))}
+            except ValueError as e:
+                return 400, {"error": "invalid", "message": str(e)}
+            except KeyError:
+                return 404, {"error": "no_loudness_meter", "bus": bid}
         if path == "/structure/validate":
             r = self.c.validate(body.get("doc"), body.get("base_version"))
             return (200 if r["ok"] else (409 if r.get("error") == "stale_version" else 422)), r
