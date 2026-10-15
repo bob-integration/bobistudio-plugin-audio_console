@@ -1,6 +1,11 @@
 {
-  "version": "0.4.16",
+  "version": "0.4.17",
   "changelog": [
+    {
+      "version": "0.4.17",
+      "date": "2026-10-15",
+      "notes": "Générateur en surimpression : `gen` {on, sig 1 kHz | bruit rose, level_dbfs} sur chaque tranche et chaque bus master / groupe / aux / matrice, tout à chaud (macros : arbre « Générateur »). Tranche : remplace l'entrée (A/B) et traverse traitements et fader ; bus : remplace la sortie après la chaîne, à niveau fixe. Le câblage reste en place. Fondu de 20 ms compté EN BLOCS (déterministe : Python et C entendent le même fondu au même bloc). Coupé, rien n'est calculé : noyau C ABI 5, porte et niveau vivants des générateurs (noyau reconstruit). Vue Console : bouton « GÉN » par tranche et par bus ; vue détaillée : marche, signal, niveau. Arbre des macros : le PFL des bus reste présent (filtre `kinds`, le document ne porte plus `pfl` depuis 0.4.16)."
+    },
     {
       "version": "0.4.16",
       "date": "2026-10-15",

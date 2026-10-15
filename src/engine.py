@@ -74,7 +74,7 @@ _VP, _I, _F, _D = ctypes.c_void_p, ctypes.c_int, ctypes.c_float, ctypes.c_double
 GEN_TONE_HZ = 1000.0
 WEB_FLOW = "@web_talkback"                      # flux d'entrée fictif de l'ordre « web » (fourni par le runtime, jamais lu sur MXL)
 MONO_K = float(np.float32(2.0 ** -0.5))         # moniteur MONO : (L+R)·k, loi −3 dB du moteur
-PLAN_ABI = 4                                    # doit égaler dsp_plan_abi_version() du .so
+PLAN_ABI = 5                                    # doit égaler dsp_plan_abi_version() du .so
 SLOT_N = 13        # slot de mesure : 0 crête, 1 Σ², 2 n, 3 GR, 4 gate, 5-6 crête/canal, 7-8 Σ²/canal, 9-10 GR/canal, 11-12 gate/canal
 OP_DTYPE = np.dtype([("i", np.int32, 8), ("d", np.float64, 2), ("p", np.uint64, 6)])   # 96 octets
 (OP_INPUT, OP_GEN_TONE, OP_GEN_PINK, OP_GAIN, OP_PAN, OP_BIQUAD, OP_EQ4, OP_COMP, OP_GATE,
@@ -319,6 +319,7 @@ class Plan:
         self._keep = []                          # tableaux auxiliaires pointés par la table
         self._r128_post = []
         self._ab_tokens = {}                     # fondu A/B en cours, par poids (une bascule interrompt la précédente)
+        self._fades = {}                         # id(poids) -> (Gain, valeur finale, pas par bloc) : cf. _block_fade
         self._build()
         if executor == "c":
             self._build_table()
@@ -721,6 +722,7 @@ class Plan:
             sp = "strips.%s" % sid
             buf0 = self._buf(w)
             strip_ops.extend(self._dual_input_ops(s, buf0, miss))
+            strip_ops.extend(self._gen_overlay_ops(s, sp, buf0))       # surimpression : À L'ENTRÉE
             by_tap = {}
             for x in s["sends"]:
                 by_tap.setdefault(x["after"], []).append(x)
@@ -988,6 +990,71 @@ class Plan:
                       lambda: [_row(OP_BP_MIX, (nch,), (), (buf.p[0], bufb.p[0], _addr(w.a)))]))
         return ops
 
+    def _gen_overlay_ops(self, node, path, buf):
+        """Surimpression du générateur (`node.gen`) sur `buf` : buf = w·buf + (1 − w)·générateur, w de 1 (coupé)
+        à 0 (en service) en AB_FADE_S. Sinus ET rose sont posés, chacun ne calcule que s'il est le signal
+        choisi ; coupé (w stable à 1), RIEN n'est calculé — ni génération ni mélange. Niveau et signal à chaud
+        (lus à chaque bloc par le noyau, ABI 5). Réglages `<path>.gen.on | sig | level_dbfs`."""
+        g, nid, nch, B, F = node["gen"], node["id"], buf.nch, self.B, self.F
+        want = lambda: 0.0 if g["on"] else 1.0
+        w = self._st("gen_w:" + nid, ("gain",), lambda: Gain(want()))
+        if w.target not in (0.0, 1.0) or w.target != want():      # repris en plein fondu, ou état changé
+            w.cur = w.target = want()
+        amp = self._st("gen_lvl:" + nid, ("lvl",), lambda: np.zeros(1, np.float64))
+        sel = self._st("gen_sel:" + nid, ("sel",), lambda: np.zeros(1, np.float64))
+        last = {"on": g["on"]}
+
+        def refresh():
+            amp[0] = db_lin(g["level_dbfs"])
+            sel[0] = 0.0 if g["sig"] == "tone" else 1.0
+            if g["on"] != last["on"]:
+                last["on"] = g["on"]
+                self._block_fade(w, want())
+        refresh()
+        self.ctl[path + ".gen"] = _Ctl(g, {k: self.lib["fields"]["gen." + k] for k in cm.GEN_FIELDS}, refresh,
+                                       strip_params=False)
+        gbuf = self._buf(nch)
+        ph = self._st("gen_tone:" + nid, ("tone",), lambda: self.dsp_mod.sine_state())
+        pk = self._st("gen_pink:" + nid, ("pink",), lambda: self.dsp_mod.pink_state(zlib.crc32((nid + "/gen").encode()) or 1))
+        pph, ppk = int(ph.ctypes.data), int(pk.ctypes.data)
+        off = lambda: w.cur == 1.0 and w.target == 1.0
+
+        def tone():
+            if off() or sel[0] != 0.0:
+                return
+            F.sine(gbuf.p[0], B, float(amp[0]), GEN_TONE_HZ, pph)
+            for c in range(1, nch):
+                np.copyto(gbuf.rows[c], gbuf.rows[0])
+
+        def pink():
+            if off() or sel[0] != 1.0:
+                return
+            F.pink(gbuf.p[0], B, float(amp[0]), ppk)
+            for c in range(1, nch):
+                np.copyto(gbuf.rows[c], gbuf.rows[0])
+        xf = F.xfade
+
+        def mix():
+            g0, g1 = w.cur, w.target
+            if g0 != 1.0 or g1 != 1.0:
+                for c in range(nch):
+                    xf(buf.p[c], gbuf.p[c], B, g0, g1)
+            w.cur = g1
+        gate = lambda: (_addr(w.a), _addr(amp), _addr(sel))
+        return [Op("gen_tone", tone, 1, path + ".gen",
+                   lambda: [_row(OP_GEN_TONE, (nch, 0), (0.0, GEN_TONE_HZ), (gbuf.p[0], pph) + gate())]),
+                Op("gen_pink", pink, 1, path + ".gen",
+                   lambda: [_row(OP_GEN_PINK, (nch, 1), (0.0,), (gbuf.p[0], ppk) + gate())]),
+                Op("gen_mix", mix, nch, path + ".gen.on",
+                   lambda: [_row(OP_BP_MIX, (nch,), (), (buf.p[0], gbuf.p[0], _addr(w.a)))])]
+
+    def _block_fade(self, w, final):
+        """Amène le poids `w` à `final` en AB_FADE_S, un pas PAR BLOC (avancé par _run_block avant chaque bloc :
+        le noyau fait la rampe intra-bloc cur → cible). Compté en blocs et non en temps : Python et C, ou deux
+        exécutions, entendent le même fondu au même bloc. Une nouvelle commande remplace la précédente."""
+        steps = max(1, int(round(self.AB_FADE_S * self.fs / self.B)))
+        self._fades[id(w)] = (w, final, 1.0 / steps)
+
     def _ab_fade(self, w, final):
         """Amène le poids A/B à `final` en AB_FADE_S : la cible avance d'un pas par bloc (le noyau fait la
         rampe intra-bloc, cur → cible). Fil court, hors du fil audio ; une nouvelle bascule l'interrompt."""
@@ -1103,6 +1170,8 @@ class Plan:
         self.ops += ops
         if tap_cb is not None and cm.pfl_tap(b["chain"]) != cm.afl_tap(b["chain"]):
             self.ops += self._pfl_op(b, "buses.%s" % bid, cur, lat, afl=True)
+        if b["kind"] in cm.GEN_KINDS:            # surimpression : EN SORTIE, après la chaîne (niveau fixe)
+            self.ops += self._gen_overlay_ops(b, "buses.%s" % bid, buf)
         if b["kind"] == cm.LISTEN:
             self.ops += self._monitor_ops(b, cur)
         if self.metering:
@@ -1413,6 +1482,12 @@ class Plan:
     def _run_block(self, inputs):
         """Un bloc, appelé sous self.lock."""
         B = self.B
+        for k, (w, final, step) in list(self._fades.items()):   # fondus comptés EN BLOCS (déterministes)
+            t = w.target
+            t = min(final, t + step) if final > t else max(final, t - step)
+            w.target = t
+            if t == final:
+                del self._fades[k]
         for wet, p, flow, need in self._insert_gates:      # insert : retour si actif ET présent, sinon sec
             a = inputs.get(flow) if flow else None
             ok = a is not None and getattr(a, "ndim", 0) == 2 and a.shape[1] == B and a.shape[0] >= need

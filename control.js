@@ -512,6 +512,19 @@
       div("ac-empty", wrap, esc(T("empty", "La console est vide.")));
   }
 
+  // Generator overlay (0.4.17): on a strip it replaces the input (through the chain and fader), on a bus it
+  // replaces the output after its chain. Everything live; off, it costs nothing.
+  const GEN_SIGS = () => [{ value: "tone", label: T("gen.tone", "1 kHz") }, { value: "pink", label: T("gen.pink", "Bruit rose") }];
+  function genControls(host, base) {
+    const g = div("ac-gen", host);
+    div("ac-sec", g, esc(T("gen.title", "Générateur")));
+    const row = div("ac-gen-row", g);
+    bindFlag(div("", row), base + ".gen.on", { label: T("gen.short", "GÉN"), tone: "warn", size: "small" }, null);
+    bindParam("buttons", div("", row), { label: "", options: GEN_SIGS(), value: "tone" }, base + ".gen.sig", { k: "sig", type: "enum" });
+    bindParam("knob", div("", row), knobOpts({ min: -60, max: 0, step: 0.1, unit: "dBFS", def: -18 }, { label: T("gen.level", "Niveau") }),
+      base + ".gen.level_dbfs", { k: "level_dbfs" });
+  }
+
   function column(parent, it) {
     const o = it.o, base = baseOf(it);
     CURDIS = !canOperate(o.id);
@@ -531,6 +544,7 @@
     div("ac-col-sub", head, esc(sub));
     zoneMarker(head, o.id);
 
+    if (o.gen) genControls(col, base);
     div("ac-sec", col, esc(T("chain", "Chaîne")));
     const chain = div("ac-chain", col);
     const taps = (after) => {
@@ -640,14 +654,14 @@
     const auxes = (DOC.buses || []).filter((b) => b.kind === "aux");
     const lbus = listenBus(), hasTalk = (DOC.strips || []).some((x) => x.mixminus_out);
     const rows = ["label", "trim", "hpf", "eq", "comp", "gate"].concat(auxes.map(() => "aux"), ["pan", "mute"],
-      lbus ? ["pfl"] : [], hasTalk ? ["talk"] : [], ["fader", "num"]);
+      lbus ? ["pfl"] : [], hasTalk ? ["talk"] : [], ["gen", "fader", "num"]);
     renderListenBar();
     if (CUR && findItem(CUR)) renderDock();
     const scroll = div("ac-cm-scroll", ELV);
     const grid = div("ac-cm ctl-dense ctl-tight", scroll);
     grid.style.setProperty("--ac-rows", rows.length);
     const lg = div("ac-st ac-st--legend", grid);
-    const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau"), pfl: "PFL", talk: T("legend.talk", "Ordre") };
+    const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau"), pfl: "PFL", talk: T("legend.talk", "Ordre"), gen: T("legend.gen", "Générateur") };
     rows.forEach((r, i) => {
       const t = r === "aux" ? busLabel(auxes[i - 6].id) : (LG[r] || "");
       const c = div("ac-cell ac-lg", lg, esc(t)); if (t) c.title = t;
@@ -719,6 +733,9 @@
         const tc = cell();
         if (o.mixminus_out) bindMomentary(div("", tc), base + ".mixminus_out.talk", { label: T("talkback", "ORDRE"), tone: "warn", size: "small", needsTalk: true });
       }
+      // generator overlay: identify a strip / a feed in one gesture, the wiring stays in place
+      const gc = cell();
+      if (o.gen) bindFlag(div("", gc), base + ".gen.on", { label: T("gen.short", "GÉN"), tone: "warn", size: "small" }, null);
       // fader + meter side by side
       const fc = cell("ac-cell--fader"), fad = elOf(o, "fader");
       const fr = div("ac-fm", fc);

@@ -17,6 +17,10 @@ ordered processing chains), applied live without cutting existing outputs.
   strip still shows its level. Each meter is also a small « VU » flag in Signal order, under
   the block it measures, to drag under any other (hollow: follows the general setting; filled: placed by hand); once
   placed by hand it no longer follows the general setting (« Follow the general setting » brings it back).
+- Generator overlay (Console view: « GEN »; detailed view: 1 kHz tone or pink noise, level): on a STRIP it
+  replaces the input and goes through processing and fader; on a BUS (master, group, aux, matrix) it
+  replaces the output, after the chain, at a fixed level. The wiring stays in place: identify a strip or a
+  feed without unplugging anything. 20 ms fade; off, it costs nothing. All live, and through macros.
 - Monitorings: as many as wanted. One by default; in the Monitoring panel each operator uses it or
   « Create my own » (named after them; the choice is remembered by this browser). Each monitoring has ITS
   PFLs, its PFL / AFL mode, its controls (level, dim, mono, cut), its fallback and its flow; browser

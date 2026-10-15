@@ -54,6 +54,10 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
   talkback : {input:{kind:"flow", flow, channels[1|2]} | {kind:"web", channels:[0]}, level_db, dim_db}   (optionnel)
   écoute   : bus `listen` = {level_db, dim, dim_db, mono, cut} (contrôles de moniteur, appliqués EN SORTIE du bus) ;
              document : `listen_mode` "pfl" | "afl" (prise PFL avant fader, AFL = fin de chaîne : ce qui va au mix)
+  gen      : SURIMPRESSION du générateur (2026-10-15), tranches et bus GEN_KINDS : {on, sig "tone"|"pink",
+             level_dbfs}, tout à chaud (macros). Tranche : remplace son entrée (A/B), traverse traitements et
+             fader ; bus : remplace sa sortie, après sa chaîne (niveau fixe). Fondu de 20 ms ; coupé, rien
+             n'est calculé. Le câblage reste en place : on identifie une tranche ou un départ sans rien débrancher.
   strip_meter : "post" | "pre" — point de mesure des tranches dont `meter_after` est null (réglage à chaud)
   align_groups : [{id g_*, label}] — GROUPES DE CALAGE (2026-10-15), au moins un ; tranche `align` = id d'un
              groupe ou "free" (Libre). La phase est gardée DANS un groupe, aucun retard n'est ajouté ENTRE
@@ -85,6 +89,8 @@ MATRIX_SOURCES = ("master", "group", "aux")
 SLOT_ELEMENTS = ("trim", "mute", "fader", "pan")           # éléments uniques
 COMPENSATIONS = ("aligned", "minimal")
 PFL_KINDS = ("group", "master", "aux", "matrix")          # bus qui portent `pfl` (une chaîne, donc un fader)
+GEN_KINDS = ("group", "master", "aux", "matrix")          # bus qui portent une surimpression `gen` (en sortie)
+GEN_FIELDS = ("on", "sig", "level_dbfs")
 LISTEN = "listen"
 LISTEN_FIELDS = ("level_db", "dim", "dim_db", "mono", "cut")   # contrôles de moniteur du bus d'écoute
 LISTEN_MOMENTARY = ("dim", "cut")                              # jamais persistés (cf. without_momentary)
@@ -338,10 +344,17 @@ def _check_short(o, path, errs):
         _err(errs, "bad_short", path + ".short", "nom court : texte de %d caractères au plus" % SHORT_MAX)
 
 
+def _check_gen(g, p, library, errs):
+    if not isinstance(g, dict) or set(g) - set(GEN_FIELDS):
+        _err(errs, "bad_gen", p + ".gen", "{on, sig, level_dbfs} attendu")
+        return
+    _check_params({k: library["fields"]["gen." + k] for k in GEN_FIELDS}, g, p + ".gen", errs)
+
+
 def validate(doc, library):
     """Valide un document ; retourne une liste d'erreurs {code, path, message} (vide = valide).
 
-    Codes : bad_document, bad_block_samples, bad_align_group, align_group_unknown, missing_id, bad_prefix, duplicate_id, bad_width,
+    Codes : bad_document, bad_block_samples, bad_gen, gen_not_allowed, bad_align_group, align_group_unknown, missing_id, bad_prefix, duplicate_id, bad_width,
     bad_input, width_channels, unknown_module, unknown_element_kind, element_not_allowed,
     unique_element, unknown_param, bad_param_type, bad_enum, param_out_of_range,
     bad_solo, solo_unknown, listen_fallback_unknown, listen_fallback_kind, pfl_not_allowed,
@@ -409,6 +422,11 @@ def validate(doc, library):
         else:
             _check_chain(_chain_items(b), p + ".chain", "bus", library, errs, seen)
             _check_compensation(b, kind in ("aux", "group", LISTEN), p, errs)
+        if "gen" in b:
+            if kind not in GEN_KINDS:
+                _err(errs, "gen_not_allowed", p + ".gen", "%s ne porte pas de générateur" % kind)
+            else:
+                _check_gen(b["gen"], p, library, errs)
         if b.get("expose") and kind not in EXPOSE_KINDS:
             _err(errs, "expose_not_allowed", p + ".expose", "seuls un master ou l'écoute ont leur propre flux")
         if kind == LISTEN:
@@ -522,6 +540,8 @@ def validate(doc, library):
                 _err(errs, "out_tap_unknown", dp + ".after", "point de prélèvement inconnu")
             _check_chain(_chain_items(d), dp + ".chain", "bus", library, errs, seen)
             _check_compensation(d, True, dp, errs)
+        if "gen" in s:
+            _check_gen(s["gen"], p, library, errs)
         if s.get("meter_after") is not None and s.get("meter_after") not in taps:
             _err(errs, "meter_tap_unknown", p + ".meter_after", "point de mesure inconnu")
         if "align" in s and s["align"] != FREE and s["align"] not in align_ids:
@@ -636,6 +656,13 @@ def _canon_chain(chain, lib, taken):
     return out
 
 
+def _canon_gen(node, library):
+    g = node.setdefault("gen", {})
+    if isinstance(g, dict):                               # sinon : validate le dira (bad_gen)
+        for k in GEN_FIELDS:
+            g.setdefault(k, library["fields"]["gen." + k]["default"])
+
+
 def canonicalize(doc, library):
     """Nouveau document : défauts de la bibliothèque, ids manquants attribués, ordre conservé.
     Idempotent : canonicalize(canonicalize(d)) == canonicalize(d). Les champs inconnus passent."""
@@ -676,6 +703,8 @@ def canonicalize(doc, library):
                 b.setdefault(f, library["fields"]["listen." + f]["default"])
             if isinstance(b.get("solo", {}), dict):            # sinon : validate le dira (bad_solo)
                 b["solo"] = {k_: v for k_, v in b.get("solo", {}).items() if v is True}
+        if k in GEN_KINDS:
+            _canon_gen(b, library)
         if k == "group":
             b.setdefault("route_to", [])
         if k == "matrix":
@@ -707,6 +736,7 @@ def canonicalize(doc, library):
         s.setdefault("input_active", library["fields"].get("input_active", {}).get("default", "a"))
         s.setdefault("pfl", False)
         s.setdefault("meter_after", None)
+        _canon_gen(s, library)
         if s.get("align") is None:
             ag = d["align_groups"]
             s["align"] = ag[0].get("id") if isinstance(ag, list) and ag and isinstance(ag[0], dict) else DEFAULT_ALIGN
@@ -1186,6 +1216,7 @@ def param_paths(doc):
       strips.<sid>.chain.<eid>.params.bypass     (tout module)     strips.<sid>.mixminus_out.talk
       strips.<sid>.pfl  buses.<bid>.pfl          (s'il y a un bus d'écoute)     talkback.level_db | .dim_db
       strip_meter                                (point de mesure général des tranches)
+      strips.<sid>.gen.on | sig | level_dbfs     buses.<bid>.gen.…  (surimpression du générateur)
       buses.<lid>.level_db | dim | dim_db | mono | cut | mode   buses.<lid>.solo.<id> (PFL de <id> dans CE
       monitoring)     listen_mode (alias : mode du premier)
       strips.<sid>.direct_outs.<did>.chain.<eid>.params.<p>   strips.<sid>.mixminus_out.chain.<eid>.params.<p>
@@ -1196,6 +1227,7 @@ def param_paths(doc):
     for s in doc.get("strips", []):
         sp = "strips.%s" % s["id"]
         out += ["%s.input.gain_db" % sp, "%s.input_b.gain_db" % sp, "%s.input_active" % sp]
+        out += ["%s.gen.%s" % (sp, k) for k in GEN_FIELDS]
         out += _chain_paths(sp, s.get("chain"))
         out += ["%s.sends.%s.%s" % (sp, x["id"], f) for x in s.get("sends", []) for f in ("level_db", "on")]
         for do in s.get("direct_outs") or []:
@@ -1210,6 +1242,8 @@ def param_paths(doc):
         bp = "buses.%s" % b["id"]
         out += _chain_paths(bp, b.get("chain"))
         out += ["%s.sources.%s.level_db" % (bp, x["bus"]) for x in b.get("sources", [])]
+        if b.get("kind") in GEN_KINDS:
+            out += ["%s.gen.%s" % (bp, k) for k in GEN_FIELDS]
         if has_listen and b.get("kind") in PFL_KINDS:
             out.append("%s.pfl" % bp)
         if b.get("kind") == LISTEN:

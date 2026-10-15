@@ -198,6 +198,26 @@
    ],
    "default": "post"
   },
+  "gen.on": {
+   "type": "bool",
+   "default": false
+  },
+  "gen.sig": {
+   "type": "enum",
+   "options": [
+    "tone",
+    "pink"
+   ],
+   "default": "tone"
+  },
+  "gen.level_dbfs": {
+   "type": "float",
+   "min": -60,
+   "max": 0,
+   "step": 0.1,
+   "unit": "dBFS",
+   "default": -18.0
+  },
   "input.gain_db": {
    "type": "float",
    "min": -40,

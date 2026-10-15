@@ -14,10 +14,11 @@
 #include <math.h>
 #include "audio_dsp.h"
 
-#define PLAN_ABI 4   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
+#define PLAN_ABI 5   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
                         3 : slots de mesure à 13 doubles (par canal), OP_BP_SAVE/OP_BP_MIX (bypass),
                             OP_MIXF (ordre vers une sortie N-1), canal et drapeau bypass dans OP_COMP/GATE/LIMITER ;
-                        4 : OP_MONO (moniteur d'écoute) */
+                        4 : OP_MONO (moniteur d'écoute) ;
+                        5 : porte et niveau vivants des générateurs (surimpression, 0.4.17) */
 /* Slot de mesure (double[13]) : 0 crête, 1 Σ², 2 n, 3 GR max, 4 gate max,
  * 5..6 crête par canal, 7..8 Σ² par canal, 9..10 GR par canal, 11..12 gate par canal. */
 
@@ -101,15 +102,22 @@ static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr
             }
             break;
         }
+        /* Générateurs. Surimpression (ABI 5) : p2 poids {cur,cible} (1 = coupé : rien n'est calculé),
+         * p3 niveau vivant (double, remplace d0), p4 signal choisi (double : 0 sinus, 1 rose ; i2 = le mien).
+         * p2 = p3 = p4 = 0 : générateur-source d'avant, inconditionnel. */
         case OP_GEN_TONE: {                    /* i1 nb canaux ; d0 amp, d1 Hz ; p0 dst, p1 phase */
+            if (o->p[2] && PD(2)[0] == 1.0 && PD(2)[1] == 1.0) break;
+            if (o->p[4] && (int)*PD(4) != o->i[2]) break;
             float *dst = PF(0);
-            dsp_sine(dst, B, (float)o->d[0], (float)o->d[1], PD(1));
+            dsp_sine(dst, B, (float)(o->p[3] ? *PD(3) : o->d[0]), (float)o->d[1], PD(1));
             for (int c = 1; c < o->i[1]; c++) memcpy(dst + (size_t)c * B, dst, (size_t)B * sizeof(float));
             break;
         }
         case OP_GEN_PINK: {                    /* i1 nb canaux ; d0 rms ; p0 dst, p1 état */
+            if (o->p[2] && PD(2)[0] == 1.0 && PD(2)[1] == 1.0) break;
+            if (o->p[4] && (int)*PD(4) != o->i[2]) break;
             float *dst = PF(0);
-            dsp_pink(dst, B, (float)o->d[0], PD(1));
+            dsp_pink(dst, B, (float)(o->p[3] ? *PD(3) : o->d[0]), PD(1));
             for (int c = 1; c < o->i[1]; c++) memcpy(dst + (size_t)c * B, dst, (size_t)B * sizeof(float));
             break;
         }

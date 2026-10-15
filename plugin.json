@@ -3,7 +3,7 @@
   "type": "audio_console",
   "label": "Console audio",
   "runtime": "docker",
-  "version": "0.4.16",
+  "version": "0.4.17",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -935,6 +935,29 @@
                   }
                 }
               ]
+            },
+            {
+              "object": "gen",
+              "label": "Générateur",
+              "children": [
+                {
+                  "fields": {
+                    "on": {
+                      "field": "gen.on",
+                      "label": "En service",
+                      "live": "/doc?live=1"
+                    },
+                    "sig": {
+                      "field": "gen.sig",
+                      "label": "Signal"
+                    },
+                    "level_dbfs": {
+                      "field": "gen.level_dbfs",
+                      "label": "Niveau"
+                    }
+                  }
+                }
+              ]
             }
           ]
         },
@@ -970,7 +993,14 @@
                 "pfl": {
                   "field": "pfl",
                   "label": "PFL",
-                  "live": "/doc?live=1"
+                  "live": "/doc?live=1",
+                  "always": true,
+                  "kinds": [
+                    "group",
+                    "master",
+                    "aux",
+                    "matrix"
+                  ]
                 }
               },
               "label": "Écoute"
@@ -1017,6 +1047,29 @@
                   "label": "Mode (PFL / AFL)"
                 }
               }
+            },
+            {
+              "object": "gen",
+              "label": "Générateur",
+              "children": [
+                {
+                  "fields": {
+                    "on": {
+                      "field": "gen.on",
+                      "label": "En service",
+                      "live": "/doc?live=1"
+                    },
+                    "sig": {
+                      "field": "gen.sig",
+                      "label": "Signal"
+                    },
+                    "level_dbfs": {
+                      "field": "gen.level_dbfs",
+                      "label": "Niveau"
+                    }
+                  }
+                }
+              ]
             }
           ]
         }

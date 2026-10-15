@@ -355,5 +355,11 @@
   "plugin.audio_console.mon.create_mine": "Créer le mien",
   "plugin.audio_console.mon.remove": "Supprimer ce monitoring",
   "plugin.audio_console.mon.mine_of": "Monitoring {u}",
-  "plugin.audio_console.mon.n": "Monitoring {n}"
+  "plugin.audio_console.mon.n": "Monitoring {n}",
+  "plugin.audio_console.legend.gen": "Générateur",
+  "plugin.audio_console.gen.short": "GÉN",
+  "plugin.audio_console.gen.tone": "1 kHz",
+  "plugin.audio_console.gen.pink": "Bruit rose",
+  "plugin.audio_console.gen.title": "Générateur",
+  "plugin.audio_console.gen.level": "Niveau"
 }

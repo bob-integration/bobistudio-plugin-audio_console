@@ -18,6 +18,11 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   dans l'Ordre du signal, sous le bloc qu'il mesure, à glisser sous n'importe quel autre (creux : suit le
   réglage général ; plein : placé à la main) ; placé à la main, il ne suit plus le réglage
   général (« Suivre le réglage général » pour l'y ramener).
+- Générateur en surimpression (vue Console : « GÉN » ; vue détaillée : signal 1 kHz ou bruit rose, niveau) :
+  sur une TRANCHE il remplace son entrée et traverse traitements et fader ; sur un BUS (master, groupe,
+  aux, matrice) il remplace sa sortie, après sa chaîne, à niveau fixe. Le câblage reste en place : on
+  identifie une tranche ou un départ sans rien débrancher. Fondu de 20 ms ; coupé, il ne coûte rien.
+  Tout se règle à chaud et par macro.
 - Monitorings : autant qu'on veut. Un par défaut ; dans le panneau Monitoring, chacun choisit celui-là ou
   « Créer le mien » (nommé d'après lui ; le choix est retenu par ce navigateur). Chaque monitoring a SES PFL,
   son mode PFL / AFL, ses contrôles (niveau, dim, mono, cut), son repli et son flux ; l'écoute dans le

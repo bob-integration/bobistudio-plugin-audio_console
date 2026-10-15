@@ -37,6 +37,7 @@
 .ac-col-title:hover, .ac-col-title:focus-visible { color: var(--accent); text-decoration: underline; }
 .ac-col-sub { font-family: var(--font-mono); font-size: 0.75em; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ac-chain > * { flex: none; }
+.ac-gen-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
 .ac-chain { display: flex; flex-direction: column; gap: 0.2rem; flex: 1 1 0; min-height: 4rem; overflow-y: auto; padding-right: 2px; }
 .ac-grow { flex: 0 0 0; }
 .ac-mod { display: flex; flex-direction: column; gap: 0.2rem; }
