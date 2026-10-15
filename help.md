@@ -8,6 +8,10 @@ ordered processing chains), applied live without cutting existing outputs.
   listen bus exposed directly; named `<hostname>_<id>`.
 - Direct outs: as many as wanted per strip, each at its own tap point (Signal order: « Add a direct
   output », then drag the chip under another block). Each is patched on its own.
+- Inserts: as many as wanted per strip, in place in the chain (Signal order: « Add an insert », drag the
+  block). The SEND is patched into an output flow, the RETURN comes in through an input port; the console
+  compensates block + margin + the declared processing latency. Active / Inactive live (macros); inactive
+  or no return, the signal passes unchanged at the same latency, never silence.
 - Latency: every output reports its latency and mode (aligned / minimal) in `/state`.
 - A missing or late input gives silence for that strip and increments its counter; nothing blocks.
 - Composition: **Configuration** view (`console.build` permission) — the SHAPE of the console, not

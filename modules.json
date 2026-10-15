@@ -82,6 +82,31 @@
    "latency": {
     "kind": "none"
    }
+  },
+  "insert": {
+   "scope": [
+    "strip"
+   ],
+   "multiple": true,
+   "params": {
+    "on": {
+     "type": "bool",
+     "default": true
+    },
+    "ext_latency_ms": {
+     "type": "float",
+     "min": 0,
+     "max": 1000,
+     "step": 0.01,
+     "unit": "ms",
+     "default": 0.0
+    }
+   },
+   "latency": {
+    "kind": "insert",
+    "param": "ext_latency_ms"
+   },
+   "note": "envoi vers un traitement externe + retour au m\u00eame point ; latence = bloc + marge + traitement externe (2026-10-15)"
   }
  },
  "fields": {

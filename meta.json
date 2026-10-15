@@ -1,6 +1,11 @@
 {
-  "version": "0.4.12",
+  "version": "0.4.13",
   "changelog": [
+    {
+      "version": "0.4.13",
+      "date": "2026-10-15",
+      "notes": "Inserts : un nouvel élément de chaîne de tranche, `insert` (autant qu'on veut, à leur place dans la chaîne), = un ENVOI vers un traitement externe et un RETOUR au même point. L'envoi est un signal « <tranche>/<insert> » à patcher dans un flux de sortie (sortie au plus tôt) ; le retour se lit sur une prise d'entrée (canaux à la largeur du point, 2 après le pan). Latence de l'insert = bloc + marge + latence déclarée du traitement externe (`ext_latency_ms`), compensée comme un module : vérifié en boucle fermée, le retour revient exactement aligné. Actif / Inactif (`on`, à chaud, macros). Inactif ou retour absent (décidé par bloc) : le signal passe tel quel, retardé d'autant — même latence, fondu de 5 ms, jamais de silence. Mesures : blocs manquants du retour et retour en service, par insert. Ordre du signal : « Ajouter un insert » (après la sélection, sinon avant le mute / fader), bloc nommé, panneau : nom, Actif, retour (prise et canaux), latence du traitement. Ajouter un insert augmente la latence alignée d'au moins bloc + marge (≈ 8 ms) : la console le demande (« Accepter le saut »). Correctif : l'élément qu'on vient de créer reste sélectionné (le panneau ne se vidait plus quand /doc servait encore la version précédente juste après l'application)."
+    },
     {
       "version": "0.4.12",
       "date": "2026-10-15",

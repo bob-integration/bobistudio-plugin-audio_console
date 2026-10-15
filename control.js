@@ -45,6 +45,10 @@
   let SEL = null;                        // {kind:"block"|"tap"|"input", id} selection in the chain view
   let alive = false, pollTimer = null, polling = false, docBusy = false, lastDocAt = 0;
   let editBusy = false, notice = null;
+  // Right after an apply, /doc may still serve the previous version for a block or two (the new plan is
+  // swapped in by the audio thread): a selection on the element just created must survive that render.
+  let selHoldUntil = 0;
+  const selHeld = () => editBusy || Date.now() < selHoldUntil;
   let ME = { restricted: false, zones: [] };        // /api/console-zones/<vmid>/me
   let CURDIS = false;                                // controls being built are not operable by this user
   const ZUI = { open: false, users: [], groups: [], grants: null, err: null, sel: {}, draft: "" };
@@ -108,7 +112,7 @@
   const MOD_LABEL = (t) => T("mod." + t, ({ filter: "Filtre", eq4: "EQ 4 bandes", comp: "Compresseur",
     gate: "Gate", limiter: "Limiteur", delay: "Retard", gain: "Gain / polarité" })[t] || t);
   const FIXED_LABEL = (k) => ({ trim: T("el.trim", "Trim"), mute: T("el.mute", "Mute"),
-    fader: T("el.fader", "Fader"), pan: T("el.pan", "Pan") })[k] || k;
+    fader: T("el.fader", "Fader"), pan: T("el.pan", "Pan"), insert: T("el.insert", "Insert") })[k] || k;
   const SP_TRIM = { k: "gain_db", min: -24, max: 24, step: 0.1, unit: "dB", def: 0 };
   const SP_PAN = { k: "pos", min: -1, max: 1, step: 0.01, def: 0 };
   const SP_FADER = { k: "gain_db", min: -Infinity, max: 10, scale: "db", unit: "dB", def: 0, inf: true };
@@ -352,6 +356,16 @@
   const busKindLabel = (k) => T("bus." + k, ({ group: "groupe", master: "master", aux: "aux", matrix: "matrice", mixminus: "N-1", listen: "écoute" })[k] || k);
   const rid = (p) => p + "_" + Math.random().toString(36).slice(2, 7);
   // A direct output's name: its own label, else « Sortie directe N » (its rank on the strip).
+  // An insert's name: its own label, else « Insert N » (its rank among the strip's inserts).
+  const insList = (s) => (s.chain || []).filter((e) => e.kind === "insert");
+  const insName = (s, e) => e.label || (FIXED_LABEL("insert") + (insList(s).length > 1 ? " " + (insList(s).indexOf(e) + 1) : ""));
+  const elName = (s, e) => e.kind === "module" ? MOD_LABEL(e.type) : e.kind === "insert" ? insName(s, e) : FIXED_LABEL(e.kind);
+  // Width of the signal right before element `eid` (2 after a pan) — mirror of console_model.width_before.
+  function widthBefore(s, eid) {
+    let w = s.width || 1;
+    for (const e of s.chain || []) { if (e.id === eid) return w; if (e.kind === "pan") w = 2; }
+    return w;
+  }
   const doutName = (s, d) => d.label || (T("direct", "Sortie directe") + ((s.direct_outs || []).length > 1
     ? " " + ((s.direct_outs || []).indexOf(d) + 1) : ""));
 
@@ -375,6 +389,11 @@
     if (e.kind === "fader") return num(fromWire(p.gain_db, SP_FADER), { unit: "dB", precision: 1 });
     if (e.kind === "pan") return Math.abs(p.pos) < 0.005 ? "C" : (p.pos < 0 ? "L" : "R") + Math.round(Math.abs(p.pos) * 100);
     if (e.kind === "mute") return p.on ? T("muted", "coupé") : "";
+    if (e.kind === "insert") {
+      if (p.on === false) return T("ins.inactive", "Inactif");
+      const port = ((DOC && DOC.inputs) || []).find((i) => i.id === (e.return || {}).src);
+      return port ? (port.label || port.flow || port.id) : T("ins.no_return", "retour non branché");
+    }
     return "";
   }
 
@@ -504,7 +523,7 @@
         }
       } else {
         const row = div("ac-fixed ac-fixed--" + e.kind, chain);
-        div("ac-fixed-lbl", row, esc(FIXED_LABEL(e.kind)));
+        div("ac-fixed-lbl", row, esc(elName(o, e)));
         if (e.kind === "trim") {
           bindParam("knob", div("ac-fixed-ctl", row), knobOpts(SP_TRIM, { label: "" }), base + ".chain." + e.id + ".params.gain_db", SP_TRIM);
         } else {
@@ -784,6 +803,8 @@
         }
         const ad = BC().create("toggle", div("ac-adddout", pal), { label: T("add_direct", "Ajouter une sortie directe"), mode: "momentary", size: "small" });
         CTLS.push(ad); ad.on("change", (on) => { if (on) addDirect(); });
+        const ai = BC().create("toggle", div("ac-adddout", pal), { label: T("add_insert", "Ajouter un insert"), mode: "momentary", size: "small" });
+        CTLS.push(ai); ai.on("change", (on) => { if (on) addInsert(); });
       }
     }
 
@@ -856,9 +877,11 @@
       const blk = document.createElement("div");
       blk.className = "ac-blk ac-blk--" + (mod ? "module" : "fixed") + (SEL && SEL.kind === "block" && SEL.id === e.id ? " sel" : "");
       blk.dataset.id = e.id; blk.tabIndex = 0; blk.draggable = !PUBLIC && !COARSE();
-      if (!PUBLIC && COARSE()) pointerDraggable(blk, "blk:" + e.id, mod ? MOD_LABEL(e.type) : FIXED_LABEL(e.kind));
-      blk.innerHTML = '<span class="ac-blk-k">' + esc(mod ? T("module", "Module") : T("strip_el", "Tranche")) + '</span><span class="ac-blk-n">' +
-        esc(mod ? MOD_LABEL(e.type) : FIXED_LABEL(e.kind)) + '</span><span class="ac-blk-v">' + esc(mod ? summary(e) : fixedText(e)) + "</span>";
+      if (!PUBLIC && COARSE()) pointerDraggable(blk, "blk:" + e.id, elName(o, e));
+      const ins = e.kind === "insert";
+      if (ins) blk.classList.add("ac-blk--insert");
+      blk.innerHTML = '<span class="ac-blk-k">' + esc(mod ? T("module", "Module") : ins ? FIXED_LABEL("insert") : T("strip_el", "Tranche")) +
+        '</span><span class="ac-blk-n">' + esc(elName(o, e)) + '</span><span class="ac-blk-v">' + esc(mod ? summary(e) : fixedText(e)) + "</span>";
       blk.addEventListener("click", () => { SEL = { kind: "block", id: e.id }; render(); });
       blk.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); SEL = { kind: "block", id: e.id }; render(); }
@@ -887,9 +910,9 @@
     if (SEL.kind === "block") {
       const idx = (o.chain || []).findIndex((e) => e.id === SEL.id);
       const e = o.chain[idx];
-      if (!e) { SEL = null; return; }
+      if (!e) { if (!selHeld()) SEL = null; return; }
       const mod = e.kind === "module";
-      div("ac-panel-title", head, esc(mod ? MOD_LABEL(e.type) : FIXED_LABEL(e.kind)));
+      div("ac-panel-title", head, esc(elName(o, e)));
       if (!PUBLIC) {
         const mkBtn = (label, tone, fn, disabled) => {
           const b = BC().create("toggle", div("", acts), { label, mode: "momentary", size: "small", tone, disabled: !!disabled });
@@ -897,7 +920,7 @@
         };
         mkBtn("◀ " + T("earlier", "Avancer"), undefined, () => moveBlock(e.id, -1), idx <= 0);
         mkBtn(T("later", "Reculer") + " ▶", undefined, () => moveBlock(e.id, +1), idx >= o.chain.length - 1);
-        if (mod) mkBtn(T("remove", "Retirer"), "danger", () => removeBlock(e.id));
+        if (mod || e.kind === "insert") mkBtn(T("remove", "Retirer"), "danger", () => removeBlock(e.id));
       }
       const pb = base + ".chain." + e.id + ".params";
       if (mod) {
@@ -931,9 +954,10 @@
       else if (e.kind === "pan") bindParam("knob", div("ac-pctl", ctl), knobOpts(SP_PAN, { label: FIXED_LABEL("pan"), zero: 0 }), pb + ".pos", SP_PAN);
       else if (e.kind === "fader") bindParam("fader", div("ac-pctl ac-pctl--wide", ctl), { orientation: "horizontal", min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: FIXED_LABEL("fader") }, pb + ".gain_db", SP_FADER);
       else if (e.kind === "mute") bindParam("toggle", div("ac-pctl", ctl), { label: FIXED_LABEL("mute").toUpperCase(), tone: "danger" }, pb + ".on", { k: "on", type: "bool" });
+      else if (e.kind === "insert") insertPanel(ctl, o, e, pb);
     } else if (SEL.kind === "tap") {
       const x = (o.sends || []).find((s) => s.id === SEL.id);
-      if (!x) { SEL = null; return; }
+      if (!x) { if (!selHeld()) SEL = null; return; }
       div("ac-panel-title", head, esc(T("send_to", "Départ vers") + " " + busLabel(x.bus)));
       div("ac-panel-sub", head, esc(T("tap_after", "pris après") + " : " + tapLabel(o, x.after)));
       if (!PUBLIC) {
@@ -943,7 +967,7 @@
       bindSend(div("ac-pctl", ctl), base, x, T("p.level_db", "Niveau"));
     } else if (SEL.kind === "dout") {
       const d = (o.direct_outs || []).find((x) => x.id === SEL.id);
-      if (!d) { SEL = null; return; }
+      if (!d) { if (!selHeld()) SEL = null; return; }
       div("ac-panel-title", head, esc(doutName(o, d)));
       div("ac-panel-sub", head, esc(T("tap_after", "pris après") + " : " + tapLabel(o, d.after)));
       if (!PUBLIC) {
@@ -956,10 +980,52 @@
       div("ac-panel-sub", head, esc(o.input ? JSON.stringify(o.input) : ""));
     }
   }
+  // Insert: name, Actif / Inactif (live), return port + channels and external latency (structure).
+  function insertPanel(ctl, o, e, pb) {
+    const nm = div("ac-pctl", ctl);
+    div("ac-sec", nm, esc(T("cfg.name", "Nom")));
+    cfgText(nm, e.label, T("cfg.name", "Nom"), (v) => editInsert(e.id, (x) => { x.label = v; }),
+      { empty: true, placeholder: insName(o, Object.assign({}, e, { label: "" })) });
+    bindParam("toggle", div("ac-pctl", ctl), { label: T("ins.active", "Actif"), size: "small", tone: "ok" }, pb + ".on", { k: "on", type: "bool" });
+    const r = e.return || {}, w = widthBefore(o, e.id);
+    const rb = div("ac-pctl ac-ins-ret", ctl);
+    const opts = [{ value: "", label: T("cfg.no_src", "— aucune") }]
+      .concat((DOC.inputs || []).map((i) => ({ value: i.id, label: (i.label || i.flow || i.id) + (i.flow && i.label !== i.flow ? " · " + i.flow : "") })));
+    const sel = mk("select", div("", rb), { label: T("ins.return", "Retour"), options: opts, value: r.src || "" });
+    sel.on("change", (v) => editInsert(e.id, (x) => { if ((x.return || {}).src === v) return false;
+      x.return = { kind: "flow", src: v, flow: "", channels: ((x.return || {}).channels || []).length === w ? x.return.channels : (w === 2 ? [0, 1] : [0]) }; }));
+    if (r.src) {
+      const nch = ((STATE && STATE.inputs && STATE.inputs[r.flow]) || {}).channels || 8;
+      const chOpts = Array.from({ length: Math.max(nch, ...(r.channels || [0]).map((k) => k + 1)) }, (_, k) => ({ value: k, label: String(k + 1) }));
+      (w === 2 ? [T("cfg.ch_l", "Canal G"), T("cfg.ch_r", "Canal D")] : [T("cfg.ch", "Canal")]).forEach((lab, k) => {
+        const ch = mk("select", div("", rb), { label: lab, options: chOpts, value: (r.channels || [])[k] || 0 });
+        ch.on("change", (v) => editInsert(e.id, (x) => { const a = (x.return.channels || []).slice(); if (a[k] === Number(v)) return false; a[k] = Number(v); x.return.channels = a; }));
+      });
+    }
+    paramControl(div("ac-pctl", ctl), pb + ".ext_latency_ms", { k: "ext_latency_ms", min: 0, max: 1000, step: 0.1, unit: "ms", def: 0, structural: true },
+      { label: T("ins.ext_latency", "Latence du traitement") });
+    div("ac-panel-note", ctl, esc(T("ins_note", "L'envoi se patche dans un flux de sortie, le retour arrive par une prise. La console compense bloc + marge + la latence du traitement. Inactif ou sans retour : le signal passe tel quel, à la même latence.")));
+  }
+  function editInsert(id, fn) {
+    editStructure((nd) => { const e = (curOf(nd).chain || []).find((x) => x.id === id); if (!e) return false; return fn(e); });
+  }
+  function addInsert() {
+    editStructure((nd) => {
+      const it = curOf(nd), c = it.chain || [];
+      let at = SEL && SEL.kind === "block" ? c.findIndex((x) => x.id === SEL.id) + 1 : 0;
+      if (at <= 0) { at = c.findIndex((x) => x.kind === "mute" || x.kind === "fader"); if (at < 0) at = c.length; }   // default: before mute/fader
+      const e = { id: freshId("e", idsOf(nd)), kind: "insert", label: "", params: { on: true, ext_latency_ms: 0 },
+        return: { kind: "flow", src: "", flow: "", channels: [] } };
+      c.splice(at, 0, e);
+      e.return.channels = widthBefore(it, e.id) === 2 ? [0, 1] : [0];
+      it.chain = c;
+      SEL = { kind: "block", id: e.id };
+    });
+  }
   function tapLabel(o, after) {
     if (after === "input") return T("input", "Entrée");
     const e = (o.chain || []).find((x) => x.id === after);
-    return e ? (e.kind === "module" ? MOD_LABEL(e.type) : FIXED_LABEL(e.kind)) : after;
+    return e ? elName(o, e) : after;
   }
 
   // ─── Structure edits (build a new document) ───────────────────────────────────────────────────
@@ -998,7 +1064,7 @@
   function removeBlock(id) {
     editStructure((nd) => {
       const it = curOf(nd), c = it.chain, i = c.findIndex((e) => e.id === id);
-      if (i < 0 || c[i].kind !== "module") return false;
+      if (i < 0 || (c[i].kind !== "module" && c[i].kind !== "insert")) return false;
       const prev = i > 0 ? c[i - 1].id : "input";
       (it.sends || []).forEach((x) => { if (x.after === id) x.after = prev; });
       (it.direct_outs || []).forEach((d) => { if (d.after === id) d.after = prev; });
@@ -1134,6 +1200,7 @@
     (nd.buses || []).forEach((b) => { buses[b.id] = b; if (b.kind !== "mixminus") out[b.id] = b.width || 1; });
     (nd.strips || []).forEach((s) => {
       (s.direct_outs || []).forEach((d) => { out[s.id + "/" + d.id] = s.width || 1; });
+      (s.chain || []).forEach((e) => { if (e.kind === "insert") out[s.id + "/" + e.id] = widthBefore(s, e.id); });
       if (s.mixminus_out && buses[s.mixminus_out.bus]) out[s.id + "/mixminus_out"] = buses[s.mixminus_out.bus].width || 1;
     });
     return out;
@@ -1167,6 +1234,7 @@
         a = await post("/structure/apply", { doc: nd, base_version, accept_latency_jump: true });
       }
       if (!a.ok) return await structureFailure(a);
+      selHoldUntil = Date.now() + 3000;
       showNotice("ok", [fmt(T("applied", "Structure appliquée (version {v})."), { v: a.body.version })]);
       await fetchDoc(true);
     } catch (e) {
@@ -2089,8 +2157,8 @@
     const [sid, sub] = oid.split("/"), s = (DOC.strips || []).find((x) => x.id === sid);
     if (!sub) { const b = (DOC.buses || []).find((x) => x.id === oid); return b ? (b.label || b.id) : oid; }
     if (!s) return oid;
-    const d = (s.direct_outs || []).find((x) => x.id === sub);
-    return (s.label || s.id) + " · " + (d ? doutName(s, d) : sub === "mixminus_out" ? T("bus.mixminus", "N-1") : sub);
+    const d = (s.direct_outs || []).find((x) => x.id === sub), e = (s.chain || []).find((x) => x.id === sub);
+    return (s.label || s.id) + " · " + (d ? doutName(s, d) : e ? insName(s, e) : sub === "mixminus_out" ? T("bus.mixminus", "N-1") : sub);
   }
   function askJumps(jumps) {
     return new Promise((resolve) => {

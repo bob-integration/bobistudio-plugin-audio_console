@@ -314,5 +314,13 @@
   "plugin.audio_console.cfg.imp_port_users": "{n} entrée(s) perdent leur source : {l}",
   "plugin.audio_console.add_direct": "Ajouter une sortie directe",
   "plugin.audio_console.dout_note": "Glissez la sortie sous un autre bloc pour changer son point de prélèvement. Elle se patche dans un flux de sortie.",
-  "plugin.audio_console.cfg.imp_directs": "ses sorties directes ({n}) disparaissent du patch"
+  "plugin.audio_console.cfg.imp_directs": "ses sorties directes ({n}) disparaissent du patch",
+  "plugin.audio_console.el.insert": "Insert",
+  "plugin.audio_console.add_insert": "Ajouter un insert",
+  "plugin.audio_console.ins.active": "Actif",
+  "plugin.audio_console.ins.inactive": "Inactif",
+  "plugin.audio_console.ins.no_return": "retour non branché",
+  "plugin.audio_console.ins.return": "Retour",
+  "plugin.audio_console.ins.ext_latency": "Latence du traitement",
+  "plugin.audio_console.ins_note": "L'envoi se patche dans un flux de sortie, le retour arrive par une prise. La console compense bloc + marge + la latence du traitement. Inactif ou sans retour : le signal passe tel quel, à la même latence."
 }

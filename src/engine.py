@@ -284,6 +284,8 @@ class Plan:
         self.outputs = {}                        # oid -> (Buf)
         self.latency = {}                        # oid -> latence de traitement (échantillons)
         self.inputs_needed = set()
+        self._insert_sends, self._insert_gates = [], []          # inserts (cf. _insert_ops)
+        self._insert_miss, self._insert_wet = {}, {}
         self._inputs = {}
         self._keep = []                          # tableaux auxiliaires pointés par la table
         self._r128_post = []
@@ -319,7 +321,7 @@ class Plan:
     def _latency_tables(self):
         d, lib, fs = self.doc, self.lib, self.fs
         buses = {b["id"]: b for b in d["buses"]}
-        lat1 = lambda el: cm.module_latency_samples(el, lib, fs)
+        lat1 = lambda el: cm.module_latency_samples(el, lib, fs, self.B, lib["console"]["read_margin_samples"])
         latc = lambda chain: sum(lat1(e) for e in chain or [])
 
         def tap(s, after):
@@ -378,6 +380,11 @@ class Plan:
             if mo:
                 outs.append((s["id"] + "/mixminus_out", mo.get("compensation", "aligned"),
                              bus_in(mo["bus"]) + latc(mo["chain"])))
+            pre = 0
+            for e in s["chain"]:                 # envoi d'insert : au plus tôt (cf. console_model.latency_report)
+                if e["kind"] == cm.INSERT:
+                    outs.append(("%s/%s" % (s["id"], e["id"]), "minimal", pre))
+                pre += lat1(e)
         self._max_aligned = max((p for _, m, p in outs if m == "aligned"), default=0)
         self._out_path = {oid: (m, p) for oid, m, p in outs}
         M = lib["console"]["read_margin_samples"]
@@ -508,9 +515,11 @@ class Plan:
                     _row(OP_PAN, (int(mono),), (), (src.p[0], dst.p[0], _addr(pos.a)))]
                 ops.append(Op("pan", run, 1, key, emit))
                 cur = dst
+            elif kind == cm.INSERT:
+                ops += self._insert_ops(el, key, cur, path, lat)
             else:
                 ops += self._module(el, key, cur, slot)
-            lat += cm.module_latency_samples(el, self.lib, fs)
+            lat += cm.module_latency_samples(el, self.lib, fs, B, self.lib["console"]["read_margin_samples"])
             if tap_cb:
                 tap_cb(eid, cur, lat, ops)
         return ops, cur, lat
@@ -650,6 +659,30 @@ class Plan:
             ops = self._bypass_ops(ops, key, eid, cur, wet, L_dry)
         return ops
 
+    def _insert_ops(self, el, key, cur, path, lat):
+        """Insert : ENVOI = copie du signal ici (signal « <sid>/<eid> », publié par le patch, au plus tôt) ;
+        RETOUR lu sur sa prise au même index que les entrées, donc revenu avec L = bloc + marge + traitement
+        externe ; le sec traverse une ligne à retard de L (alimentée en continu) et le fondu enchaîné
+        retour ↔ sec suit `on` ET la présence du retour, décidée par bloc (`_insert_gates`, avant le calcul).
+        Inactif ou retour absent : le sec passe, à la même latence — jamais de silence à l'antenne."""
+        eid, p, nch, B = el["id"], el["params"], cur.nch, self.B
+        sid = path.split(".")[1]
+        snd = self._buf(nch)
+        ops = [Op("copy", lambda: np.copyto(snd.arr, cur.arr), 1, key + ".send",
+                  lambda: [_row(OP_COPY, (nch * B,), (), (cur.p[0], snd.p[0]))])]
+        self._insert_sends.append(("%s/%s" % (sid, eid), snd))
+        ret = el["return"]
+        L = cm.module_latency_samples(el, self.lib, self.fs, B, self.lib["console"]["read_margin_samples"])
+        miss = self._st("missing_ins:" + sid + "/" + eid, ("cnt",), lambda: np.zeros(1, np.int64))
+        wet = self._st(eid + "/ins", ("gain",), lambda: Gain(0.0))
+        read = self._input_op({"id": sid, "input": ret}, cur, miss, inp=ret, key=sid + "/" + eid, path=key + ".return")
+        self._insert_gates.append((wet, p, ret.get("flow") or "", max(ret.get("channels") or [0]) + 1))
+        self._insert_miss[sid + "/" + eid] = miss
+        self._insert_wet[sid + "/" + eid] = wet
+        self.ctl[key] = _Ctl(p, self.lib["elements"][cm.INSERT]["params"], lambda: None,
+                             latency_param="ext_latency_ms")
+        return ops + self._bypass_ops([read], key, eid, cur, wet, L)
+
     def _bypass_ops(self, ops, key, eid, cur, wet, L):
         """Enveloppe d'un module bypassable : [sec] + traitement + fondu enchaîné.
         L = 0 : le sec est une COPIE de l'entrée, prise seulement en transition ou bypassé (hors de là,
@@ -743,6 +776,8 @@ class Plan:
                 ops, dcur, _ = self._chain(dr["chain"], cp, "%s.direct_outs.%s" % (sp, dr["id"]), dslot, None, tl)
                 direct_ops.append((oid, ops, dcur))
         self.ops += strip_ops
+        for oid, snd in self._insert_sends:          # envois d'insert : signaux du patch, au plus tôt
+            self._finish_output(oid, snd)
         for oid, ops, dcur in direct_ops:
             self.ops += ops
             self._finish_output(oid, dcur)
@@ -1351,6 +1386,11 @@ class Plan:
 
     def _run_block(self, inputs):
         """Un bloc, appelé sous self.lock."""
+        B = self.B
+        for wet, p, flow, need in self._insert_gates:      # insert : retour si actif ET présent, sinon sec
+            a = inputs.get(flow) if flow else None
+            ok = a is not None and getattr(a, "ndim", 0) == 2 and a.shape[1] == B and a.shape[0] >= need
+            wet.target = 1.0 if (ok and p.get("on", True)) else 0.0
         if self.executor == "c":
             self._process_c(inputs)
             return
@@ -1435,6 +1475,11 @@ class Plan:
                     out["talkback"] = dict(m, missing_blocks=int(self.states["missing:talkback"][1][0]))
                 elif kind == "strip":
                     m["missing_blocks"] = int(self.states["missing:" + eid][1][0])
+                    ins = {k.split("/", 1)[1]: {"missing_blocks": int(a[0]), "return_live": w.target == 1.0}
+                           for k, a in self._insert_miss.items() if k.split("/", 1)[0] == eid
+                           for w in [self._insert_wet[k]]}
+                    if ins:
+                        m["inserts"] = ins                  # retour : blocs manquants (cumul), retour en service
                     out["strips"][eid] = m
                 else:
                     cs = self.states.get("corr:" + eid)

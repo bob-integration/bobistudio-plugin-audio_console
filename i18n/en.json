@@ -315,5 +315,13 @@
   "plugin.audio_console.cfg.imp_port_users": "{n} input(s) lose their source: {l}",
   "plugin.audio_console.add_direct": "Add a direct output",
   "plugin.audio_console.dout_note": "Drag the output under another block to change its tap point. It is patched into an output flow.",
-  "plugin.audio_console.cfg.imp_directs": "its direct outputs ({n}) leave the patch"
+  "plugin.audio_console.cfg.imp_directs": "its direct outputs ({n}) leave the patch",
+  "plugin.audio_console.el.insert": "Insert",
+  "plugin.audio_console.add_insert": "Add an insert",
+  "plugin.audio_console.ins.active": "Active",
+  "plugin.audio_console.ins.inactive": "Inactive",
+  "plugin.audio_console.ins.no_return": "return not connected",
+  "plugin.audio_console.ins.return": "Return",
+  "plugin.audio_console.ins.ext_latency": "Processing latency",
+  "plugin.audio_console.ins_note": "The send is patched into an output flow, the return comes in through an input port. The console compensates block + margin + the processing latency. Inactive or no return: the signal passes through unchanged, at the same latency."
 }

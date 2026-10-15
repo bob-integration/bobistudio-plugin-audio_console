@@ -14,6 +14,12 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
              automatique — décision de l'exploitant, 2026-10-15)
              short = nom court (afficheurs étroits, pupitres) ; "" = déduit du nom long par l'interface
   input    : {kind:"flow", flow, channels[]}  ou  {kind:"generator", gen:"tone"|"pink", level_dbfs}
+  insert   : élément de chaîne de tranche {id e_*, kind:"insert", label, params:{on, ext_latency_ms},
+             return:{kind:"flow", src, flow, channels[]}} — autant qu'on veut (2026-10-15). ENVOI = le signal
+             juste avant l'insert, signal "<sid>/<eid>" à patcher (sortie « minimale » : au plus tôt) ; RETOUR
+             lu sur une prise, au même index que les autres entrées : il revient donc avec la latence
+             bloc + marge + traitement externe (ext_latency_ms, déclarée), que la console compense comme un
+             module. Inactif (on=false) ou retour absent : le sec passe, retardé d'autant (latence inchangée)
   send     : {id, bus, after, level_db, on}    `after` = id d'un élément de LA chaîne, ou "input" ;
                                                on=false : le départ est ramené à zéro (rampe), level_db conservé
   direct_outs   : [{id d_*, label, after, chain[], compensation}] — autant qu'on veut par tranche (2026-10-15),
@@ -156,7 +162,7 @@ def _check_chain(chain, path, scope, lib, errs, seen):
             spec = lib["elements"][kind]
             if scope not in spec["scope"]:
                 _err(errs, "element_not_allowed", p, "%s interdit dans ce type de chaîne" % kind)
-            if kind in kinds_seen:
+            if kind in kinds_seen and not spec.get("multiple"):
                 _err(errs, "unique_element", p, "%s déjà présent dans la chaîne" % kind)
             kinds_seen.add(kind)
             _check_params(spec["params"], el.get("params", {}), p + ".params", errs)
@@ -242,6 +248,26 @@ def _check_talkback(tb, library, errs):
 SHORT_MAX = 12
 
 
+INSERT = "insert"
+
+
+def width_before(strip, eid):
+    """Largeur du signal JUSTE AVANT l'élément `eid` de la chaîne d'une tranche (2 après un pan)."""
+    w = strip.get("width", 1)
+    for e in strip.get("chain") or []:
+        if not isinstance(e, dict):
+            continue
+        if e.get("id") == eid:
+            return w
+        if e.get("kind") == "pan":
+            w = 2
+    return w
+
+
+def strip_inserts(strip):
+    return [e for e in strip.get("chain") or [] if isinstance(e, dict) and e.get("kind") == INSERT]
+
+
 def signals(doc):
     """{id de signal: largeur} — tout ce que la console peut mettre dans un flux de sortie : chaque bus
     hors N-1 (son mix), la sortie directe et le retour N-1 de chaque tranche qui en a."""
@@ -256,6 +282,8 @@ def signals(doc):
         for do in s.get("direct_outs") or []:
             if isinstance(do, dict):
                 out["%s/%s" % (s.get("id"), do.get("id"))] = s.get("width", 1)
+        for e in strip_inserts(s):                       # envoi d'insert
+            out["%s/%s" % (s.get("id"), e.get("id"))] = width_before(s, e.get("id"))
         mo = s.get("mixminus_out")
         if mo and mo.get("bus") in buses:
             out["%s/mixminus_out" % s.get("id")] = buses[mo["bus"]].get("width", 1)
@@ -302,7 +330,7 @@ def validate(doc, library):
     bad_input, width_channels, unknown_module, unknown_element_kind, element_not_allowed,
     unique_element, unknown_param, bad_param_type, bad_enum, param_out_of_range,
     listen_bus_multiple, listen_fallback_unknown, listen_fallback_kind, pfl_not_allowed,
-    pfl_without_listen_bus, bad_talkback, talkback_channels, unknown_bus_kind, send_bus_unknown, send_target_kind, send_tap_unknown, out_tap_unknown, bad_direct_out,
+    pfl_without_listen_bus, bad_talkback, talkback_channels, unknown_bus_kind, send_bus_unknown, send_target_kind, send_tap_unknown, out_tap_unknown, bad_direct_out, bad_insert,
     route_target_unknown, route_target_kind, route_to_not_allowed, matrix_source_unknown,
     matrix_source_kind, mixminus_has_chain, mixminus_bus_output, mixminus_out_without_send,
     mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short, bad_label_levels,
@@ -411,6 +439,17 @@ def validate(doc, library):
                 _err(errs, "pfl_without_listen_bus", p + ".pfl", "PFL sans bus d'écoute")
         chain = _chain_items(s)
         _check_chain(chain, p + ".chain", "strip", library, errs, seen)
+        for k, e in enumerate(chain):
+            if not isinstance(e, dict) or e.get("kind") != INSERT:
+                continue
+            ip = "%s.chain.%d" % (p, k)
+            if not isinstance(e.get("label", ""), str):
+                _err(errs, "bad_insert", ip + ".label", "texte attendu")
+            r = e.get("return", {"kind": "flow", "flow": "", "channels": []})
+            if not isinstance(r, dict) or r.get("kind", "flow") != "flow":
+                _err(errs, "bad_insert", ip + ".return", "retour {kind:flow, src, channels} attendu")
+            elif r.get("flow") or r.get("channels"):
+                _check_input(r, width_before(s, e.get("id")), ip + ".return", library, errs)
         taps = {e.get("id") for e in chain if isinstance(e, dict)} | {INPUT}
         sent_to = set()
         for m, x in enumerate(s.get("sends", [])):
@@ -486,6 +525,11 @@ def validate(doc, library):
             src = (s.get(k) or {}).get("src", "")
             if src and src not in ports:
                 _err(errs, "input_src_unknown", "strips.%d.%s.src" % (n, k), "prise %r inconnue" % (src,))
+        for k, e in enumerate(_chain_items(s) if isinstance(s, dict) else []):
+            r = e.get("return") if isinstance(e, dict) else None
+            src = r.get("src", "") if isinstance(r, dict) else ""
+            if src and src not in ports:
+                _err(errs, "input_src_unknown", "strips.%d.chain.%d.return.src" % (n, k), "prise %r inconnue" % (src,))
     tbi = (doc.get("talkback") or {}).get("input") if isinstance(doc.get("talkback"), dict) else None
     if isinstance(tbi, dict) and tbi.get("src") and tbi["src"] not in ports:
         _err(errs, "input_src_unknown", "talkback.input.src", "prise %r inconnue" % (tbi["src"],))
@@ -610,6 +654,14 @@ def canonicalize(doc, library):
         s.setdefault("input_active", library["fields"].get("input_active", {}).get("default", "a"))
         s.setdefault("pfl", False)
         s["chain"] = _canon_chain(s.get("chain"), library, taken)
+        for e in strip_inserts(s):
+            e.setdefault("label", "")
+            r = dict(e.get("return") or {})
+            r.setdefault("kind", "flow")
+            r.setdefault("src", "")
+            r.setdefault("flow", "")
+            r.setdefault("channels", list(range(width_before(s, e["id"]))))
+            e["return"] = r
         s["sends"] = [dict(x, id=x.get("id") or new_id(PREFIX_SEND, taken),
                            level_db=x.get("level_db", library["fields"]["send.level_db"]["default"]),
                            on=x.get("on", library["fields"]["send.on"]["default"]))
@@ -658,6 +710,7 @@ def canonicalize(doc, library):
     # Flux d'ENTRÉE (2026-10-15) : les prises. `flow` de chaque entrée = celui de sa prise (recopié) ; une
     # entrée qui porte un flux sans prise (document d'avant, ou écrit à la main) en reçoit une.
     flow_ins = [s[k] for s in d["strips"] for k in ("input", "input_b") if s[k].get("kind") == "flow"]
+    flow_ins += [e["return"] for s in d["strips"] for e in strip_inserts(s)]
     if isinstance(d.get("talkback"), dict) and d["talkback"]["input"].get("kind") == "flow":
         flow_ins.append(d["talkback"]["input"])
     ports = []
@@ -801,13 +854,20 @@ def execution_order(doc):
 
 # ───────────────────────── latence ─────────────────────────
 
-def module_latency_samples(el, library, sample_rate=48000):
-    """Latence (échantillons) d'un élément de chaîne, selon la règle de la bibliothèque."""
+def module_latency_samples(el, library, sample_rate=48000, block_samples=None, margin_samples=None):
+    """Latence (échantillons) d'un élément de chaîne, selon la règle de la bibliothèque. Insert : bloc +
+    marge de lecture (l'envoi part avec le bloc, le retour se lit au même index que les entrées) + latence
+    déclarée du traitement externe."""
     if el.get("kind") == "module":
         spec = library["modules"].get(el.get("type"))
     else:
         spec = library["elements"].get(el.get("kind"))
     rule = (spec or {}).get("latency", {"kind": "none"})
+    if rule["kind"] == "insert":
+        B = block_samples or library["console"]["block_samples"]["default"]
+        M = library["console"]["read_margin_samples"] if margin_samples is None else margin_samples
+        ms = (el.get("params") or {}).get(rule["param"], spec["params"][rule["param"]]["default"])
+        return B + M + int(round(ms * sample_rate / 1000.0))
     if rule["kind"] == "param_ms":
         spec_p = spec["params"][rule["param"]]
         ms = (el.get("params") or {}).get(rule["param"], spec_p["default"])
@@ -850,7 +910,8 @@ def latency_report(doc, library, sample_rate=48000, block_samples=None, read_mar
     celui du master qu'il alimente (bus_in du master)."""
     B = block_samples or doc.get("block_samples") or library["console"]["block_samples"]["default"]
     M = library["console"]["read_margin_samples"] if read_margin_samples is None else read_margin_samples
-    lat = lambda chain: sum(module_latency_samples(e, library, sample_rate) for e in chain or [])
+    ml = lambda e: module_latency_samples(e, library, sample_rate, B, M)
+    lat = lambda chain: sum(ml(e) for e in chain or [])
     buses = {b["id"]: b for b in doc.get("buses", [])}
     strips = doc.get("strips", [])
 
@@ -859,7 +920,7 @@ def latency_report(doc, library, sample_rate=48000, block_samples=None, read_mar
         if after == INPUT:
             return 0
         for e in s.get("chain", []):
-            total += module_latency_samples(e, library, sample_rate)
+            total += ml(e)
             if e.get("id") == after:
                 break
         return total
@@ -887,8 +948,7 @@ def latency_report(doc, library, sample_rate=48000, block_samples=None, read_mar
         else:
             ins = list(feeds.get(bid, [])) + [bus_out(g) for g in groups_to.get(bid, [])]
         if b["kind"] == LISTEN:     # PFL de bus (avant fader) + repli : alignés entre eux, comme tout bus
-            ins += [bus_in(o["id"]) + sum(module_latency_samples(e, library, sample_rate)
-                                          for e in _upto(o.get("chain"), t(o.get("chain"))))
+            ins += [bus_in(o["id"]) + sum(ml(e) for e in _upto(o.get("chain"), t(o.get("chain"))))
                     for o in buses.values() if o["kind"] in PFL_KINDS for t in (pfl_tap, afl_tap)]
             if b.get("fallback") in buses:
                 ins.append(bus_out(b["fallback"]))
@@ -912,6 +972,11 @@ def latency_report(doc, library, sample_rate=48000, block_samples=None, read_mar
         if mo and mo.get("bus") in buses:
             outs.append((s["id"] + "/mixminus_out", mo.get("compensation", "aligned"),
                          bus_in(mo["bus"]) + lat(mo.get("chain"))))
+        pre = 0
+        for e in s.get("chain", []):                  # envoi d'insert : part au plus tôt (minimale)
+            if e.get("kind") == INSERT:
+                outs.append(("%s/%s" % (s["id"], e["id"]), "minimal", pre))
+            pre += ml(e)
     D = B + M + max((p for _, m, p in outs if m == "aligned"), default=0)
     rep = {}
     for oid, mode, path in outs:

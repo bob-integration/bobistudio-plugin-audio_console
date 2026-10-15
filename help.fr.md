@@ -8,6 +8,10 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   masters et l'écoute exposés directement ; nommés `<hôte>_<id>`.
 - Sorties directes : autant qu'on veut par tranche, chacune à son point de prélèvement (Ordre du signal :
   « Ajouter une sortie directe », puis glisser la pastille sous un autre bloc). Chacune se patche à part.
+- Inserts : autant qu'on veut par tranche, à leur place dans la chaîne (Ordre du signal : « Ajouter un
+  insert », glisser le bloc). L'ENVOI se patche dans un flux de sortie, le RETOUR arrive par une prise ;
+  la console compense bloc + marge + la latence déclarée du traitement. Actif / Inactif à chaud (macros) ;
+  inactif ou retour absent, le signal passe tel quel à la même latence, jamais de silence.
 - Latence : chaque sortie publie sa latence et son mode (aligné / minimal) dans `/state`.
 - Une entrée absente ou en retard donne du silence pour la tranche et incrémente son compteur ; rien ne bloque.
 - Composition : vue **Configuration** (droit `console.build`) — la FORME de la console, pas
