@@ -382,7 +382,7 @@
   "plugin.audio_console.patch.gens": "GÉNÉRATEURS (internes)",
   "plugin.audio_console.patch.flows": "FLUX D'ENTRÉE",
   "plugin.audio_console.patch.ch": "canal {n}",
-  "plugin.audio_console.patch.in_hint": "Une ligne par flux d'entrée (8 canaux) : replié, la case montre le canal patché ; déplié (▸), un toucher patche ou dépatche. Une destination stéréo prend deux canaux à la suite. L'entrée active d'une tranche est soulignée : vert A, orange B. Les flux se branchent sur la page Câbles.",
+  "plugin.audio_console.patch.in_hint": "Une ligne par flux d'entrée (8 canaux) : replié, la case montre le canal patché ; déplié (▸), un toucher patche ou dépatche ; glisser en diagonale (appui long au doigt) câble 1→1, 2→2… d'un coup. Une destination stéréo prend deux canaux à la suite. L'entrée active d'une tranche est soulignée : vert A, orange B. Les flux se branchent sur la page Câbles.",
   "plugin.audio_console.patch.direct": "DIRECT",
   "plugin.audio_console.patch.send": "ENVOI",
   "plugin.audio_console.patch.f_bus": "Bus",
@@ -399,5 +399,14 @@
   "plugin.audio_console.patch.c_direct": "SORTIES DIRECTES",
   "plugin.audio_console.patch.c_ins": "ENVOIS D'INSERT",
   "plugin.audio_console.patch.replaces": "remplace",
-  "plugin.audio_console.patch.out_hint": "Un toucher patche le signal à partir de ce canal (deux canaux à la suite en stéréo) ; un toucher dessus le retire. Un signal peut aller dans plusieurs flux. Les bus exposés ont leur propre flux, fixe (■). Ce sont ces flux que l'on branche sur la page Câbles."
+  "plugin.audio_console.patch.out_hint": "Un toucher patche le signal à partir de ce canal (deux canaux à la suite en stéréo) ; un toucher dessus le retire. Un signal peut aller dans plusieurs flux. Les bus exposés ont leur propre flux, fixe (■). Ce sont ces flux que l'on branche sur la page Câbles.",
+  "plugin.audio_console.patch.sort": "Tri des flux",
+  "plugin.audio_console.patch.s_doc": "ordre de la console",
+  "plugin.audio_console.patch.s_name": "nom",
+  "plugin.audio_console.patch.s_use": "les plus utilisés",
+  "plugin.audio_console.patch.s_node": "nœud",
+  "plugin.audio_console.mon.externals": "Sources externes",
+  "plugin.audio_console.mon.ext_unpatched": "non patchée (Configuration → Patch)",
+  "plugin.audio_console.mon.add_external": "Source externe",
+  "plugin.audio_console.mon.ext_n": "Externe {n}"
 }

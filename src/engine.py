@@ -825,8 +825,15 @@ class Plan:
             lrefresh()
             self._listen_refresh[bid] = lrefresh
             self.ctl["buses.%s.solo" % bid] = _Ctl(b["solo"], solo_spec, lrefresh, strip_params=False)
+            ext = next((x for x in b.get("externals") or [] if x["id"] == fb), None)
             if fb in buses:
                 self._route("%s<%s" % (bid, fb), bus32[fb], acc[bid], fbg, self._bus_route_dl(bid, fb))
+            elif ext is not None:                # source d'écoute externe : lue au plus tôt, sans alignement
+                xb = self._buf(b["width"])
+                xm = self._st("missing:" + ext["id"], ("cnt",), lambda: np.zeros(1, np.int64))
+                self.ops.append(self._input_op({"id": ext["id"]}, xb, xm, inp=ext["input"], key=ext["id"],
+                                               path="buses.%s.externals.%s" % (bid, ext["id"])))
+                self._route("%s<%s" % (bid, ext["id"]), xb, acc[bid], fbg, 0)
             self._bus_ops(b, acc[bid], bus32[bid])
             if b.get("output"):
                 self._finish_output(bid, bus32[bid])

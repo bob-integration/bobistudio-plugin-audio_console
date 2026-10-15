@@ -24,7 +24,11 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   en colonnes : chaque tranche (A, B, retours de ses inserts) et l'ordre. Sorties : les signaux de la
   console (bus, monitorings, retours N-1, sorties directes, envois d'insert) en lignes, les flux de sortie
   × 8 canaux en colonnes ; un signal stéréo prend deux canaux à la suite. Recherche et filtres (A, B,
-  inserts, monitoring, non patchés) ; cibles de 44 px au doigt.
+  inserts, monitoring, non patchés), tri des flux (ordre de la console, nom, les plus utilisés, nœud) ;
+  glisser en diagonale sur un flux déplié (appui long au doigt) câble 1→1, 2→2… d'un coup ; cibles de 44 px.
+- Sources d'écoute externes (panneau Monitoring) : chaque monitoring peut recevoir des prises à écouter
+  (off-air, PGM d'une autre régie…), patchées dans la grille ; son repli (sans PFL) est un bus ou l'une
+  d'elles, entendue au plus tôt, sans retard d'alignement.
 - Générateur en surimpression (vue Console : « GÉN » ; vue détaillée : signal 1 kHz ou bruit rose, niveau) :
   sur une TRANCHE il remplace son entrée et traverse traitements et fader ; sur un BUS (master, groupe,
   aux, matrice) il remplace sa sortie, après sa chaîne, à niveau fixe. Le câblage reste en place : on

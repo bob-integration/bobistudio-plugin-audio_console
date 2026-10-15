@@ -396,6 +396,7 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
   color: var(--border); background: transparent; border: 0; border-top: 1px solid var(--border-soft); border-left: 1px solid var(--border-soft); cursor: pointer; }
 .ac-pc:hover:not(:disabled) { background: var(--accent-soft); }
 .ac-pc.on { color: var(--accent); font-weight: 700; }
+.ac-pc.diag { background: var(--accent-soft); outline: 2px solid var(--accent); outline-offset: -2px; }
 .ac-pc.taken { background: color-mix(in oklab, transparent, var(--text-muted) 10%); }
 .ac-pc--flow { background: var(--bg-elev); }
 .ac-pc--flow.on { font-size: 0.9em; }

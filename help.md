@@ -22,7 +22,12 @@ ordered processing chains), applied live without cutting existing outputs.
   channel; unfolded, one touch patches or unpatches) — and destinations in columns: each strip (A, B, its
   inserts' returns) and the talkback. Outputs: the console's signals (buses, monitorings, N-1 returns,
   direct outs, insert sends) in rows, output flows × 8 channels in columns; a stereo signal takes two
-  channels in a row. Search and filters (A, B, inserts, monitoring, unpatched); 44 px touch targets.
+  channels in a row. Search and filters (A, B, inserts, monitoring, unpatched), flow order (console order,
+  name, most used, node); dragging diagonally on an unfolded flow (long press with a finger) wires 1→1,
+  2→2… at once; 44 px touch targets.
+- External listening sources (Monitoring panel): each monitoring can receive input ports to listen to
+  (off-air, another room's PGM…), patched in the grid; its fallback (no PFL) is a bus or one of them,
+  heard as early as possible, without alignment delay.
 - Generator overlay (Console view: « GEN »; detailed view: 1 kHz tone or pink noise, level): on a STRIP it
   replaces the input and goes through processing and fader; on a BUS (master, group, aux, matrix) it
   replaces the output, after the chain, at a fixed level. The wiring stays in place: identify a strip or a

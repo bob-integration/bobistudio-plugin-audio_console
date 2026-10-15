@@ -51,6 +51,9 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
              son `mode` "pfl" | "afl", ses contrôles de moniteur, son `fallback` et son flux. Ancienne forme
              (`pfl` sur la tranche / le bus, `listen_mode` du document) : migrée vers le PREMIER bus d'écoute,
              et ces chemins restent adressables (alias du moteur) — les macros d'avant marchent toujours.
+             `externals` [{id e_*, label, input:{kind flow, src, flow, channels[largeur]}}] : SOURCES D'ÉCOUTE
+             EXTERNES du monitoring (off-air, PGM d'une autre régie…), lues sur une prise ; `fallback` = un bus
+             OU l'une d'elles. Lue au plus tôt, jamais alignée (c'est de l'écoute) : rien ne l'attend.
   talkback : {input:{kind:"flow", flow, channels[1|2]} | {kind:"web", channels:[0]}, level_db, dim_db}   (optionnel)
   écoute   : bus `listen` = {level_db, dim, dim_db, mono, cut} (contrôles de moniteur, appliqués EN SORTIE du bus) ;
              document : `listen_mode` "pfl" | "afl" (prise PFL avant fader, AFL = fin de chaîne : ce qui va au mix)
@@ -357,7 +360,7 @@ def validate(doc, library):
     Codes : bad_document, bad_block_samples, bad_gen, gen_not_allowed, bad_align_group, align_group_unknown, missing_id, bad_prefix, duplicate_id, bad_width,
     bad_input, width_channels, unknown_module, unknown_element_kind, element_not_allowed,
     unique_element, unknown_param, bad_param_type, bad_enum, param_out_of_range,
-    bad_solo, solo_unknown, listen_fallback_unknown, listen_fallback_kind, pfl_not_allowed,
+    bad_solo, solo_unknown, bad_external, listen_fallback_unknown, listen_fallback_kind, pfl_not_allowed,
     pfl_without_listen_bus, bad_talkback, talkback_channels, unknown_bus_kind, send_bus_unknown, send_target_kind, send_tap_unknown, out_tap_unknown, meter_tap_unknown, bad_direct_out, bad_insert,
     route_target_unknown, route_target_kind, route_to_not_allowed, matrix_source_unknown,
     matrix_source_kind, mixminus_has_chain, mixminus_bus_output, mixminus_out_without_send,
@@ -441,8 +444,25 @@ def validate(doc, library):
                 for nid in so:
                     if nid not in solo_ids:
                         _err(errs, "solo_unknown", "%s.solo.%s" % (p, nid), "%r n'est ni une tranche ni un bus à PFL" % (nid,))
+            exts = b.get("externals", [])
+            ext_ids = set()
+            if not isinstance(exts, list):
+                _err(errs, "bad_external", p + ".externals", "liste attendue")
+                exts = []
+            for k, x in enumerate(exts):
+                xp = "%s.externals.%d" % (p, k)
+                if not isinstance(x, dict) or not isinstance(x.get("label", ""), str):
+                    _err(errs, "bad_external", xp, "{id, label, input} attendu")
+                    continue
+                _check_id(x.get("id"), PREFIX_ELEMENT, xp, errs, seen)
+                ext_ids.add(x.get("id"))
+                xi = x.get("input", {})
+                if not isinstance(xi, dict) or xi.get("kind", "flow") != "flow":
+                    _err(errs, "bad_external", xp + ".input", "entrée de type flux attendue")
+                else:
+                    _check_input(xi, b.get("width", 1), xp + ".input", library, errs)
             fb = b.get("fallback", "")
-            if fb not in ("", None):
+            if fb not in ("", None) and fb not in ext_ids:
                 if fb not in bus_kind:
                     _err(errs, "listen_fallback_unknown", p + ".fallback", "bus %r inconnu" % (fb,))
                 elif bus_kind[fb] in ("mixminus", LISTEN):
@@ -595,6 +615,11 @@ def validate(doc, library):
             src = r.get("src", "") if isinstance(r, dict) else ""
             if src and src not in ports:
                 _err(errs, "input_src_unknown", "strips.%d.chain.%d.return.src" % (n, k), "prise %r inconnue" % (src,))
+    for n, b in enumerate(buses):
+        for k, x in enumerate(b.get("externals") or [] if b.get("kind") == LISTEN else []):
+            src = ((x or {}).get("input") or {}).get("src", "") if isinstance(x, dict) else ""
+            if src and src not in ports:
+                _err(errs, "input_src_unknown", "buses.%d.externals.%d.input.src" % (n, k), "prise %r inconnue" % (src,))
     tbi = (doc.get("talkback") or {}).get("input") if isinstance(doc.get("talkback"), dict) else None
     if isinstance(tbi, dict) and tbi.get("src") and tbi["src"] not in ports:
         _err(errs, "input_src_unknown", "talkback.input.src", "prise %r inconnue" % (tbi["src"],))
@@ -699,6 +724,17 @@ def canonicalize(doc, library):
             b.setdefault("chain", [])
         if k == LISTEN:
             b.setdefault("fallback", "")
+            if isinstance(b.setdefault("externals", []), list):
+                for x in b["externals"]:
+                    if isinstance(x, dict):
+                        x.setdefault("id", new_id(PREFIX_ELEMENT, taken))
+                        x.setdefault("label", "")
+                        xi = x.setdefault("input", {})
+                        if isinstance(xi, dict):
+                            xi.setdefault("kind", "flow")
+                            xi.setdefault("src", "")
+                            xi.setdefault("flow", "")
+                            xi.setdefault("channels", list(range(b.get("width", 1))))
             for f in LISTEN_FIELDS:
                 b.setdefault(f, library["fields"]["listen." + f]["default"])
             if isinstance(b.get("solo", {}), dict):            # sinon : validate le dira (bad_solo)
@@ -812,6 +848,8 @@ def canonicalize(doc, library):
     flow_ins += [e["return"] for s in d["strips"] for e in strip_inserts(s)]
     if isinstance(d.get("talkback"), dict) and d["talkback"]["input"].get("kind") == "flow":
         flow_ins.append(d["talkback"]["input"])
+    flow_ins += [x["input"] for b in d["buses"] if b.get("kind") == LISTEN and isinstance(b.get("externals"), list)
+                 for x in b["externals"] if isinstance(x, dict) and isinstance(x.get("input"), dict)]
     ports = []
     for i in d.get("inputs") or []:
         i = dict(i)

@@ -383,7 +383,7 @@
   "plugin.audio_console.patch.gens": "GENERATORS (internal)",
   "plugin.audio_console.patch.flows": "INPUT FLOWS",
   "plugin.audio_console.patch.ch": "channel {n}",
-  "plugin.audio_console.patch.in_hint": "One row per input flow (8 channels): folded, the cell shows the patched channel; unfolded (▸), one touch patches or unpatches. A stereo destination takes two channels in a row. A strip's active input is underlined: green A, orange B. Flows are wired on the Cables page.",
+  "plugin.audio_console.patch.in_hint": "One row per input flow (8 channels): folded, the cell shows the patched channel; unfolded (▸), one touch patches or unpatches; dragging diagonally (long press with a finger) wires 1→1, 2→2… at once. A stereo destination takes two channels in a row. A strip's active input is underlined: green A, orange B. Flows are wired on the Cables page.",
   "plugin.audio_console.patch.direct": "DIRECT",
   "plugin.audio_console.patch.send": "SEND",
   "plugin.audio_console.patch.f_bus": "Buses",
@@ -400,5 +400,14 @@
   "plugin.audio_console.patch.c_direct": "DIRECT OUTPUTS",
   "plugin.audio_console.patch.c_ins": "INSERT SENDS",
   "plugin.audio_console.patch.replaces": "replaces",
-  "plugin.audio_console.patch.out_hint": "One touch patches the signal from that channel on (two channels in a row for stereo); a touch on it removes it. A signal may go to several flows. Exposed buses have their own fixed flow (■). These flows are what you wire on the Cables page."
+  "plugin.audio_console.patch.out_hint": "One touch patches the signal from that channel on (two channels in a row for stereo); a touch on it removes it. A signal may go to several flows. Exposed buses have their own fixed flow (■). These flows are what you wire on the Cables page.",
+  "plugin.audio_console.patch.sort": "Flow order",
+  "plugin.audio_console.patch.s_doc": "console order",
+  "plugin.audio_console.patch.s_name": "name",
+  "plugin.audio_console.patch.s_use": "most used first",
+  "plugin.audio_console.patch.s_node": "node",
+  "plugin.audio_console.mon.externals": "External sources",
+  "plugin.audio_console.mon.ext_unpatched": "not patched (Configuration → Patch)",
+  "plugin.audio_console.mon.add_external": "External source",
+  "plugin.audio_console.mon.ext_n": "External {n}"
 }

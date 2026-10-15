@@ -2206,11 +2206,16 @@
   // columns on two tiers (strip → A / B / its inserts' returns ; talkback) ; OUTPUTS (Q2) — the
   // console's signals in rows, the output flows × 8 channels in columns, exposed buses shown locked.
   // One touch = one structure edit (validate → apply), as everywhere in the Configuration view.
-  const PATCH = { side: "in", q: "", show: { a: true, b: true, ins: true, tb: true }, unp: false, open: new Set(),
+  const PATCH = { side: "in", q: "", show: { a: true, b: true, ins: true, tb: true }, unp: false, open: new Set(), sort: "doc",
+    flows: null, flowsAt: 0,
     oshow: { bus: true, mon: true, nminus: true, direct: true, ins: true }, ounp: false };
   const GENS = () => [{ id: "tone", label: T("gen.tone", "1 kHz") }, { id: "pink", label: T("gen.pink", "Bruit rose") }];
   function destOf(nd, gid, key) {
     if (gid === "talkback") return nd.talkback && nd.talkback.input;
+    if (key.startsWith("ext:")) {
+      const l = (nd.buses || []).find((b) => b.id === gid), x = l && (l.externals || []).find((z) => z.id === key.slice(4));
+      return x ? x.input : null;
+    }
     const s = (nd.strips || []).find((x) => x.id === gid);
     if (!s) return null;
     if (key.startsWith("ins:")) { const e = (s.chain || []).find((x) => x.id === key.slice(4)); return e ? e.return : null; }
@@ -2218,6 +2223,7 @@
   }
   function setDest(nd, gid, key, v) {
     if (gid === "talkback") { nd.talkback.input = v; return; }
+    if (key.startsWith("ext:")) { const l = nd.buses.find((b) => b.id === gid); l.externals.find((z) => z.id === key.slice(4)).input = v; return; }
     const s = nd.strips.find((x) => x.id === gid);
     if (key.startsWith("ins:")) { const e = s.chain.find((x) => x.id === key.slice(4)); e.return = v; } else s[key] = v;
   }
@@ -2235,6 +2241,11 @@
       const keep = subs.filter((c) => (!PATCH.unp || !isPatched(destOf(DOC, s.id, c.key)))
         && hit(name, pname(destOf(DOC, s.id, c.key)), c.title));
       if (keep.length) cols.push({ gid: s.id, kind: T("patch.strip", "TRANCHE"), label: name, active: s.input_active || "a", subs: keep });
+    });
+    if (PATCH.show.tb) listens().forEach((l) => {
+      const keep = (l.externals || []).map((x) => ({ key: "ext:" + x.id, label: x.label || x.id, title: x.label, w: l.width || 1 }))
+        .filter((c) => (!PATCH.unp || !isPatched(destOf(DOC, l.id, c.key))) && hit(l.label, c.label, pname(destOf(DOC, l.id, c.key))));
+      if (keep.length) cols.push({ gid: l.id, kind: T("patch.mon", "MONITORING"), label: l.label || l.id, mon: true, subs: keep });
     });
     const tb = DOC.talkback;
     if (PATCH.show.tb && tb && tb.input && (tb.input.kind || "flow") === "flow" && (!PATCH.unp || !isPatched(tb.input))
@@ -2295,6 +2306,95 @@
     host.appendChild(b);
     return b;
   }
+  // Flow order in the input grid: the console's own order, by name, the most used first, or by NODE
+  // (producer container and its node, from the orchestrator — fetched when that sort is chosen).
+  function portUse(pt) {
+    let n = 0;
+    (DOC.strips || []).forEach((s) => { ["input", "input_b"].forEach((k) => { if (s[k] && s[k].src === pt.id) n++; });
+      insList(s).forEach((e) => { if (e.return && e.return.src === pt.id) n++; }); });
+    listens().forEach((l) => (l.externals || []).forEach((x) => { if (x.input && x.input.src === pt.id) n++; }));
+    if (DOC.talkback && DOC.talkback.input && DOC.talkback.input.src === pt.id) n++;
+    return n;
+  }
+  function sortedPorts() {
+    const ports = (DOC.inputs || []).slice(), nm = (p) => (p.label || p.flow || p.id).toLowerCase();
+    if (PATCH.sort === "name") ports.sort((a, b) => nm(a).localeCompare(nm(b)));
+    else if (PATCH.sort === "use") ports.sort((a, b) => portUse(b) - portUse(a) || nm(a).localeCompare(nm(b)));
+    else if (PATCH.sort === "node") {
+      if (!PATCH.flows || Date.now() - PATCH.flowsAt > 30000) fetchFlowInfo();
+      const fi = (p) => (PATCH.flows || {})[p.flow] || {};
+      ports.sort((a, b) => (fi(a).node || "\uffff").localeCompare(fi(b).node || "\uffff") || (fi(a).producer || "").localeCompare(fi(b).producer || "") || nm(a).localeCompare(nm(b)));
+    }
+    return ports;
+  }
+  async function fetchFlowInfo() {
+    const u = orch("/flows");
+    PATCH.flowsAt = Date.now();
+    if (!u) { PATCH.flows = {}; return; }
+    try { const r = await fetch(u, { cache: "no-store" }); if (r.ok) { PATCH.flows = await r.json(); render(); } } catch (e) { /* unsorted */ }
+  }
+  // Diagonal wiring: hold a channel cell and slide right / down — destination k of the run takes the next
+  // channels of the SAME flow (1→1, 2→2… ; stereo destinations take two). One structure edit for the run.
+  const DIAG = { on: null };
+  function diagPlan(start, endCol, flat) {
+    const out = [];
+    let ch = start.ch;
+    for (let j = start.col; j <= endCol; j++) {
+      const c = flat[j];
+      if (!c || ch + c.w > 8) break;
+      out.push({ c, ch }); ch += c.w;
+    }
+    return out;
+  }
+  function wireDiagonal(grid, flat) {
+    const cells = () => grid.querySelectorAll("button[data-diag]");
+    const mark = (plan) => cells().forEach((b) => b.classList.toggle("diag", plan.some((x) => x.c.idx === Number(b.dataset.col) && x.ch === Number(b.dataset.ch) && b.dataset.pt === DIAG.on.pt)));
+    grid.addEventListener("touchmove", (ev) => { if (DIAG.on && DIAG.on.live) ev.preventDefault(); }, { passive: false });
+    grid.addEventListener("pointerdown", (ev) => {
+      const b = ev.target.closest && ev.target.closest("button[data-diag]");
+      if (!b || PUBLIC || ev.button !== 0) return;
+      const touch = ev.pointerType !== "mouse", x0 = ev.clientX, y0 = ev.clientY;
+      DIAG.on = { pt: b.dataset.pt, ch: Number(b.dataset.ch), col: Number(b.dataset.col), live: false, plan: [] };
+      let timer = touch ? setTimeout(() => { if (DIAG.on) { DIAG.on.live = true; b.classList.add("diag"); } }, 350) : null;
+      const move = (e) => {
+        if (!DIAG.on) return;
+        if (!DIAG.on.live) {
+          const d = Math.hypot(e.clientX - x0, e.clientY - y0);
+          if (!touch && d > 6) DIAG.on.live = true;
+          else if (touch && d > 10) { clearTimeout(timer); DIAG.on = null; cleanup(); return; }    // a scroll
+          else return;
+        }
+        e.preventDefault();
+        const hit = document.elementFromPoint(e.clientX, e.clientY), t = hit && hit.closest && hit.closest("button[data-diag]");
+        if (!t || t.dataset.pt !== DIAG.on.pt) return;
+        DIAG.on.plan = diagPlan(DIAG.on, Math.max(DIAG.on.col, Number(t.dataset.col)), flat);
+        mark(DIAG.on.plan);
+      };
+      const up = () => {
+        clearTimeout(timer);
+        const d = DIAG.on; DIAG.on = null; cleanup();
+        cells().forEach((x) => x.classList.remove("diag"));
+        if (!d || !d.live || d.plan.length < 2) return;
+        const swallow = (e2) => { e2.stopPropagation(); e2.preventDefault(); };
+        grid.addEventListener("click", swallow, { capture: true, once: true });
+        setTimeout(() => grid.removeEventListener("click", swallow, { capture: true }), 400);
+        const pt = (DOC.inputs || []).find((p) => p.id === d.pt);
+        editStructure((nd) => {
+          d.plan.forEach(({ c, ch }) => {
+            const old = destOf(nd, c.g.gid, c.key) || {};
+            const v = { kind: "flow", src: pt.id, flow: pt.flow || "", channels: Array.from({ length: c.w }, (_, k) => ch + k) };
+            if ("gain_db" in old) v.gain_db = old.gain_db;
+            setDest(nd, c.g.gid, c.key, v);
+          });
+        });
+      };
+      const cleanup = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); };
+      window.addEventListener("pointermove", move, { passive: false });
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", up);
+    });
+  }
+
   function renderPatchPage(box) {
     if (PATCH.side === "out") return renderPatchOut(box);
     patchToolbar(box, [
@@ -2304,12 +2404,17 @@
       { label: T("patch.f_mon", "Monitoring"), on: () => PATCH.show.tb, set: (v) => { PATCH.show.tb = v; } },
       { label: T("patch.f_unp", "Non patchées"), on: () => PATCH.unp, set: (v) => { PATCH.unp = v; } }],
       () => render(), T("patch.q_in", "tranche, flux…"));
+    const srt = mk("select", div("", box.querySelector(".ac-patch-bar")), { label: T("patch.sort", "Tri des flux"), value: PATCH.sort, options: [
+      { value: "doc", label: T("patch.s_doc", "ordre de la console") }, { value: "name", label: T("patch.s_name", "nom") },
+      { value: "use", label: T("patch.s_use", "les plus utilisés") }, { value: "node", label: T("patch.s_node", "nœud") }] });
+    srt.on("change", (v) => { if (v && v !== PATCH.sort) { PATCH.sort = v; render(); } });
     const cols = inCols(), flat = [];
-    cols.forEach((g) => g.subs.forEach((c, k) => flat.push(Object.assign({ g, first: k === 0 }, c))));
+    cols.forEach((g) => g.subs.forEach((c, k) => flat.push(Object.assign({ g, first: k === 0, idx: flat.length }, c))));
     if (!flat.length) { div("ac-empty", box, esc(T("patch.none", "Rien à afficher avec ces filtres."))); return; }
     const scroll = div("ac-patch-scroll", box);
     const grid = div("ac-patch", scroll);
     grid.style.gridTemplateColumns = "var(--ac-pl) repeat(" + flat.length + ", var(--ac-pc))";
+    if (!PUBLIC) wireDiagonal(grid, flat);
     const corner = div("ac-pl ac-ph ac-patch-corner", grid, esc(T("patch.corner_in", "SOURCES ↓ · DESTINATIONS →")));
     corner.style.gridRow = "span 2";
     cols.forEach((g) => {
@@ -2334,7 +2439,7 @@
       });
     });
     sec(T("patch.flows", "FLUX D'ENTRÉE"));
-    (DOC.inputs || []).forEach((pt) => {
+    sortedPorts().forEach((pt) => {
       const open = PATCH.open.has(pt.id);
       const fi = pt.flow && STATE && STATE.inputs && STATE.inputs[pt.flow];
       const absent = !pt.flow || (fi && fi.state === "absent");
@@ -2343,6 +2448,8 @@
       lab.textContent = (open ? "▾ " : "▸ ") + (pt.label || pt.id) + (!pt.flow ? "  · " + T("cfg.port_unwired", "non branché (page Câbles)")
         : pt.flow !== pt.label ? "  " + pt.flow : "");
       lab.setAttribute("aria-expanded", open ? "true" : "false");
+      const fnode = PATCH.sort === "node" && PATCH.flows && PATCH.flows[pt.flow];
+      if (fnode && (fnode.node || fnode.producer)) lab.title = [fnode.node, fnode.producer].filter(Boolean).join(" · ");
       lab.addEventListener("click", () => { if (open) PATCH.open.delete(pt.id); else PATCH.open.add(pt.id); render(); });
       grid.appendChild(lab);
       flat.forEach((c) => {
@@ -2358,13 +2465,14 @@
         flat.forEach((c) => {
           const d = destOf(DOC, c.g.gid, c.key), mine = d && d.kind !== "generator" && d.src === pt.id && (d.channels || []).indexOf(ch) >= 0;
           const start = mine && d.channels[0] === ch;
-          cellBtn(grid, mine ? (start ? "●" : "◦") : "·", (mine ? "on" : "") + (c.first ? " ac-first" : ""),
+          const cb = cellBtn(grid, mine ? (start ? "●" : "◦") : "·", (mine ? "on" : "") + (c.first ? " ac-first" : ""),
             c.g.label + " · " + c.label + " ← " + (pt.label || pt.id) + " " + fmt(T("patch.ch", "canal {n}"), { n: ch + 1 }) + (c.w > 1 ? " (" + T("cfg.stereo", "Stéréo") + ")" : ""),
             () => patchIn(c.g.gid, c.key, pt, ch, c.w));
+          cb.dataset.diag = "1"; cb.dataset.pt = pt.id; cb.dataset.ch = String(ch); cb.dataset.col = String(c.idx);
         });
       }
     });
-    div("ac-cfg-hint", box, esc(T("patch.in_hint", "Une ligne par flux d'entrée (8 canaux) : replié, la case montre le canal patché ; déplié (▸), un toucher patche ou dépatche. Une destination stéréo prend deux canaux à la suite. L'entrée active d'une tranche est soulignée : vert A, orange B. Les flux se branchent sur la page Câbles.")));
+    div("ac-cfg-hint", box, esc(T("patch.in_hint", "Une ligne par flux d'entrée (8 canaux) : replié, la case montre le canal patché ; déplié (▸), un toucher patche ou dépatche ; glisser en diagonale (appui long au doigt) câble 1→1, 2→2… d'un coup. Une destination stéréo prend deux canaux à la suite. L'entrée active d'une tranche est soulignée : vert A, orange B. Les flux se branchent sur la page Câbles.")));
   }
 
   // Output side: rows = what the console can put out (mirror of console_model.signals), columns = the
@@ -2964,9 +3072,29 @@
         options: [{ value: "pfl", label: "PFL" }, { value: "afl", label: "AFL" }] }, "buses." + lb.id + ".mode", { k: "mode", type: "enum" });
       const fbs = (DOC.buses || []).filter((b) => PFL_KINDS.indexOf(b.kind) >= 0);
       const fb = mk("select", div("", g1), { label: T("mon.fallback", "Repli (sans PFL)"),
-        options: [{ value: "", label: "—" }].concat(fbs.map((b) => ({ value: b.id, label: b.label || b.id }))), value: lb.fallback || "" });
-      fb.on("change", (v) => editStructure((nd) => { const l = (nd.buses || []).find((b) => b.kind === "listen"); if (!l) return false;
-        if (v) l.fallback = v; else delete l.fallback; }));
+        options: [{ value: "", label: "—" }].concat(fbs.map((b) => ({ value: b.id, label: b.label || b.id })),
+          (lb.externals || []).map((x) => ({ value: x.id, label: "↳ " + (x.label || x.id) }))), value: lb.fallback || "" });
+      const lid = lb.id;
+      fb.on("change", (v) => editStructure((nd) => { const l = (nd.buses || []).find((b) => b.id === lid); if (!l) return false;
+        l.fallback = v || ""; }));
+      // external listening sources of THIS monitoring (off-air, another room's PGM…): read on an input port
+      const gx = div("ac-mon-row ac-mon-ext", L);
+      div("ac-sec", gx, esc(T("mon.externals", "Sources externes")));
+      (lb.externals || []).forEach((x) => {
+        const r = div("ac-gen-row", gx);
+        cfgText(r, x.label, T("cfg.name", "Nom"), (v) => editStructure((nd) => { const l = nd.buses.find((b) => b.id === lid);
+          const y = l && (l.externals || []).find((z) => z.id === x.id); if (!y || y.label === v) return false; y.label = v; }));
+        const pt = (DOC.inputs || []).find((i) => i.id === (x.input || {}).src);
+        div("ac-card-st", r, esc(pt ? (pt.label || pt.id) + " · " + chText(x.input.channels || [0]) : T("mon.ext_unpatched", "non patchée (Configuration → Patch)")));
+        cfgBtn(r, "✕", () => editStructure((nd) => { const l = nd.buses.find((b) => b.id === lid); if (!l) return false;
+          l.externals = (l.externals || []).filter((z) => z.id !== x.id); if (l.fallback === x.id) l.fallback = ""; }), "danger", T("cfg.remove", "Supprimer"));
+      });
+      cfgBtn(gx, "+ " + T("mon.add_external", "Source externe"), () => editStructure((nd) => {
+        const l = nd.buses.find((b) => b.id === lid); if (!l) return false;
+        l.externals = l.externals || [];
+        l.externals.push({ id: freshId("e", idsOf(nd)), label: fmt(T("mon.ext_n", "Externe {n}"), { n: l.externals.length + 1 }),
+          input: { kind: "flow", src: "", flow: "", channels: Array.from({ length: l.width || 1 }, (_, k) => k) } });
+      }), "ok");
       // monitor controls
       const g2 = div("ac-mon-row", L);
       bindParam("knob", div("", g2), knobOpts({ min: -60, max: 12, step: 0.1, unit: "dB", def: 0 }, { label: T("mon.level", "Niveau") }), PATHS.listenLevel(lb.id), { k: "level_db" });

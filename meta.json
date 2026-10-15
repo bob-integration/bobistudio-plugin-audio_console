@@ -1,6 +1,11 @@
 {
-  "version": "0.4.18",
+  "version": "0.4.19",
   "changelog": [
+    {
+      "version": "0.4.19",
+      "date": "2026-10-15",
+      "notes": "Grille de patch, compléments : glisser en diagonale sur un flux déplié (appui long au doigt, tout de suite à la souris) — la k-ième destination prend les canaux suivants du MÊME flux (1→1, 2→2… ; deux en stéréo), une seule modification pour toute la série ; tri des flux (ordre de la console, nom, les plus utilisés, nœud — producteur et nœud donnés par l'orchestrateur, /api/console-zones/<vmid>/flows). Sources d'écoute externes par monitoring (`externals` : prises à écouter, off-air, PGM d'une autre régie…) : créées dans le panneau Monitoring, patchées dans la grille (colonnes du monitoring), choisies comme repli — lues au plus tôt, sans retard d'alignement (c'est de l'écoute). Correctif : le repli choisi dans le panneau s'applique au monitoring affiché (il modifiait toujours le premier)."
+    },
     {
       "version": "0.4.18",
       "date": "2026-10-15",
