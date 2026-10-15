@@ -47,6 +47,16 @@ FULL_GC_EVERY_S = 3600.0        # collecte COMPLÈTE au plus une fois par heure 
 MID_GC_EVERY_S = 30.0           # génération intermédiaire : jusqu'à 9 ms mesurés, donc rare
 
 
+def _rss_mb():
+    """Mémoire résidente du processus (Mo), lue dans /proc : avec le ramasse-miettes automatique coupé,
+    c'est le témoin qu'aucun cycle ne s'accumule. None hors Linux."""
+    try:
+        with open("/proc/self/statm") as f:
+            return round(int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 1048576.0, 1)
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def out_flow_name(hostname, oid):
     """Nom de flux d'une sortie : `{hostname}_{id}` (l'UUID du flux en est dérivé : un id stable
     donne un flux stable). Ids composés (« s_x/direct_out ») : `/` devient `_`."""
@@ -122,7 +132,8 @@ class Console:
         self._err_seen = set()
         self._retired = []                          # [(instant, plan)] sortis du service, à démonter
         self._gc_full_at = self._gc_mid_at = time.monotonic()
-        self.gc_stats = {"auto": True, "young": 0, "full": 0, "last_ms": 0.0, "max_ms": 0.0, "retired": 0}
+        self.gc_stats = {"auto": True, "young": 0, "full": 0, "last_ms": 0.0, "max_ms": 0.0, "retired": 0, "freezes": 0}
+        self._frozen = None                         # plan dont les objets ont été gelés (gc.freeze)
         self._win = [0.0, 0, 0.0]                   # somme des temps de calcul, blocs, max
         self.cpu = {"load": 0.0, "load_max": 0.0, "compute_ms": 0.0}
         self.plan = engine.compile_plan(doc, lib, dsp, fast=fast, executor=executor)
@@ -269,6 +280,19 @@ class Console:
         for p in due:
             p.retire()
         self.gc_stats["retired"] += len(due)
+        # Un plan NEUF en service : ses ≈ 30 000 objets seraient parcourus à chaque collecte (29,6 ms
+        # mesurés pour une génération intermédiaire juste après une modification). On les GÈLE : plus
+        # jamais rescannés, et toujours libérés par le comptage de références quand le plan est
+        # démonté (`retire` a cassé ses cycles). gc.freeze ne parcourt rien : quasi gratuit.
+        # Résidu ACCEPTÉ : ≈ 80 objets en cycles par modification restent gelés (≈ 10 Ko ; 5 Mo pour
+        # 500 modifications). Les récupérer demanderait une collecte complète dégelée (≈ 40 ms, des
+        # blocs en retard) ; /state.gc.rss_mb permet de le surveiller.
+        with self.cl:
+            live = self.plan
+        if live is not self._frozen:
+            gc.freeze()
+            self._frozen = live
+            self.gc_stats["freezes"] += 1
         full = now - self._gc_full_at >= FULL_GC_EVERY_S
         mid = full or now - self._gc_mid_at >= MID_GC_EVERY_S
         gen = 2 if full else 1 if mid else 0
@@ -375,8 +399,14 @@ class Console:
             plan = engine.compile_plan(d, self.lib, self.dsp, fast=self.fast, executor=self.executor)
         except engine.PlanError as e:
             return {"ok": False, "errors": e.errors}
-        jumps, rep = self._jumps(plan.doc, plan.B)
-        return {"ok": True, "doc": cm.without_momentary(plan.doc), "latency": rep, "latency_jump": jumps}
+        try:
+            jumps, rep = self._jumps(plan.doc, plan.B)
+            return {"ok": True, "doc": cm.without_momentary(plan.doc), "latency": rep, "latency_jump": jumps}
+        finally:
+            # ★ Plan de validation, jamais mis en service : démonté tout de suite. Ramasse-miettes
+            # automatique coupé (run_janitor), il serait resté en mémoire avec ses tampons — mesuré le
+            # 2026-10-15 : +3 Mo par modification à 89 tranches (l'orchestrateur valide avant chaque apply).
+            plan.retire()
 
     def apply(self, doc, base_version, accept_latency_jump=False, wait_s=0.0):
         """Met `doc` en service au prochain bloc. Refus : version périmée (409, avec ce qui a
@@ -406,6 +436,7 @@ class Console:
                 return {"ok": False, "error": "invalid", "errors": e.errors}
             jumps, report = self._jumps(plan.doc, plan.B)
             if jumps and not accept_latency_jump:
+                plan.retire()                                # refusé : jamais en service (cf. validate)
                 return {"ok": False, "error": "latency_jump", "latency_jump": jumps,
                         "applied_version": cur}
             self._swapped.clear()
@@ -453,7 +484,7 @@ class Console:
             "latency": latency,
             "cpu": dict(self.cpu, block_ms=1000.0 * plan.B / FS),
             "blocks": self.blocks, "late_blocks": self.late_blocks, "reanchors": self.reanchors,
-            "gc": dict(self.gc_stats, retired_pending=len(self._retired)),
+            "gc": dict(self.gc_stats, retired_pending=len(self._retired), rss_mb=_rss_mb()),
             "pacer_pending_samples": self.pacer.pending(), "pacer_chunks": self.pacer.chunks,
             "errors": self.errors, "last_error": self.last_error,
             "meters": meters,

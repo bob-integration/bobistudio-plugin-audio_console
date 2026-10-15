@@ -1,6 +1,11 @@
 {
-  "version": "0.4.7",
+  "version": "0.4.8",
   "changelog": [
+    {
+      "version": "0.4.8",
+      "date": "2026-10-15",
+      "notes": "Correctifs du ramasse-miettes coupé (0.4.7), trouvés par une mesure de 30 min (une modification toutes les 20 s, 89 tranches) : (1) la validation à blanc, que l'orchestrateur demande avant chaque modification, compilait un plan complet et l'abandonnait sans le démonter — +3 Mo par modification ; démonté aussitôt, comme un apply refusé pour saut de latence ; (2) les objets d'un plan neuf sont gelés par le fil d'entretien (gc.freeze), sinon la collecte intermédiaire suivante les parcourait tous (29,6 ms mesurés, blocs en retard) ; (3) /state.gc.rss_mb : mémoire résidente du processus, témoin qu'aucun cycle ne s'accumule. Résidu accepté ≈ 60 Ko par modification de structure."
+    },
     {
       "version": "0.4.7",
       "date": "2026-10-14",
