@@ -28,10 +28,10 @@ ordered processing chains), applied live without cutting existing outputs.
 - External listening sources (Monitoring panel): each monitoring can receive input ports to listen to
   (off-air, another room's PGM…), patched in the grid; its fallback (no PFL) is a bus or one of them,
   heard as early as possible, without alignment delay.
-- Two inputs per strip (A main, B backup, each with its gain): Signal order → Input block (A and B, the
-  active one underlined: green A, orange B; « GEN » when the generator is on); its panel gives the A / B
-  switch (20 ms crossfade, never automatic), both gains and the generator. Detailed view: A / B switch at the
-  top of each column.
+- Two inputs per strip (A main, B backup, each with its gain): Signal order → two blocks, Input A and Input B
+  (each: source, gain), and the Generator, tied to the chain by a SWITCH: one touch switches A / B (20 ms
+  crossfade, never automatic); the generator, when on, takes over. Detailed view: A / B switch at the top of
+  each column.
 - Generator overlay (Console view: « GEN »; detailed view: 1 kHz tone or pink noise, level): on a STRIP it
   replaces the input and goes through processing and fader; on a BUS (master, group, aux, matrix) it
   replaces the output, after the chain, at a fixed level. The wiring stays in place: identify a strip or a

@@ -1,6 +1,11 @@
 {
-  "version": "0.4.22",
+  "version": "0.4.23",
   "changelog": [
+    {
+      "version": "0.4.23",
+      "date": "2026-10-15",
+      "notes": "Ordre du signal : l'entrée d'une tranche devient DEUX blocs distincts, Entrée A et Entrée B (source, gain ; chacun son panneau), plus le bloc Générateur, reliés à la chaîne par un COMMUTATEUR dessiné : la source en service y est reliée, un toucher bascule A / B à chaud (fondu de 20 ms) ; le générateur en service prend la main (son panneau : marche, signal, niveau). Demandé par l'exploitant : « ce sont deux entrées différentes »."
+    },
     {
       "version": "0.4.22",
       "date": "2026-10-15",
