@@ -1639,12 +1639,14 @@
     const pg = BC().create("buttons", div("", head), { value: CFG.page, options: [
       { value: "strips", label: T("cfg.strips", "Tranches") + " · " + DOC.strips.length },
       { value: "buses", label: T("cfg.buses", "Bus") + " · " + DOC.buses.length },
-      { value: "flows", label: T("cfg.flows", "Flux") + " · " + ((DOC.inputs || []).length + (DOC.outputs || []).length) }] });
+      { value: "flows", label: T("cfg.flows", "Flux") + " · " + ((DOC.inputs || []).length + (DOC.outputs || []).length) },
+      { value: "patch", label: T("cfg.patch", "Patch") }] });
     CTLS.push(pg);
     pg.on("change", (v) => { if (v && v !== CFG.page) { CFG.page = v; render(); } });
     if (!PUBLIC) renderLabelLinks(head);
     if (CFG.page === "buses") renderBusPage(box, head);
     else if (CFG.page === "flows") renderFlowsPage(box);
+    else if (CFG.page === "patch") renderPatchPage(box);
     else renderStripPage(box, head);
   }
 
@@ -2198,6 +2200,265 @@
 
   // Flows page: what the console RECEIVES (input ports, wired on the Cables page at flow level) and
   // PUBLISHES (output flows of 8, plus the exposed buses). Channels are chosen per input / in the patch.
+  // ── patch page (0.4.18) ── the PATCH, never the routing (strip → bus sends stay on the console):
+  // INPUTS (mock-up Q4) — sources in rows (internal generators, then one row per input flow of 8
+  // channels, folded = the patched channel shown, unfolded = one row per channel), destinations in
+  // columns on two tiers (strip → A / B / its inserts' returns ; talkback) ; OUTPUTS (Q2) — the
+  // console's signals in rows, the output flows × 8 channels in columns, exposed buses shown locked.
+  // One touch = one structure edit (validate → apply), as everywhere in the Configuration view.
+  const PATCH = { side: "in", q: "", show: { a: true, b: true, ins: true, tb: true }, unp: false, open: new Set(),
+    oshow: { bus: true, mon: true, nminus: true, direct: true, ins: true }, ounp: false };
+  const GENS = () => [{ id: "tone", label: T("gen.tone", "1 kHz") }, { id: "pink", label: T("gen.pink", "Bruit rose") }];
+  function destOf(nd, gid, key) {
+    if (gid === "talkback") return nd.talkback && nd.talkback.input;
+    const s = (nd.strips || []).find((x) => x.id === gid);
+    if (!s) return null;
+    if (key.startsWith("ins:")) { const e = (s.chain || []).find((x) => x.id === key.slice(4)); return e ? e.return : null; }
+    return s[key];
+  }
+  function setDest(nd, gid, key, v) {
+    if (gid === "talkback") { nd.talkback.input = v; return; }
+    const s = nd.strips.find((x) => x.id === gid);
+    if (key.startsWith("ins:")) { const e = s.chain.find((x) => x.id === key.slice(4)); e.return = v; } else s[key] = v;
+  }
+  const isPatched = (d) => !!d && (d.kind === "generator" || !!d.src);
+  const chText = (chs) => chs.length > 1 ? (chs[0] + 1) + "-" + (chs[chs.length - 1] + 1) : String(chs[0] + 1);
+  function inCols() {
+    const q = PATCH.q.trim().toLowerCase(), ports = DOC.inputs || [], cols = [];
+    const pname = (d) => { const p = d && ports.find((x) => x.id === d.src); return p ? (p.label || "") + " " + (p.flow || "") : ""; };
+    const hit = (...t) => !q || t.some((x) => String(x || "").toLowerCase().includes(q));
+    (DOC.strips || []).forEach((s, i) => {
+      const name = (i + 1) + " · " + (s.label || s.id), subs = [];
+      if (PATCH.show.a) subs.push({ key: "input", label: "A", w: s.width || 1, gen: true });
+      if (PATCH.show.b) subs.push({ key: "input_b", label: "B", w: s.width || 1, gen: true });
+      if (PATCH.show.ins) insList(s).forEach((e, k) => subs.push({ key: "ins:" + e.id, label: T("patch.ins", "Ins") + " " + (k + 1), title: insName(s, e), w: widthBefore(s, e.id) }));
+      const keep = subs.filter((c) => (!PATCH.unp || !isPatched(destOf(DOC, s.id, c.key)))
+        && hit(name, pname(destOf(DOC, s.id, c.key)), c.title));
+      if (keep.length) cols.push({ gid: s.id, kind: T("patch.strip", "TRANCHE"), label: name, active: s.input_active || "a", subs: keep });
+    });
+    const tb = DOC.talkback;
+    if (PATCH.show.tb && tb && tb.input && (tb.input.kind || "flow") === "flow" && (!PATCH.unp || !isPatched(tb.input))
+        && hit(T("talkback", "Ordre"), pname(tb.input)))
+      cols.push({ gid: "talkback", kind: T("patch.mon", "MONITORING"), label: T("talkback", "Ordre"), mon: true,
+        subs: [{ key: "input", label: T("patch.mic", "Micro"), w: (tb.input.channels || [0]).length }] });
+    return cols;
+  }
+  function patchIn(gid, key, port, c, w) {
+    editStructure((nd) => {
+      const d = destOf(nd, gid, key) || {};
+      const chs = Array.from({ length: w }, (_, k) => c + k);
+      let v;
+      if (d.kind !== "generator" && d.src === port.id && (d.channels || [])[0] === c)       // same patch: unpatch
+        v = { kind: "flow", src: "", flow: "", channels: d.channels };
+      else {
+        if (c + w > 8) { toastErr(fmt(T("patch.no_room", "Stéréo : il faut les canaux {a} et {b}"), { a: c + 1, b: c + 2 })); return false; }
+        v = { kind: "flow", src: port.id, flow: port.flow || "", channels: chs };
+      }
+      if ("gain_db" in d) v.gain_db = d.gain_db;
+      setDest(nd, gid, key, v);
+    });
+  }
+  function patchGen(gid, key, gen, w) {
+    editStructure((nd) => {
+      const d = destOf(nd, gid, key) || {};
+      const v = d.kind === "generator" && d.gen === gen
+        ? { kind: "flow", src: "", flow: "", channels: Array.from({ length: w }, (_, k) => k) }
+        : { kind: "generator", gen, level_dbfs: d.kind === "generator" ? d.level_dbfs : -20 };
+      if ("gain_db" in d) v.gain_db = d.gain_db;
+      setDest(nd, gid, key, v);
+    });
+  }
+  function patchToolbar(box, chips, onq, placeholder) {
+    const bar = div("ac-patch-bar", box);
+    const side = mk("buttons", div("", bar), { value: PATCH.side, options: [
+      { value: "in", label: T("patch.inputs", "Entrées") }, { value: "out", label: T("patch.outputs", "Sorties") }] });
+    side.on("change", (v) => { if (v && v !== PATCH.side) { PATCH.side = v; render(); } });
+    const q = document.createElement("input");
+    q.type = "search"; q.className = "ac-zinput ac-patch-q"; q.value = PATCH.q; q.placeholder = placeholder;
+    q.setAttribute("aria-label", T("patch.search", "Rechercher"));
+    let t = null;
+    q.addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => { PATCH.q = q.value; PATCH.typing = true; onq(); }, 250); });
+    div("", bar).appendChild(q);
+    if (PATCH.typing) { PATCH.typing = false; q.focus(); q.setSelectionRange(q.value.length, q.value.length); }   // redrawn while typing
+    chips.forEach((c) => {
+      const b = mk("toggle", div("", bar), { label: c.label, size: "small", value: c.on() });
+      b.on("change", (v) => { c.set(!!v); render(); });
+    });
+    return bar;
+  }
+  function cellBtn(host, txt, cls, title, fn) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-pc" + (cls ? " " + cls : ""); b.textContent = txt;
+    if (title) { b.title = title; b.setAttribute("aria-label", title); }
+    b.disabled = PUBLIC;
+    b.addEventListener("click", fn);
+    host.appendChild(b);
+    return b;
+  }
+  function renderPatchPage(box) {
+    if (PATCH.side === "out") return renderPatchOut(box);
+    patchToolbar(box, [
+      { label: T("patch.f_a", "Entrées A"), on: () => PATCH.show.a, set: (v) => { PATCH.show.a = v; } },
+      { label: T("patch.f_b", "Entrées B"), on: () => PATCH.show.b, set: (v) => { PATCH.show.b = v; } },
+      { label: T("patch.f_ins", "Inserts"), on: () => PATCH.show.ins, set: (v) => { PATCH.show.ins = v; } },
+      { label: T("patch.f_mon", "Monitoring"), on: () => PATCH.show.tb, set: (v) => { PATCH.show.tb = v; } },
+      { label: T("patch.f_unp", "Non patchées"), on: () => PATCH.unp, set: (v) => { PATCH.unp = v; } }],
+      () => render(), T("patch.q_in", "tranche, flux…"));
+    const cols = inCols(), flat = [];
+    cols.forEach((g) => g.subs.forEach((c, k) => flat.push(Object.assign({ g, first: k === 0 }, c))));
+    if (!flat.length) { div("ac-empty", box, esc(T("patch.none", "Rien à afficher avec ces filtres."))); return; }
+    const scroll = div("ac-patch-scroll", box);
+    const grid = div("ac-patch", scroll);
+    grid.style.gridTemplateColumns = "var(--ac-pl) repeat(" + flat.length + ", var(--ac-pc))";
+    const corner = div("ac-pl ac-ph ac-patch-corner", grid, esc(T("patch.corner_in", "SOURCES ↓ · DESTINATIONS →")));
+    corner.style.gridRow = "span 2";
+    cols.forEach((g) => {
+      const h = div("ac-ph ac-pg" + (g.mon ? " ac-pg--mon" : ""), grid, '<span class="ac-pg-k">' + esc(g.kind) + '</span><span class="ac-pg-n">' + esc(g.label) + "</span>");
+      h.style.gridColumn = "span " + g.subs.length; h.title = g.label;
+    });
+    flat.forEach((c) => {
+      const act = c.gen && c.g.active === (c.key === "input" ? "a" : "b");
+      const h = div("ac-ph ac-ps" + (c.first ? " ac-first" : "") + (act ? " ac-ps--" + (c.key === "input" ? "a" : "b") : ""), grid, esc(c.label));
+      h.title = c.g.label + " · " + (c.title || c.label) + (act ? " · " + T("cfg.active", "active") : "");
+    });
+    const sec = (t) => { const x = div("ac-psec", grid, esc(t)); x.style.gridColumn = "span " + (flat.length + 1); };
+    // internal generators: only A / B take them
+    sec(T("patch.gens", "GÉNÉRATEURS (internes)"));
+    GENS().forEach((gn) => {
+      div("ac-pl ac-pl--gen", grid, "◆ " + esc(gn.label));
+      flat.forEach((c) => {
+        const d = destOf(DOC, c.g.gid, c.key), on = !!d && d.kind === "generator" && d.gen === gn.id;
+        if (!c.gen) { div("ac-pc ac-pc--na" + (c.first ? " ac-first" : ""), grid); return; }
+        cellBtn(grid, on ? "●" : "·", (on ? "on" : "") + (c.first ? " ac-first" : ""), c.g.label + " · " + c.label + " ← " + gn.label,
+          () => patchGen(c.g.gid, c.key, gn.id, c.w));
+      });
+    });
+    sec(T("patch.flows", "FLUX D'ENTRÉE"));
+    (DOC.inputs || []).forEach((pt) => {
+      const open = PATCH.open.has(pt.id);
+      const fi = pt.flow && STATE && STATE.inputs && STATE.inputs[pt.flow];
+      const absent = !pt.flow || (fi && fi.state === "absent");
+      const lab = document.createElement("button");
+      lab.type = "button"; lab.className = "ac-pl ac-pl--flow" + (absent ? " ac-pl--absent" : "");
+      lab.textContent = (open ? "▾ " : "▸ ") + (pt.label || pt.id) + (!pt.flow ? "  · " + T("cfg.port_unwired", "non branché (page Câbles)")
+        : pt.flow !== pt.label ? "  " + pt.flow : "");
+      lab.setAttribute("aria-expanded", open ? "true" : "false");
+      lab.addEventListener("click", () => { if (open) PATCH.open.delete(pt.id); else PATCH.open.add(pt.id); render(); });
+      grid.appendChild(lab);
+      flat.forEach((c) => {
+        const d = destOf(DOC, c.g.gid, c.key), mine = d && d.kind !== "generator" && d.src === pt.id;
+        const t = mine ? chText(d.channels || [0]) : (open ? "" : "·");
+        const b = cellBtn(grid, t, "ac-pc--flow" + (mine ? " on" : "") + (c.first ? " ac-first" : ""), c.g.label + " · " + c.label + (mine ? " ← " + (pt.label || pt.id) + " " + t : ""),
+          () => { PATCH.open.add(pt.id); render(); });
+        b.disabled = false;
+      });
+      if (!open) return;
+      for (let ch = 0; ch < 8; ch++) {
+        div("ac-pl ac-pl--ch", grid, esc(fmt(T("patch.ch", "canal {n}"), { n: ch + 1 })));
+        flat.forEach((c) => {
+          const d = destOf(DOC, c.g.gid, c.key), mine = d && d.kind !== "generator" && d.src === pt.id && (d.channels || []).indexOf(ch) >= 0;
+          const start = mine && d.channels[0] === ch;
+          cellBtn(grid, mine ? (start ? "●" : "◦") : "·", (mine ? "on" : "") + (c.first ? " ac-first" : ""),
+            c.g.label + " · " + c.label + " ← " + (pt.label || pt.id) + " " + fmt(T("patch.ch", "canal {n}"), { n: ch + 1 }) + (c.w > 1 ? " (" + T("cfg.stereo", "Stéréo") + ")" : ""),
+            () => patchIn(c.g.gid, c.key, pt, ch, c.w));
+        });
+      }
+    });
+    div("ac-cfg-hint", box, esc(T("patch.in_hint", "Une ligne par flux d'entrée (8 canaux) : replié, la case montre le canal patché ; déplié (▸), un toucher patche ou dépatche. Une destination stéréo prend deux canaux à la suite. L'entrée active d'une tranche est soulignée : vert A, orange B. Les flux se branchent sur la page Câbles.")));
+  }
+
+  // Output side: rows = what the console can put out (mirror of console_model.signals), columns = the
+  // output flows × 8 channels. A stereo signal takes two channels in a row. Exposed buses: locked.
+  function outRows() {
+    const q = PATCH.q.trim().toLowerCase(), rows = [], sig = signalsOf(DOC);
+    const hit = (t) => !q || String(t).toLowerCase().includes(q);
+    const used = new Set(); (DOC.outputs || []).forEach((o) => (o.patch || []).forEach((x) => used.add(x.src)));
+    Object.keys(sig).forEach((id) => {
+      const [sid, sub] = id.split("/"), s = sub ? (DOC.strips || []).find((x) => x.id === sid) : null;
+      const b = sub ? null : (DOC.buses || []).find((x) => x.id === id);
+      let cat, badge;
+      if (b) { cat = b.kind === "listen" ? "mon" : "bus"; badge = busKindLabel(b.kind).toUpperCase(); }
+      else if (sub === "mixminus_out") { cat = "nminus"; badge = "N-1"; }
+      else if ((s.direct_outs || []).some((d) => d.id === sub)) { cat = "direct"; badge = T("patch.direct", "DIRECT"); }
+      else { cat = "ins"; badge = T("patch.send", "ENVOI"); }
+      const label = sigName(id);
+      if (PATCH.oshow[cat] && hit(label) && (!PATCH.ounp || !used.has(id))) rows.push({ id, cat, badge, label, w: sig[id] });
+    });
+    const order = { bus: 0, mon: 1, nminus: 2, direct: 3, ins: 4 };
+    return rows.sort((a, b) => order[a.cat] - order[b.cat]);
+  }
+  function patchOut(oid, ch, sig, w) {
+    editStructure((nd) => {
+      const o = (nd.outputs || []).find((x) => x.id === oid);
+      if (!o) return false;
+      o.patch = o.patch || [];
+      const here = o.patch.find((x) => x.ch === ch);
+      if (here && here.src === sig) {                       // touch on it: unpatch the whole signal there
+        const c0 = ch - here.c;
+        o.patch = o.patch.filter((x) => !(x.src === sig && x.ch >= c0 && x.ch < c0 + w));
+        return;
+      }
+      if (ch + w > 8) { toastErr(fmt(T("patch.no_room", "Stéréo : il faut les canaux {a} et {b}"), { a: ch + 1, b: ch + 2 })); return false; }
+      const chs = Array.from({ length: w }, (_, k) => ch + k);
+      o.patch = o.patch.filter((x) => chs.indexOf(x.ch) < 0).concat(chs.map((c, k) => ({ ch: c, src: sig, c: k })));
+    });
+  }
+  function renderPatchOut(box) {
+    const bar = patchToolbar(box, [
+      { label: T("patch.f_bus", "Bus"), on: () => PATCH.oshow.bus, set: (v) => { PATCH.oshow.bus = v; } },
+      { label: T("patch.f_mon", "Monitoring"), on: () => PATCH.oshow.mon, set: (v) => { PATCH.oshow.mon = v; } },
+      { label: "N-1", on: () => PATCH.oshow.nminus, set: (v) => { PATCH.oshow.nminus = v; } },
+      { label: T("patch.f_direct", "Directs"), on: () => PATCH.oshow.direct, set: (v) => { PATCH.oshow.direct = v; } },
+      { label: T("patch.f_ins", "Inserts"), on: () => PATCH.oshow.ins, set: (v) => { PATCH.oshow.ins = v; } },
+      { label: T("patch.f_ounp", "Non patchés"), on: () => PATCH.ounp, set: (v) => { PATCH.ounp = v; } }],
+      () => render(), T("patch.q_out", "bus, tranche, sortie…"));
+    if (!PUBLIC) cfgBtn(bar, "+ " + T("cfg.out_flow", "Flux de sortie"), () => editStructure((nd) => {
+      nd.outputs = nd.outputs || [];
+      nd.outputs.push({ id: freshId("o", idsOf(nd)), label: seriesLabels(T("cfg.out_n", "Sortie") + " {n}", 1, nd.outputs)[0], short: "", channels: 8, patch: [] });
+    }), "ok");
+    const outs = DOC.outputs || [], expo = (DOC.buses || []).filter((b) => b.expose);
+    const groups = expo.map((b) => ({ id: b.id, label: b.label || b.id, kind: T("patch.exposed", "BUS EXPOSÉ"), locked: true, bus: b }))
+      .concat(outs.map((o) => ({ id: o.id, label: o.label || o.id, kind: T("patch.out", "FLUX DE SORTIE"), o })));
+    const rows = outRows();
+    if (!groups.length) { div("ac-empty", box, esc(T("patch.no_out", "Aucun flux de sortie : « + Flux de sortie »."))); return; }
+    const scroll = div("ac-patch-scroll", box);
+    const grid = div("ac-patch", scroll);
+    grid.style.gridTemplateColumns = "var(--ac-pl) repeat(" + (groups.length * 8) + ", var(--ac-pc8))";
+    const corner = div("ac-pl ac-ph ac-patch-corner", grid, esc(T("patch.corner_out", "SIGNAUX ↓ · FLUX DE SORTIE →")));
+    corner.style.gridRow = "span 2";
+    groups.forEach((g) => {
+      const h = div("ac-ph ac-pg" + (g.locked ? " ac-pg--locked" : ""), grid, '<span class="ac-pg-k">' + esc(g.kind) + '</span><span class="ac-pg-n">' + esc(g.label) + "</span>");
+      h.style.gridColumn = "span 8"; h.title = g.label;
+    });
+    groups.forEach(() => { for (let k = 0; k < 8; k++) div("ac-ph ac-ps" + (k === 0 ? " ac-first" : ""), grid, String(k + 1)); });
+    if (!rows.length) { const x = div("ac-psec", grid, esc(T("patch.none", "Rien à afficher avec ces filtres."))); x.style.gridColumn = "span " + (groups.length * 8 + 1); }
+    let cat = null;
+    const CATS = { bus: T("patch.c_bus", "BUS"), mon: T("patch.c_mon", "MONITORING"), nminus: T("patch.c_nminus", "RETOURS N-1"),
+      direct: T("patch.c_direct", "SORTIES DIRECTES"), ins: T("patch.c_ins", "ENVOIS D'INSERT") };
+    rows.forEach((r) => {
+      if (r.cat !== cat) { cat = r.cat; const x = div("ac-psec", grid, esc(CATS[cat])); x.style.gridColumn = "span " + (groups.length * 8 + 1); }
+      const L = STATE && STATE.latency && STATE.latency[r.id];
+      const lab = div("ac-pl", grid, '<span class="ac-pbadge">' + esc(r.badge) + "</span> " + esc(r.label) + (r.w > 1 ? ' <span class="ac-pst">ST</span>' : ""));
+      lab.title = r.label + (L ? " · " + compLabel(L.mode) + " " + num(L.latency_ms, { unit: "ms", precision: 1 }) : "");
+      groups.forEach((g) => {
+        for (let ch = 0; ch < 8; ch++) {
+          const first = ch === 0 ? " ac-first" : "";
+          if (g.locked) {
+            const on = g.bus.id === r.id && ch < r.w;
+            div("ac-pc" + (on ? " on ac-pc--lock" : " ac-pc--na") + first, grid, on ? "■" : "");
+            continue;
+          }
+          const x = (g.o.patch || []).find((p) => p.ch === ch);
+          const mine = x && x.src === r.id;
+          cellBtn(grid, mine ? (x.c === 0 ? "●" : "◦") : (x ? "" : "·"), (mine ? "on" : x ? "taken" : "") + first,
+            g.label + " · " + fmt(T("patch.ch", "canal {n}"), { n: ch + 1 }) + " ← " + r.label + (x && !mine ? " (" + T("patch.replaces", "remplace") + " " + sigName(x.src) + ")" : ""),
+            () => patchOut(g.id, ch, r.id, r.w));
+        }
+      });
+    });
+    div("ac-cfg-hint", box, esc(T("patch.out_hint", "Un toucher patche le signal à partir de ce canal (deux canaux à la suite en stéréo) ; un toucher dessus le retire. Un signal peut aller dans plusieurs flux. Les bus exposés ont leur propre flux, fixe (■). Ce sont ces flux que l'on branche sur la page Câbles.")));
+  }
+
   function renderFlowsPage(box) {
     renderInputPorts(box);
     renderOutputFlows(box);

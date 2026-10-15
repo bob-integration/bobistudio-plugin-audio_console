@@ -1,6 +1,11 @@
 {
-  "version": "0.4.17",
+  "version": "0.4.18",
   "changelog": [
+    {
+      "version": "0.4.18",
+      "date": "2026-10-15",
+      "notes": "Grille de patch (Configuration → Patch), d'après les maquettes Q4 et Q2. Entrées : sources en lignes (générateurs internes 1 kHz / bruit rose, puis une ligne par flux d'entrée de 8 canaux, repliée = le canal patché affiché, dépliée = une ligne par canal), destinations en colonnes à deux étages (tranche → A, B, retours de ses inserts ; ordre) ; l'entrée active soulignée (vert A, orange B). Sorties : signaux de la console en lignes (bus, monitorings, retours N-1, sorties directes, envois d'insert), flux de sortie × 8 canaux en colonnes, bus exposés montrés fixes ; un signal stéréo prend deux canaux à la suite, un toucher dessus le retire ; « + Flux de sortie ». Recherche (tranches, flux, signaux), filtres (A, B, inserts, monitoring, non patchés) ; en-têtes et première colonne fixes au défilement ; cibles de 44 px au doigt. Chaque toucher = une modification de structure (validation puis application)."
+    },
     {
       "version": "0.4.17",
       "date": "2026-10-15",

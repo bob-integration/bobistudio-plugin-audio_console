@@ -18,6 +18,13 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   dans l'Ordre du signal, sous le bloc qu'il mesure, à glisser sous n'importe quel autre (creux : suit le
   réglage général ; plein : placé à la main) ; placé à la main, il ne suit plus le réglage
   général (« Suivre le réglage général » pour l'y ramener).
+- Patch (Configuration → Patch) : le PATCH, pas le routage (les départs restent sur la console).
+  Entrées : les sources en lignes — générateurs internes, puis une ligne par flux d'entrée de 8 canaux
+  (repliée, la case montre le canal patché ; dépliée, un toucher patche ou dépatche) — et les destinations
+  en colonnes : chaque tranche (A, B, retours de ses inserts) et l'ordre. Sorties : les signaux de la
+  console (bus, monitorings, retours N-1, sorties directes, envois d'insert) en lignes, les flux de sortie
+  × 8 canaux en colonnes ; un signal stéréo prend deux canaux à la suite. Recherche et filtres (A, B,
+  inserts, monitoring, non patchés) ; cibles de 44 px au doigt.
 - Générateur en surimpression (vue Console : « GÉN » ; vue détaillée : signal 1 kHz ou bruit rose, niveau) :
   sur une TRANCHE il remplace son entrée et traverse traitements et fader ; sur un BUS (master, groupe,
   aux, matrice) il remplace sa sortie, après sa chaîne, à niveau fixe. Le câblage reste en place : on

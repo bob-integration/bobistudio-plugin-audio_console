@@ -17,6 +17,12 @@ ordered processing chains), applied live without cutting existing outputs.
   strip still shows its level. Each meter is also a small « VU » flag in Signal order, under
   the block it measures, to drag under any other (hollow: follows the general setting; filled: placed by hand); once
   placed by hand it no longer follows the general setting (« Follow the general setting » brings it back).
+- Patch (Configuration → Patch): the PATCH, not the routing (sends stay on the console). Inputs: sources
+  in rows — internal generators, then one row per 8-channel input flow (folded, the cell shows the patched
+  channel; unfolded, one touch patches or unpatches) — and destinations in columns: each strip (A, B, its
+  inserts' returns) and the talkback. Outputs: the console's signals (buses, monitorings, N-1 returns,
+  direct outs, insert sends) in rows, output flows × 8 channels in columns; a stereo signal takes two
+  channels in a row. Search and filters (A, B, inserts, monitoring, unpatched); 44 px touch targets.
 - Generator overlay (Console view: « GEN »; detailed view: 1 kHz tone or pink noise, level): on a STRIP it
   replaces the input and goes through processing and fader; on a BUS (master, group, aux, matrix) it
   replaces the output, after the chain, at a fixed level. The wiring stays in place: identify a strip or a
