@@ -190,6 +190,14 @@
    ],
    "default": "pfl"
   },
+  "strip_meter": {
+   "type": "enum",
+   "options": [
+    "post",
+    "pre"
+   ],
+   "default": "post"
+  },
   "input.gain_db": {
    "type": "float",
    "min": -40,

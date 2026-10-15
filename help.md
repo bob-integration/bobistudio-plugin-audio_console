@@ -12,6 +12,11 @@ ordered processing chains), applied live without cutting existing outputs.
   block). The SEND is patched into an output flow, the RETURN comes in through an input port; the console
   compensates block + margin + the declared processing latency. Active / Inactive live (macros); inactive
   or no return, the signal passes unchanged at the same latency, never silence.
+- Strip meters: end of chain by default (what goes to the mix). General setting « Meters: End of chain /
+  Pre-fader » (Strips page, live, macros): pre-fader measures before the mute and the fader, so a muted
+  strip still shows its level. Each meter is also a small « VU » flag in Signal order, under
+  the block it measures, to drag under any other (hollow: follows the general setting; filled: placed by hand); once
+  placed by hand it no longer follows the general setting (« Follow the general setting » brings it back).
 - Latency: every output reports its latency and mode (aligned / minimal) in `/state`.
 - A missing or late input gives silence for that strip and increments its counter; nothing blocks.
 - Composition: **Configuration** view (`console.build` permission) — the SHAPE of the console, not

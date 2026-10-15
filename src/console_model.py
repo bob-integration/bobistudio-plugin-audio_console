@@ -25,6 +25,10 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
   direct_outs   : [{id d_*, label, after, chain[], compensation}] — autant qu'on veut par tranche (2026-10-15),
                   chacune à son point de prélèvement ; signal "<sid>/<did>". Ancien champ unique `direct_out`
                   migré par canonicalize (une sortie, le patch qui la désignait suit)
+  meter_after   : null | "input" | id d'un élément de LA chaîne — où le VU-MÈTRE de la tranche mesure (2026-10-15).
+                  null (défaut) = suit le réglage général `strip_meter` du document : "post" = fin de chaîne
+                  (après fader et pan), "pre" = avant le premier mute/fader (comme le PFL : on voit le niveau d'une
+                  tranche coupée). Le général se change À CHAUD (le moteur mesure aux deux points, cf. engine.py)
   mixminus_out  : {bus, chain[], compensation, talk}   (chaîne APRÈS la soustraction ; talk = ORDRE, momentané)
   inputs   : [{id i_*, label, short, flow}] — les FLUX D'ENTRÉE de la console (prises), branchés sur la page
              Câbles AU NIVEAU FLUX (un flux de 8 canaux par prise). Une entrée de tranche (A, B) ou l'ordre
@@ -46,6 +50,7 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
   talkback : {input:{kind:"flow", flow, channels[1|2]} | {kind:"web", channels:[0]}, level_db, dim_db}   (optionnel)
   écoute   : bus `listen` = {level_db, dim, dim_db, mono, cut} (contrôles de moniteur, appliqués EN SORTIE du bus) ;
              document : `listen_mode` "pfl" | "afl" (prise PFL avant fader, AFL = fin de chaîne : ce qui va au mix)
+  strip_meter : "post" | "pre" — point de mesure des tranches dont `meter_after` est null (réglage à chaud)
 """
 import copy
 import json
@@ -330,7 +335,7 @@ def validate(doc, library):
     bad_input, width_channels, unknown_module, unknown_element_kind, element_not_allowed,
     unique_element, unknown_param, bad_param_type, bad_enum, param_out_of_range,
     listen_bus_multiple, listen_fallback_unknown, listen_fallback_kind, pfl_not_allowed,
-    pfl_without_listen_bus, bad_talkback, talkback_channels, unknown_bus_kind, send_bus_unknown, send_target_kind, send_tap_unknown, out_tap_unknown, bad_direct_out, bad_insert,
+    pfl_without_listen_bus, bad_talkback, talkback_channels, unknown_bus_kind, send_bus_unknown, send_target_kind, send_tap_unknown, out_tap_unknown, meter_tap_unknown, bad_direct_out, bad_insert,
     route_target_unknown, route_target_kind, route_to_not_allowed, matrix_source_unknown,
     matrix_source_kind, mixminus_has_chain, mixminus_bus_output, mixminus_out_without_send,
     mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short, bad_label_levels,
@@ -483,6 +488,8 @@ def validate(doc, library):
                 _err(errs, "out_tap_unknown", dp + ".after", "point de prélèvement inconnu")
             _check_chain(_chain_items(d), dp + ".chain", "bus", library, errs, seen)
             _check_compensation(d, True, dp, errs)
+        if s.get("meter_after") is not None and s.get("meter_after") not in taps:
+            _err(errs, "meter_tap_unknown", p + ".meter_after", "point de mesure inconnu")
         mo = s.get("mixminus_out")
         if mo:
             mp = p + ".mixminus_out"
@@ -508,6 +515,8 @@ def validate(doc, library):
     tb = doc.get("talkback")
     if tb is not None:
         _check_talkback(tb, library, errs)
+    if "strip_meter" in doc:
+        _check_params({"strip_meter": library["fields"]["strip_meter"]}, {"strip_meter": doc["strip_meter"]}, "", errs)
     if "listen_mode" in doc:
         _check_params({"listen_mode": library["fields"]["listen_mode"]}, {"listen_mode": doc["listen_mode"]}, "", errs)
 
@@ -599,6 +608,7 @@ def canonicalize(doc, library):
     c = library["console"]
     d.setdefault("version", 1)
     d.setdefault("block_samples", c["block_samples"]["default"])
+    d.setdefault("strip_meter", library["fields"]["strip_meter"]["default"])
     d.setdefault("zones", [])
     for z in d["zones"]:
         z.setdefault("id", new_id(PREFIX_ZONE, taken))
@@ -653,6 +663,7 @@ def canonicalize(doc, library):
         s["input_b"] = canon_input(s.get("input_b"), a_ch)       # secours : mêmes canaux par défaut
         s.setdefault("input_active", library["fields"].get("input_active", {}).get("default", "a"))
         s.setdefault("pfl", False)
+        s.setdefault("meter_after", None)
         s["chain"] = _canon_chain(s.get("chain"), library, taken)
         for e in strip_inserts(s):
             e.setdefault("label", "")
@@ -793,6 +804,24 @@ def afl_tap(chain):
     """Point de prélèvement de l'AFL : FIN de chaîne (après fader et pan = ce qui part vers le mix).
     Respecte le mute (contrairement au PFL). Chaîne vide : INPUT."""
     return chain[-1].get("id") if chain else INPUT
+
+
+def meter_taps(strip, doc):
+    """Points de mesure du VU-mètre d'une tranche : (fixe, pre, post). Placement propre (`meter_after`) :
+    (tap, None, None). Sinon (None, pfl_tap, afl_tap) : le moteur mesure aux deux, l'affichage suit
+    `strip_meter` (pre == post sans mute ni fader : le moteur ne mesure alors qu'une fois)."""
+    t = strip.get("meter_after")
+    if t is not None:
+        return t, None, None
+    return None, pfl_tap(strip.get("chain")), afl_tap(strip.get("chain"))
+
+
+def strip_meter_tap(strip, doc):
+    """Point de mesure EFFECTIF d'une tranche (placement propre, sinon le réglage général)."""
+    fixed, pre, post = meter_taps(strip, doc)
+    if fixed is not None:
+        return fixed
+    return pre if doc.get("strip_meter") == "pre" else post
 
 
 def carry_momentary(new, old):
@@ -1008,6 +1037,7 @@ def param_paths(doc):
       strips.<sid>.input.gain_db | input_b.gain_db | input_active   (entrées A / B, bascule)
       strips.<sid>.chain.<eid>.params.bypass     (tout module)     strips.<sid>.mixminus_out.talk
       strips.<sid>.pfl  buses.<bid>.pfl          (s'il y a un bus d'écoute)     talkback.level_db | .dim_db
+      strip_meter                                (point de mesure général des tranches)
       buses.<lid>.level_db | dim | dim_db | mono | cut (bus d'écoute)     listen_mode
       strips.<sid>.direct_outs.<did>.chain.<eid>.params.<p>   strips.<sid>.mixminus_out.chain.<eid>.params.<p>
       buses.<bid>.chain.<eid>.params.<p>         buses.<bid>.sources.<src_bus_id>.level_db
@@ -1037,6 +1067,7 @@ def param_paths(doc):
             out += ["%s.%s" % (bp, f) for f in LISTEN_FIELDS]
     if has_listen:
         out.append("listen_mode")
+    out.append("strip_meter")
     if isinstance(doc.get("talkback"), dict):
         out += ["talkback.level_db", "talkback.dim_db"]
     return out

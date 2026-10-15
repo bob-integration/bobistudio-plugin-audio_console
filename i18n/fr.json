@@ -322,5 +322,18 @@
   "plugin.audio_console.ins.no_return": "retour non branché",
   "plugin.audio_console.ins.return": "Retour",
   "plugin.audio_console.ins.ext_latency": "Latence du traitement",
-  "plugin.audio_console.ins_note": "L'envoi se patche dans un flux de sortie, le retour arrive par une prise. La console compense bloc + marge + la latence du traitement. Inactif ou sans retour : le signal passe tel quel, à la même latence."
+  "plugin.audio_console.ins_note": "L'envoi se patche dans un flux de sortie, le retour arrive par une prise. La console compense bloc + marge + la latence du traitement. Inactif ou sans retour : le signal passe tel quel, à la même latence.",
+  "plugin.audio_console.vu.name": "Vu-mètre",
+  "plugin.audio_console.vu.short": "VU",
+  "plugin.audio_console.vu.general": "général",
+  "plugin.audio_console.vu.own": "placé ici",
+  "plugin.audio_console.vu.after": "mesure après",
+  "plugin.audio_console.vu.follow": "Suivre le réglage général",
+  "plugin.audio_console.vu.general_all": "Réglage général (toutes les tranches)",
+  "plugin.audio_console.vu.post": "Fin de chaîne",
+  "plugin.audio_console.vu.pre": "Pré-fader",
+  "plugin.audio_console.vu.note_general": "Ce vu-mètre suit le réglage général. Glissez-le sous un bloc pour le placer à la main.",
+  "plugin.audio_console.vu.note_own": "Placé à la main : le réglage général ne le déplace pas.",
+  "plugin.audio_console.cfg.strip_meter": "Vu-mètres",
+  "plugin.audio_console.cfg.meter_reset": "{n} placé(s) à la main : suivre le réglage"
 }

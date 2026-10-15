@@ -274,6 +274,7 @@ class Plan:
         self.over = {}                           # oid -> slot float64[4] du témoin de dépassement
         self.ops, self.ctl, self.slots = [], {}, {}
         self._slot_nch = {}                      # (kind, id) -> canaux du point de mesure
+        self._meter_pre = set()                  # tranches qui suivent `strip_meter` ET ont un point « pre » distinct
         self._tb_refresh = []                    # rafraîchissements des gains d'ordre (niveau/atténuation vivants)
         self._pfl_nodes = []                     # nœuds du document qui portent `pfl`
         self._listen_refresh = lambda: None
@@ -748,8 +749,23 @@ class Plan:
                 douts.setdefault(dr["after"], []).append(dr)
             dcopy = {}
             pfl_after = cm.pfl_tap(s["chain"]) if listen else None
+            mtaps = {}                               # point de prélèvement -> slot du VU-mètre (cf. cm.meter_taps)
+            if self.metering:
+                fixed, pre, post = cm.meter_taps(s, d)
+                if fixed is not None:
+                    mtaps[fixed] = ("strip", sid)
+                else:                                # suit `strip_meter` : mesuré aux DEUX points, l'affichage
+                    mtaps[post] = ("strip", sid)     # choisit (bascule à chaud, sans recompiler)
+                    if pre != post:
+                        mtaps[pre] = ("strip_pre", sid)
+                        self._meter_pre.add(sid)
 
-            def tap_cb(eid, cur, lat, ops, s=s, by_tap=by_tap, douts=douts, dcopy=dcopy, pfl_after=pfl_after):
+            def tap_cb(eid, cur, lat, ops, s=s, by_tap=by_tap, douts=douts, dcopy=dcopy, pfl_after=pfl_after,
+                       mtaps=mtaps):
+                mk = mtaps.get(eid)
+                if mk is not None:
+                    ops.append(self._meter_op(cur, self.slots.setdefault(mk, np.zeros(SLOT_N)), None, None))
+                    self._slot_nch[mk] = cur.nch
                 for x in by_tap.get(eid, []):
                     ops.append(self._send_op(s, x, cur, lat, acc, contrib, buses))
                 if listen and eid == pfl_after:
@@ -766,9 +782,6 @@ class Plan:
             strip_ops += ops
             if listen and pfl_after != cm.afl_tap(s["chain"]):       # AFL : fin de chaîne (cf. _pfl_op)
                 strip_ops.append(self._pfl_op(s, sp, cur, lat, afl=True))
-            self._slot_nch[("strip", sid)] = cur.nch
-            if self.metering:
-                strip_ops.append(self._meter_op(cur, slot, None, None))
             for dr in s["direct_outs"]:
                 cp, tl = dcopy[dr["id"]]
                 oid = "%s/%s" % (sid, dr["id"])
@@ -831,9 +844,11 @@ class Plan:
             if b.get("output"):
                 self._finish_output(bid, bus32[bid])
             self.listen_out = self.outputs.get(bid) if b.get("output") else bus32[bid]
-        if listen is not None:                   # `listen_mode` : racine du document (chemin à un seul segment)
-            self.ctl[""] = _Ctl(d, {"listen_mode": lib["fields"]["listen_mode"]},
-                                lambda: [fn() for fn in self._solo_refresh], strip_params=False)
+        root = {"strip_meter": lib["fields"]["strip_meter"]}     # racine du document (chemins à un segment)
+        if listen is not None:
+            root["listen_mode"] = lib["fields"]["listen_mode"]
+        # strip_meter : rien à rafraîchir, meters() lit le document à chaque lecture
+        self.ctl[""] = _Ctl(d, root, lambda: [fn() for fn in self._solo_refresh], strip_params=False)
         self._publish_flows(d)
         for pool in (self._pool, self._pool64):
             pool.finish()
@@ -1464,10 +1479,15 @@ class Plan:
                     continue
                 # par canal ; peak_db / rms_db = MAX des canaux (compatibles avec l'ancien champ unique)
                 nch = max(1, min(2, self._slot_nch.get((kind, eid), 1)))
-                n = sl[2] / nch                           # échantillons par canal
-                chs = range(nch)
-                pk = [_dbfs(sl[5 + c]) for c in chs]
-                rm = [_dbfs(math.sqrt(sl[7 + c] / n) if n else 0.0) for c in chs]
+                lv, lnch = sl, nch                        # niveaux : slot du point de mesure affiché
+                pre = kind == "strip" and eid in self._meter_pre
+                if pre and self.doc.get("strip_meter") == "pre":
+                    lv = self.slots[("strip_pre", eid)]
+                    lnch = max(1, min(2, self._slot_nch.get(("strip_pre", eid), 1)))
+                n = lv[2] / lnch                          # échantillons par canal
+                pk = [_dbfs(lv[5 + c]) for c in range(lnch)]
+                rm = [_dbfs(math.sqrt(lv[7 + c] / n) if n else 0.0) for c in range(lnch)]
+                chs = range(nch)                          # réduction de gain : toujours le slot de la tranche
                 m = {"peak_db": max(pk), "rms_db": max(rm), "peak_db_ch": pk, "rms_db_ch": rm,
                      "gr_db": sl[3], "gr_db_ch": [float(sl[9 + c]) for c in chs],
                      "gate_db": sl[4], "gate_db_ch": [float(sl[11 + c]) for c in chs]}
@@ -1495,6 +1515,8 @@ class Plan:
                     out["buses"][eid] = m
                 if reset:
                     sl[:] = 0.0
+                    if pre:
+                        self.slots[("strip_pre", eid)][:] = 0.0
                     if kind == "bus" and ("corr:" + eid) in self.states:
                         self.states["corr:" + eid][1][:] = 0.0
             # témoin de dépassement 0 dBFS : compte et surcrête depuis la dernière lecture ;
@@ -1528,7 +1550,7 @@ class Plan:
 
     def live_state(self):
         """État vivant des fonctions de ce lot, lu dans le document (les `set` y écrivent) :
-        bypass, PFL / écoute, ordre."""
+        bypass, PFL / écoute, ordre, point de mesure général des tranches."""
         d = self.doc
         chains = []
         for s in d["strips"]:
@@ -1537,7 +1559,7 @@ class Plan:
         out = {"bypassed": [e["id"] for ch in chains for e in ch
                             if e.get("kind") == "module" and e["params"].get("bypass")],
                "sends_off": [x["id"] for s in d["strips"] for x in s["sends"] if not x.get("on", True)],
-               "listen": None, "talkback": None,
+               "listen": None, "talkback": None, "strip_meter": d.get("strip_meter", "post"),
                "loudness": {b: r.integ_info() for b, r in self.loudness_meters().items()}}
         if self._listen is not None:
             on_s = [s["id"] for s in d["strips"] if s.get("pfl")]

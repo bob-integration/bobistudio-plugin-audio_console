@@ -323,5 +323,18 @@
   "plugin.audio_console.ins.no_return": "return not connected",
   "plugin.audio_console.ins.return": "Return",
   "plugin.audio_console.ins.ext_latency": "Processing latency",
-  "plugin.audio_console.ins_note": "The send is patched into an output flow, the return comes in through an input port. The console compensates block + margin + the processing latency. Inactive or no return: the signal passes through unchanged, at the same latency."
+  "plugin.audio_console.ins_note": "The send is patched into an output flow, the return comes in through an input port. The console compensates block + margin + the processing latency. Inactive or no return: the signal passes through unchanged, at the same latency.",
+  "plugin.audio_console.vu.name": "Meter",
+  "plugin.audio_console.vu.short": "VU",
+  "plugin.audio_console.vu.general": "general",
+  "plugin.audio_console.vu.own": "placed here",
+  "plugin.audio_console.vu.after": "measures after",
+  "plugin.audio_console.vu.follow": "Follow the general setting",
+  "plugin.audio_console.vu.general_all": "General setting (all strips)",
+  "plugin.audio_console.vu.post": "End of chain",
+  "plugin.audio_console.vu.pre": "Pre-fader",
+  "plugin.audio_console.vu.note_general": "This meter follows the general setting. Drag it under a block to place it by hand.",
+  "plugin.audio_console.vu.note_own": "Placed by hand: the general setting does not move it.",
+  "plugin.audio_console.cfg.strip_meter": "Meters",
+  "plugin.audio_console.cfg.meter_reset": "{n} placed by hand: follow the setting"
 }

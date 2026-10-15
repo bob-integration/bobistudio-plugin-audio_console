@@ -1,6 +1,11 @@
 {
-  "version": "0.4.13",
+  "version": "0.4.14",
   "changelog": [
+    {
+      "version": "0.4.14",
+      "date": "2026-10-15",
+      "notes": "Vu-mètres de tranche : le point de mesure se choisit. Par défaut fin de chaîne (après fader et pan, comme avant). Réglage général `strip_meter` « Fin de chaîne / Pré-fader » (page Tranches, à chaud sans reconstruire la console, action de macro, publié dans /state) : en pré-fader la mesure se prend avant le premier mute / fader, comme le PFL — une tranche coupée montre son niveau. Le moteur mesure aux deux points les tranches qui suivent le réglage général, l'affichage choisit (bascule immédiate, exécuteur C identique au bit). Placement propre par tranche (`meter_after`) : petit drapeau « VU » sous le bloc mesuré dans l'Ordre du signal (creux = réglage général, plein = placé à la main), à glisser sous n'importe quel bloc (au doigt aussi) ; placé à la main, il ne suit plus le réglage général (« Suivre le réglage général », ou pour toutes depuis la page Tranches). Retirer le bloc sous lequel elle est la remonte au bloc précédent."
+    },
     {
       "version": "0.4.13",
       "date": "2026-10-15",

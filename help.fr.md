@@ -12,6 +12,12 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   insert », glisser le bloc). L'ENVOI se patche dans un flux de sortie, le RETOUR arrive par une prise ;
   la console compense bloc + marge + la latence déclarée du traitement. Actif / Inactif à chaud (macros) ;
   inactif ou retour absent, le signal passe tel quel à la même latence, jamais de silence.
+- Vu-mètres de tranche : par défaut en fin de chaîne (ce qui part au mix). Réglage général « Vu-mètres :
+  Fin de chaîne / Pré-fader » (page Tranches, à chaud, macros) : en pré-fader, la mesure se prend avant le
+  mute et le fader, on voit donc le niveau d'une tranche coupée. Chaque vu-mètre est aussi un petit drapeau « VU »
+  dans l'Ordre du signal, sous le bloc qu'il mesure, à glisser sous n'importe quel autre (creux : suit le
+  réglage général ; plein : placé à la main) ; placé à la main, il ne suit plus le réglage
+  général (« Suivre le réglage général » pour l'y ramener).
 - Latence : chaque sortie publie sa latence et son mode (aligné / minimal) dans `/state`.
 - Une entrée absente ou en retard donne du silence pour la tranche et incrémente son compteur ; rien ne bloque.
 - Composition : vue **Configuration** (droit `console.build`) — la FORME de la console, pas
