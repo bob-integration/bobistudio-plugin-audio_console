@@ -339,3 +339,8 @@
 .ac-out-ch { flex: 1; text-align: center; font-family: var(--font-mono); font-size: 0.7em; padding: 2px 0; border-radius: 2px;
   color: var(--text-muted); background: var(--bg); border: 1px solid var(--border-soft); }
 .ac-out-ch.on { color: var(--text-strong); border-color: var(--accent); background: var(--accent-soft); }
+
+/* Entrées A / B d'une tranche */
+.ac-card-src { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.35rem; border: 1px solid var(--border-soft); border-radius: var(--radius-small); }
+.ac-card-src.active { border-color: var(--status-running-fg); }
+.ac-card-chs { display: flex; gap: 0.35rem; flex-wrap: wrap; }

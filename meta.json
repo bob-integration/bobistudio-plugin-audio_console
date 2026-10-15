@@ -1,6 +1,11 @@
 {
-  "version": "0.4.10",
+  "version": "0.4.11",
   "changelog": [
+    {
+      "version": "0.4.11",
+      "date": "2026-10-15",
+      "notes": "Flux d'entrée de la console (prises) : la page Câbles branche des FLUX de 8 canaux sur la console (`inputs`, une prise par flux), plus un câble par tranche. Les entrées A / B des tranches et l'ordre désignent une prise (`src`) et leurs canaux ; le nom du flux en est recopié, donc rebrancher une prise sur la page Câbles suit sur toutes les entrées qui l'utilisent. Document d'avant migré : une prise par flux distinct déjà utilisé. Vue Configuration : onglet « Flux » (prises d'entrée : nom, nom court, flux branché, présent / absent, entrées qui l'utilisent ; flux de sortie), cartes de tranche avec Entrée A et Entrée B (prise et canaux, ou générateur ; l'entrée active encadrée). Suivi : après une mise à jour, le document de la base n'est réécrit qu'à la première modification."
+    },
     {
       "version": "0.4.10",
       "date": "2026-10-15",

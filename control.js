@@ -1178,7 +1178,7 @@
 
   // Source state of a strip: present / expected but absent / none / generator — and muted on top.
   function srcState(s) {
-    const inp = s.input || {};
+    const inp = ((s.input_active || "a") === "b" ? s.input_b : s.input) || {};      // the input actually heard
     if (inp.kind === "generator") return { k: "gen", txt: T("cfg.st_gen", "générateur") };
     if (!inp.flow) return { k: "none", txt: T("cfg.st_none", "pas de source") };
     const fi = STATE && STATE.inputs && STATE.inputs[inp.flow];
@@ -1299,6 +1299,12 @@
   // What a removal takes with it — said BEFORE, in the notice bar.
   function removalImpact(nd, coll, id) {
     const out = [], zones = (nd.zones || []).filter((z) => (z.members || []).indexOf(id) >= 0);
+    if (coll === "inputs") {
+      const u = portUsers(nd, id);
+      out.push(T("cfg.imp_port", "ce flux n'arrive plus à la console"));
+      if (u.length) out.push(fmt(T("cfg.imp_port_users", "{n} entrée(s) perdent leur source : {l}"), { n: u.length, l: u.slice(0, 6).join(", ") + (u.length > 6 ? "…" : "") }));
+      return out;
+    }
     if (coll === "outputs") {
       const o = nd.outputs.find((x) => x.id === id);
       out.push(T("cfg.imp_flow", "ce flux disparaît : ce qui le reçoit perd sa source"));
@@ -1329,6 +1335,13 @@
   }
   function stripOut(nd, coll, id) {
     if (coll === "outputs") { nd.outputs = nd.outputs.filter((o) => o.id !== id); return; }
+    if (coll === "inputs") {
+      nd.inputs = nd.inputs.filter((x) => x.id !== id);
+      const clear = (inp) => { if (inp && inp.src === id) { inp.src = ""; inp.flow = ""; } };
+      (nd.strips || []).forEach((s) => { clear(s.input); clear(s.input_b); });
+      if (nd.talkback) clear(nd.talkback.input);
+      return;
+    }
     if (coll === "strips") nd.strips = nd.strips.filter((s) => s.id !== id);
     else {
       const b = nd.buses.find((x) => x.id === id);
@@ -1386,11 +1399,14 @@
     const head = div("ac-cfg-top", box);
     const pg = BC().create("buttons", div("", head), { value: CFG.page, options: [
       { value: "strips", label: T("cfg.strips", "Tranches") + " · " + DOC.strips.length },
-      { value: "buses", label: T("cfg.buses", "Bus") + " · " + DOC.buses.length }] });
+      { value: "buses", label: T("cfg.buses", "Bus") + " · " + DOC.buses.length },
+      { value: "flows", label: T("cfg.flows", "Flux") + " · " + ((DOC.inputs || []).length + (DOC.outputs || []).length) }] });
     CTLS.push(pg);
     pg.on("change", (v) => { if (v && v !== CFG.page) { CFG.page = v; render(); } });
     if (!PUBLIC) renderLabelLinks(head);
-    if (CFG.page === "buses") renderBusPage(box, head); else renderStripPage(box, head);
+    if (CFG.page === "buses") renderBusPage(box, head);
+    else if (CFG.page === "flows") renderFlowsPage(box);
+    else renderStripPage(box, head);
   }
 
   // Linked labels: the long / short name of every output fills a level of the Labels page, and an
@@ -1565,7 +1581,7 @@
       next.setDisabled(first + part.length >= strips.length);
       const cards = div("ac-cards", box);
       part.forEach((s, k) => stripCard(cards, s, first + k));
-      div("ac-cfg-hint", box, esc(T("cfg.cables_hint", "Le flux se choisit sur la page Câbles.")));
+      div("ac-cfg-hint", box, esc(T("cfg.cables_hint", "Les sources sont les flux d'entrée de la console (onglet Flux), branchés sur la page Câbles.")));
     }
   }
   function renderStripPages(host, npages) {
@@ -1750,6 +1766,40 @@
     cfgBtn(acts, T("cancel", "Annuler"), () => { CFG.add = null; render(); });
   }
 
+  // One input of a strip (A main, B backup): a PORT of the console (flow wired on the Cables page) and
+  // its channels, or the generator. The patch grid will do the same at scale.
+  function sourceRow(host, s, key, ab) {
+    const inp = s[key] || { kind: "flow", src: "", channels: [] }, active = (s.input_active || "a") === ab;
+    const box = div("ac-card-src" + (active ? " active" : ""), host);
+    div("ac-sec", box, esc(fmt(T("cfg.input_ab", "Entrée {x}"), { x: ab.toUpperCase() }) + (active ? " · " + T("cfg.active", "active") : "")));
+    const opts = [{ value: "", label: T("cfg.no_src", "— aucune") }]
+      .concat((DOC.inputs || []).map((i) => ({ value: i.id, label: (i.label || i.flow || i.id) + (i.flow && i.label !== i.flow ? " · " + i.flow : "") })))
+      .concat([{ value: "@gen", label: T("cfg.src_gen", "Générateur") }]);
+    const cur = inp.kind === "generator" ? "@gen" : (inp.src || "");
+    const sel = mk("select", div("", box), { label: T("cfg.source", "Source"), options: opts, value: cur });
+    sel.on("change", (v) => { if (v === cur) return; editItem("strips", s.id, (x) => {
+      const g = (x[key] || {}).gain_db || 0, ch = ((x[key] || {}).channels || []).length === x.width ? x[key].channels : (x.width === 2 ? [0, 1] : [0]);
+      x[key] = v === "@gen" ? { kind: "generator", gain_db: g } : { kind: "flow", src: v, flow: "", channels: ch, gain_db: g };
+    }); });
+    if (inp.kind === "flow") {
+      if (inp.src) {
+        const st = div("ac-card-st", box);
+        TEXTS.push(() => { const x = srcState(Object.assign({}, s, { input: inp, input_active: "a" })); st.textContent = (inp.flow ? inp.flow + " · " : "") + x.txt; st.className = "ac-card-st ac-kt-" + x.k; });
+      }
+      const nch = ((STATE && STATE.inputs && STATE.inputs[inp.flow]) || {}).channels || 8;
+      const chOpts = Array.from({ length: Math.max(nch, ...(inp.channels || [0]).map((k) => k + 1)) }, (_, k) => ({ value: k, label: String(k + 1) }));
+      const row = div("ac-card-chs", box);
+      (s.width === 2 ? [T("cfg.ch_l", "Canal G"), T("cfg.ch_r", "Canal D")] : [T("cfg.ch", "Canal")]).forEach((lab, k) => {
+        const ch = mk("select", div("", row), { label: lab, options: chOpts, value: (inp.channels || [])[k] || 0 });
+        ch.on("change", (v) => editItem("strips", s.id, (x) => { const a = (x[key].channels || []).slice(); a[k] = Number(v); if (a[k] === x[key].channels[k]) return false; x[key].channels = a; }));
+      });
+    } else {
+      const gsel = mk("select", div("", box), { label: T("cfg.gen", "Signal"), value: inp.gen || "tone",
+        options: [{ value: "tone", label: T("cfg.gen_tone", "Sinus 1 kHz") }, { value: "pink", label: T("cfg.gen_pink", "Bruit rose") }] });
+      gsel.on("change", (v) => editItem("strips", s.id, (x) => { if (x[key].gen === v) return false; x[key].gen = v; }));
+    }
+  }
+
   function stripCard(host, s, idx) {
     const c = div("ac-card" + (CFG.sel.has(s.id) ? " sel" : ""), host);
     c.dataset.id = s.id;
@@ -1769,26 +1819,7 @@
       { empty: true, placeholder: shortOf(Object.assign({}, s, { short: "" })), max: 12, cls: "ac-cfg-short" });
     const wd = mk("buttons", div("", main), { label: T("cfg.width", "Largeur"), options: WIDTH_OPTS(), value: s.width });
     wd.on("change", (v) => { v = Number(v); if (v && v !== s.width) editItem("strips", s.id, (x) => setWidth(x, v)); });
-    const src = mk("buttons", div("", main), { label: T("cfg.source", "Source"), value: s.input.kind,
-      options: [{ value: "flow", label: T("cfg.src_flow", "Flux") }, { value: "generator", label: T("cfg.src_gen", "Générateur") }] });
-    src.on("change", (v) => { if (v && v !== s.input.kind) editItem("strips", s.id, (x) => {
-      x.input = v === "generator" ? { kind: "generator" } : { kind: "flow", flow: "", channels: x.width === 2 ? [0, 1] : [0] };
-    }); });
-    if (s.input.kind === "flow") {
-      if (s.input.flow) div("ac-card-flow", main, esc(s.input.flow));
-      const st = div("ac-card-st", main);
-      TEXTS.push(() => { const x = srcState(s); st.textContent = x.txt; st.className = "ac-card-st ac-kt-" + x.k; });
-      const nch = ((STATE && STATE.inputs && STATE.inputs[s.input.flow]) || {}).channels || 16;
-      const chOpts = Array.from({ length: Math.max(nch, ...(s.input.channels || [0]).map((k) => k + 1)) }, (_, k) => ({ value: k, label: String(k + 1) }));
-      (s.width === 2 ? [T("cfg.ch_l", "Canal G"), T("cfg.ch_r", "Canal D")] : [T("cfg.ch", "Canal")]).forEach((lab, k) => {
-        const ch = mk("select", div("", main), { label: lab, options: chOpts, value: (s.input.channels || [])[k] || 0 });
-        ch.on("change", (v) => editItem("strips", s.id, (x) => { const a = (x.input.channels || []).slice(); a[k] = Number(v); if (a[k] === x.input.channels[k]) return false; x.input.channels = a; }));
-      });
-    } else {
-      const gsel = mk("select", div("", main), { label: T("cfg.gen", "Signal"), value: s.input.gen || "tone",
-        options: [{ value: "tone", label: T("cfg.gen_tone", "Sinus 1 kHz") }, { value: "pink", label: T("cfg.gen_pink", "Bruit rose") }] });
-      gsel.on("change", (v) => editItem("strips", s.id, (x) => { if (x.input.gen === v) return false; x.input.gen = v; }));
-    }
+    [["input", "a"], ["input_b", "b"]].forEach(([key, ab]) => sourceRow(main, s, key, ab));
     meterInto(body, "strip", s, "9rem");
     const f = div("ac-card-foot", c);
     const n = DOC.strips.length;
@@ -1854,7 +1885,59 @@
       mixminus: T("cfg.note_nm", "Les retours N-1 se créent sur les tranches des duplex (exploitation)."),
       listen: T("cfg.listen_note", "Repli, niveau et mode PFL / AFL : section Monitoring.") }[CFG.kind];
     if (note) div("ac-cfg-hint", box, esc(note));
+  }
+
+  // Flows page: what the console RECEIVES (input ports, wired on the Cables page at flow level) and
+  // PUBLISHES (output flows of 8, plus the exposed buses). Channels are chosen per input / in the patch.
+  function renderFlowsPage(box) {
+    renderInputPorts(box);
     renderOutputFlows(box);
+  }
+  function portUsers(nd, id) {
+    const out = [];
+    (nd.strips || []).forEach((s) => ["input", "input_b"].forEach((k) => { if (s[k] && s[k].src === id) out.push((s.label || s.id) + " · " + (k === "input" ? "A" : "B")); }));
+    if (nd.talkback && nd.talkback.input && nd.talkback.input.src === id) out.push(T("talkback", "Ordre"));
+    return out;
+  }
+  function renderInputPorts(box) {
+    const ports = DOC.inputs || [];
+    const nav = div("ac-cfg-nav", box);
+    div("ac-cfg-navlab", nav, esc(T("cfg.in_flows", "Flux d'entrée") + " · " + ports.length));
+    const cards = div("ac-cards ac-cards--bus", box);
+    ports.forEach((pt, i) => {
+      const c = div("ac-card ac-card--bus", cards);
+      const h = div("ac-card-head", c);
+      div("ac-cfg-kind", h, esc(T("cfg.flow8", "8 canaux")));
+      div("ac-zid", h, esc(pt.id));
+      const main = div("ac-card-main", div("ac-card-body", c));
+      cfgText(main, pt.label, T("cfg.name", "Nom"), (v) => editItem("inputs", pt.id, (x) => { x.label = v; }));
+      const sr = div("ac-card-short", main);
+      div("ac-sec", sr, esc(T("cfg.short", "Court")));
+      cfgText(sr, pt.short, T("cfg.short_aria", "Nom court"), (v) => editItem("inputs", pt.id, (x) => { x.short = v; }),
+        { empty: true, placeholder: shortOf(Object.assign({}, pt, { short: "" })), max: 12, cls: "ac-cfg-short" });
+      div("ac-card-flow", main, pt.flow ? esc(pt.flow) : '<span class="ac-cfg-none">' + esc(T("cfg.port_unwired", "non branché (page Câbles)")) + "</span>");
+      if (pt.flow) {
+        const st = div("ac-card-st", main);
+        TEXTS.push(() => { const fi = STATE && STATE.inputs && STATE.inputs[pt.flow]; const ok_ = fi && fi.state !== "absent";
+          st.textContent = ok_ ? T("cfg.st_ok", "présente") : T("cfg.st_wait", "attendue, absente"); st.className = "ac-card-st " + (ok_ ? "" : "ac-kt-wait"); });
+      }
+      const users = portUsers(DOC, pt.id);
+      div("ac-card-st", main, esc(users.length ? fmt(T("cfg.port_used", "utilisée par {n} entrée(s)"), { n: users.length }) : T("cfg.port_free", "utilisée par aucune entrée"))).title = users.join(", ");
+      const f = div("ac-card-foot", c);
+      cfgBtn(f, "◀", () => moveItem("inputs", pt.id, -1), null, T("cfg.move_left", "Reculer d'un cran")).setDisabled(i === 0);
+      cfgBtn(f, "▶", () => moveItem("inputs", pt.id, +1), null, T("cfg.move_right", "Avancer d'un cran")).setDisabled(i === ports.length - 1);
+      cfgBtn(f, "✕", () => askRemove("inputs", [pt.id]), "danger", T("cfg.remove", "Supprimer"));
+    });
+    const plus = document.createElement("button");
+    plus.type = "button"; plus.className = "ac-card ac-card--add"; plus.disabled = PUBLIC;
+    plus.textContent = "+ " + T("cfg.in_flow", "Flux d'entrée");
+    plus.addEventListener("click", () => editStructure((nd) => {
+      nd.inputs = nd.inputs || [];
+      const label = seriesLabels(T("cfg.in_n", "Entrée") + " {n}", 1, nd.inputs)[0];
+      nd.inputs.push({ id: freshId("i", idsOf(nd)), label, short: "", flow: "" });
+    }));
+    cards.appendChild(plus);
+    div("ac-cfg-hint", box, esc(T("cfg.in_hint", "Une prise = un flux de 8 canaux reçu par la console. On la branche sur la page Câbles ; les entrées des tranches y prennent leurs canaux. Rebrancher la prise suit partout.")));
   }
 
   // Output flows (2026-10-15): what the console PUBLISHES — flows of 8 channels filled by the patch (grid),
@@ -2363,7 +2446,7 @@
       const fi = document.createElement("input");
       fi.type = "text"; fi.className = "ac-zinput"; fi.value = (tb.input && tb.input.flow) || ""; fi.placeholder = T("mon.flow_name", "Nom du flux MXL");
       fi.setAttribute("aria-label", T("mon.flow_name", "Nom du flux MXL"));
-      fi.addEventListener("change", () => { const v = fi.value.trim(); if (v !== ((tb.input && tb.input.flow) || "")) editStructure((nd) => { nd.talkback.input.flow = v; }); });
+      fi.addEventListener("change", () => { const v = fi.value.trim(); if (v !== ((tb.input && tb.input.flow) || "")) editStructure((nd) => { nd.talkback.input.flow = v; nd.talkback.input.src = ""; }); });
       fi.addEventListener("keydown", (ev) => { if (ev.key === "Enter") fi.blur(); });
       div("ac-mon-flowin", o1).appendChild(fi);
       div("ac-mon-flow", o1, '<a href="' + esc(PATHS.cablesPage) + '">' + esc(T("mon.cables", "Page Câbles")) + "</a>");

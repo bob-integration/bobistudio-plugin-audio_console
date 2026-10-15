@@ -4,7 +4,7 @@ Bibliothèque seule (stdlib, fonctions pures, aucune E/S hors lecture de `module
 même fichier est lu par l'orchestrateur (arbre de macros, console éteinte) et par le conteneur.
 Spécification : docs/chantiers/CONSOLE_AUDIO.md, § 3 et § 6.
 
-Document : {version, block_samples, strips[], buses[], zones[], outputs[], label_levels?}. Voir `validate` pour les règles ;
+Document : {version, block_samples, strips[], buses[], zones[], inputs[], outputs[], label_levels?}. Voir `validate` pour les règles ;
 chaque règle a UN code stable (testé un par un dans tests/verif_console_modele.py).
 
 Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
@@ -18,6 +18,10 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
                                                on=false : le départ est ramené à zéro (rampe), level_db conservé
   direct_out    : {after, chain[], compensation}
   mixminus_out  : {bus, chain[], compensation, talk}   (chaîne APRÈS la soustraction ; talk = ORDRE, momentané)
+  inputs   : [{id i_*, label, short, flow}] — les FLUX D'ENTRÉE de la console (prises), branchés sur la page
+             Câbles AU NIVEAU FLUX (un flux de 8 canaux par prise). Une entrée de tranche (A, B) ou l'ordre
+             désigne une prise (`src`) et ses canaux ; son `flow` en est recopié par canonicalize (le moteur
+             lit `flow`) : rebrancher une prise suit partout. Document d'avant : une prise par flux distinct.
   outputs  : [{id o_*, label, short, channels: 8, patch: [{ch 0..7, src, c}]}] — les FLUX DE SORTIE
              publiés (décision 2026-10-15) : 8 canaux, remplis par le patch ; `src` = un signal de
              `signals(doc)` (id de bus, "<sid>/direct_out", "<sid>/mixminus_out"), `c` = son canal.
@@ -46,8 +50,8 @@ _ID_RE = re.compile(r"^[a-z0-9]+$")
 
 PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT = "s_", "b_", "e_"
 PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE = "m_", "x_", "z_"
-PREFIX_OUTPUT = "o_"
-PREFIXES = (PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT, PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE, PREFIX_OUTPUT)
+PREFIX_OUTPUT, PREFIX_INPUT = "o_", "i_"
+PREFIXES = (PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT, PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE, PREFIX_OUTPUT, PREFIX_INPUT)
 OUT_CHANNELS = 8                                           # tout flux de sortie : 8 canaux (2026-10-15)
 EXPOSE_KINDS = ("master", "listen")                       # bus qui peuvent avoir leur propre flux
 
@@ -298,7 +302,8 @@ def validate(doc, library):
     route_target_unknown, route_target_kind, route_to_not_allowed, matrix_source_unknown,
     matrix_source_kind, mixminus_has_chain, mixminus_bus_output, mixminus_out_without_send,
     mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short, bad_label_levels,
-    bad_output, output_channels, patch_channel, patch_duplicate, patch_source_unknown, expose_not_allowed.
+    bad_output, output_channels, patch_channel, patch_duplicate, patch_source_unknown, expose_not_allowed,
+    bad_input_port, input_src_unknown.
     (entrée B : mêmes codes que l'entrée A, chemin `.input_b` ; input_active : bad_enum)
     La topologie est acyclique par construction (étages fixes) : seules les règles de genre
     sont imposées, il n'y a pas de détection de cycle."""
@@ -454,6 +459,23 @@ def validate(doc, library):
     if "listen_mode" in doc:
         _check_params({"listen_mode": library["fields"]["listen_mode"]}, {"listen_mode": doc["listen_mode"]}, "", errs)
 
+    ports = set()
+    for n, i in enumerate(doc.get("inputs", []) if isinstance(doc.get("inputs", []), list) else []):
+        p = "inputs.%d" % n
+        if not isinstance(i, dict) or not isinstance(i.get("flow", ""), str):
+            _err(errs, "bad_input_port", p, "{id, label, flow} attendu")
+            continue
+        _check_id(i.get("id"), PREFIX_INPUT, p, errs, seen)
+        _check_short(i, p, errs)
+        ports.add(i.get("id"))
+    for n, s in enumerate(strips):
+        for k in ("input", "input_b"):
+            src = (s.get(k) or {}).get("src", "")
+            if src and src not in ports:
+                _err(errs, "input_src_unknown", "strips.%d.%s.src" % (n, k), "prise %r inconnue" % (src,))
+    tbi = (doc.get("talkback") or {}).get("input") if isinstance(doc.get("talkback"), dict) else None
+    if isinstance(tbi, dict) and tbi.get("src") and tbi["src"] not in ports:
+        _err(errs, "input_src_unknown", "talkback.input.src", "prise %r inconnue" % (tbi["src"],))
     if not isinstance(doc.get("outputs", []), list):
         _err(errs, "bad_output", "outputs", "liste attendue")
     else:
@@ -604,6 +626,41 @@ def canonicalize(doc, library):
         tb.setdefault("dim_db", f["talkback.dim_db"]["default"])
     if any(b.get("kind") == LISTEN for b in d.get("buses", [])):
         d.setdefault("listen_mode", library["fields"]["listen_mode"]["default"])
+    # Flux d'ENTRÉE (2026-10-15) : les prises. `flow` de chaque entrée = celui de sa prise (recopié) ; une
+    # entrée qui porte un flux sans prise (document d'avant, ou écrit à la main) en reçoit une.
+    flow_ins = [s[k] for s in d["strips"] for k in ("input", "input_b") if s[k].get("kind") == "flow"]
+    if isinstance(d.get("talkback"), dict) and d["talkback"]["input"].get("kind") == "flow":
+        flow_ins.append(d["talkback"]["input"])
+    ports = []
+    for i in d.get("inputs") or []:
+        i = dict(i)
+        if not i.get("id"):
+            i["id"] = new_id(PREFIX_INPUT, taken)
+        i.setdefault("label", "")
+        i.setdefault("short", "")
+        i.setdefault("flow", "")
+        ports.append(i)
+    by_id = {i["id"]: i for i in ports}
+    by_flow = {}
+    for i in ports:
+        if i["flow"]:
+            by_flow.setdefault(i["flow"], i)
+    for inp in flow_ins:
+        src = inp.get("src", "")
+        if src in by_id:
+            inp["flow"] = by_id[src]["flow"]
+        elif src:
+            inp["flow"] = ""                         # prise inconnue : validate le dira (input_src_unknown)
+        elif inp.get("flow"):
+            f = inp["flow"]
+            if f not in by_flow:
+                by_flow[f] = {"id": new_id(PREFIX_INPUT, taken), "label": f, "short": "", "flow": f}
+                ports.append(by_flow[f])
+                by_id[by_flow[f]["id"]] = by_flow[f]
+            inp["src"] = by_flow[f]["id"]
+        else:
+            inp["src"], inp["flow"] = "", ""
+    d["inputs"] = ports
     # Flux de sortie (2026-10-15). Document d'AVANT (pas de clé `outputs`) : migré sans perte — masters et
     # écoute exposés (leur propre flux), tous les autres signaux rangés à la suite dans des flux de 8.
     if "outputs" not in d:

@@ -245,7 +245,7 @@
   "plugin.audio_console.cfg.select_n": "Sélectionner {l}",
   "plugin.audio_console.cfg.short": "Court",
   "plugin.audio_console.cfg.short_aria": "Nom court",
-  "plugin.audio_console.cfg.cables_hint": "Le flux se choisit sur la page Câbles.",
+  "plugin.audio_console.cfg.cables_hint": "Les sources sont les flux d'entrée de la console (onglet Flux), branchés sur la page Câbles.",
   "plugin.audio_console.cfg.move_left": "Reculer d'un cran",
   "plugin.audio_console.cfg.move_right": "Avancer d'un cran",
   "plugin.audio_console.cfg.duplicate": "Dupliquer",
@@ -298,5 +298,18 @@
   "plugin.audio_console.cfg.flow8": "8 canaux",
   "plugin.audio_console.cfg.out_used": "{n}/8 canaux patchés",
   "plugin.audio_console.cfg.out_flow": "Flux de sortie",
-  "plugin.audio_console.cfg.out_hint": "Chaque flux a 8 canaux ; on les remplit dans le patch (bus, sorties directes, retours N-1, envois d'insert). Ce sont ces flux, et les bus exposés, que l'on branche sur la page Câbles."
+  "plugin.audio_console.cfg.out_hint": "Chaque flux a 8 canaux ; on les remplit dans le patch (bus, sorties directes, retours N-1, envois d'insert). Ce sont ces flux, et les bus exposés, que l'on branche sur la page Câbles.",
+  "plugin.audio_console.cfg.input_ab": "Entrée {x}",
+  "plugin.audio_console.cfg.active": "active",
+  "plugin.audio_console.cfg.no_src": "— aucune",
+  "plugin.audio_console.cfg.flows": "Flux",
+  "plugin.audio_console.cfg.in_flows": "Flux d'entrée",
+  "plugin.audio_console.cfg.port_unwired": "non branché (page Câbles)",
+  "plugin.audio_console.cfg.port_used": "utilisée par {n} entrée(s)",
+  "plugin.audio_console.cfg.port_free": "utilisée par aucune entrée",
+  "plugin.audio_console.cfg.in_flow": "Flux d'entrée",
+  "plugin.audio_console.cfg.in_n": "Entrée",
+  "plugin.audio_console.cfg.in_hint": "Une prise = un flux de 8 canaux reçu par la console. On la branche sur la page Câbles ; les entrées des tranches y prennent leurs canaux. Rebrancher la prise suit partout.",
+  "plugin.audio_console.cfg.imp_port": "ce flux n'arrive plus à la console",
+  "plugin.audio_console.cfg.imp_port_users": "{n} entrée(s) perdent leur source : {l}"
 }

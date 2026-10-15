@@ -246,7 +246,7 @@
   "plugin.audio_console.cfg.select_n": "Select {l}",
   "plugin.audio_console.cfg.short": "Short",
   "plugin.audio_console.cfg.short_aria": "Short name",
-  "plugin.audio_console.cfg.cables_hint": "The flow is chosen on the Cables page.",
+  "plugin.audio_console.cfg.cables_hint": "Sources are the console's input flows (Flows tab), wired on the Cables page.",
   "plugin.audio_console.cfg.move_left": "Move back one place",
   "plugin.audio_console.cfg.move_right": "Move forward one place",
   "plugin.audio_console.cfg.duplicate": "Duplicate",
@@ -299,5 +299,18 @@
   "plugin.audio_console.cfg.flow8": "8 channels",
   "plugin.audio_console.cfg.out_used": "{n}/8 channels patched",
   "plugin.audio_console.cfg.out_flow": "Output flow",
-  "plugin.audio_console.cfg.out_hint": "Each flow has 8 channels, filled in the patch (buses, direct outputs, mix-minus returns, insert sends). These flows, and the exposed buses, are what you wire on the Cables page."
+  "plugin.audio_console.cfg.out_hint": "Each flow has 8 channels, filled in the patch (buses, direct outputs, mix-minus returns, insert sends). These flows, and the exposed buses, are what you wire on the Cables page.",
+  "plugin.audio_console.cfg.input_ab": "Input {x}",
+  "plugin.audio_console.cfg.active": "active",
+  "plugin.audio_console.cfg.no_src": "— none",
+  "plugin.audio_console.cfg.flows": "Flows",
+  "plugin.audio_console.cfg.in_flows": "Input flows",
+  "plugin.audio_console.cfg.port_unwired": "not wired (Cables page)",
+  "plugin.audio_console.cfg.port_used": "used by {n} input(s)",
+  "plugin.audio_console.cfg.port_free": "used by no input",
+  "plugin.audio_console.cfg.in_flow": "Input flow",
+  "plugin.audio_console.cfg.in_n": "Input",
+  "plugin.audio_console.cfg.in_hint": "A port = one 8-channel flow received by the console. Wire it on the Cables page; strip inputs take their channels from it. Re-wiring the port follows everywhere.",
+  "plugin.audio_console.cfg.imp_port": "this flow no longer reaches the console",
+  "plugin.audio_console.cfg.imp_port_users": "{n} input(s) lose their source: {l}"
 }
