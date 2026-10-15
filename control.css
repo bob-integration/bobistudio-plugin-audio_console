@@ -92,7 +92,8 @@
 .ac-tapchip.sel, .ac-tapchip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ac-tapchip-bus { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ac-tapchip-lvl { flex: none; white-space: nowrap; font-family: var(--font-mono); color: var(--text-muted); }
-.ac-tapchip--direct { cursor: default; border-style: dashed; }
+.ac-tapchip--direct { border-style: dashed; }
+.ac-adddout { margin-top: .4rem; }
 .ac-panel { display: flex; flex-direction: column; gap: var(--space-3, 0.75rem); padding: var(--space-3, 0.75rem); background: var(--bg-elev);
   border: 1px solid var(--border-soft); border-radius: var(--radius); }
 .ac-panel-hint { color: var(--text-muted); }
@@ -332,6 +333,9 @@
   .ac-mini { width: 2.5rem; }
   .ac-card-cb { width: 1.6rem; height: 1.6rem; }
   .ac-ov-page { min-height: 44px; }
+  /* Ordre du signal : ajouter un départ / une sortie directe, pastilles de départ et de sortie directe */
+  .ac-addsend button, .ac-adddout button { min-height: 44px; }
+  .ac-tapchip { min-height: 44px; box-sizing: border-box; display: flex; align-items: center; }
 }
 
 /* Flux de sortie : canaux patchés */

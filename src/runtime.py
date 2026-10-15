@@ -59,7 +59,7 @@ def _rss_mb():
 
 def out_flow_name(hostname, oid):
     """Nom de flux d'une sortie : `{hostname}_{id}` (l'UUID du flux en est dérivé : un id stable
-    donne un flux stable). Ids composés (« s_x/direct_out ») : `/` devient `_`."""
+    donne un flux stable). Ids composés (« s_x/d_y ») : `/` devient `_`."""
     return "%s_%s" % (hostname, oid.replace("/", "_"))
 
 

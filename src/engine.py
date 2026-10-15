@@ -371,9 +371,8 @@ class Plan:
             if b.get("output") and b["kind"] != "mixminus":
                 outs.append((b["id"], b.get("compensation", "aligned"), bus_out(b["id"])))
         for s in d["strips"]:
-            dr = s.get("direct_out")
-            if dr:
-                outs.append((s["id"] + "/direct_out", dr.get("compensation", "aligned"),
+            for dr in s["direct_outs"]:
+                outs.append(("%s/%s" % (s["id"], dr["id"]), dr.get("compensation", "aligned"),
                              tap(s, dr["after"]) + latc(dr["chain"])))
             mo = s.get("mixminus_out")
             if mo:
@@ -711,22 +710,25 @@ class Plan:
             by_tap = {}
             for x in s["sends"]:
                 by_tap.setdefault(x["after"], []).append(x)
-            dout = s.get("direct_out")
-            dcopy = []
+            douts = {}
+            for dr in s["direct_outs"]:
+                douts.setdefault(dr["after"], []).append(dr)
+            dcopy = {}
             pfl_after = cm.pfl_tap(s["chain"]) if listen else None
 
-            def tap_cb(eid, cur, lat, ops, s=s, by_tap=by_tap, dout=dout, dcopy=dcopy, pfl_after=pfl_after):
+            def tap_cb(eid, cur, lat, ops, s=s, by_tap=by_tap, douts=douts, dcopy=dcopy, pfl_after=pfl_after):
                 for x in by_tap.get(eid, []):
                     ops.append(self._send_op(s, x, cur, lat, acc, contrib, buses))
                 if listen and eid == pfl_after:
                     ops.append(self._pfl_op(s, "strips.%s" % s["id"], cur, lat))
-                if dout and dout["after"] == eid:
+                for dr in douts.get(eid, []):        # chaque sortie directe : sa copie au point de prélèvement
                     cp = self._buf(cur.nch)
                     arr = cp.arr
                     src = cur
-                    ops.append(Op("copy", lambda src=src, arr=arr: np.copyto(arr, src.arr), 1, sp + ".direct_out",
+                    ops.append(Op("copy", lambda src=src, arr=arr: np.copyto(arr, src.arr), 1,
+                                  "%s.direct_outs.%s" % (sp, dr["id"]),
                                   lambda src=src, cp=cp: [_row(OP_COPY, (src.nch * B,), (), (src.p[0], cp.p[0]))]))
-                    dcopy.append((cp, lat))
+                    dcopy[dr["id"]] = (cp, lat)
             ops, cur, lat = self._chain(s["chain"], buf0, sp, slot, tap_cb)
             strip_ops += ops
             if listen and pfl_after != cm.afl_tap(s["chain"]):       # AFL : fin de chaîne (cf. _pfl_op)
@@ -734,11 +736,12 @@ class Plan:
             self._slot_nch[("strip", sid)] = cur.nch
             if self.metering:
                 strip_ops.append(self._meter_op(cur, slot, None, None))
-            if dout:
-                cp, tl = dcopy[0]
-                dslot = self.slots.setdefault(("direct", sid), np.zeros(SLOT_N))
-                ops, dcur, _ = self._chain(dout["chain"], cp, sp + ".direct_out", dslot, None, tl)
-                direct_ops.append((sid + "/direct_out", ops, dcur))
+            for dr in s["direct_outs"]:
+                cp, tl = dcopy[dr["id"]]
+                oid = "%s/%s" % (sid, dr["id"])
+                dslot = self.slots.setdefault(("direct", oid), np.zeros(SLOT_N))
+                ops, dcur, _ = self._chain(dr["chain"], cp, "%s.direct_outs.%s" % (sp, dr["id"]), dslot, None, tl)
+                direct_ops.append((oid, ops, dcur))
         self.ops += strip_ops
         for oid, ops, dcur in direct_ops:
             self.ops += ops
@@ -1484,7 +1487,7 @@ class Plan:
         d = self.doc
         chains = []
         for s in d["strips"]:
-            chains += [s["chain"]] + [(s.get(k) or {}).get("chain", []) for k in ("direct_out", "mixminus_out")]
+            chains += [s["chain"], (s.get("mixminus_out") or {}).get("chain", [])] + [x["chain"] for x in s["direct_outs"]]
         chains += [b.get("chain", []) for b in d["buses"]]
         out = {"bypassed": [e["id"] for ch in chains for e in ch
                             if e.get("kind") == "module" and e["params"].get("bypass")],

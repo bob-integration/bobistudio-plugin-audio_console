@@ -8,7 +8,7 @@ Document : {version, block_samples, strips[], buses[], zones[], inputs[], output
 chaque règle a UN code stable (testé un par un dans tests/verif_console_modele.py).
 
 Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
-  tranche  : {id, label, short, width, input, input_b, input_active, chain[], sends[], direct_out|null, mixminus_out|null}
+  tranche  : {id, label, short, width, input, input_b, input_active, chain[], sends[], direct_outs[], mixminus_out|null}
              input = entrée A (principale), input_b = entrée B (secours) : même forme, chacune son `gain_db`
              (réglage à chaud) ; input_active "a"|"b" (à chaud : fondu enchaîné de 20 ms, jamais de bascule
              automatique — décision de l'exploitant, 2026-10-15)
@@ -16,7 +16,9 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
   input    : {kind:"flow", flow, channels[]}  ou  {kind:"generator", gen:"tone"|"pink", level_dbfs}
   send     : {id, bus, after, level_db, on}    `after` = id d'un élément de LA chaîne, ou "input" ;
                                                on=false : le départ est ramené à zéro (rampe), level_db conservé
-  direct_out    : {after, chain[], compensation}
+  direct_outs   : [{id d_*, label, after, chain[], compensation}] — autant qu'on veut par tranche (2026-10-15),
+                  chacune à son point de prélèvement ; signal "<sid>/<did>". Ancien champ unique `direct_out`
+                  migré par canonicalize (une sortie, le patch qui la désignait suit)
   mixminus_out  : {bus, chain[], compensation, talk}   (chaîne APRÈS la soustraction ; talk = ORDRE, momentané)
   inputs   : [{id i_*, label, short, flow}] — les FLUX D'ENTRÉE de la console (prises), branchés sur la page
              Câbles AU NIVEAU FLUX (un flux de 8 canaux par prise). Une entrée de tranche (A, B) ou l'ordre
@@ -24,7 +26,7 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
              lit `flow`) : rebrancher une prise suit partout. Document d'avant : une prise par flux distinct.
   outputs  : [{id o_*, label, short, channels: 8, patch: [{ch 0..7, src, c}]}] — les FLUX DE SORTIE
              publiés (décision 2026-10-15) : 8 canaux, remplis par le patch ; `src` = un signal de
-             `signals(doc)` (id de bus, "<sid>/direct_out", "<sid>/mixminus_out"), `c` = son canal.
+             `signals(doc)` (id de bus, "<sid>/<did>" d'une sortie directe, "<sid>/mixminus_out"), `c` = son canal.
              bus.expose (master, écoute) : le bus a EN PLUS son propre flux de 8 canaux (bus sur 1..largeur).
              Les signaux eux-mêmes ne sont plus publiés : seuls `outputs` et les bus exposés le sont.
   label_levels : {long: 2..9|null, short: 2..9|null} — niveau de la page Libellés que remplit le nom
@@ -50,8 +52,9 @@ _ID_RE = re.compile(r"^[a-z0-9]+$")
 
 PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT = "s_", "b_", "e_"
 PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE = "m_", "x_", "z_"
-PREFIX_OUTPUT, PREFIX_INPUT = "o_", "i_"
-PREFIXES = (PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT, PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE, PREFIX_OUTPUT, PREFIX_INPUT)
+PREFIX_OUTPUT, PREFIX_INPUT, PREFIX_DIRECT = "o_", "i_", "d_"
+PREFIXES = (PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT, PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE, PREFIX_OUTPUT, PREFIX_INPUT,
+            PREFIX_DIRECT)
 OUT_CHANNELS = 8                                           # tout flux de sortie : 8 canaux (2026-10-15)
 EXPOSE_KINDS = ("master", "listen")                       # bus qui peuvent avoir leur propre flux
 
@@ -250,8 +253,9 @@ def signals(doc):
     for s in doc.get("strips", []):
         if not isinstance(s, dict):
             continue
-        if s.get("direct_out"):
-            out["%s/direct_out" % s.get("id")] = s.get("width", 1)
+        for do in s.get("direct_outs") or []:
+            if isinstance(do, dict):
+                out["%s/%s" % (s.get("id"), do.get("id"))] = s.get("width", 1)
         mo = s.get("mixminus_out")
         if mo and mo.get("bus") in buses:
             out["%s/mixminus_out" % s.get("id")] = buses[mo["bus"]].get("width", 1)
@@ -298,7 +302,7 @@ def validate(doc, library):
     bad_input, width_channels, unknown_module, unknown_element_kind, element_not_allowed,
     unique_element, unknown_param, bad_param_type, bad_enum, param_out_of_range,
     listen_bus_multiple, listen_fallback_unknown, listen_fallback_kind, pfl_not_allowed,
-    pfl_without_listen_bus, bad_talkback, talkback_channels, unknown_bus_kind, send_bus_unknown, send_target_kind, send_tap_unknown, out_tap_unknown,
+    pfl_without_listen_bus, bad_talkback, talkback_channels, unknown_bus_kind, send_bus_unknown, send_target_kind, send_tap_unknown, out_tap_unknown, bad_direct_out,
     route_target_unknown, route_target_kind, route_to_not_allowed, matrix_source_unknown,
     matrix_source_kind, mixminus_has_chain, mixminus_bus_output, mixminus_out_without_send,
     mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short, bad_label_levels,
@@ -424,9 +428,18 @@ def validate(doc, library):
                 sent_to.add(tgt)
             _check_params({"level_db": library["fields"]["send.level_db"], "on": library["fields"]["send.on"]},
                           {k: v for k, v in x.items() if k in ("level_db", "on")}, xp, errs)
-        d = s.get("direct_out")
-        if d:
-            dp = p + ".direct_out"
+        douts = s.get("direct_outs", [])
+        if not isinstance(douts, list):
+            _err(errs, "bad_direct_out", p + ".direct_outs", "liste attendue")
+            douts = []
+        for k, d in enumerate(douts):
+            dp = "%s.direct_outs.%d" % (p, k)
+            if not isinstance(d, dict):
+                _err(errs, "bad_direct_out", dp, "objet attendu")
+                continue
+            _check_id(d.get("id"), PREFIX_DIRECT, dp, errs, seen)
+            if not isinstance(d.get("label", ""), str):
+                _err(errs, "bad_direct_out", dp + ".label", "texte attendu")
             if d.get("after") not in taps:
                 _err(errs, "out_tap_unknown", dp + ".after", "point de prélèvement inconnu")
             _check_chain(_chain_items(d), dp + ".chain", "bus", library, errs, seen)
@@ -571,6 +584,7 @@ def canonicalize(doc, library):
         if k == "matrix":
             b["sources"] = [dict(s, level_db=s.get("level_db", 0.0)) for s in b.get("sources", [])]
     gen = library["inputs"]["generator"]["fields"]
+    renamed = {}                                 # ancien id de signal -> nouveau (patch des sorties)
     for s in d.setdefault("strips", []):
         s.setdefault("id", new_id(PREFIX_STRIP, taken))
         s.setdefault("label", "")
@@ -600,17 +614,32 @@ def canonicalize(doc, library):
                            level_db=x.get("level_db", library["fields"]["send.level_db"]["default"]),
                            on=x.get("on", library["fields"]["send.on"]["default"]))
                       for x in s.get("sends", [])]
-        for key in ("direct_out", "mixminus_out"):
-            o = s.get(key)
-            if o:
-                o = dict(o)
-                o["chain"] = _canon_chain(o.get("chain"), library, taken)
-                o.setdefault("compensation", "aligned")
-                if key == "mixminus_out":
-                    o.setdefault("talk", library["fields"]["mixminus_out.talk"]["default"])
-                s[key] = o
-            else:
-                s[key] = None
+        if "direct_outs" not in s:              # document d'avant (2026-10-15) : une sortie au plus
+            old = s.get("direct_out")
+            s["direct_outs"] = [dict(old, id=old.get("id") or new_id(PREFIX_DIRECT, taken))] if old else []
+            if old:
+                renamed["%s/direct_out" % s["id"]] = "%s/%s" % (s["id"], s["direct_outs"][0]["id"])
+        s.pop("direct_out", None)
+        if isinstance(s["direct_outs"], list):   # sinon : validate le dira (bad_direct_out)
+            douts = []
+            for o in s["direct_outs"]:
+                if isinstance(o, dict):
+                    o = dict(o)
+                    o.setdefault("id", new_id(PREFIX_DIRECT, taken))
+                    o.setdefault("label", "")
+                    o["chain"] = _canon_chain(o.get("chain"), library, taken)
+                    o.setdefault("compensation", "aligned")
+                douts.append(o)
+            s["direct_outs"] = douts
+        o = s.get("mixminus_out")
+        if o:
+            o = dict(o)
+            o["chain"] = _canon_chain(o.get("chain"), library, taken)
+            o.setdefault("compensation", "aligned")
+            o.setdefault("talk", library["fields"]["mixminus_out.talk"]["default"])
+            s["mixminus_out"] = o
+        else:
+            s["mixminus_out"] = None
     tb = d.get("talkback")
     if isinstance(tb, dict):                 # optionnel : absent reste absent (document d'avant l'ordre)
         f = library["fields"]
@@ -687,7 +716,8 @@ def canonicalize(doc, library):
             o.setdefault("label", "")
             o.setdefault("short", "")
             o.setdefault("channels", OUT_CHANNELS)
-            o["patch"] = [dict(x, c=x.get("c", 0)) for x in o.get("patch", []) if isinstance(x, dict)]
+            o["patch"] = [dict(x, c=x.get("c", 0), **({"src": renamed[x["src"]]} if x.get("src") in renamed else {}))
+                          for x in o.get("patch", []) if isinstance(x, dict)]
             outs.append(o)
         d["outputs"] = outs
     return d
@@ -800,7 +830,7 @@ def _upto(chain, after):
 def latency_report(doc, library, sample_rate=48000, block_samples=None, read_margin_samples=None):
     """Latence de chaque sortie : {id_sortie: {mode, latency_samples, latency_ms}}.
 
-    Ids de sortie : l'id du bus (si `output`, hors N-1), "<sid>/direct_out", "<sid>/mixminus_out".
+    Ids de sortie : l'id du bus (si `output`, hors N-1), "<sid>/<did>" (sortie directe), "<sid>/mixminus_out".
     Bypass d'un module : sans effet ici (le sec traverse la même ligne à retard : la latence est
     celle du module, bypassé ou non). Bus d'écoute : sorties « minimale » par nature (monitoring) ;
     ses sources (PFL de toutes les tranches/bus avant fader + repli) sont alignées ENTRE ELLES comme
@@ -875,9 +905,8 @@ def latency_report(doc, library, sample_rate=48000, block_samples=None, read_mar
         if b.get("output") and b["kind"] != "mixminus":
             outs.append((b["id"], b.get("compensation", "aligned"), bus_out(b["id"])))
     for s in strips:
-        d = s.get("direct_out")
-        if d:
-            outs.append((s["id"] + "/direct_out", d.get("compensation", "aligned"),
+        for d in s.get("direct_outs") or []:
+            outs.append(("%s/%s" % (s["id"], d["id"]), d.get("compensation", "aligned"),
                          tap(s, d["after"]) + lat(d.get("chain"))))
         mo = s.get("mixminus_out")
         if mo and mo.get("bus") in buses:
@@ -915,7 +944,7 @@ def param_paths(doc):
       strips.<sid>.chain.<eid>.params.bypass     (tout module)     strips.<sid>.mixminus_out.talk
       strips.<sid>.pfl  buses.<bid>.pfl          (s'il y a un bus d'écoute)     talkback.level_db | .dim_db
       buses.<lid>.level_db | dim | dim_db | mono | cut (bus d'écoute)     listen_mode
-      strips.<sid>.direct_out.chain.<eid>.params.<p>   strips.<sid>.mixminus_out.chain.<eid>.params.<p>
+      strips.<sid>.direct_outs.<did>.chain.<eid>.params.<p>   strips.<sid>.mixminus_out.chain.<eid>.params.<p>
       buses.<bid>.chain.<eid>.params.<p>         buses.<bid>.sources.<src_bus_id>.level_db
     Un module à groupes (eq4) donne params.<groupe>.<p>."""
     out = []
@@ -925,9 +954,10 @@ def param_paths(doc):
         out += ["%s.input.gain_db" % sp, "%s.input_b.gain_db" % sp, "%s.input_active" % sp]
         out += _chain_paths(sp, s.get("chain"))
         out += ["%s.sends.%s.%s" % (sp, x["id"], f) for x in s.get("sends", []) for f in ("level_db", "on")]
-        for key in ("direct_out", "mixminus_out"):
-            if s.get(key):
-                out += _chain_paths("%s.%s" % (sp, key), s[key].get("chain"))
+        for do in s.get("direct_outs") or []:
+            out += _chain_paths("%s.direct_outs.%s" % (sp, do["id"]), do.get("chain"))
+        if s.get("mixminus_out"):
+            out += _chain_paths("%s.mixminus_out" % sp, s["mixminus_out"].get("chain"))
         if s.get("mixminus_out"):
             out.append("%s.mixminus_out.talk" % sp)
         if has_listen:

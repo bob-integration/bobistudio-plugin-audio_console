@@ -351,6 +351,9 @@
   const compLabel = (m) => T("comp." + (m || "aligned"), ({ aligned: "aligné", minimal: "direct" })[m || "aligned"] || m);
   const busKindLabel = (k) => T("bus." + k, ({ group: "groupe", master: "master", aux: "aux", matrix: "matrice", mixminus: "N-1", listen: "écoute" })[k] || k);
   const rid = (p) => p + "_" + Math.random().toString(36).slice(2, 7);
+  // A direct output's name: its own label, else « Sortie directe N » (its rank on the strip).
+  const doutName = (s, d) => d.label || (T("direct", "Sortie directe") + ((s.direct_outs || []).length > 1
+    ? " " + ((s.direct_outs || []).indexOf(d) + 1) : ""));
 
   function summary(e) {
     const p = e.params || {};
@@ -479,9 +482,9 @@
         div("ac-tap-lbl", row, "↳ " + esc(busLabel(x.bus)));
         bindSend(div("ac-tap-ctl", row), base, x, "");
       });
-      if (o.direct_out && o.direct_out.after === after) {
-        div("ac-tap ac-tap--direct", chain, '<span class="ac-tap-lbl">↳ ' + esc(T("direct", "Sortie directe")) + "</span>");
-      }
+      (o.direct_outs || []).filter((d) => d.after === after).forEach((d) => {
+        div("ac-tap ac-tap--direct", chain, '<span class="ac-tap-lbl">↳ ' + esc(doutName(o, d)) + "</span>");
+      });
     };
     taps("input");
     (o.chain || []).forEach((e) => {
@@ -749,7 +752,8 @@
     }
     const lat = div("ac-chlat", bar);
     TEXTS.push(() => {
-      const L = STATE && STATE.latency, r = L && (L[o.id] || L[o.id + "/direct_out"] || L[o.id + "/mixminus_out"]);
+      const d0 = (o.direct_outs || [])[0];
+      const L = STATE && STATE.latency, r = L && (L[o.id] || (d0 && L[o.id + "/" + d0.id]) || L[o.id + "/mixminus_out"]);
       lat.textContent = r ? compLabel(r.mode) + " · " + num(r.latency_ms, { unit: "ms", precision: 1 }) : "";
     });
 
@@ -778,6 +782,8 @@
           const ab = BC().create("toggle", div("", row), { label: T("add_send", "Ajouter un départ"), mode: "momentary", size: "small" });
           CTLS.push(ab); ab.on("change", (on) => { if (on) addSend(sendTo); });
         }
+        const ad = BC().create("toggle", div("ac-adddout", pal), { label: T("add_direct", "Ajouter une sortie directe"), mode: "momentary", size: "small" });
+        CTLS.push(ad); ad.on("change", (on) => { if (on) addDirect(); });
       }
     }
 
@@ -806,10 +812,21 @@
         c.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/plain", "tap:" + x.id); ev.dataTransfer.effectAllowed = "move"; });
         t.appendChild(c);
       });
-      if (o.direct_out && o.direct_out.after === after) {
-        const c = div("ac-tapchip ac-tapchip--direct", t, esc(T("direct", "Sortie directe")));
-        void c;
-      }
+      (o.direct_outs || []).filter((d) => d.after === after).forEach((d) => {
+        const c = document.createElement("div");
+        c.setAttribute("role", "button"); c.tabIndex = 0;
+        c.className = "ac-tapchip ac-tapchip--direct" + (SEL && SEL.kind === "dout" && SEL.id === d.id ? " sel" : "");
+        c.draggable = !PUBLIC && !COARSE();
+        c.dataset.tap = d.id;
+        if (!PUBLIC && COARSE()) pointerDraggable(c, "dout:" + d.id, doutName(o, d));
+        c.innerHTML = '<span class="ac-tapchip-bus">↳ ' + esc(doutName(o, d)) + '</span><span class="ac-tapchip-lvl">' +
+          esc(compLabel(d.compensation)) + "</span>";
+        const pick = () => { SEL = { kind: "dout", id: d.id }; render(); };
+        c.addEventListener("click", pick);
+        c.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+        c.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/plain", "dout:" + d.id); ev.dataTransfer.effectAllowed = "move"; });
+        t.appendChild(c);
+      });
     };
     const dropOnBlock = (node, after) => {
       node.dataset.drop = after;
@@ -819,6 +836,7 @@
         ev.preventDefault(); node.classList.remove("over");
         const d = ev.dataTransfer.getData("text/plain");
         if (d.startsWith("tap:")) moveTap(d.slice(4), after);
+        else if (d.startsWith("dout:")) moveDirect(d.slice(5), after);
       });
     };
 
@@ -923,6 +941,16 @@
         CTLS.push(b); b.on("change", (on) => { if (on) removeSend(x.id); });
       }
       bindSend(div("ac-pctl", ctl), base, x, T("p.level_db", "Niveau"));
+    } else if (SEL.kind === "dout") {
+      const d = (o.direct_outs || []).find((x) => x.id === SEL.id);
+      if (!d) { SEL = null; return; }
+      div("ac-panel-title", head, esc(doutName(o, d)));
+      div("ac-panel-sub", head, esc(T("tap_after", "pris après") + " : " + tapLabel(o, d.after)));
+      if (!PUBLIC) {
+        const b = BC().create("toggle", div("", acts), { label: T("remove", "Retirer"), mode: "momentary", size: "small", tone: "danger" });
+        CTLS.push(b); b.on("change", (on) => { if (on) removeDirect(d.id); });
+      }
+      div("ac-panel-note", ctl, esc(T("dout_note", "Glissez la sortie sous un autre bloc pour changer son point de prélèvement. Elle se patche dans un flux de sortie.")));
     } else {
       div("ac-panel-title", head, esc(T("input", "Entrée")));
       div("ac-panel-sub", head, esc(o.input ? JSON.stringify(o.input) : ""));
@@ -973,7 +1001,7 @@
       if (i < 0 || c[i].kind !== "module") return false;
       const prev = i > 0 ? c[i - 1].id : "input";
       (it.sends || []).forEach((x) => { if (x.after === id) x.after = prev; });
-      if (it.direct_out && it.direct_out.after === id) it.direct_out.after = prev;
+      (it.direct_outs || []).forEach((d) => { if (d.after === id) d.after = prev; });
       c.splice(i, 1);
       SEL = null;
     });
@@ -1001,12 +1029,37 @@
       SEL = null;
     });
   }
+  // Direct outputs (0.4.12): as many as wanted, each at its tap point; created where the selection is.
+  function addDirect() {
+    editStructure((nd) => {
+      const it = curOf(nd), c = it.chain || [];
+      const after = SEL && SEL.kind === "block" ? SEL.id : (c.length ? c[c.length - 1].id : "input");
+      const d = { id: freshId("d", idsOf(nd)), label: "", after, chain: [], compensation: "aligned" };
+      (it.direct_outs = it.direct_outs || []).push(d);
+      SEL = { kind: "dout", id: d.id };
+    });
+  }
+  function moveDirect(id, after) {
+    editStructure((nd) => {
+      const d = (curOf(nd).direct_outs || []).find((x) => x.id === id);
+      if (!d || d.after === after) return false;
+      d.after = after;
+    });
+  }
+  function removeDirect(id) {
+    editStructure((nd) => {
+      const it = curOf(nd);
+      it.direct_outs = (it.direct_outs || []).filter((x) => x.id !== id);
+      SEL = null;
+    });
+  }
   function onDropGap(ev, idx) { dropPayload(ev.dataTransfer.getData("text/plain"), { gap: idx }); }
   function dropPayload(d, where) {
     if (where.gap != null) {
       if (d.startsWith("blk:")) moveBlockTo(d.slice(4), where.gap);
       else if (d.startsWith("mod:")) insertModule(d.slice(4), where.gap);
     } else if (where.after != null && d.startsWith("tap:")) moveTap(d.slice(4), where.after);
+    else if (where.after != null && d.startsWith("dout:")) moveDirect(d.slice(5), where.after);
   }
 
   // ★ HTML5 drag-and-drop does not work with a finger (measured on iPad, 2026-10-14: nothing moves).
@@ -1015,6 +1068,7 @@
   // it exactly as the HTML5 path would. Page scrolling is blocked only while something is held.
   const COARSE = () => !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
   let PD = null;
+  const TAPLIKE = (payload) => payload.startsWith("tap:") || payload.startsWith("dout:");   // dropped ON a block
   function pointerDraggable(el, payload, label) {
     el.classList.add("ac-pdrag");
     el.addEventListener("touchmove", (ev) => { if (PD) ev.preventDefault(); }, { passive: false });
@@ -1031,8 +1085,8 @@
       const track = (e) => {
         PD.ghost.style.left = (e.clientX + 14) + "px"; PD.ghost.style.top = (e.clientY + 10) + "px";
         const hit = document.elementFromPoint(e.clientX, e.clientY);
-        let t = hit && hit.closest && hit.closest(payload.startsWith("tap:") ? "[data-drop]" : "[data-gap]");
-        if (!t && !payload.startsWith("tap:") && ELV) {        // gaps are thin: take the nearest one on the row
+        let t = hit && hit.closest && hit.closest(TAPLIKE(payload) ? "[data-drop]" : "[data-gap]");
+        if (!t && !TAPLIKE(payload) && ELV) {        // gaps are thin: take the nearest one on the row
           let bd = 60;
           ELV.querySelectorAll("[data-gap]").forEach((g) => { const r = g.getBoundingClientRect(), d = Math.abs(e.clientX - (r.left + r.width / 2));
             if (e.clientY > r.top - 40 && e.clientY < r.bottom + 40 && d < bd) { bd = d; t = g; } });
@@ -1079,7 +1133,7 @@
     const out = {}, buses = {};
     (nd.buses || []).forEach((b) => { buses[b.id] = b; if (b.kind !== "mixminus") out[b.id] = b.width || 1; });
     (nd.strips || []).forEach((s) => {
-      if (s.direct_out) out[s.id + "/direct_out"] = s.width || 1;
+      (s.direct_outs || []).forEach((d) => { out[s.id + "/" + d.id] = s.width || 1; });
       if (s.mixminus_out && buses[s.mixminus_out.bus]) out[s.id + "/mixminus_out"] = buses[s.mixminus_out.bus].width || 1;
     });
     return out;
@@ -1214,7 +1268,7 @@
         // Arrives MUTED: a strip that appears on a master must not go on air before someone decides it.
         const s = { id: freshId("s", taken), label, short: "", width: w,
           input: { kind: "flow", flow: "", channels: w === 2 ? [0, 1] : [0] },
-          chain: fixedChain(taken, ["trim", "mute", "fader", "pan"], true), sends: [], direct_out: null, mixminus_out: null };
+          chain: fixedChain(taken, ["trim", "mute", "fader", "pan"], true), sends: [], direct_outs: [], mixminus_out: null };
         // ... with a send to the first master, else it would stay silent once opened.
         if (master) s.sends.push({ id: freshId("x", taken), bus: master.id, after: mixTap(s), level_db: 0 });
         news.push(s);
@@ -1232,7 +1286,7 @@
       c.id = freshId("s", taken);
       reid(c.chain);
       (c.sends || []).forEach((x) => { x.id = freshId("x", taken); if (map[x.after]) x.after = map[x.after]; });
-      if (c.direct_out) { if (map[c.direct_out.after]) c.direct_out.after = map[c.direct_out.after]; reid(c.direct_out.chain); }
+      (c.direct_outs || []).forEach((d) => { d.id = freshId("d", taken); if (map[d.after]) d.after = map[d.after]; reid(d.chain); });
       if (c.mixminus_out) { reid(c.mixminus_out.chain); c.mixminus_out.talk = false; }
       const m = elOf(c, "mute"); if (m) m.params = Object.assign({}, m.params, { on: true });   // arrives muted, like an added one
       c.pfl = false; c.short = "";
@@ -1317,7 +1371,7 @@
     if (coll === "strips") {
       const s = nd.strips.find((x) => x.id === id);
       if (s.input.kind === "flow" && s.input.flow) out.push(fmt(T("cfg.imp_input", "son entrée ({f}) est débranchée"), { f: s.input.flow }));
-      if (s.direct_out) out.push(T("cfg.imp_direct", "sa sortie directe disparaît : ce qui la reçoit perd sa source"));
+      if ((s.direct_outs || []).length) out.push(fmt(T("cfg.imp_directs", "ses sorties directes ({n}) disparaissent du patch"), { n: s.direct_outs.length }));
       if (s.mixminus_out) out.push(T("cfg.imp_nm", "sa sortie N-1 disparaît : ce qui la reçoit perd sa source"));
     } else {
       const b = nd.buses.find((x) => x.id === id);
@@ -1474,7 +1528,7 @@
     if (lst && master) lst.fallback = master.id;
     nd.strips = t.strips.map(([label, w]) => {
       const s = { id: freshId("s", taken), label, short: "", width: w, input: { kind: "flow", flow: "", channels: w === 2 ? [0, 1] : [0] },
-        chain: fixedChain(taken, ["trim", "mute", "fader", "pan"], true), sends: [], direct_out: null, mixminus_out: null };
+        chain: fixedChain(taken, ["trim", "mute", "fader", "pan"], true), sends: [], direct_outs: [], mixminus_out: null };
       if (master) s.sends.push({ id: freshId("x", taken), bus: master.id, after: mixTap(s), level_db: 0 });
       return s;
     });
@@ -1503,7 +1557,7 @@
       const lost = [];
       if (DOC.strips.length) lost.push(fmt(T("tpl.lose_strips", "{n} tranche(s) actuelle(s) remplacée(s)"), { n: DOC.strips.length }));
       if (DOC.buses.length) lost.push(fmt(T("tpl.lose_buses", "{n} bus actuel(s) remplacé(s)"), { n: DOC.buses.length }));
-      const outs = DOC.buses.filter((b) => b.output && b.kind !== "mixminus").length + DOC.strips.filter((s) => s.direct_out).length + DOC.strips.filter((s) => s.mixminus_out).length;
+      const outs = (DOC.outputs || []).length + DOC.buses.filter((b) => b.expose).length;   // the PUBLISHED flows
       if (outs) lost.push(fmt(T("tpl.lose_outs", "{n} flux de sortie disparaissent : ce qui les reçoit perd sa source"), { n: outs }));
       const wired = DOC.strips.filter((s) => s.input && s.input.flow).length;
       if (wired) lost.push(fmt(T("tpl.lose_wires", "{n} entrée(s) câblée(s) débranchée(s)"), { n: wired }));
@@ -2030,10 +2084,18 @@
     if (kind === "ok") setTimeout(() => { if (notice && notice.lines === lines) hideNotice(); }, 4000);
   }
   function hideNotice() { notice = null; const n = document.getElementById("ac-notice"); if (n) { n.hidden = true; n.innerHTML = ""; } }
+  // A latency-report id in words: "<sid>/<did>" → « Strip · Direct out », "<sid>/mixminus_out" → « Strip · N-1 ».
+  function sigName(oid) {
+    const [sid, sub] = oid.split("/"), s = (DOC.strips || []).find((x) => x.id === sid);
+    if (!sub) { const b = (DOC.buses || []).find((x) => x.id === oid); return b ? (b.label || b.id) : oid; }
+    if (!s) return oid;
+    const d = (s.direct_outs || []).find((x) => x.id === sub);
+    return (s.label || s.id) + " · " + (d ? doutName(s, d) : sub === "mixminus_out" ? T("bus.mixminus", "N-1") : sub);
+  }
   function askJumps(jumps) {
     return new Promise((resolve) => {
       const lines = [T("jump_title", "Cette modification décale la latence de sortie :")].concat(jumps.map((j) =>
-        (j.output || "") + " : " + num(j.before_ms, { unit: "ms", precision: 1 }) + " → " + num(j.after_ms, { unit: "ms", precision: 1 })));
+        sigName(j.output || "") + " : " + num(j.before_ms, { unit: "ms", precision: 1 }) + " → " + num(j.after_ms, { unit: "ms", precision: 1 })));
       showNotice("warn", lines, [
         { label: T("accept_jump", "Accepter le saut"), tone: "warn", fn: () => { hideNotice(); resolve(true); } },
         { label: T("cancel", "Annuler"), fn: () => { hideNotice(); resolve(false); } }]);

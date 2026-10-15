@@ -4,7 +4,10 @@ Console de mixage audio modulaire sur le bus MXL. La console est un **document**
 chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties existantes.
 
 - Entrées : flux audio MXL lus à un index TAI commun, ou générateur interne (1 kHz, bruit rose).
-- Sorties : un flux MXL par bus marqué `output`, par sortie directe et par sortie N-1, nommé `<hôte>_<id>`.
+- Sorties : des flux de 8 canaux remplis par un patch (bus, sorties directes, retours N-1), plus les
+  masters et l'écoute exposés directement ; nommés `<hôte>_<id>`.
+- Sorties directes : autant qu'on veut par tranche, chacune à son point de prélèvement (Ordre du signal :
+  « Ajouter une sortie directe », puis glisser la pastille sous un autre bloc). Chacune se patche à part.
 - Latence : chaque sortie publie sa latence et son mode (aligné / minimal) dans `/state`.
 - Une entrée absente ou en retard donne du silence pour la tranche et incrémente son compteur ; rien ne bloque.
 - Composition : vue **Configuration** (droit `console.build`) — la FORME de la console, pas

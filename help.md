@@ -4,7 +4,10 @@ A modular audio mixing console on the MXL bus. The console is a **document** (st
 ordered processing chains), applied live without cutting existing outputs.
 
 - Inputs: MXL audio flows read at one common TAI index, or an internal generator (1 kHz, pink noise).
-- Outputs: one MXL flow per bus marked `output`, per direct out and per N-1 out, named `<hostname>_<id>`.
+- Outputs: 8-channel flows filled by a patch (buses, direct outs, N-1 returns), plus masters and the
+  listen bus exposed directly; named `<hostname>_<id>`.
+- Direct outs: as many as wanted per strip, each at its own tap point (Signal order: « Add a direct
+  output », then drag the chip under another block). Each is patched on its own.
 - Latency: every output reports its latency and mode (aligned / minimal) in `/state`.
 - A missing or late input gives silence for that strip and increments its counter; nothing blocks.
 - Composition: **Configuration** view (`console.build` permission) — the SHAPE of the console, not

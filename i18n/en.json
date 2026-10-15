@@ -312,5 +312,8 @@
   "plugin.audio_console.cfg.in_n": "Input",
   "plugin.audio_console.cfg.in_hint": "A port = one 8-channel flow received by the console. Wire it on the Cables page; strip inputs take their channels from it. Re-wiring the port follows everywhere.",
   "plugin.audio_console.cfg.imp_port": "this flow no longer reaches the console",
-  "plugin.audio_console.cfg.imp_port_users": "{n} input(s) lose their source: {l}"
+  "plugin.audio_console.cfg.imp_port_users": "{n} input(s) lose their source: {l}",
+  "plugin.audio_console.add_direct": "Add a direct output",
+  "plugin.audio_console.dout_note": "Drag the output under another block to change its tap point. It is patched into an output flow.",
+  "plugin.audio_console.cfg.imp_directs": "its direct outputs ({n}) leave the patch"
 }

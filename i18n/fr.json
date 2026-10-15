@@ -311,5 +311,8 @@
   "plugin.audio_console.cfg.in_n": "Entrée",
   "plugin.audio_console.cfg.in_hint": "Une prise = un flux de 8 canaux reçu par la console. On la branche sur la page Câbles ; les entrées des tranches y prennent leurs canaux. Rebrancher la prise suit partout.",
   "plugin.audio_console.cfg.imp_port": "ce flux n'arrive plus à la console",
-  "plugin.audio_console.cfg.imp_port_users": "{n} entrée(s) perdent leur source : {l}"
+  "plugin.audio_console.cfg.imp_port_users": "{n} entrée(s) perdent leur source : {l}",
+  "plugin.audio_console.add_direct": "Ajouter une sortie directe",
+  "plugin.audio_console.dout_note": "Glissez la sortie sous un autre bloc pour changer son point de prélèvement. Elle se patche dans un flux de sortie.",
+  "plugin.audio_console.cfg.imp_directs": "ses sorties directes ({n}) disparaissent du patch"
 }

@@ -1,6 +1,11 @@
 {
-  "version": "0.4.11",
+  "version": "0.4.12",
   "changelog": [
+    {
+      "version": "0.4.12",
+      "date": "2026-10-15",
+      "notes": "Sorties directes multiples : `direct_out` (une au plus) devient `direct_outs`, une liste de {id d_*, label, after, chain, compensation} — autant qu'on veut par tranche, chacune à son point de prélèvement, avec sa chaîne et sa compensation. Signal « <tranche>/<sortie> » dans le patch des flux de sortie ; chemins de réglage strips.<id>.direct_outs.<id>.chain… (macros : une entrée par sortie, nommée). Document d'avant migré : la sortie unique devient une liste d'une sortie, réglages conservés, et le patch qui la désignait la suit. Ordre du signal : « Ajouter une sortie directe » (après le bloc sélectionné), pastille par sortie, à glisser sous un autre bloc (appui long au doigt), Retirer. Correctifs : après un déploiement, l'orchestrateur relit le document canonique et le persiste (la page Câbles et les macros ne montrent plus l'ancienne forme jusqu'à la première modification) — un conteneur qui a refusé son document n'écrase rien ; « Gabarits » annonce le bon nombre de flux publiés ; les sauts de latence nomment les sorties."
+    },
     {
       "version": "0.4.11",
       "date": "2026-10-15",

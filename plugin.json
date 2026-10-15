@@ -3,7 +3,7 @@
   "type": "audio_console",
   "label": "Console audio",
   "runtime": "docker",
-  "version": "0.4.11",
+  "version": "0.4.12",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -155,7 +155,7 @@
               "level_db": 0.0
             }
           ],
-          "direct_out": null,
+          "direct_outs": [],
           "mixminus_out": {
             "bus": "b_nm1",
             "chain": [],
@@ -218,7 +218,7 @@
               "level_db": 0.0
             }
           ],
-          "direct_out": null,
+          "direct_outs": [],
           "mixminus_out": null
         },
         {
@@ -261,7 +261,7 @@
               "level_db": 0.0
             }
           ],
-          "direct_out": null,
+          "direct_outs": [],
           "mixminus_out": null
         }
       ],
@@ -425,7 +425,7 @@
                 "level_db": 0.0
               }
             ],
-            "direct_out": null,
+            "direct_outs": [],
             "mixminus_out": {
               "bus": "b_nm1",
               "chain": [],
@@ -488,7 +488,7 @@
                 "level_db": 0.0
               }
             ],
-            "direct_out": null,
+            "direct_outs": [],
             "mixminus_out": null
           },
           {
@@ -531,7 +531,7 @@
                 "level_db": 0.0
               }
             ],
-            "direct_out": null,
+            "direct_outs": [],
             "mixminus_out": null
           }
         ],
@@ -858,8 +858,9 @@
               }
             },
             {
-              "object": "direct_out",
+              "list": "direct_outs",
               "label": "Sortie directe",
+              "label_field": "label",
               "children": [
                 {
                   "chain": "chain"
