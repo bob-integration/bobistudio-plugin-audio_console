@@ -144,7 +144,7 @@ def main(block=True):
         pass
     ctl = control.Control(cons, PLUGIN_VERSION, HOSTNAME)
     if set(ENDPOINTS) != set(control.SERVED):
-        log("ATTENTION : endpoints du script et de control.py différents : %s" % sorted(set(ENDPOINTS) ^ set(control.SERVED)))
+        log("WARNING: script and control.py endpoints differ: %s" % sorted(set(ENDPOINTS) ^ set(control.SERVED)))
     threading.Thread(target=cons.run_forever, daemon=True).start()
     threading.Thread(target=cons.run_pacer, daemon=True).start()
     threading.Thread(target=cons.run_janitor, daemon=True).start()   # plans retirés, ramasse-miettes hors du fil audio
@@ -153,7 +153,7 @@ def main(block=True):
                        lambda p, b: ok(p))
     s2 = control.serve(int(CONFIG.get("control_port", 8082)), ctl.get, ctl.post,
                        open_stream=ctl.open_listen, post_raw=ctl.post_raw)
-    log("%s démarrée : %d tranche(s), %d bus, bloc %d, noyau %s"
+    log("%s started: %d strip(s), %d bus(es), block %d, kernel %s"
         % (PLUGIN_VERSION, len(cons.doc()["strips"]), len(cons.doc()["buses"]),
            cons.plan.B, info.get("arch")))
     if not block:

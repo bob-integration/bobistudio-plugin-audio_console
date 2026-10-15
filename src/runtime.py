@@ -254,7 +254,7 @@ class Console:
                 key = traceback.format_exc().splitlines()[-1]
                 if key not in self._err_seen and len(self._err_seen) < 20:
                     self._err_seen.add(key)
-                    self.log("audio_console: erreur de boucle\n" + traceback.format_exc())
+                    self.log("audio_console: loop error\n" + traceback.format_exc())
                 self._stop.wait(0.2)
         self.running = False
 
