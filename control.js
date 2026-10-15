@@ -520,24 +520,6 @@
     const pt = (DOC.inputs || []).find((x) => x.id === inp.src);
     return pt ? (pt.label || pt.flow || pt.id) + " · " + chText(inp.channels || [0]) : T("cfg.no_src", "— aucune");
   }
-  function inputLines(o) {
-    const act = o.input_active || "a";
-    return [["a", o.input], ["b", o.input_b]].map(([k, inp]) => '<span class="ac-blk-in' + (act === k ? " ac-blk-in--on ac-blk-in--" + k : "") + '">' +
-      '<b>' + k.toUpperCase() + "</b> " + esc(srcText(inp)) + "</span>").join("") +
-      (o.gen && o.gen.on ? '<span class="ac-blk-gen">' + esc(T("gen.short", "GÉN")) + " · " + esc(o.gen.sig === "pink" ? T("gen.pink", "Bruit rose") : T("gen.tone", "1 kHz")) + "</span>" : "");
-  }
-  function inputControls(host, o, base) {
-    const r = div("ac-gen-row", host);
-    bindParam("buttons", div("", r), { label: T("in.active", "Entrée en service"), value: "a",
-      options: [{ value: "a", label: "A · " + srcText(o.input) }, { value: "b", label: "B · " + srcText(o.input_b) }] },
-      base + ".input_active", { k: "input_active", type: "enum" });
-    const g = div("ac-gen-row", host);
-    const SP_IN_GAIN = { k: "gain_db", min: -40, max: 40, step: 0.1, unit: "dB", def: 0 };
-    bindParam("knob", div("", g), knobOpts(SP_IN_GAIN, { label: T("in.gain_a", "Gain A") }), base + ".input.gain_db", SP_IN_GAIN);
-    bindParam("knob", div("", g), knobOpts(SP_IN_GAIN, { label: T("in.gain_b", "Gain B") }), base + ".input_b.gain_db", SP_IN_GAIN);
-    if (o.gen) genControls(host, base);
-    div("ac-panel-note", host, esc(T("in.note", "A = entrée principale, B = secours, chacune avec son gain. La bascule se fait en fondu de 20 ms, jamais toute seule. Les sources se patchent dans Configuration → Patch ; le générateur remplace l'entrée sans toucher au patch.")));
-  }
 
   // Generator overlay (0.4.17): on a strip it replaces the input (through the chain and fader), on a bus it
   // replaces the output after its chain. Everything live; off, it costs nothing.
@@ -975,20 +957,60 @@
       });
     };
 
-    // Input block.
-    const inb = div("ac-col-blk", row);
-    const inBlock = div("ac-blk ac-blk--input" + (SEL && SEL.kind === "input" ? " sel" : ""), inb,
-      '<span class="ac-blk-k">' + esc(T("input", "Entrée")) + "</span>" + (o.input ? inputLines(o) :
-      '<span class="ac-blk-n">' + esc(busKindLabel(o.kind)) + "</span>"));
+    // Input. A strip: TWO input blocks (A main, B backup) and the generator, then a SWITCH that feeds the
+    // chain — a touch on it switches A ↔ B live (20 ms crossfade) ; the generator, when on, takes over
+    // (overlay). A bus: one block naming its kind.
+    const inb = div("ac-col-blk" + (o.input ? " ac-col-in" : ""), row);
+    let inBlock;
     if (o.input) {
-      // A / B and the generator are LIVE settings (no new version, no redraw): follow them here
-      let last = inputLines(o);
-      SYNC.push(() => { const cur = curOf(DOC); if (!cur || !cur.input) return; const h = inputLines(cur);
-        if (h !== last) { last = h; inBlock.innerHTML = '<span class="ac-blk-k">' + esc(T("input", "Entrée")) + "</span>" + h; } });
-      inBlock.setAttribute("role", "button"); inBlock.tabIndex = 0;
-      const pickIn = () => { SEL = { kind: "input", id: o.id }; render(); };
-      inBlock.addEventListener("click", pickIn);
-      inBlock.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pickIn(); } });
+      const srcBlock = (kind, title) => {
+        const b = div("ac-blk ac-blk--input ac-blk--src" + (SEL && SEL.kind === kind && SEL.id === o.id ? " sel" : ""), inb);
+        b.setAttribute("role", "button"); b.tabIndex = 0; b.title = title;
+        const pick = () => { SEL = { kind, id: o.id }; render(); };
+        b.addEventListener("click", pick);
+        b.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+        return b;
+      };
+      const bA = srcBlock("in_a", T("in.a", "Entrée A")), bB = srcBlock("in_b", T("in.b", "Entrée B")), bG = srcBlock("gen", T("gen.title", "Générateur"));
+      const sw = div("ac-switch", row);
+      sw.setAttribute("role", "switch");
+      sw.tabIndex = PUBLIC ? -1 : 0;
+      const paint = (cur) => {
+        const act = cur.input_active || "a", gen = !!(cur.gen && cur.gen.on);
+        const gA = (cur.input || {}).gain_db, gB = (cur.input_b || {}).gain_db;
+        const gl = (g) => (g ? " · " + num(g, { unit: "dB", precision: 1 }) : "");
+        bA.innerHTML = '<span class="ac-blk-k">' + esc(T("in.a", "Entrée A")) + '</span><span class="ac-blk-n">' + esc(srcText(cur.input)) + "</span>" +
+          '<span class="ac-blk-sum">' + esc(T("in.main", "principale") + gl(gA)) + "</span>";
+        bB.innerHTML = '<span class="ac-blk-k">' + esc(T("in.b", "Entrée B")) + '</span><span class="ac-blk-n">' + esc(srcText(cur.input_b)) + "</span>" +
+          '<span class="ac-blk-sum">' + esc(T("in.backup", "secours") + gl(gB)) + "</span>";
+        bG.innerHTML = '<span class="ac-blk-k">' + esc(T("gen.title", "Générateur")) + '</span><span class="ac-blk-n">' +
+          esc(cur.gen ? (cur.gen.sig === "pink" ? T("gen.pink", "Bruit rose") : T("gen.tone", "1 kHz")) : "—") + "</span>" +
+          '<span class="ac-blk-sum">' + esc(cur.gen ? (gen ? T("gen.on_air", "en service") : T("gen.off", "coupé")) + " · " + num(cur.gen.level_dbfs, { unit: "dBFS", precision: 1 }) : "") + "</span>";
+        bA.classList.toggle("ac-blk--live", !gen && act === "a"); bB.classList.toggle("ac-blk--live", !gen && act === "b");
+        bG.classList.toggle("ac-blk--live", gen); bG.classList.toggle("ac-blk--off", !gen);
+        // geometry in tenths of rem: blocks 4.2 rem high, 0.35 rem apart, the chain line 2.1 rem from the top
+        const y = { a: 21, b: 66.5, g: 112 }, on = gen ? "g" : act;
+        sw.innerHTML = '<svg viewBox="0 0 26 133" aria-hidden="true">' + ["a", "b", "g"].map((k) => k === on ? "" :
+          '<line class="ac-sw-idle" x1="0" y1="' + y[k] + '" x2="7" y2="' + y[k] + '"/>').join("") +
+          '<line class="ac-sw-on" x1="0" y1="' + y[on] + '" x2="7" y2="' + y[on] + '"/><line class="ac-sw-on" x1="7" y1="' + y[on] + '" x2="19" y2="21"/>' +
+          '<line class="ac-sw-on" x1="19" y1="21" x2="26" y2="21"/><circle class="ac-sw-dot" cx="19" cy="21" r="2"/></svg>' +
+          '<span class="ac-sw-lab">' + (gen ? esc(T("gen.short", "GÉN")) : act.toUpperCase()) + "</span>";
+        const tip = gen ? fmt(T("in.sw_gen", "Le générateur a la main (le couper rend l'entrée {x})"), { x: act.toUpperCase() })
+          : fmt(T("in.sw_tip", "Entrée {x} en service — toucher pour basculer"), { x: act.toUpperCase() });
+        sw.title = tip; sw.setAttribute("aria-label", tip); sw.setAttribute("aria-checked", act === "b" ? "true" : "false");
+      };
+      let last = "";
+      const refresh = () => { const cur = curOf(DOC); if (!cur || !cur.input) return;
+        const k = JSON.stringify([cur.input_active, cur.gen, (cur.input || {}).gain_db, (cur.input_b || {}).gain_db]); if (k !== last) { last = k; paint(cur); } };
+      refresh(); SYNC.push(refresh);
+      const flip = () => { if (PUBLIC || CURDIS) return; const cur = curOf(DOC); const v = (cur.input_active || "a") === "a" ? "b" : "a";
+        setAt(DOC, baseOf(it) + ".input_active", v); sendSet(baseOf(it) + ".input_active", v); last = ""; refresh(); };
+      sw.addEventListener("click", flip);
+      sw.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); flip(); } });
+      inBlock = bA;
+    } else {
+      inBlock = div("ac-blk ac-blk--input", inb, '<span class="ac-blk-k">' + esc(T("input", "Entrée")) + '</span><span class="ac-blk-n">' +
+        esc(busKindLabel(o.kind)) + "</span>");
     }
     dropOnBlock(inBlock, "input");
     tapsUnder(inb, "input");
@@ -1110,9 +1132,23 @@
       div("ac-panel-note", ctl, esc(o.meter_after == null
         ? T("vu.note_general", "Ce vu-mètre suit le réglage général. Glissez-le sur un autre bloc pour le placer à la main (il mesure juste après ce bloc).")
         : T("vu.note_own", "Placé à la main : le réglage général ne le déplace pas.")));
+    } else if ((SEL.kind === "in_a" || SEL.kind === "in_b") && o.input) {
+      const ab = SEL.kind === "in_a" ? "a" : "b", key = ab === "a" ? "input" : "input_b";
+      div("ac-panel-title", head, esc(T("in." + ab, ab === "a" ? "Entrée A" : "Entrée B")));
+      div("ac-panel-sub", head, esc(srcText(o[key])));
+      if (!PUBLIC) {
+        const b = BC().create("toggle", div("", acts), { label: fmt(T("in.use", "Mettre {x} en service"), { x: ab.toUpperCase() }), mode: "momentary", size: "small", tone: "ok" });
+        CTLS.push(b); b.on("change", (on) => { if (on) { setAt(DOC, base + ".input_active", ab); sendSet(base + ".input_active", ab); } });
+      }
+      const SP_IN_GAIN = { k: "gain_db", min: -40, max: 40, step: 0.1, unit: "dB", def: 0 };
+      bindParam("knob", div("ac-pctl", ctl), knobOpts(SP_IN_GAIN, { label: T("in.gain", "Gain") }), base + "." + key + ".gain_db", SP_IN_GAIN);
+      div("ac-panel-note", ctl, esc(T("in.note2", "Chaque entrée a son gain. Le commutateur bascule en fondu de 20 ms, jamais tout seul. La source se patche dans Configuration → Patch.")));
+    } else if (SEL.kind === "gen" && o.gen) {
+      div("ac-panel-title", head, esc(T("gen.title", "Générateur")));
+      genControls(ctl, base);
+      div("ac-panel-note", ctl, esc(T("gen.note", "En service, il remplace l'entrée (A ou B) et traverse toute la chaîne ; le patch ne bouge pas.")));
     } else {
       div("ac-panel-title", head, esc(T("input", "Entrée")));
-      if (o.input) inputControls(ctl, o, base);
     }
   }
   // Insert: name, Actif / Inactif (live), return port + channels and external latency (structure).

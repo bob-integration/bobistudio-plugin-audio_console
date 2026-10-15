@@ -487,5 +487,17 @@
   "plugin.audio_console.in.active": "Input in use",
   "plugin.audio_console.in.gain_a": "Gain A",
   "plugin.audio_console.in.gain_b": "Gain B",
-  "plugin.audio_console.in.note": "A = main input, B = backup, each with its own gain. Switching is a 20 ms crossfade, never automatic. Sources are patched in Configuration → Patch; the generator replaces the input without touching the patch."
+  "plugin.audio_console.in.note": "A = main input, B = backup, each with its own gain. Switching is a 20 ms crossfade, never automatic. Sources are patched in Configuration → Patch; the generator replaces the input without touching the patch.",
+  "plugin.audio_console.in.a": "Input A",
+  "plugin.audio_console.in.b": "Input B",
+  "plugin.audio_console.in.main": "main",
+  "plugin.audio_console.in.backup": "backup",
+  "plugin.audio_console.gen.on_air": "on",
+  "plugin.audio_console.gen.off": "off",
+  "plugin.audio_console.in.sw_gen": "The generator has the hand (switching it off gives back input {x})",
+  "plugin.audio_console.in.sw_tip": "Input {x} in use — touch to switch",
+  "plugin.audio_console.in.use": "Put {x} in use",
+  "plugin.audio_console.in.gain": "Gain",
+  "plugin.audio_console.in.note2": "Each input has its own gain. The switch crossfades in 20 ms, never by itself. The source is patched in Configuration → Patch.",
+  "plugin.audio_console.gen.note": "When on, it replaces the input (A or B) and goes through the whole chain; the patch does not move."
 }

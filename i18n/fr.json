@@ -486,5 +486,17 @@
   "plugin.audio_console.in.active": "Entrée en service",
   "plugin.audio_console.in.gain_a": "Gain A",
   "plugin.audio_console.in.gain_b": "Gain B",
-  "plugin.audio_console.in.note": "A = entrée principale, B = secours, chacune avec son gain. La bascule se fait en fondu de 20 ms, jamais toute seule. Les sources se patchent dans Configuration → Patch ; le générateur remplace l'entrée sans toucher au patch."
+  "plugin.audio_console.in.note": "A = entrée principale, B = secours, chacune avec son gain. La bascule se fait en fondu de 20 ms, jamais toute seule. Les sources se patchent dans Configuration → Patch ; le générateur remplace l'entrée sans toucher au patch.",
+  "plugin.audio_console.in.a": "Entrée A",
+  "plugin.audio_console.in.b": "Entrée B",
+  "plugin.audio_console.in.main": "principale",
+  "plugin.audio_console.in.backup": "secours",
+  "plugin.audio_console.gen.on_air": "en service",
+  "plugin.audio_console.gen.off": "coupé",
+  "plugin.audio_console.in.sw_gen": "Le générateur a la main (le couper rend l'entrée {x})",
+  "plugin.audio_console.in.sw_tip": "Entrée {x} en service — toucher pour basculer",
+  "plugin.audio_console.in.use": "Mettre {x} en service",
+  "plugin.audio_console.in.gain": "Gain",
+  "plugin.audio_console.in.note2": "Chaque entrée a son gain. Le commutateur bascule en fondu de 20 ms, jamais tout seul. La source se patche dans Configuration → Patch.",
+  "plugin.audio_console.gen.note": "En service, il remplace l'entrée (A ou B) et traverse toute la chaîne ; le patch ne bouge pas."
 }

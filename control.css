@@ -427,3 +427,18 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .ac-blk-in--b { box-shadow: inset 0 -2px 0 var(--accent); }
 .ac-blk-gen { display: inline-block; margin-top: 0.15rem; padding: 0 0.3rem; border-radius: 2px; font-size: 0.72em; font-weight: 700;
   letter-spacing: 0.05em; color: var(--bg, #111); background: var(--accent); }
+
+/* Strip input: A, B and the generator stacked, then the switch feeding the chain */
+.ac-col-in { gap: 0.35rem; }
+.ac-blk--src { height: 4.2rem; min-height: 4.2rem; cursor: pointer; overflow: hidden; }
+.ac-blk--src .ac-blk-n, .ac-blk--src .ac-blk-sum { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ac-blk--src.ac-blk--off { border-style: dashed; opacity: 0.75; }
+.ac-blk--live { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.ac-switch { flex: none; position: relative; width: 2.6rem; height: 13.3rem; cursor: pointer; color: var(--accent); }
+.ac-switch svg { position: absolute; inset: 0; width: 2.6rem; height: 13.3rem; overflow: visible; }
+.ac-switch .ac-sw-on { stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; }
+.ac-switch .ac-sw-idle { stroke: var(--border); stroke-width: 1.2; stroke-linecap: round; }
+.ac-switch .ac-sw-dot { fill: var(--accent); }
+.ac-sw-lab { position: absolute; left: 0.2rem; top: 2.6rem; font-size: 0.7em; font-weight: 700; letter-spacing: 0.04em; }
+.ac-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-small); }
+@media (pointer: coarse) { .ac-switch { width: 44px; } .ac-switch svg { width: 44px; } }
