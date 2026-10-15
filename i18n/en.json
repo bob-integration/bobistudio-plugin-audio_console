@@ -499,5 +499,20 @@
   "plugin.audio_console.in.use": "Put {x} in use",
   "plugin.audio_console.in.gain": "Gain",
   "plugin.audio_console.in.note2": "Each input has its own gain. The switch crossfades in 20 ms, never by itself. The source is patched in Configuration → Patch.",
-  "plugin.audio_console.gen.note": "When on, it replaces the input (A or B) and goes through the whole chain; the patch does not move."
+  "plugin.audio_console.gen.note": "When on, it replaces the input (A or B) and goes through the whole chain; the patch does not move.",
+  "plugin.audio_console.verr.text_too_long": "text too long ({0} characters at most)",
+  "plugin.audio_console.gen.voice": "Voice",
+  "plugin.audio_console.ident.err": "Announcement failed",
+  "plugin.audio_console.ident.install_hint": "Settings → Speech synthesis",
+  "plugin.audio_console.ident.err_tts_not_installed": "Speech synthesis not installed",
+  "plugin.audio_console.ident.say": "Announce",
+  "plugin.audio_console.ident.long": "Long name",
+  "plugin.audio_console.ident.short": "Short name",
+  "plugin.audio_console.ident.custom": "Text",
+  "plugin.audio_console.ident.text": "Announced text",
+  "plugin.audio_console.ident.lang": "Language",
+  "plugin.audio_console.ident.err_synthesis_failed": "Synthesis failed",
+  "plugin.audio_console.ident.err_unreachable": "Console unreachable",
+  "plugin.audio_console.ident.err_refused": "The console refused the announcement",
+  "plugin.audio_console.ident.err_forbidden": "Outside your zones"
 }

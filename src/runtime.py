@@ -118,6 +118,8 @@ class Console:
         self.running = False
         self.pacer = mxl_io.Pacer(io)
         self.listen_hubs = {}                      # /listen.pcm?bus= : sortie d'un bus d'écoute vers le navigateur
+        self.voices = {}                           # id du nœud -> {key, clip, pos} : identification vocale
+        self.voice_lock = threading.Lock()
         self.hubs_lock = threading.Lock()
         self.talk_jb = mxl_io.TalkJitter()         # /talk.pcm : micro du navigateur (ordre « web »)
         self.margin = lib["console"]["read_margin_samples"]
@@ -173,6 +175,40 @@ class Console:
             d = self._latest().doc
             return cm.live_mirror(d) if live else cm.without_momentary(d)
 
+    # ------------------------------------------------------------------ identification vocale
+    def set_voice(self, nid, key, pcm):
+        """Clip d'identification vocale du nœud `nid` (float32 48 kHz mono, crête 1,0), synthétisé par
+        l'orchestrateur (service tts). Une seconde de silence est ajoutée : l'annonce respire en boucle.
+        pcm vide = retirer. La lecture reprend au début."""
+        import numpy as np
+        with self.voice_lock:
+            if pcm is None or not len(pcm):
+                self.voices.pop(nid, None)
+                return
+            clip = np.concatenate([np.asarray(pcm, np.float32), np.zeros(FS, np.float32)])
+            self.voices[nid] = {"key": key, "clip": clip, "pos": 0}
+
+    def voices_state(self):
+        with self.voice_lock:
+            return {nid: {"key": v["key"], "seconds": round(len(v["clip"]) / FS, 2)} for nid, v in self.voices.items()}
+
+    def _voice_block(self, flow, plan, B):
+        """Bloc suivant du clip, au niveau du générateur ; None (= silence) sans clip ou hors du signal « voix »."""
+        nid = flow[len(engine.VOICE_PREFIX):]
+        g = plan.voice_feeds.get(flow)
+        v = self.voices.get(nid)
+        if v is None or g is None or g.get("sig") != "voice":
+            return None
+        import numpy as np
+        clip, p = v["clip"], v["pos"]
+        n = len(clip)
+        if p + B <= n:
+            blk = clip[p:p + B]
+        else:
+            blk = np.concatenate([clip[p:], clip[:B - (n - p)]])
+        v["pos"] = (p + B) % n
+        return (blk * engine.db_lin(g.get("level_dbfs", -18.0)))[None, :].astype(np.float32)
+
     def listen_hub(self, lid):
         """Diffuseur /listen.pcm du bus d'écoute `lid` (créé au premier écouteur)."""
         with self.hubs_lock:
@@ -214,6 +250,11 @@ class Console:
         for flow in plan.inputs_needed:
             if flow == engine.WEB_FLOW:             # ordre web : tampon de gigue, pas un flux MXL (silence si inactif)
                 inputs[flow] = self.talk_jb.pull(B)[None, :]
+                continue
+            if flow.startswith(engine.VOICE_PREFIX):  # identification vocale : le clip du nœud, en boucle
+                blk = self._voice_block(flow, plan, B)
+                if blk is not None:
+                    inputs[flow] = blk
                 continue
             a = io.read(flow, self.r0, B)
             if a is not None:
@@ -508,6 +549,7 @@ class Console:
             "gc": dict(self.gc_stats, retired_pending=len(self._retired), rss_mb=_rss_mb()),
             "pacer_pending_samples": self.pacer.pending(), "pacer_chunks": self.pacer.chunks,
             "errors": self.errors, "last_error": self.last_error, "last_error_code": self.last_error_code,
+            "voices": self.voices_state(),
             "meters": meters,
             "missing": {sid: m.get("missing_blocks", 0) for sid, m in meters["strips"].items()},
             "inputs": {f: fi.info() for f, fi in self.io.flows.items()},

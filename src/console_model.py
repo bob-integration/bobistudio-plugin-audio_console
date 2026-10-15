@@ -57,8 +57,10 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
   talkback : {input:{kind:"flow", flow, channels[1|2]} | {kind:"web", channels:[0]}, level_db, dim_db}   (optionnel)
   écoute   : bus `listen` = {level_db, dim, dim_db, mono, cut} (contrôles de moniteur, appliqués EN SORTIE du bus) ;
              document : `listen_mode` "pfl" | "afl" (prise PFL avant fader, AFL = fin de chaîne : ce qui va au mix)
-  gen      : SURIMPRESSION du générateur (2026-10-15), tranches et bus GEN_KINDS : {on, sig "tone"|"pink",
-             level_dbfs}, tout à chaud (macros). Tranche : remplace son entrée (A/B), traverse traitements et
+  gen      : SURIMPRESSION du générateur (2026-10-15), tranches et bus GEN_KINDS : {on, sig "tone"|"pink"|"voice",
+             level_dbfs, say "long"|"short"|"custom", text, lang "fr"|"en"}, tout à chaud (macros). « voice » =
+             IDENTIFICATION VOCALE : le nom (ou `text`) synthétisé par l'orchestrateur (service tts, optionnel)
+             et rejoué en boucle par le runtime (flux fictif VOICE_PREFIX + id). Tranche : remplace son entrée (A/B), traverse traitements et
              fader ; bus : remplace sa sortie, après sa chaîne (niveau fixe). Fondu de 20 ms ; coupé, rien
              n'est calculé. Le câblage reste en place : on identifie une tranche ou un départ sans rien débrancher.
   strip_meter : "post" | "pre" — point de mesure des tranches dont `meter_after` est null (réglage à chaud)
@@ -93,7 +95,7 @@ SLOT_ELEMENTS = ("trim", "mute", "fader", "pan")           # éléments uniques
 COMPENSATIONS = ("aligned", "minimal")
 PFL_KINDS = ("group", "master", "aux", "matrix")          # bus qui portent `pfl` (une chaîne, donc un fader)
 GEN_KINDS = ("group", "master", "aux", "matrix")          # bus qui portent une surimpression `gen` (en sortie)
-GEN_FIELDS = ("on", "sig", "level_dbfs")
+GEN_FIELDS = ("on", "sig", "level_dbfs", "say", "text", "lang")
 LISTEN = "listen"
 LISTEN_FIELDS = ("level_db", "dim", "dim_db", "mono", "cut")   # contrôles de moniteur du bus d'écoute
 LISTEN_MOMENTARY = ("dim", "cut")                              # jamais persistés (cf. without_momentary)
@@ -148,6 +150,11 @@ def _check_value(spec, v, path, errs):
         elif not (spec["min"] <= v <= spec["max"]):     # NaN échoue aussi
             _err(errs, "param_out_of_range", path,
                  "%r hors de [%s, %s]", v, spec["min"], spec["max"])
+    elif t == "str":
+        if not isinstance(v, str):
+            _err(errs, "bad_param_type", path, "texte attendu")
+        elif len(v) > spec.get("max_len", 1000):
+            _err(errs, "text_too_long", path, "%d caractères au plus", spec.get("max_len", 1000))
 
 
 def _check_params(specs, params, path, errs):

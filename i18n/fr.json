@@ -498,5 +498,20 @@
   "plugin.audio_console.in.use": "Mettre {x} en service",
   "plugin.audio_console.in.gain": "Gain",
   "plugin.audio_console.in.note2": "Chaque entrée a son gain. Le commutateur bascule en fondu de 20 ms, jamais tout seul. La source se patche dans Configuration → Patch.",
-  "plugin.audio_console.gen.note": "En service, il remplace l'entrée (A ou B) et traverse toute la chaîne ; le patch ne bouge pas."
+  "plugin.audio_console.gen.note": "En service, il remplace l'entrée (A ou B) et traverse toute la chaîne ; le patch ne bouge pas.",
+  "plugin.audio_console.verr.text_too_long": "texte trop long ({0} caractères au plus)",
+  "plugin.audio_console.gen.voice": "Voix",
+  "plugin.audio_console.ident.err": "Annonce impossible",
+  "plugin.audio_console.ident.install_hint": "Réglages → Synthèse vocale",
+  "plugin.audio_console.ident.err_tts_not_installed": "Synthèse vocale non installée",
+  "plugin.audio_console.ident.say": "Annonce",
+  "plugin.audio_console.ident.long": "Nom long",
+  "plugin.audio_console.ident.short": "Nom court",
+  "plugin.audio_console.ident.custom": "Texte",
+  "plugin.audio_console.ident.text": "Texte annoncé",
+  "plugin.audio_console.ident.lang": "Langue",
+  "plugin.audio_console.ident.err_synthesis_failed": "La synthèse a échoué",
+  "plugin.audio_console.ident.err_unreachable": "Console injoignable",
+  "plugin.audio_console.ident.err_refused": "La console a refusé l'annonce",
+  "plugin.audio_console.ident.err_forbidden": "Hors de vos zones"
 }

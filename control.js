@@ -523,15 +523,75 @@
 
   // Generator overlay (0.4.17): on a strip it replaces the input (through the chain and fader), on a bus it
   // replaces the output after its chain. Everything live; off, it costs nothing.
-  const GEN_SIGS = () => [{ value: "tone", label: T("gen.tone", "1 kHz") }, { value: "pink", label: T("gen.pink", "Bruit rose") }];
+  const GEN_SIGS = () => [{ value: "tone", label: T("gen.tone", "1 kHz") }, { value: "pink", label: T("gen.pink", "Bruit rose") },
+    { value: "voice", label: T("gen.voice", "Voix") }];
+  // Voice ident (0.4.24): the orchestrator synthesises the announcement (optional « tts » service, cached by
+  // text) and pushes it to the console, which loops it. What is said: long name, short name or a free text.
+  let TTS_OK = null;
+  async function ttsCheck() {
+    if (PUBLIC || BASE) { TTS_OK = false; return; }
+    try { const r = await fetch("/api/tts/status", { cache: "no-store" }); TTS_OK = r.ok && (await r.json()).state === "ready"; } catch (e) { TTS_OK = false; }
+  }
+  const identText = (o) => { const g = o.gen || {}; return g.say === "custom" ? (g.text || o.label || o.id) : g.say === "short" ? shortOf(o) : (o.label || o.id); };
+  const identSent = {};
+  async function identPush(nid, quiet) {
+    const u = orch("/ident"); if (!u) return;
+    const o = (DOC.strips || []).concat(DOC.buses || []).find((x) => x.id === nid);
+    if (!o || !o.gen) return;
+    identSent[nid] = Date.now();
+    try {
+      const r = await fetch(u, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ node: nid, text: identText(o), lang: o.gen.lang || "fr" }) });
+      if (!r.ok && !quiet) {
+        const b = await r.json().catch(() => ({}));
+        toastErr(T("ident.err_" + (b.error || "x"), T("ident.err", "Annonce impossible")) + (b.error === "tts_not_installed" ? " — " + T("ident.install_hint", "Réglages → Synthèse vocale") : ""));
+      }
+    } catch (e) { if (!quiet) toastErr(T("ident.err", "Annonce impossible")); }
+  }
+  // a console that restarted lost its clips: send them again (cache hit on the controller, about instant)
+  function identRepair(s) {
+    if (!TTS_OK || !DOC || PUBLIC) return;
+    const have = s.voices || {};
+    (DOC.strips || []).concat(DOC.buses || []).forEach((o) => {
+      if (o.gen && o.gen.sig === "voice" && !have[o.id] && Date.now() - (identSent[o.id] || 0) > 20000) identPush(o.id, true);
+    });
+  }
   function genControls(host, base) {
     const g = div("ac-gen", host);
     div("ac-sec", g, esc(T("gen.title", "Générateur")));
     const row = div("ac-gen-row", g);
+    const nid = base.split(".")[1];
     bindFlag(div("", row), base + ".gen.on", { label: T("gen.short", "GÉN"), tone: "warn", size: "small" }, null);
-    bindParam("buttons", div("", row), { label: "", options: GEN_SIGS(), value: "tone" }, base + ".gen.sig", { k: "sig", type: "enum" });
+    const sig = bindParam("buttons", div("", row), { label: "", options: GEN_SIGS(), value: "tone" }, base + ".gen.sig", { k: "sig", type: "enum" });
+    sig.on("input", (v) => {
+      if (v !== "voice") return;
+      if (TTS_OK === false) toastErr(T("ident.err_tts_not_installed", "Synthèse vocale non installée") + " — " + T("ident.install_hint", "Réglages → Synthèse vocale"));
+      else { setAt(DOC, base + ".gen.sig", "voice"); identPush(nid); }
+    });
     bindParam("knob", div("", row), knobOpts({ min: -60, max: 0, step: 0.1, unit: "dBFS", def: -18 }, { label: T("gen.level", "Niveau") }),
       base + ".gen.level_dbfs", { k: "level_dbfs" });
+    // what is said (shown only for the voice)
+    const vr = div("ac-gen-row ac-gen-voice", g);
+    const say = bindParam("buttons", div("", vr), { label: T("ident.say", "Annonce"), value: "long", options: [
+      { value: "long", label: T("ident.long", "Nom long") }, { value: "short", label: T("ident.short", "Nom court") },
+      { value: "custom", label: T("ident.custom", "Texte") }] }, base + ".gen.say", { k: "say", type: "enum" });
+    const txt = document.createElement("input");
+    txt.type = "text"; txt.maxLength = 200; txt.className = "ac-zinput"; txt.disabled = PUBLIC;
+    txt.setAttribute("aria-label", T("ident.text", "Texte annoncé")); txt.placeholder = T("ident.text", "Texte annoncé");
+    div("", vr).appendChild(txt);
+    const lang = bindParam("buttons", div("", vr), { label: T("ident.lang", "Langue"), value: "fr", options: [{ value: "fr", label: "FR" }, { value: "en", label: "EN" }] },
+      base + ".gen.lang", { k: "lang", type: "enum" });
+    const again = (path, v) => { setAt(DOC, path, v); if ((getAt(DOC, base + ".gen.sig")) === "voice") identPush(nid); };
+    say.on("input", (v) => again(base + ".gen.say", v));
+    lang.on("input", (v) => again(base + ".gen.lang", v));
+    txt.addEventListener("change", () => { sendSet(base + ".gen.text", txt.value); again(base + ".gen.text", txt.value); });
+    const sync = () => {
+      const gg = getAt(DOC, base + ".gen") || {};
+      vr.hidden = gg.sig !== "voice";
+      txt.hidden = gg.say !== "custom";
+      if (document.activeElement !== txt) txt.value = gg.text || "";
+    };
+    sync(); SYNC.push(sync);
   }
 
   function column(parent, it) {
@@ -3320,6 +3380,7 @@
     TEXTS.forEach((f) => { try { f(); } catch (e) { /* node gone */ } });
   }
   function applyState(s) {
+    identRepair(s);
     const set = (id, txt) => { const e = EL && EL.querySelector(id); if (e) e.textContent = txt; };
     set("#ac-conn", s.running ? T("running", "En marche") : s.error_code ? T("start.refused", "Démarrage refusé") : T("stopped", "Arrêtée"));
     const ce = EL && EL.querySelector("#ac-conn");
@@ -3388,6 +3449,7 @@
     ME = { restricted: false, zones: [] }; ZUI.open = false; ZUI.grants = null; LBL.names = null;
     shell();
     fetchMe();
+    ttsCheck();
     poll();
   }
   function unmount() {

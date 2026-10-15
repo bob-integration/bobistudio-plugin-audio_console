@@ -73,6 +73,8 @@ except ImportError:                                  # utilisé comme module de 
 _VP, _I, _F, _D = ctypes.c_void_p, ctypes.c_int, ctypes.c_float, ctypes.c_double
 GEN_TONE_HZ = 1000.0
 WEB_FLOW = "@web_talkback"                      # flux d'entrée fictif de l'ordre « web » (fourni par le runtime, jamais lu sur MXL)
+VOICE_PREFIX = "@voice:"                        # flux fictif de l'identification vocale d'un nœud (runtime : clip en boucle)
+GEN_SEL = {"tone": 0.0, "pink": 1.0, "voice": 2.0}
 MONO_K = float(np.float32(2.0 ** -0.5))         # moniteur MONO : (L+R)·k, loi −3 dB du moteur
 PLAN_ABI = 5                                    # doit égaler dsp_plan_abi_version() du .so
 SLOT_N = 13        # slot de mesure : 0 crête, 1 Σ², 2 n, 3 GR, 4 gate, 5-6 crête/canal, 7-8 Σ²/canal, 9-10 GR/canal, 11-12 gate/canal
@@ -333,6 +335,7 @@ class Plan:
         self._r128_post = []
         self._ab_tokens = {}                     # fondu A/B en cours, par poids (une bascule interrompt la précédente)
         self._fades = {}                         # id(poids) -> (Gain, valeur finale, pas par bloc) : cf. _block_fade
+        self.voice_feeds = {}                    # flux fictif VOICE_PREFIX + id -> réglages `gen` du nœud (runtime)
         self._build()
         if executor == "c":
             self._build_table()
@@ -1026,7 +1029,7 @@ class Plan:
 
         def refresh():
             amp[0] = db_lin(g["level_dbfs"])
-            sel[0] = 0.0 if g["sig"] == "tone" else 1.0
+            sel[0] = GEN_SEL.get(g["sig"], 0.0)
             if g["on"] != last["on"]:
                 last["on"] = g["on"]
                 self._block_fade(w, want())
@@ -1038,6 +1041,13 @@ class Plan:
         pk = self._st("gen_pink:" + nid, ("pink",), lambda: self.dsp_mod.pink_state(zlib.crc32((nid + "/gen").encode()) or 1))
         pph, ppk = int(ph.ctypes.data), int(pk.ctypes.data)
         off = lambda: w.cur == 1.0 and w.target == 1.0
+        # voix : flux fictif fourni par le runtime (clip synthétisé, en boucle, au niveau du générateur) ;
+        # lu AVANT le sinus et le rose, qui ne s'écrivent que s'ils sont le signal choisi — absent : silence.
+        vflow = VOICE_PREFIX + nid
+        self.voice_feeds[vflow] = g
+        vmiss = self._st("voice_miss:" + nid, ("cnt",), lambda: np.zeros(1, np.int64))
+        vop = self._input_op({"id": nid}, gbuf, vmiss, inp={"kind": "flow", "flow": vflow, "channels": [0] * nch},
+                             key=nid + "/voice", path=path + ".gen.voice")
 
         def tone():
             if off() or sel[0] != 0.0:
@@ -1061,7 +1071,7 @@ class Plan:
                     xf(buf.p[c], gbuf.p[c], B, g0, g1)
             w.cur = g1
         gate = lambda: (_addr(w.a), _addr(amp), _addr(sel))
-        return [Op("gen_tone", tone, 1, path + ".gen",
+        return [vop, Op("gen_tone", tone, 1, path + ".gen",
                    lambda: [_row(OP_GEN_TONE, (nch, 0), (0.0, GEN_TONE_HZ), (gbuf.p[0], pph) + gate())]),
                 Op("gen_pink", pink, 1, path + ".gen",
                    lambda: [_row(OP_GEN_PINK, (nch, 1), (0.0,), (gbuf.p[0], ppk) + gate())]),

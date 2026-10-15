@@ -33,6 +33,10 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   et Entrée B (chacun : source, gain), et le Générateur, reliés à la chaîne par un COMMUTATEUR : un toucher
   bascule A / B (fondu de 20 ms, jamais automatique) ; le générateur en service prend la main. Vue détaillée : bascule
   A / B en tête de colonne.
+- Identification vocale : signal « Voix » du générateur — la tranche ou le bus annonce en boucle son nom long,
+  son nom court ou un texte libre (français ou anglais). La synthèse est faite par le service OPTIONNEL
+  « Synthèse vocale » de l'orchestrateur (Réglages → Synthèse vocale → Installer) ; sans lui, l'option est
+  signalée comme non installée. Le clip est mis en cache et renvoyé tout seul après un redémarrage de la console.
 - Générateur en surimpression (vue Console : « GÉN » ; vue détaillée : signal 1 kHz ou bruit rose, niveau) :
   sur une TRANCHE il remplace son entrée et traverse traitements et fader ; sur un BUS (master, groupe,
   aux, matrice) il remplace sa sortie, après sa chaîne, à niveau fixe. Le câblage reste en place : on

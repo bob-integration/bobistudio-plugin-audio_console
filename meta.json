@@ -1,6 +1,11 @@
 {
-  "version": "0.4.23",
+  "version": "0.4.24",
   "changelog": [
+    {
+      "version": "0.4.24",
+      "date": "2026-10-15",
+      "notes": "Identification vocale : le générateur gagne le signal « voix » (`gen.sig = voice`, `gen.say` long | short | custom, `gen.text`, `gen.lang` fr | en). L'annonce est synthétisée par l'ORCHESTRATEUR — service optionnel « Synthèse vocale » (Kokoro, installé à la demande ; rien dans les images des nœuds) — mise en cache, et poussée à la console (POST /ident.pcm, float32 48 kHz) qui la rejoue en boucle au niveau du générateur, avec une seconde de silence ; elle remplace l'entrée et traverse la chaîne comme le sinus. Flux fictif `@voice:<id>` fourni par le runtime ; exécuteur C identique au bit. Interface : « Voix » parmi les signaux, ligne Annonce (nom long, nom court, texte) et langue ; une console redémarrée récupère ses annonces toute seule (depuis le cache du contrôleur). Zones respectées. Validation : texte de 200 caractères au plus (text_too_long)."
+    },
     {
       "version": "0.4.23",
       "date": "2026-10-15",

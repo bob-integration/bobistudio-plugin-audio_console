@@ -54,6 +54,7 @@ STREAMS = ("/listen.pcm", "/talk.pcm")
 LISTEN_CONTENT_TYPE = "audio/L16;rate=48000;channels=2"
 TALK_MAX_BYTES = 2 * 4800                                 # 4800 trames int16 ; au-delà : 413
 TALK_BODY_LIMIT = 65536                                   # lu au plus (le manifeste borne à max_bytes)
+IDENT_BODY_LIMIT = 30 * 48000 * 4                         # identification vocale : 30 s de float32 mono 48 kHz au plus
 
 
 class Control:
@@ -133,8 +134,21 @@ class Control:
         return 200, cl
 
     def post_raw(self, path, body):
-        """POST /talk.pcm : corps binaire int16 mono. 204 | 400 | 409 | 413."""
+        """POST /talk.pcm : corps binaire int16 mono. 204 | 400 | 409 | 413.
+        POST /ident.pcm?node=<id>&key=<k> : clip d'identification vocale, float32 LE 48 kHz mono (corps vide =
+        retirer) — envoyé par l'orchestrateur (service tts), jamais par le navigateur."""
         q = self._query(path)
+        if path.split("?", 1)[0] == "/ident.pcm":
+            nid = q.get("node", "")
+            with self.c.cl:
+                d = self.c._latest().doc
+            if nid not in {x["id"] for x in d["strips"] + d["buses"] if isinstance(x.get("gen"), dict)}:
+                return 404, {"error": "unknown_node", "node": nid}
+            if len(body) % 4:
+                return 400, {"error": "float32_expected"}
+            import numpy as np
+            self.c.set_voice(nid, q.get("key", ""), np.frombuffer(body, "<f4") if body else None)
+            return 204, None
         if q.get("ch", "1") != "1":
             return 400, {"error": "ch : 1 (mono)"}
         try:
@@ -259,7 +273,8 @@ def _handler(get, post, open_stream=None, post_raw=None):
                 n = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 n = -1
-            if n < 0 or n > TALK_BODY_LIMIT:
+            limit = IDENT_BODY_LIMIT if self.path.split("?", 1)[0] == "/ident.pcm" else TALK_BODY_LIMIT
+            if n < 0 or n > limit:
                 self.close_connection = True
                 self._send(413 if n > 0 else 400, {"error": "too_big" if n > 0 else "bad_length"})
                 return
@@ -273,7 +288,7 @@ def _handler(get, post, open_stream=None, post_raw=None):
 
         def do_POST(self):
             lower_priority()
-            if post_raw and self.path.split("?", 1)[0] == "/talk.pcm":
+            if post_raw and self.path.split("?", 1)[0] in ("/talk.pcm", "/ident.pcm"):
                 try:
                     self._raw()
                 except Exception as e:

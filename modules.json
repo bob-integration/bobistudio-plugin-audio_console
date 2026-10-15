@@ -206,9 +206,32 @@
    "type": "enum",
    "options": [
     "tone",
-    "pink"
+    "pink",
+    "voice"
    ],
    "default": "tone"
+  },
+  "gen.say": {
+   "type": "enum",
+   "options": [
+    "long",
+    "short",
+    "custom"
+   ],
+   "default": "long"
+  },
+  "gen.text": {
+   "type": "str",
+   "max_len": 200,
+   "default": ""
+  },
+  "gen.lang": {
+   "type": "enum",
+   "options": [
+    "fr",
+    "en"
+   ],
+   "default": "fr"
   },
   "gen.level_dbfs": {
    "type": "float",
