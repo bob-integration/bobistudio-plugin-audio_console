@@ -1,6 +1,11 @@
 {
-  "version": "0.4.8",
+  "version": "0.4.9",
   "changelog": [
+    {
+      "version": "0.4.9",
+      "date": "2026-10-15",
+      "notes": "Deux entrées par tranche (modèle et moteur) : `input` = entrée A (principale), `input_b` = entrée B (secours), même forme (flux et canaux, ou générateur), chacune avec son propre gain (`gain_db`, −40 à +40 dB, réglage à chaud). `input_active` (a | b, réglage à chaud) bascule avec un fondu enchaîné de 20 ms ; jamais de bascule automatique. L'entrée B est lue même inactive : la bascule est immédiate. Chemins strips.<id>.input.gain_db, input_b.gain_db, input_active (macros). Coût mesuré : +2 % par bloc à 64 tranches. Interface à venir."
+    },
     {
       "version": "0.4.8",
       "date": "2026-10-15",

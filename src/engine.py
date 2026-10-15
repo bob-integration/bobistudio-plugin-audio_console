@@ -287,6 +287,7 @@ class Plan:
         self._inputs = {}
         self._keep = []                          # tableaux auxiliaires pointés par la table
         self._r128_post = []
+        self._ab_tokens = {}                     # fondu A/B en cours, par poids (une bascule interrompt la précédente)
         self._build()
         if executor == "c":
             self._build_table()
@@ -706,7 +707,7 @@ class Plan:
             miss = self._st("missing:" + sid, ("cnt",), lambda: np.zeros(1, np.int64))
             sp = "strips.%s" % sid
             buf0 = self._buf(w)
-            strip_ops.append(self._input_op(s, buf0, miss))
+            strip_ops.extend(self._dual_input_ops(s, buf0, miss))
             by_tap = {}
             for x in s["sends"]:
                 by_tap.setdefault(x["after"], []).append(x)
@@ -801,9 +802,12 @@ class Plan:
                 b.bind(pool.mem[b.off:b.off + b.nch * B].reshape(b.nch, B))
         self._runs = [o.run for o in self.ops]
 
-    def _input_op(self, s, buf, miss):
-        inp, B = s["input"], self.B
-        sid = s["id"]
+    def _input_op(self, s, buf, miss, inp=None, key=None, path=None):
+        """Lecture d'UNE entrée (A par défaut ; `inp`/`key`/`path` pour l'entrée B) dans `buf`."""
+        B = self.B
+        inp = s["input"] if inp is None else inp
+        sid = s["id"] if key is None else key
+        path = path or "strips.%s.input" % s["id"]
         if inp["kind"] == "generator":
             lvl = db_lin(inp["level_dbfs"])
             gen = self.F
@@ -828,7 +832,7 @@ class Plan:
 
             def refresh_lvl():
                 pass
-            return Op("generator", run, 1, "strips.%s.input" % sid, emit)
+            return Op("generator", run, 1, path, emit)
         flow, chs = inp["flow"], list(inp["channels"])
         if not flow:                                  # entrée non câblée : silence, aucun compteur
             zeros = np.zeros(buf.nch * B, np.float32)
@@ -836,7 +840,7 @@ class Plan:
 
             def run_unwired():
                 buf.arr.fill(0.0)
-            return Op("input", run_unwired, 0, "strips.%s.input" % sid,
+            return Op("input", run_unwired, 0, path,
                       lambda: [_row(OP_COPY, (buf.nch * B,), (), (_addr(zeros), buf.p[0]))])
         self.inputs_needed.add(flow)
         need = (max(chs) + 1) if chs else 1
@@ -854,9 +858,85 @@ class Plan:
                     return
             buf.arr.fill(0.0)
             miss[0] += 1
-        return Op("input", run, 0, "strips.%s.input" % sid,
+        return Op("input", run, 0, path,
                   lambda: [_row(OP_INPUT, (plan._flow_idx[flow], need, len(chs)), (),
                                 (buf.p[0], _addr(miss), _addr(chs_a)))])
+
+    AB_FADE_S = 0.020                           # fondu enchaîné de la bascule A ↔ B (décision 2026-10-15)
+
+    def _ctl_add(self, key, node, specs, refresh):
+        """Inscrit un réglage sous `key`, en FUSIONNANT avec celui qui y serait déjà (ex. `strips.<sid>`
+        porte `pfl` ET `input_active`) : un seul _Ctl par clé, sinon le second masquerait le premier."""
+        old = self.ctl.get(key)
+        if old is None:
+            self.ctl[key] = _Ctl(node, dict(specs), refresh, strip_params=False)
+            return
+        prev = old.refresh
+
+        def both():
+            prev()
+            refresh()
+        self.ctl[key] = _Ctl(node, dict(old.specs, **specs), both, strip_params=False)
+
+    def _dual_input_ops(self, s, buf, miss):
+        """Entrée A (principale) et B (secours), chacune avec SON gain, puis le mélange
+        buf = w·A + (1−w)·B, w passant de 1 à 0 (ou l'inverse) en AB_FADE_S. L'entrée B est lue même
+        inactive : la bascule est immédiate, sans réouverture de flux. Poids stable à 1 : aucun calcul."""
+        sid, sp, nch = s["id"], "strips.%s" % s["id"], buf.nch
+        ops = [self._input_op(s, buf, miss)]
+        fld = self.lib["fields"]
+        ia, ib = s["input"], s["input_b"]
+        ga = self._st("in_gain:" + sid, ("gain",), lambda: Gain(db_lin(ia.get("gain_db", 0.0))))
+        ga.target = db_lin(ia.get("gain_db", 0.0))
+        ops.append(self._gain_op(ga, buf, sp + ".input.gain_db"))
+        self._ctl_add(sp + ".input", ia, {"gain_db": fld["input.gain_db"]},
+                      lambda: setattr(ga, "target", db_lin(ia.get("gain_db", 0.0))))
+        bufb = self._buf(nch)
+        missb = self._st("missing_b:" + sid, ("cnt",), lambda: np.zeros(1, np.int64))
+        ops.append(self._input_op(s, bufb, missb, inp=ib, key=sid + "/b", path=sp + ".input_b"))
+        gb = self._st("in_gain_b:" + sid, ("gain",), lambda: Gain(db_lin(ib.get("gain_db", 0.0))))
+        gb.target = db_lin(ib.get("gain_db", 0.0))
+        ops.append(self._gain_op(gb, bufb, sp + ".input_b.gain_db"))
+        self._ctl_add(sp + ".input_b", ib, {"gain_db": fld["input.gain_db"]},
+                      lambda: setattr(gb, "target", db_lin(ib.get("gain_db", 0.0))))
+        want = lambda: 1.0 if s.get("input_active", "a") == "a" else 0.0
+        w = self._st("in_ab:" + sid, ("gain",), lambda: Gain(want()))
+        if w.target not in (0.0, 1.0) or w.target != want():      # repris en plein fondu, ou état changé
+            w.cur = w.target = want()
+        self._ctl_add(sp, s, {"input_active": fld["input_active"]}, lambda: self._ab_fade(w, want()))
+        xf, B = self.F.xfade, self.B
+
+        def mix():
+            g0, g1 = w.cur, w.target
+            if g0 != 1.0 or g1 != 1.0:
+                for c in range(nch):
+                    xf(buf.p[c], bufb.p[c], B, g0, g1)
+            w.cur = g1
+        ops.append(Op("ab_mix", mix, nch, sp + ".input_active",
+                      lambda: [_row(OP_BP_MIX, (nch,), (), (buf.p[0], bufb.p[0], _addr(w.a)))]))
+        return ops
+
+    def _ab_fade(self, w, final):
+        """Amène le poids A/B à `final` en AB_FADE_S : la cible avance d'un pas par bloc (le noyau fait la
+        rampe intra-bloc, cur → cible). Fil court, hors du fil audio ; une nouvelle bascule l'interrompt."""
+        steps = max(1, int(round(self.AB_FADE_S * self.fs / self.B)))
+        start = w.target
+        token = object()
+        w_token = self._ab_tokens
+        w_token[id(w)] = token
+        period = self.B / float(self.fs)
+
+        def run():
+            for k in range(1, steps + 1):
+                if w_token.get(id(w)) is not token:
+                    return
+                w.target = start + (final - start) * k / steps
+                if k < steps:
+                    time.sleep(period)
+        if steps == 1:
+            w.target = final
+            return
+        threading.Thread(target=run, daemon=True, name="ab-fade").start()
 
     def _send_op(self, s, x, cur, lat, acc, contrib, buses):
         bus = buses[x["bus"]]
@@ -1052,7 +1132,7 @@ class Plan:
                 self._listen_refresh()
             self._solo[owner] = []
             self._solo_refresh.append(refresh_all)
-            self.ctl[path] = _Ctl(node, {"pfl": self.lib["fields"]["pfl"]}, refresh_all, strip_params=False)
+            self._ctl_add(path, node, {"pfl": self.lib["fields"]["pfl"]}, refresh_all)
         self._solo[owner].append((owner, tap, g))
         g.target = self._solo_target(node, tap, same)
         return self._feed("pfl", path + "." + tap, owner + "/" + tap + "/align", g, cur, lat, listen, self._acc)

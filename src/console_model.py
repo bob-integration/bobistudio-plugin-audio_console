@@ -8,7 +8,10 @@ Document : {version, block_samples, strips[], buses[], zones[], label_levels?}. 
 chaque règle a UN code stable (testé un par un dans tests/verif_console_modele.py).
 
 Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
-  tranche  : {id, label, short, width, input, chain[], sends[], direct_out|null, mixminus_out|null}
+  tranche  : {id, label, short, width, input, input_b, input_active, chain[], sends[], direct_out|null, mixminus_out|null}
+             input = entrée A (principale), input_b = entrée B (secours) : même forme, chacune son `gain_db`
+             (réglage à chaud) ; input_active "a"|"b" (à chaud : fondu enchaîné de 20 ms, jamais de bascule
+             automatique — décision de l'exploitant, 2026-10-15)
              short = nom court (afficheurs étroits, pupitres) ; "" = déduit du nom long par l'interface
   input    : {kind:"flow", flow, channels[]}  ou  {kind:"generator", gen:"tone"|"pink", level_dbfs}
   send     : {id, bus, after, level_db, on}    `after` = id d'un élément de LA chaîne, ou "input" ;
@@ -187,9 +190,11 @@ def _check_input(inp, width, path, lib, errs):
     elif kind == "generator":
         f = lib["inputs"]["generator"]["fields"]
         _check_params({"gen": f["gen"], "level_dbfs": f["level_dbfs"]},
-                      {k: v for k, v in inp.items() if k != "kind"}, path, errs)
+                      {k: v for k, v in inp.items() if k not in ("kind", "gain_db")}, path, errs)
     else:
         _err(errs, "bad_input", path, "kind d'entrée inconnu : %r" % (kind,))
+    if "gain_db" in inp and "input.gain_db" in lib.get("fields", {}):
+        _check_params({"gain_db": lib["fields"]["input.gain_db"]}, {"gain_db": inp["gain_db"]}, path, errs)
 
 
 def _check_talkback(tb, library, errs):
@@ -238,6 +243,7 @@ def validate(doc, library):
     route_target_unknown, route_target_kind, route_to_not_allowed, matrix_source_unknown,
     matrix_source_kind, mixminus_has_chain, mixminus_bus_output, mixminus_out_without_send,
     mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short, bad_label_levels.
+    (entrée B : mêmes codes que l'entrée A, chemin `.input_b` ; input_active : bad_enum)
     La topologie est acyclique par construction (étages fixes) : seules les règles de genre
     sont imposées, il n'y a pas de détection de cycle."""
     errs = []
@@ -328,6 +334,10 @@ def validate(doc, library):
         if w not in (1, 2) or isinstance(w, bool):
             _err(errs, "bad_width", p + ".width", "1 ou 2 attendu")
         _check_input(s.get("input", {}), w, p + ".input", library, errs)
+        if "input_b" in s:
+            _check_input(s["input_b"], w, p + ".input_b", library, errs)
+        if "input_active" in s:
+            _check_params({"input_active": library["fields"]["input_active"]}, {"input_active": s["input_active"]}, p, errs)
         if "pfl" in s:
             _check_params({"pfl": library["fields"]["pfl"]}, {"pfl": s["pfl"]}, p, errs)
             if s["pfl"] is True and not has_listen:
@@ -481,15 +491,24 @@ def canonicalize(doc, library):
         s.setdefault("label", "")
         s.setdefault("short", "")
         s.setdefault("width", 1)
-        inp = s["input"] = dict(s.get("input") or {})
-        if "kind" not in inp:
-            inp["kind"] = "flow"
-        if inp["kind"] == "flow":
-            inp.setdefault("flow", "")
-            inp.setdefault("channels", [])
-        elif inp["kind"] == "generator":
-            inp.setdefault("gen", gen["gen"]["default"])
-            inp.setdefault("level_dbfs", gen["level_dbfs"]["default"])
+        g0 = library["fields"].get("input.gain_db", {}).get("default", 0.0)
+
+        def canon_input(raw, chans):
+            inp = dict(raw or {})
+            if "kind" not in inp:
+                inp["kind"] = "flow"
+            if inp["kind"] == "flow":
+                inp.setdefault("flow", "")
+                inp.setdefault("channels", list(chans))
+            elif inp["kind"] == "generator":
+                inp.setdefault("gen", gen["gen"]["default"])
+                inp.setdefault("level_dbfs", gen["level_dbfs"]["default"])
+            inp.setdefault("gain_db", g0)
+            return inp
+        s["input"] = canon_input(s.get("input"), [])
+        a_ch = s["input"].get("channels") or list(range(s.get("width", 1)))
+        s["input_b"] = canon_input(s.get("input_b"), a_ch)       # secours : mêmes canaux par défaut
+        s.setdefault("input_active", library["fields"].get("input_active", {}).get("default", "a"))
         s.setdefault("pfl", False)
         s["chain"] = _canon_chain(s.get("chain"), library, taken)
         s["sends"] = [dict(x, id=x.get("id") or new_id(PREFIX_SEND, taken),
@@ -743,6 +762,7 @@ def param_paths(doc):
     """Chemins d'adressage STABLES (par id, jamais par position) des paramètres réglables.
     À appeler sur un document canonique (défauts remplis) pour avoir la liste complète.
       strips.<sid>.chain.<eid>.params.<p>        strips.<sid>.sends.<xid>.level_db | .on
+      strips.<sid>.input.gain_db | input_b.gain_db | input_active   (entrées A / B, bascule)
       strips.<sid>.chain.<eid>.params.bypass     (tout module)     strips.<sid>.mixminus_out.talk
       strips.<sid>.pfl  buses.<bid>.pfl          (s'il y a un bus d'écoute)     talkback.level_db | .dim_db
       buses.<lid>.level_db | dim | dim_db | mono | cut (bus d'écoute)     listen_mode
@@ -753,6 +773,7 @@ def param_paths(doc):
     has_listen = any(b.get("kind") == LISTEN for b in doc.get("buses", []))
     for s in doc.get("strips", []):
         sp = "strips.%s" % s["id"]
+        out += ["%s.input.gain_db" % sp, "%s.input_b.gain_db" % sp, "%s.input_active" % sp]
         out += _chain_paths(sp, s.get("chain"))
         out += ["%s.sends.%s.%s" % (sp, x["id"], f) for x in s.get("sends", []) for f in ("level_db", "on")]
         for key in ("direct_out", "mixminus_out"):
