@@ -59,9 +59,11 @@ def decode_kernel():
         except OSError:
             pass
         if " avx2" not in flags:
-            raise RuntimeError("le noyau est construit en AVX2 et ce CPU n'a pas AVX2 — un .so AVX2 se "
-                               "charge puis meurt en SIGILL au premier appel. Reconstruire avec "
-                               "DSP_ARCH=\"\" sh tools/make_kernel.sh (scalaire)")
+            # un .so AVX2 se charge puis meurt en SIGILL au premier appel : refusé AVANT.
+            # Remède : DSP_ARCH="" sh tools/make_kernel.sh (noyau scalaire).
+            e = RuntimeError("kernel built for AVX2, this CPU has no AVX2")
+            e.code = "kernel_needs_avx2"
+            raise e
     sha = hashlib.sha256(raw).hexdigest()
     dest = os.path.join(tempfile.gettempdir(), "audio_dsp_%s.so" % sha[:12])
     fd, tmp = tempfile.mkstemp(dir=tempfile.gettempdir(), suffix=".so.part")
@@ -95,17 +97,19 @@ def _serve(port, get, post):
     return srv
 
 
-def serve_failure(err, info, block):
-    """Console impossible à démarrer : l'erreur est publiée, le processus reste vivant."""
-    log("DÉMARRAGE REFUSÉ : %s" % err)
-    payload = {{"error": err, "running": False, "fps": 0, "plugin_version": PLUGIN_VERSION,
-               "hostname": HOSTNAME, "kernel": info}}
+def serve_failure(code, detail, info, block, errors=None):
+    """Console impossible à démarrer : l'erreur est publiée, le processus reste vivant. `error_code` est STABLE
+    (l'interface le traduit : plugin.audio_console.start.<code>) ; `error` = le détail technique ; `errors` =
+    les erreurs de validation du document (codes et valeurs, cf. console_model._err)."""
+    log("start refused [%s]: %s" % (code, detail))
+    payload = {{"error_code": code, "error": detail, "errors": errors or [], "running": False, "fps": 0,
+               "plugin_version": PLUGIN_VERSION, "hostname": HOSTNAME, "kernel": info}}
     get = lambda p: (200, payload)
     post = lambda p: (503, payload)
     s1 = _serve(int(CONFIG.get("metrics_port", 8080)), get, post)
     s2 = _serve(int(CONFIG.get("control_port", 8082)), get, post)
     if not block:
-        return {{"failed": err, "servers": (s1, s2)}}
+        return {{"failed": detail, "code": code, "servers": (s1, s2)}}
     while True:
         time.sleep(3600)
 
@@ -120,7 +124,7 @@ def main(block=True):
         info["ok"] = True
         info["abi"] = dsp.ABI
     except Exception as e:
-        return serve_failure("noyau DSP indisponible : %s: %s" % (type(e).__name__, e), info, block)
+        return serve_failure(getattr(e, "code", "kernel_unavailable"), "%s: %s" % (type(e).__name__, e), info, block)
     lib = cm.load_library(os.path.join(HERE, "modules.json"))
     doc = CONFIG.get("console")
     try:
@@ -129,9 +133,8 @@ def main(block=True):
         cons = runtime.Console(io, dsp_obj, lib, doc, HOSTNAME, kernel=info, log=log)
     except Exception as e:
         errs = getattr(e, "errors", None)
-        return serve_failure("document de console refusé ou MXL indisponible : %s: %s %s"
-                             % (type(e).__name__, e, json.dumps(errs, default=str) if errs else ""),
-                             info, block)
+        return serve_failure("document_refused" if errs else "start_failed", "%s: %s" % (type(e).__name__, e),
+                             info, block, errs)
 
     def _sigbus(signum, frame):
         io.bus_error.set()                 # les flux sont rouverts au prochain bloc (jamais mourir ici)

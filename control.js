@@ -208,7 +208,7 @@
           const m = r.body && (r.body.message || r.body.error) || ("HTTP " + r.status);
           if (r.status === 409 && r.body.error === "structure_change")
             toastErr(T("err.structure_change", "Ce réglage change une latence : passez par une modification de structure."));
-          else toastErr(fmt(T("err.set", "Réglage refusé ({m})"), { m }));
+          else toastErr(fmt(T("err.set", "Réglage refusé ({m})"), { m: (r.body && r.body.errors || []).length ? r.body.errors.map((e) => errText(e)).join(" ; ") : m }));
           fetchDoc(true);
         }
       }
@@ -1337,7 +1337,7 @@
     try {
       const base_version = DOC.version;
       let v = await post("/structure/validate", { doc: nd, base_version });
-      if (!v.ok) return await structureFailure(v);
+      if (!v.ok) return await structureFailure(v, nd);
       const jumps = v.body.latency_jump || [];
       let accept = false;
       if (jumps.length) {
@@ -1349,7 +1349,7 @@
         if (!(await askJumps(a.body.latency_jump || []))) return;
         a = await post("/structure/apply", { doc: nd, base_version, accept_latency_jump: true });
       }
-      if (!a.ok) return await structureFailure(a);
+      if (!a.ok) return await structureFailure(a, nd);
       selHoldUntil = Date.now() + 3000;
       showNotice("ok", [fmt(T("applied", "Structure appliquée (version {v})."), { v: a.body.version })]);
       await fetchDoc(true);
@@ -1357,7 +1357,26 @@
       showNotice("error", [fmt(T("err.network", "Erreur réseau : {m}"), { m: e.message })]);
     } finally { editBusy = false; render(); }
   }
-  async function structureFailure(r) {
+  // A refused document, in the reader's language: the server gives a STABLE code, a path and the values
+  // (`params`) ; the sentence is ours (keys verr.<code>, {0} {1}…), its subject named from the document
+  // that was sent. The server's French `message` is only a last resort for a code without a key.
+  function pathSubject(nd, path) {
+    const m = /^(strips|buses|outputs|inputs|zones|align_groups)\.(\d+)/.exec(path || "");
+    if (!m) return (path || "").startsWith("talkback") ? T("talkback", "Ordre") : "";
+    const o = ((nd || DOC)[m[1]] || [])[Number(m[2])] || {};
+    const name = o.label || o.id || m[2];
+    if (m[1] === "strips") return T("patch.strip_n", "Tranche") + " " + (Number(m[2]) + 1) + " · " + name;
+    if (m[1] === "buses") return busKindLabel(o.kind) + " " + name;
+    return name;
+  }
+  function errText(e, nd) {
+    const key = "plugin.audio_console.verr." + e.code, cat = window.I18N || {};
+    const p = {}; (e.params || []).forEach((v, k) => { p[k] = v; });
+    const txt = cat[key] ? fmt(cat[key], p) : (e.message || e.code);
+    const sub = pathSubject(nd, e.path);
+    return sub ? sub + " : " + txt : txt;
+  }
+  async function structureFailure(r, nd) {
     const b = r.body || {};
     if (r.status === 403) {
       showNotice("error", [fmt(T("err.build", "Droit « {p} » requis pour modifier la structure."), { p: b.missing_permission || "console.build" })]);
@@ -1369,7 +1388,7 @@
       showNotice("warn", [fmt(T("stale", "La console a changé entre-temps (version {v}) : document rechargé, refaites votre modification."), { v: b.applied_version })].concat(ch));
       return;
     }
-    const errs = (b.errors || []).map((e) => e.code + (e.path ? " · " + e.path : "") + (e.message ? " — " + e.message : ""));
+    const errs = (b.errors || []).map((e) => errText(e, nd));
     showNotice("error", [T("invalid", "Structure refusée :")].concat(errs.length ? errs : [b.error || ("HTTP " + r.status)]));
   }
 
@@ -1665,10 +1684,10 @@
     if (!LBL.names) return;
     const ll = DOC.label_levels || {}, w = div("ac-cfg-links", head);
     const base = [{ value: "", label: T("cfg.ll_none", "aucun") }];
-    for (let i = 2; i < LBL.names.length; i++) base.push({ value: String(i), label: LBL.names[i] || ("Label " + i) });
+    for (let i = 2; i < LBL.names.length; i++) base.push({ value: String(i), label: LBL.names[i] || fmt(T("cfg.ll_n", "Niveau {n}"), { n: i }) });
     [["long", T("cfg.ll_long", "Nom long → page Libellés")], ["short", T("cfg.ll_short", "Nom court → page Libellés")]].forEach(([k, lab]) => {
       const cur = ll[k], opts = base.slice();
-      if (cur && !opts.some((o) => o.value === String(cur))) opts.push({ value: String(cur), label: "Label " + cur });
+      if (cur && !opts.some((o) => o.value === String(cur))) opts.push({ value: String(cur), label: fmt(T("cfg.ll_n", "Niveau {n}"), { n: cur }) });
       const sel = mk("select", div("", w), { label: lab, options: opts, value: cur ? String(cur) : "" });
       sel.on("change", (v) => editStructure((nd) => {
         const x = Object.assign({ long: null, short: null }, nd.label_levels || {}), n = v ? Number(v) : null, other = k === "long" ? "short" : "long";
@@ -3209,15 +3228,21 @@
 
 
   // ═══ Data flow: state poll + document sync ═══════════════════════════════════════════════════
+  let startShown = false;
   function syncAll() {
     SYNC.forEach((f) => { try { f(); } catch (e) { /* control gone */ } });
     TEXTS.forEach((f) => { try { f(); } catch (e) { /* node gone */ } });
   }
   function applyState(s) {
     const set = (id, txt) => { const e = EL && EL.querySelector(id); if (e) e.textContent = txt; };
-    set("#ac-conn", s.running ? T("running", "En marche") : T("stopped", "Arrêtée"));
+    set("#ac-conn", s.running ? T("running", "En marche") : s.error_code ? T("start.refused", "Démarrage refusé") : T("stopped", "Arrêtée"));
     const ce = EL && EL.querySelector("#ac-conn");
-    if (ce) { ce.classList.toggle("ok", !!s.running); ce.classList.toggle("bad", !s.running); ce.title = s.last_error || ""; }
+    const rt = s.last_error_code ? T("rterr." + s.last_error_code, s.last_error_code) + " : " + (s.last_error || "") : (s.last_error || "");
+    if (ce) { ce.classList.toggle("ok", !!s.running); ce.classList.toggle("bad", !s.running); ce.title = rt; }
+    if (s.error_code && !startShown) {           // the console refused to start: say why, in the reader's language
+      startShown = true;
+      showNotice("error", [T("start." + s.error_code, s.error_code), s.error || ""].concat((s.errors || []).map((e) => errText(e))));
+    }
     set("#ac-ver", "v" + (DOC ? DOC.version : (s.structure || {}).applied_version));
     if (shell.stat) {
       shell.stat.cpu.set(((s.cpu || {}).load || 0) * 100);

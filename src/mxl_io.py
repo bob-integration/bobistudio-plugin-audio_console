@@ -124,7 +124,7 @@ class OutPort:
         """Écrit `data` (canaux, n) dont le premier échantillon porte l'index `start`."""
         if data.shape[0] != self.channels:
             self.dropped += data.shape[1]
-            self.last_error = "largeur %d reçue, %d attendue" % (data.shape[0], self.channels)
+            self.last_error = "width_mismatch: got %d, want %d" % (data.shape[0], self.channels)
             return
         if self.next_idx is None:
             self.next_idx = int(start)

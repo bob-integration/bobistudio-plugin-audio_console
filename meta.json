@@ -1,6 +1,11 @@
 {
-  "version": "0.4.19",
+  "version": "0.4.20",
   "changelog": [
+    {
+      "version": "0.4.20",
+      "date": "2026-10-15",
+      "notes": "i18n : ce que la console renvoie à l'écran passe par des CODES, traduits par l'interface dans la langue du lecteur (règle des alertes : clé + valeurs, jamais une phrase). Erreurs de validation : chaque erreur porte `params` (les valeurs de son message) ; 62 codes traduits en français et en anglais (plugin.audio_console.verr.<code>), le sujet nommé d'après le document (« Tranche 3 · Invité : … »), le message français du serveur ne restant qu'un dernier recours. Réglage à chaud refusé : mêmes codes (ParamError, chemin inconnu = unknown_path). Démarrage refusé : `error_code` (kernel_unavailable, kernel_needs_avx2, document_refused, start_failed) + détail technique + erreurs du document, affichés par l'interface. Erreurs du moteur : `last_error_code` (loop, pacer, housekeeping). Option « Tous les masters » des macros : `label_key`, traduite par le cœur. « Niveau {n} » (liaison Libellés) traduit. Garde-fou : tout code a sa phrase FR et EN, mêmes valeurs, fournies par chaque site d'appel."
+    },
     {
       "version": "0.4.19",
       "date": "2026-10-15",

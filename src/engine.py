@@ -117,6 +117,19 @@ class PlanError(ValueError):
         super().__init__("; ".join("%s %s" % (e["code"], e["path"]) for e in errors[:5]))
 
 
+class ParamError(ValueError):
+    """Réglage à chaud refusé : `errors` = [{code, path, message, params}] (comme la validation), pour que
+    l'interface compose le message dans la langue du lecteur. str() = forme canonique française."""
+
+    def __init__(self, errors):
+        ValueError.__init__(self, "; ".join("%s %s" % (e["code"], e["message"]) for e in errors))
+        self.errors = errors
+
+
+def _unknown_path(path):
+    return ParamError([{"code": "unknown_path", "path": path, "message": "chemin inconnu : %s" % path, "params": [path]}])
+
+
 class StructureChange(ValueError):
     """Le réglage change une latence : c'est une reconfiguration de structure (§ 7), pas un réglage."""
 
@@ -1533,10 +1546,10 @@ class Plan:
                 rest = parts[n:]
                 break
         else:
-            raise ValueError("chemin inconnu : %s" % path)
+            raise _unknown_path(path)
         if ctl.strip_params:
             if rest[0] != "params":
-                raise ValueError("chemin inconnu : %s" % path)
+                raise _unknown_path(path)
             rest = rest[1:]
         try:
             s = ctl.specs
@@ -1544,11 +1557,11 @@ class Plan:
                 s = s[k]["params"]
             spec = s[rest[-1]]
         except (KeyError, IndexError, TypeError):
-            raise ValueError("chemin inconnu : %s" % path)
+            raise _unknown_path(path)
         errs = []
         cm._check_value(spec, value, path, errs)
         if errs:
-            raise ValueError("; ".join("%s %s" % (e["code"], e["message"]) for e in errs))
+            raise ParamError(errs)
         if ctl.latency_param and rest[0] == ctl.latency_param:
             raise StructureChange("%s change une latence : reconfiguration de structure" % path)
         if spec["type"] == "float":

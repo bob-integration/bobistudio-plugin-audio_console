@@ -122,8 +122,12 @@ def load_library(path=None):
 
 # ───────────────────────── validation ─────────────────────────
 
-def _err(errs, code, path, message):
-    errs.append({"code": code, "path": path, "message": message})
+def _err(errs, code, path, message, *args):
+    """Une erreur : `code` STABLE, `path`, `message` (forme canonique française, pour les journaux et l'API) et
+    `params` = les valeurs du message, dans l'ordre : l'interface compose la phrase dans la langue du lecteur à
+    partir du code et de ces valeurs (clés plugin.audio_console.verr.<code>, {0} {1}…), jamais à partir du texte."""
+    errs.append({"code": code, "path": path, "message": message % args if args else message,
+                 "params": [a if isinstance(a, (int, float)) and not isinstance(a, bool) else str(a) for a in args]})
 
 
 def _is_num(v):
@@ -137,13 +141,13 @@ def _check_value(spec, v, path, errs):
             _err(errs, "bad_param_type", path, "booléen attendu")
     elif t == "enum":
         if v not in spec["options"]:
-            _err(errs, "bad_enum", path, "valeur hors de %s" % (spec["options"],))
+            _err(errs, "bad_enum", path, "valeur hors de %s", spec["options"])
     elif t in ("float", "int"):
         if not _is_num(v) or (t == "int" and not (isinstance(v, int) or float(v).is_integer())):
-            _err(errs, "bad_param_type", path, "%s attendu" % t)
+            _err(errs, "bad_param_type", path, "%s attendu", t)
         elif not (spec["min"] <= v <= spec["max"]):     # NaN échoue aussi
             _err(errs, "param_out_of_range", path,
-                 "%r hors de [%s, %s]" % (v, spec["min"], spec["max"]))
+                 "%r hors de [%s, %s]", v, spec["min"], spec["max"])
 
 
 def _check_params(specs, params, path, errs):
@@ -179,19 +183,19 @@ def _check_chain(chain, path, scope, lib, errs, seen):
         if kind == "module":
             spec = lib["modules"].get(el.get("type"))
             if spec is None:
-                _err(errs, "unknown_module", p, "type de module inconnu : %r" % (el.get("type"),))
+                _err(errs, "unknown_module", p, "type de module inconnu : %r", el.get("type"))
                 continue
             _check_params(spec["params"], el.get("params", {}), p + ".params", errs)
         elif kind in lib["elements"]:
             spec = lib["elements"][kind]
             if scope not in spec["scope"]:
-                _err(errs, "element_not_allowed", p, "%s interdit dans ce type de chaîne" % kind)
+                _err(errs, "element_not_allowed", p, "%s interdit dans ce type de chaîne", kind)
             if kind in kinds_seen and not spec.get("multiple"):
-                _err(errs, "unique_element", p, "%s déjà présent dans la chaîne" % kind)
+                _err(errs, "unique_element", p, "%s déjà présent dans la chaîne", kind)
             kinds_seen.add(kind)
             _check_params(spec["params"], el.get("params", {}), p + ".params", errs)
         else:
-            _err(errs, "unknown_element_kind", p, "kind inconnu : %r" % (kind,))
+            _err(errs, "unknown_element_kind", p, "kind inconnu : %r", kind)
 
 
 def _check_id(v, prefix, path, errs, seen):
@@ -199,9 +203,9 @@ def _check_id(v, prefix, path, errs, seen):
         _err(errs, "missing_id", path, "id absent")
         return
     if not v.startswith(prefix) or not _ID_RE.match(v[len(prefix):] or "!"):
-        _err(errs, "bad_prefix", path, "id %r : préfixe %s + [a-z0-9]+ attendu" % (v, prefix))
+        _err(errs, "bad_prefix", path, "id %r : préfixe %s + [a-z0-9]+ attendu", v, prefix)
     if v in seen:
-        _err(errs, "duplicate_id", path, "id %r déjà utilisé" % v)
+        _err(errs, "duplicate_id", path, "id %r déjà utilisé", v)
     seen.add(v)
 
 
@@ -231,13 +235,13 @@ def _check_input(inp, width, path, lib, errs):
             _err(errs, "bad_input", path + ".channels", "liste d'indices >= 0 attendue")
         elif isinstance(width, int) and len(ch) != width:
             _err(errs, "width_channels", path + ".channels",
-                 "%d canal(aux) pour une largeur %d" % (len(ch), width))
+                 "%d canal(aux) pour une largeur %d", len(ch), width)
     elif kind == "generator":
         f = lib["inputs"]["generator"]["fields"]
         _check_params({"gen": f["gen"], "level_dbfs": f["level_dbfs"]},
                       {k: v for k, v in inp.items() if k not in ("kind", "gain_db")}, path, errs)
     else:
-        _err(errs, "bad_input", path, "kind d'entrée inconnu : %r" % (kind,))
+        _err(errs, "bad_input", path, "kind d'entrée inconnu : %r", kind)
     if "gain_db" in inp and "input.gain_db" in lib.get("fields", {}):
         _check_params({"gain_db": lib["fields"]["input.gain_db"]}, {"gain_db": inp["gain_db"]}, path, errs)
 
@@ -324,27 +328,27 @@ def _check_outputs(doc, errs, seen):
         _check_id(o.get("id"), PREFIX_OUTPUT, p, errs, seen)
         _check_short(o, p, errs)
         if o.get("channels", OUT_CHANNELS) != OUT_CHANNELS:
-            _err(errs, "output_channels", p + ".channels", "%d canaux par flux de sortie" % OUT_CHANNELS)
+            _err(errs, "output_channels", p + ".channels", "%d canaux par flux de sortie", OUT_CHANNELS)
         used = set()
         for m, x in enumerate(o.get("patch", [])):
             xp = "%s.patch.%d" % (p, m)
             ch = x.get("ch") if isinstance(x, dict) else None
             if not (isinstance(ch, int) and not isinstance(ch, bool) and 0 <= ch < OUT_CHANNELS):
-                _err(errs, "patch_channel", xp + ".ch", "canal 0 à %d attendu" % (OUT_CHANNELS - 1))
+                _err(errs, "patch_channel", xp + ".ch", "canal 0 à %d attendu", OUT_CHANNELS - 1)
                 continue
             if ch in used:
-                _err(errs, "patch_duplicate", xp + ".ch", "canal %d déjà patché" % ch)
+                _err(errs, "patch_duplicate", xp + ".ch", "canal %d déjà patché", ch + 1)
             used.add(ch)
             src, c = x.get("src"), x.get("c", 0)
             if src not in sig:
-                _err(errs, "patch_source_unknown", xp + ".src", "signal %r inconnu" % (src,))
+                _err(errs, "patch_source_unknown", xp + ".src", "signal %r inconnu", src)
             elif not (isinstance(c, int) and not isinstance(c, bool) and 0 <= c < sig[src]):
-                _err(errs, "patch_channel", xp + ".c", "canal %r hors du signal %s (largeur %d)" % (c, src, sig[src]))
+                _err(errs, "patch_channel", xp + ".c", "canal %r hors du signal %s (largeur %d)", c, src, sig[src])
 
 
 def _check_short(o, path, errs):
     if "short" in o and (not isinstance(o["short"], str) or len(o["short"]) > SHORT_MAX):
-        _err(errs, "bad_short", path + ".short", "nom court : texte de %d caractères au plus" % SHORT_MAX)
+        _err(errs, "bad_short", path + ".short", "nom court : texte de %d caractères au plus", SHORT_MAX)
 
 
 def _check_gen(g, p, library, errs):
@@ -378,7 +382,7 @@ def validate(doc, library):
     cons = library["console"]["block_samples"]
     bs = doc.get("block_samples", cons["default"])
     if not (isinstance(bs, int) and not isinstance(bs, bool) and cons["min"] <= bs <= cons["max"]):
-        _err(errs, "bad_block_samples", "block_samples", "entier dans [%d, %d] attendu" % (cons["min"], cons["max"]))
+        _err(errs, "bad_block_samples", "block_samples", "entier dans [%d, %d] attendu", cons["min"], cons["max"])
 
     seen = set()
     strips = [s for s in doc.get("strips", []) if isinstance(s, dict)]
@@ -412,7 +416,7 @@ def validate(doc, library):
         _check_short(b, p, errs)
         kind = b.get("kind")
         if kind not in BUS_KINDS:
-            _err(errs, "unknown_bus_kind", p + ".kind", "kind inconnu : %r" % (kind,))
+            _err(errs, "unknown_bus_kind", p + ".kind", "kind inconnu : %r", kind)
             continue
         if b.get("width", 1) not in (1, 2) or isinstance(b.get("width"), bool):
             _err(errs, "bad_width", p + ".width", "1 ou 2 attendu")
@@ -427,7 +431,7 @@ def validate(doc, library):
             _check_compensation(b, kind in ("aux", "group", LISTEN), p, errs)
         if "gen" in b:
             if kind not in GEN_KINDS:
-                _err(errs, "gen_not_allowed", p + ".gen", "%s ne porte pas de générateur" % kind)
+                _err(errs, "gen_not_allowed", p + ".gen", "%s ne porte pas de générateur", kind)
             else:
                 _check_gen(b["gen"], p, library, errs)
         if b.get("expose") and kind not in EXPOSE_KINDS:
@@ -443,7 +447,7 @@ def validate(doc, library):
             else:
                 for nid in so:
                     if nid not in solo_ids:
-                        _err(errs, "solo_unknown", "%s.solo.%s" % (p, nid), "%r n'est ni une tranche ni un bus à PFL" % (nid,))
+                        _err(errs, "solo_unknown", "%s.solo.%s" % (p, nid), "%r n'est ni une tranche ni un bus à PFL", nid)
             exts = b.get("externals", [])
             ext_ids = set()
             if not isinstance(exts, list):
@@ -464,13 +468,13 @@ def validate(doc, library):
             fb = b.get("fallback", "")
             if fb not in ("", None) and fb not in ext_ids:
                 if fb not in bus_kind:
-                    _err(errs, "listen_fallback_unknown", p + ".fallback", "bus %r inconnu" % (fb,))
+                    _err(errs, "listen_fallback_unknown", p + ".fallback", "bus %r inconnu", fb)
                 elif bus_kind[fb] in ("mixminus", LISTEN):
                     _err(errs, "listen_fallback_kind", p + ".fallback",
                          "le repli de l'écoute est un master, groupe, aux ou matrice")
         if "pfl" in b:
             if kind not in PFL_KINDS:
-                _err(errs, "pfl_not_allowed", p + ".pfl", "%s n'a pas de PFL" % kind)
+                _err(errs, "pfl_not_allowed", p + ".pfl", "%s n'a pas de PFL", kind)
             else:
                 _check_params({"pfl": library["fields"]["pfl"]}, {"pfl": b["pfl"]}, p, errs)
                 if b["pfl"] is True and not has_listen:
@@ -478,17 +482,17 @@ def validate(doc, library):
         if kind == "group":
             for m, t in enumerate(b.get("route_to", [])):
                 if t not in bus_kind:
-                    _err(errs, "route_target_unknown", "%s.route_to.%d" % (p, m), "bus %r inconnu" % (t,))
+                    _err(errs, "route_target_unknown", "%s.route_to.%d" % (p, m), "bus %r inconnu", t)
                 elif bus_kind[t] != "master":
                     _err(errs, "route_target_kind", "%s.route_to.%d" % (p, m), "un groupe route vers des masters")
         elif b.get("route_to"):
-            _err(errs, "route_to_not_allowed", p + ".route_to", "%s n'a pas de route_to" % kind)
+            _err(errs, "route_to_not_allowed", p + ".route_to", "%s n'a pas de route_to", kind)
         if kind == "matrix":
             for m, s in enumerate(b.get("sources", [])):
                 sp = "%s.sources.%d" % (p, m)
                 src = s.get("bus") if isinstance(s, dict) else None
                 if src not in bus_kind:
-                    _err(errs, "matrix_source_unknown", sp, "bus %r inconnu" % (src,))
+                    _err(errs, "matrix_source_unknown", sp, "bus %r inconnu", src)
                 elif bus_kind[src] not in MATRIX_SOURCES:
                     _err(errs, "matrix_source_kind", sp, "une matrice se nourrit de master|group|aux")
                 _check_params({"level_db": library["fields"]["matrix_source.level_db"], "bus": {"type": "str"}},
@@ -534,12 +538,12 @@ def validate(doc, library):
             _check_id(x.get("id"), PREFIX_SEND, xp, errs, seen)
             if x.get("after") not in taps:
                 _err(errs, "send_tap_unknown", xp + ".after",
-                     "%r n'est ni « input » ni un élément de cette tranche" % (x.get("after"),))
+                     "%r n'est ni « input » ni un élément de cette tranche", x.get("after"))
             tgt = x.get("bus")
             if tgt not in bus_kind:
-                _err(errs, "send_bus_unknown", xp + ".bus", "bus %r inconnu" % (tgt,))
+                _err(errs, "send_bus_unknown", xp + ".bus", "bus %r inconnu", tgt)
             elif bus_kind[tgt] not in SEND_TARGETS:
-                _err(errs, "send_target_kind", xp + ".bus", "une tranche n'envoie pas vers %s" % bus_kind[tgt])
+                _err(errs, "send_target_kind", xp + ".bus", "une tranche n'envoie pas vers %s", bus_kind[tgt])
             else:
                 sent_to.add(tgt)
             _check_params({"level_db": library["fields"]["send.level_db"], "on": library["fields"]["send.on"]},
@@ -565,7 +569,7 @@ def validate(doc, library):
         if s.get("meter_after") is not None and s.get("meter_after") not in taps:
             _err(errs, "meter_tap_unknown", p + ".meter_after", "point de mesure inconnu")
         if "align" in s and s["align"] != FREE and s["align"] not in align_ids:
-            _err(errs, "align_group_unknown", p + ".align", "%r n'est ni un groupe de calage ni « free »" % (s["align"],))
+            _err(errs, "align_group_unknown", p + ".align", "%r n'est ni un groupe de calage ni « free »", s["align"])
         mo = s.get("mixminus_out")
         if mo:
             mp = p + ".mixminus_out"
@@ -574,7 +578,7 @@ def validate(doc, library):
                 _err(errs, "mixminus_out_target_kind", mp + ".bus", "bus N-1 attendu")
             elif tgt not in sent_to:
                 _err(errs, "mixminus_out_without_send", mp + ".bus",
-                     "la tranche n'envoie pas vers %s" % tgt)
+                     "la tranche n'envoie pas vers %s", tgt)
             _check_chain(_chain_items(mo), mp + ".chain", "bus", library, errs, seen)
             _check_compensation(mo, True, mp, errs)
             if "talk" in mo:
@@ -609,20 +613,20 @@ def validate(doc, library):
         for k in ("input", "input_b"):
             src = (s.get(k) or {}).get("src", "")
             if src and src not in ports:
-                _err(errs, "input_src_unknown", "strips.%d.%s.src" % (n, k), "prise %r inconnue" % (src,))
+                _err(errs, "input_src_unknown", "strips.%d.%s.src" % (n, k), "prise %r inconnue", src)
         for k, e in enumerate(_chain_items(s) if isinstance(s, dict) else []):
             r = e.get("return") if isinstance(e, dict) else None
             src = r.get("src", "") if isinstance(r, dict) else ""
             if src and src not in ports:
-                _err(errs, "input_src_unknown", "strips.%d.chain.%d.return.src" % (n, k), "prise %r inconnue" % (src,))
+                _err(errs, "input_src_unknown", "strips.%d.chain.%d.return.src" % (n, k), "prise %r inconnue", src)
     for n, b in enumerate(buses):
         for k, x in enumerate(b.get("externals") or [] if b.get("kind") == LISTEN else []):
             src = ((x or {}).get("input") or {}).get("src", "") if isinstance(x, dict) else ""
             if src and src not in ports:
-                _err(errs, "input_src_unknown", "buses.%d.externals.%d.input.src" % (n, k), "prise %r inconnue" % (src,))
+                _err(errs, "input_src_unknown", "buses.%d.externals.%d.input.src" % (n, k), "prise %r inconnue", src)
     tbi = (doc.get("talkback") or {}).get("input") if isinstance(doc.get("talkback"), dict) else None
     if isinstance(tbi, dict) and tbi.get("src") and tbi["src"] not in ports:
-        _err(errs, "input_src_unknown", "talkback.input.src", "prise %r inconnue" % (tbi["src"],))
+        _err(errs, "input_src_unknown", "talkback.input.src", "prise %r inconnue", tbi["src"])
     if not isinstance(doc.get("outputs", []), list):
         _err(errs, "bad_output", "outputs", "liste attendue")
     else:
@@ -634,7 +638,7 @@ def validate(doc, library):
         known = {s.get("id") for s in strips} | set(bus_kind)
         for m, mem in enumerate(z.get("members", [])):
             if mem not in known:
-                _err(errs, "zone_member_unknown", "%s.members.%d" % (p, m), "membre %r inconnu" % (mem,))
+                _err(errs, "zone_member_unknown", "%s.members.%d" % (p, m), "membre %r inconnu", mem)
     return errs
 
 

@@ -104,7 +104,7 @@ class Control:
                 plan = self.c._latest()
             lm = plan.loudness_meters()
             labels = {b["id"]: b.get("label") or b["id"] for b in plan.doc["buses"]}
-            return 200, {"options": [{"value": "*", "label": "Tous les masters"}] +
+            return 200, {"options": [{"value": "*", "label": "Tous les masters", "label_key": "plugin.audio_console.loudness.all"}] +
                                     [{"value": b, "label": labels.get(b, b)} for b in lm],
                          "buses": {b: r.integ_info() for b, r in lm.items()}}
         return 404, {"error": "inconnu"}
@@ -175,7 +175,7 @@ class Control:
             try:
                 return 200, {"ok": True, "buses": self.c.loudness(bid, body.get("action"))}
             except ValueError as e:
-                return 400, {"error": "invalid", "message": str(e)}
+                return 400, {"error": "bad_action", "message": str(e)}
             except KeyError:
                 return 404, {"error": "no_loudness_meter", "bus": bid}
         if path == "/structure/validate":
@@ -201,7 +201,8 @@ class Control:
                 return 409, {"error": "structure_change", "message": str(e), "path": it["path"],
                              "done": done}
             except ValueError as e:
-                return 400, {"error": "invalid", "message": str(e), "path": it["path"], "done": done}
+                return 400, {"error": "invalid", "message": str(e), "errors": getattr(e, "errors", []), "path": it["path"],
+                             "done": done}
             done.append({"path": it["path"], "value": v})
         if len(done) == 1 and "sets" not in body:
             return 200, {"ok": True, "path": done[0]["path"], "value": done[0]["value"]}

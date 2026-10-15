@@ -130,6 +130,7 @@ class Console:
         self._meters_at = 0
         self.blocks = self.late_blocks = self.reanchors = self.errors = 0
         self.last_error = None
+        self.last_error_code = None              # "loop" | "pacer" | "housekeeping" (traduit par l'interface)
         self._err_seen = set()
         self._retired = []                          # [(instant, plan)] sortis du service, à démonter
         self._gc_full_at = self._gc_mid_at = time.monotonic()
@@ -249,7 +250,7 @@ class Console:
                 self.step()
             except Exception as e:
                 self.errors += 1
-                self.last_error = "%s: %s" % (type(e).__name__, e)
+                self.last_error, self.last_error_code = "%s: %s" % (type(e).__name__, e), "loop"
                 key = traceback.format_exc().splitlines()[-1]
                 if key not in self._err_seen and len(self._err_seen) < 20:
                     self._err_seen.add(key)
@@ -268,7 +269,7 @@ class Console:
                 self.pacer.flush()
             except Exception as e:
                 self.errors += 1
-                self.last_error = "pacer: %s: %s" % (type(e).__name__, e)
+                self.last_error, self.last_error_code = "%s: %s" % (type(e).__name__, e), "pacer"
                 self._stop.wait(0.05)
 
     def stop(self):
@@ -335,7 +336,7 @@ class Console:
                 self.housekeeping()
             except Exception as e:
                 self.errors += 1
-                self.last_error = "entretien : %s: %s" % (type(e).__name__, e)
+                self.last_error, self.last_error_code = "%s: %s" % (type(e).__name__, e), "housekeeping"
 
     # ------------------------------------------------------------------ réglages
     def set(self, path, value):
@@ -506,7 +507,7 @@ class Console:
             "blocks": self.blocks, "late_blocks": self.late_blocks, "reanchors": self.reanchors,
             "gc": dict(self.gc_stats, retired_pending=len(self._retired), rss_mb=_rss_mb()),
             "pacer_pending_samples": self.pacer.pending(), "pacer_chunks": self.pacer.chunks,
-            "errors": self.errors, "last_error": self.last_error,
+            "errors": self.errors, "last_error": self.last_error, "last_error_code": self.last_error_code,
             "meters": meters,
             "missing": {sid: m.get("missing_blocks", 0) for sid, m in meters["strips"].items()},
             "inputs": {f: fi.info() for f, fi in self.io.flows.items()},
