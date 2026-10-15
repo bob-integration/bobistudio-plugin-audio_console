@@ -46,7 +46,11 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
              d'être) — canonicalize l'impose ; le moteur sait encore traiter false (anciens documents)
   matrix   : sources = [{bus, level_db}]
   module   : params.bypass (bool, vivant) : passe-plat à latence INCHANGÉE (cf. engine.py)
-  listen   : bus d'écoute (au plus un) ; reçoit le PFL des tranches/bus (`pfl`) AVANT fader, sinon `fallback`
+  listen   : bus d'ÉCOUTE = un monitoring ; AUTANT QU'ON VEUT (2026-10-15 : un par défaut, chaque exploitant
+             utilise celui-là ou crée le sien). Chacun porte SA sélection `solo` {id tranche|bus: bool} (PFL),
+             son `mode` "pfl" | "afl", ses contrôles de moniteur, son `fallback` et son flux. Ancienne forme
+             (`pfl` sur la tranche / le bus, `listen_mode` du document) : migrée vers le PREMIER bus d'écoute,
+             et ces chemins restent adressables (alias du moteur) — les macros d'avant marchent toujours.
   talkback : {input:{kind:"flow", flow, channels[1|2]} | {kind:"web", channels:[0]}, level_db, dim_db}   (optionnel)
   écoute   : bus `listen` = {level_db, dim, dim_db, mono, cut} (contrôles de moniteur, appliqués EN SORTIE du bus) ;
              document : `listen_mode` "pfl" | "afl" (prise PFL avant fader, AFL = fin de chaîne : ce qui va au mix)
@@ -340,7 +344,7 @@ def validate(doc, library):
     Codes : bad_document, bad_block_samples, bad_align_group, align_group_unknown, missing_id, bad_prefix, duplicate_id, bad_width,
     bad_input, width_channels, unknown_module, unknown_element_kind, element_not_allowed,
     unique_element, unknown_param, bad_param_type, bad_enum, param_out_of_range,
-    listen_bus_multiple, listen_fallback_unknown, listen_fallback_kind, pfl_not_allowed,
+    bad_solo, solo_unknown, listen_fallback_unknown, listen_fallback_kind, pfl_not_allowed,
     pfl_without_listen_bus, bad_talkback, talkback_channels, unknown_bus_kind, send_bus_unknown, send_target_kind, send_tap_unknown, out_tap_unknown, meter_tap_unknown, bad_direct_out, bad_insert,
     route_target_unknown, route_target_kind, route_to_not_allowed, matrix_source_unknown,
     matrix_source_kind, mixminus_has_chain, mixminus_bus_output, mixminus_out_without_send,
@@ -365,7 +369,7 @@ def validate(doc, library):
     buses = [b for b in doc.get("buses", []) if isinstance(b, dict)]
     bus_kind = {b.get("id"): b.get("kind") for b in buses}
     has_listen = LISTEN in bus_kind.values()
-    n_listen = 0
+    solo_ids = {s.get("id") for s in strips} | {b.get("id") for b in buses if b.get("kind") in PFL_KINDS}
 
     align_ids = set()               # groupes de calage (cf. latency_plan)
     ag = doc.get("align_groups")
@@ -410,9 +414,15 @@ def validate(doc, library):
         if kind == LISTEN:
             _check_params({k: library["fields"]["listen." + k] for k in LISTEN_FIELDS},
                           {k: b[k] for k in LISTEN_FIELDS if k in b}, p, errs)
-            n_listen += 1
-            if n_listen > 1:
-                _err(errs, "listen_bus_multiple", p, "au plus un bus d'écoute par console")
+            if "mode" in b:
+                _check_params({"mode": library["fields"]["listen_mode"]}, {"mode": b["mode"]}, p, errs)
+            so = b.get("solo", {})
+            if not isinstance(so, dict) or not all(isinstance(v, bool) for v in so.values()):
+                _err(errs, "bad_solo", p + ".solo", "{id: bool} attendu")
+            else:
+                for nid in so:
+                    if nid not in solo_ids:
+                        _err(errs, "solo_unknown", "%s.solo.%s" % (p, nid), "%r n'est ni une tranche ni un bus à PFL" % (nid,))
             fb = b.get("fallback", "")
             if fb not in ("", None):
                 if fb not in bus_kind:
@@ -664,8 +674,8 @@ def canonicalize(doc, library):
             b.setdefault("fallback", "")
             for f in LISTEN_FIELDS:
                 b.setdefault(f, library["fields"]["listen." + f]["default"])
-        if k in PFL_KINDS:
-            b.setdefault("pfl", False)
+            if isinstance(b.get("solo", {}), dict):            # sinon : validate le dira (bad_solo)
+                b["solo"] = {k_: v for k_, v in b.get("solo", {}).items() if v is True}
         if k == "group":
             b.setdefault("route_to", [])
         if k == "matrix":
@@ -752,8 +762,20 @@ def canonicalize(doc, library):
         tb["input"] = inp
         tb.setdefault("level_db", f["talkback.level_db"]["default"])
         tb.setdefault("dim_db", f["talkback.dim_db"]["default"])
-    if any(b.get("kind") == LISTEN for b in d.get("buses", [])):
-        d.setdefault("listen_mode", library["fields"]["listen_mode"]["default"])
+    # Monitorings (2026-10-15) : l'ancienne forme (`pfl` sur les nœuds, `listen_mode` du document) va au PREMIER
+    # bus d'écoute ; les nœuds ne portent plus `pfl` (le document vivant le recopie pour lecture, cf. live_mirror).
+    listens = [b for b in d["buses"] if b.get("kind") == LISTEN]
+    old_mode = d.pop("listen_mode", None)
+    for n, b in enumerate(listens):
+        b.setdefault("mode", old_mode if (n == 0 and old_mode is not None) else library["fields"]["listen_mode"]["default"])
+    for node in d["strips"] + [b for b in d["buses"] if b.get("kind") in PFL_KINDS]:
+        was = node.pop("pfl", None)
+        if was is True and listens and isinstance(listens[0].get("solo"), dict):
+            listens[0]["solo"][node["id"]] = True
+    alive = {n.get("id") for n in d["strips"]} | {b.get("id") for b in d["buses"] if b.get("kind") in PFL_KINDS}
+    for b in listens:                                      # PFL momentané : un nœud retiré est oublié
+        if isinstance(b.get("solo"), dict):
+            b["solo"] = {k: v for k, v in b["solo"].items() if k in alive}
     # Flux d'ENTRÉE (2026-10-15) : les prises. `flow` de chaque entrée = celui de sa prise (recopié) ; une
     # entrée qui porte un flux sans prise (document d'avant, ou écrit à la main) en reçoit une.
     flow_ins = [s[k] for s in d["strips"] for k in ("input", "input_b") if s[k].get("kind") == "flow"]
@@ -861,46 +883,63 @@ def strip_meter_tap(strip, doc):
 
 
 def carry_momentary(new, old):
-    """`new` (document entrant, pfl / talk à faux) reprend les états momentanés VIVANTS de `old` pour les
-    éléments qui existent encore ; le PFL n'est repris que s'il reste un bus d'écoute. Modifie `new`."""
+    """`new` (document entrant) reprend les états momentanés VIVANTS de `old` : sélections PFL (`solo`) de
+    chaque bus d'écoute qui existe encore, pour les nœuds qui existent encore ; ORDRE (`talk`) ; dim / cut.
+    Modifie `new`."""
     live_s = {s["id"]: s for s in old.get("strips", [])}
     live_b = {b["id"]: b for b in old.get("buses", [])}
-    has_listen = any(b.get("kind") == LISTEN for b in new.get("buses", []))
+    nodes = {s.get("id") for s in new.get("strips", [])} | {b.get("id") for b in new.get("buses", [])
+                                                           if b.get("kind") in PFL_KINDS}
     for s in new.get("strips", []):
         o = live_s.get(s.get("id"))
         if o is None:
             continue
-        if has_listen and o.get("pfl") is True:
-            s["pfl"] = True
         if isinstance(s.get("mixminus_out"), dict) and (o.get("mixminus_out") or {}).get("talk") is True:
             s["mixminus_out"]["talk"] = True
     for b in new.get("buses", []):
         o = live_b.get(b.get("id"))
-        if has_listen and o is not None and o.get("pfl") is True and b.get("kind") in PFL_KINDS:
-            b["pfl"] = True
         if b.get("kind") == LISTEN and o is not None and o.get("kind") == LISTEN:
             for f in LISTEN_MOMENTARY:           # dim / cut tenus survivent à une édition de structure
                 if o.get(f) is True:
                     b[f] = True
+            if isinstance(b.get("solo"), dict):  # un PFL tenu aussi
+                b["solo"].update({k: True for k, v in (o.get("solo") or {}).items() if v is True and k in nodes})
     return new
 
 
 # états MOMENTANÉS : ne se persistent pas (un ORDRE ouvert ne doit pas revenir après un redémarrage)
 def without_momentary(doc):
-    """Copie du document où `pfl` (tranches, bus), `mixminus_out.talk` et `dim` / `cut` de l'écoute sont ramenés à faux."""
+    """Copie du document où les sélections PFL (`solo` des bus d'écoute), `mixminus_out.talk` et `dim` / `cut`
+    de l'écoute sont ramenés à vide / faux."""
     d = copy.deepcopy(doc)
     for s in d.get("strips", []):
-        if "pfl" in s:
-            s["pfl"] = False
+        s.pop("pfl", None)
         if isinstance(s.get("mixminus_out"), dict) and "talk" in s["mixminus_out"]:
             s["mixminus_out"]["talk"] = False
     for b in d.get("buses", []):
-        if "pfl" in b:
-            b["pfl"] = False
+        if b.get("kind") in PFL_KINDS:
+            b.pop("pfl", None)
         if b.get("kind") == LISTEN:
             for f in LISTEN_MOMENTARY:
                 if f in b:
                     b[f] = False
+            if "solo" in b:
+                b["solo"] = {}
+    return d
+
+
+def live_mirror(doc):
+    """Copie du document VIVANT où chaque tranche / bus à PFL porte aussi `pfl` = sa sélection dans le PREMIER
+    bus d'écoute, et le document `listen_mode` = son mode : la forme d'avant, pour ce qui la lit encore (arbre
+    des macros, conditions). Lecture seule : un document posté avec ces champs est simplement re-migré."""
+    d = copy.deepcopy(doc)
+    first = next((b for b in d.get("buses", []) if b.get("kind") == LISTEN), None)
+    if first is None:
+        return d
+    so = first.get("solo") or {}
+    for node in d.get("strips", []) + [b for b in d.get("buses", []) if b.get("kind") in PFL_KINDS]:
+        node["pfl"] = bool(so.get(node.get("id")))
+    d["listen_mode"] = first.get("mode", "pfl")
     return d
 
 
@@ -1022,9 +1061,9 @@ def latency_plan(doc, library, sample_rate=48000, block_samples=None, read_margi
             O[G] = max(O[G], t)
         for d in s.get("direct_outs") or []:
             O[G] = max(O[G], tap(s, d["after"]))
-    listen = next((b["id"] for b in doc.get("buses", []) if b.get("kind") == LISTEN), None)
-    if listen:                      # PFL / AFL : des départs STATIQUES (prélevés que le PFL soit actif ou non)
-        for s in strips:
+    listens = [b["id"] for b in doc.get("buses", []) if b.get("kind") == LISTEN]
+    for listen in listens:          # PFL / AFL : des départs STATIQUES (prélevés que le PFL soit actif ou non)
+        for s in strips:            # vers CHAQUE bus d'écoute (mêmes entrées : ils ont tous la même latence)
             G = group_of[s.get("id")]
             for tp in (pfl_tap, afl_tap):
                 feeds.setdefault(listen, {}).setdefault(G, []).append(tap(s, tp(s.get("chain"))))
@@ -1050,8 +1089,9 @@ def latency_plan(doc, library, sample_rate=48000, block_samples=None, read_margi
                     for t in (pfl_tap, afl_tap):
                         u = sum(ml(e) for e in _upto(o.get("chain"), t(o.get("chain"))))
                         ins.append({G: v + u for G, v in bus_in(o["id"]).items()})
-            if b.get("fallback") in buses:
-                ins.append(bus_out(b["fallback"]))
+            for lb in listens:      # les replis de TOUS les bus d'écoute : une latence commune (départs partagés)
+                if buses[lb].get("fallback") in buses:
+                    ins.append(bus_out(buses[lb]["fallback"]))
         S = sorted(set().union(*ins)) if ins else [default]
         if len(S) == 1:
             G = S[0]
@@ -1146,7 +1186,8 @@ def param_paths(doc):
       strips.<sid>.chain.<eid>.params.bypass     (tout module)     strips.<sid>.mixminus_out.talk
       strips.<sid>.pfl  buses.<bid>.pfl          (s'il y a un bus d'écoute)     talkback.level_db | .dim_db
       strip_meter                                (point de mesure général des tranches)
-      buses.<lid>.level_db | dim | dim_db | mono | cut (bus d'écoute)     listen_mode
+      buses.<lid>.level_db | dim | dim_db | mono | cut | mode   buses.<lid>.solo.<id> (PFL de <id> dans CE
+      monitoring)     listen_mode (alias : mode du premier)
       strips.<sid>.direct_outs.<did>.chain.<eid>.params.<p>   strips.<sid>.mixminus_out.chain.<eid>.params.<p>
       buses.<bid>.chain.<eid>.params.<p>         buses.<bid>.sources.<src_bus_id>.level_db
     Un module à groupes (eq4) donne params.<groupe>.<p>."""
@@ -1164,7 +1205,7 @@ def param_paths(doc):
         if s.get("mixminus_out"):
             out.append("%s.mixminus_out.talk" % sp)
         if has_listen:
-            out.append("%s.pfl" % sp)
+            out.append("%s.pfl" % sp)                  # alias : PFL dans le PREMIER bus d'écoute
     for b in doc.get("buses", []):
         bp = "buses.%s" % b["id"]
         out += _chain_paths(bp, b.get("chain"))
@@ -1172,7 +1213,9 @@ def param_paths(doc):
         if has_listen and b.get("kind") in PFL_KINDS:
             out.append("%s.pfl" % bp)
         if b.get("kind") == LISTEN:
-            out += ["%s.%s" % (bp, f) for f in LISTEN_FIELDS]
+            out += ["%s.%s" % (bp, f) for f in LISTEN_FIELDS + ("mode",)]
+            out += ["%s.solo.%s" % (bp, n) for n in [x["id"] for x in doc.get("strips", [])]
+                    + [x["id"] for x in doc.get("buses", []) if x.get("kind") in PFL_KINDS]]
     if has_listen:
         out.append("listen_mode")
     out.append("strip_meter")

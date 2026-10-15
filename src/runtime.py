@@ -117,7 +117,8 @@ class Console:
         self._stop = threading.Event()
         self.running = False
         self.pacer = mxl_io.Pacer(io)
-        self.listen_hub = mxl_io.ListenHub()       # /listen.pcm : sortie du bus d'écoute vers le navigateur
+        self.listen_hubs = {}                      # /listen.pcm?bus= : sortie d'un bus d'écoute vers le navigateur
+        self.hubs_lock = threading.Lock()
         self.talk_jb = mxl_io.TalkJitter()         # /talk.pcm : micro du navigateur (ordre « web »)
         self.margin = lib["console"]["read_margin_samples"]
         # Le fil audio partage UN cœur et le GIL avec le fil des requêtes : 0,5 ms au lieu de 5 ms pour
@@ -169,7 +170,15 @@ class Console:
         état vivant est publié dans /state (`listen`, `talkback`) ; `live=True` les inclut."""
         with self.cl:
             d = self._latest().doc
-            return copy.deepcopy(d) if live else cm.without_momentary(d)
+            return cm.live_mirror(d) if live else cm.without_momentary(d)
+
+    def listen_hub(self, lid):
+        """Diffuseur /listen.pcm du bus d'écoute `lid` (créé au premier écouteur)."""
+        with self.hubs_lock:
+            hub = self.listen_hubs.get(lid)
+            if hub is None:
+                hub = self.listen_hubs[lid] = mxl_io.ListenHub()
+            return hub
 
     # ------------------------------------------------------------------ une itération
     def step(self):
@@ -211,10 +220,11 @@ class Console:
         if plan.talk_web and engine.WEB_FLOW not in plan.inputs_needed:
             self.talk_jb.pull(B)                    # ordre web non câblé : le tampon est quand même vidé (pas d'overflow)
         outs = plan.process_published(inputs)        # flux PUBLIÉS : sorties de 8 et bus exposés
-        if self.listen_hub.count():
-            blk = plan.listen_block()
-            if blk is not None:
-                self.listen_hub.push(blk)
+        for lid, hub in list(self.listen_hubs.items()):
+            if hub.count():
+                blk = plan.listen_block(lid)
+                if blk is not None:
+                    hub.push(blk)
         self.pacer.push(self.r0 + B + M, outs, mxl_io.chunk_size(B))
         dt = time.perf_counter() - t0
         self.r0 += B
@@ -463,8 +473,10 @@ class Console:
     def _live(self, plan):
         """`plan.live_state()` complété de ce que le moteur ignore : flux d'écoute servis, tampon de gigue web."""
         ls = plan.live_state()
-        if ls["listen"] is not None:
-            ls["listen"]["stream"] = self.listen_hub.stats()
+        empty = mxl_io.ListenHub().stats()
+        for lid, l in (ls.get("listens") or {}).items():
+            hub = self.listen_hubs.get(lid)
+            l["stream"] = hub.stats() if hub is not None else empty   # même objet que ls["listen"] pour le premier
         if ls["talkback"] is not None and plan.talk_web:
             tj = self.talk_jb.stats()
             ls["talkback"].update({"source_active": tj.pop("active")}, **tj)

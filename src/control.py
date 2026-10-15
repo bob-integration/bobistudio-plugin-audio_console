@@ -14,7 +14,7 @@ socket. `serve(...)` en fait des serveurs HTTP. Les chemins sont ceux que le man
     POST /loudness             {action: start|stop|reset, bus?} — sans bus : tous les masters
     POST /structure/validate   {doc, base_version?} -> document canonique ou erreurs
     POST /structure/apply      {doc, base_version, accept_latency_jump?}
-    GET  /listen.pcm[?ch=1]    FLUX : sortie du bus d'écoute (après contrôles de moniteur), int16 LE entrelacé
+    GET  /listen.pcm[?ch=1][&bus=<id>]    FLUX : sortie d'un bus d'écoute (le premier par défaut) (après contrôles de moniteur), int16 LE entrelacé
                                stéréo 48 kHz (`?ch=1` : mono), HTTP/1.0 à fermeture délimitée (pas de
                                Content-Length, pas de chunked), un morceau de 480 trames par bloc de 10 ms,
                                depuis le bord vif. 4 écouteurs au plus (503), 404 sans bus d'écoute.
@@ -42,12 +42,13 @@ def lower_priority():
         pass
 
 try:
-    from . import engine
+    from . import console_model as cm, engine
 except ImportError:
+    import console_model as cm
     import engine
 
 APPLY_WAIT_S = 2.0
-SERVED = ("/state", "/doc", "/mutables", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply")
+SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply")
 # flux binaires : déclarés dans `control.streams` du manifeste (pas dans `control.endpoints`, qui sont du JSON)
 STREAMS = ("/listen.pcm", "/talk.pcm")
 LISTEN_CONTENT_TYPE = "audio/L16;rate=48000;channels=2"
@@ -91,6 +92,13 @@ class Control:
         if path == "/mutables":
             return 200, {"options": [{"value": k, "label": v["label"], "kind": v["kind"]}
                                      for k, v in self.c.mutable().items()]}
+        if path == "/solos":                       # actions de macro : PFL de <tranche|bus> dans <monitoring>
+            with self.c.cl:
+                d = self.c._latest().doc
+            nodes = [(x["id"], x.get("label") or x["id"]) for x in d["strips"]] + \
+                    [(x["id"], x.get("label") or x["id"]) for x in d["buses"] if x["kind"] in cm.PFL_KINDS]
+            return 200, {"options": [{"value": "buses.%s.solo.%s" % (lb["id"], n), "label": "%s · %s" % (lb.get("label") or lb["id"], lab)}
+                                     for lb in d["buses"] if lb["kind"] == cm.LISTEN for n, lab in nodes]}
         if path == "/loudness":
             with self.c.cl:
                 plan = self.c._latest()
@@ -113,12 +121,15 @@ class Control:
         if q.get("ch", "2") not in ("1", "2"):
             return 400, {"error": "ch : 1 ou 2"}
         with self.c.cl:
-            has = self.c.plan.listen_out is not None
-        if not has:
-            return 404, {"error": "no_listen_bus"}
-        cl = self.c.listen_hub.open(mono=q.get("ch") == "1")
+            outs = self.c.plan.listen_outs
+            first = self.c.plan._listen["id"] if self.c.plan._listen is not None else None
+        lid = q.get("bus") or first
+        if lid is None or lid not in outs:
+            return 404, {"error": "no_listen_bus", "bus": q.get("bus")}
+        hub = self.c.listen_hub(lid)
+        cl = hub.open(mono=q.get("ch") == "1")
         if cl is None:
-            return 503, {"error": "too_many_listeners", "max": self.c.listen_hub.max_clients}
+            return 503, {"error": "too_many_listeners", "max": hub.max_clients}
         return 200, cl
 
     def post_raw(self, path, body):

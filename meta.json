@@ -1,6 +1,11 @@
 {
-  "version": "0.4.15",
+  "version": "0.4.16",
   "changelog": [
+    {
+      "version": "0.4.16",
+      "date": "2026-10-15",
+      "notes": "Monitorings multiples : autant de bus d'écoute qu'on veut (un par défaut ; chaque exploitant utilise celui-là ou crée le sien depuis le panneau Monitoring, nommé d'après lui, choix retenu par le navigateur). Chaque monitoring porte SA sélection PFL (`solo`), son mode PFL / AFL (`mode`), ses contrôles de moniteur, son repli et son flux ; /listen.pcm?bus=<id> sert le monitoring choisi (le premier par défaut). Moteur : la prise d'écoute de chaque tranche / bus est retardée UNE fois (tous les monitorings ont la même latence d'entrée), puis mélangée dans chaque monitoring avec son gain — un départ à zéro ne coûte rien ; exécuteur C identique au bit. Compatibilité : document d'avant migré (`pfl` des nœuds et `listen_mode` → le premier monitoring) ; les chemins `strips.<id>.pfl`, `buses.<id>.pfl` et `listen_mode` restent pilotables (alias du premier) et /doc?live=1 les recopie (arbre des macros). Macros : actions « PFL dans un monitoring » / « Retirer un PFL » (liste /solos), mode par monitoring dans l'arbre. Zones : le PFL d'un monitoring appartient à la tranche écoutée (on n'écoute que ses zones, comme avant). Orchestrateur : /api/console-zones/<vmid>/me rend aussi le nom de l'utilisateur."
+    },
     {
       "version": "0.4.15",
       "date": "2026-10-15",

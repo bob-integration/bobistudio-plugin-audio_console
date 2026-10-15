@@ -350,5 +350,11 @@
   "plugin.audio_console.align.clash": "Same source in two groups (possible comb filtering): ",
   "plugin.audio_console.align.clash_short": "same source in two alignment groups (see Alignment…)",
   "plugin.audio_console.align.add": "Group",
-  "plugin.audio_console.close": "Close"
+  "plugin.audio_console.close": "Close",
+  "plugin.audio_console.mon.which": "Monitoring",
+  "plugin.audio_console.mon.default": "default",
+  "plugin.audio_console.mon.create_mine": "Create my own",
+  "plugin.audio_console.mon.remove": "Remove this monitoring",
+  "plugin.audio_console.mon.mine_of": "{u}'s monitoring",
+  "plugin.audio_console.mon.n": "Monitoring {n}"
 }

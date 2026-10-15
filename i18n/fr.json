@@ -349,5 +349,11 @@
   "plugin.audio_console.align.clash": "Même source dans deux groupes (filtre en peigne possible) : ",
   "plugin.audio_console.align.clash_short": "même source dans deux groupes de calage (voir Calage…)",
   "plugin.audio_console.align.add": "Groupe",
-  "plugin.audio_console.close": "Fermer"
+  "plugin.audio_console.close": "Fermer",
+  "plugin.audio_console.mon.which": "Monitoring",
+  "plugin.audio_console.mon.default": "par défaut",
+  "plugin.audio_console.mon.create_mine": "Créer le mien",
+  "plugin.audio_console.mon.remove": "Supprimer ce monitoring",
+  "plugin.audio_console.mon.mine_of": "Monitoring {u}",
+  "plugin.audio_console.mon.n": "Monitoring {n}"
 }

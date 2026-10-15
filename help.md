@@ -17,6 +17,12 @@ ordered processing chains), applied live without cutting existing outputs.
   strip still shows its level. Each meter is also a small « VU » flag in Signal order, under
   the block it measures, to drag under any other (hollow: follows the general setting; filled: placed by hand); once
   placed by hand it no longer follows the general setting (« Follow the general setting » brings it back).
+- Monitorings: as many as wanted. One by default; in the Monitoring panel each operator uses it or
+  « Create my own » (named after them; the choice is remembered by this browser). Each monitoring has ITS
+  PFLs, its PFL / AFL mode, its controls (level, dim, mono, cut), its fallback and its flow; browser
+  listening follows the chosen monitoring. Macros: « PFL in a monitoring » (strip or bus); the former paths
+  (`strips.<id>.pfl`, `listen_mode`) drive the default monitoring. With zones, one only listens to the
+  strips of one's zones.
 - Latency: every output reports its latency and mode (aligned / minimal) in `/state`, per alignment group.
 - Alignment groups (Configuration → Strips → « Alignment… », and on each card): the console keeps phase
   WITHIN a group (the mics of one studio) and adds no delay BETWEEN groups — an independent external source

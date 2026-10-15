@@ -344,7 +344,43 @@
     return inst;
   }
   const talkOk = () => !!(STATE && STATE.talkback && STATE.talkback.wired);
-  const listenBus = () => (DOC.buses || []).find((b) => b.kind === "listen");
+  // Monitorings (0.4.16): as many listen buses as wanted; each operator uses the default one (the first)
+  // or one of their own — the choice is per browser (a convenience, not shared state).
+  const listens = () => (DOC.buses || []).filter((b) => b.kind === "listen");
+  let MYMON = null;
+  const monKey = () => "ac_mon_" + VMID;
+  function listenBus() {
+    const ls = listens();
+    if (MYMON == null) { try { MYMON = localStorage.getItem(monKey()) || ""; } catch (e) { MYMON = ""; } }
+    return ls.find((b) => b.id === MYMON) || ls[0];
+  }
+  function pickMonitor(id) {
+    MYMON = id;
+    try { localStorage.setItem(monKey(), id); } catch (e) { /* private window */ }
+    if (LST.on) { listenStop(); listenStart(); }       // the browser follows the chosen monitoring
+    render();
+  }
+  const listenState = () => { const lb = listenBus(); return lb && STATE && ((STATE.listens || {})[lb.id] || (STATE.listen && STATE.listen.bus === lb.id ? STATE.listen : null)); };
+  const soloPath = (lb, id) => "buses." + lb.id + ".solo." + id;
+  // PFL of `id` in the chosen monitoring; a deselected entry may vanish from the dict (= off).
+  function bindSolo(host, lb, id, opts) {
+    const path = soloPath(lb, id);
+    const inst = mk("toggle", host, Object.assign({ value: !!getAt(DOC, path) }, opts));
+    inst.on("change", (v) => sendSet(path, !!v));
+    SYNC.push(() => { if (!writing(path)) inst.set(!!getAt(DOC, path)); });
+    return inst;
+  }
+  function addMonitor() {
+    editStructure((nd) => {
+      const ls = nd.buses.filter((b) => b.kind === "listen"), base = ls[0] || {};
+      const id = freshId("b", idsOf(nd));
+      const label = ME.user ? fmt(T("mon.mine_of", "Monitoring {u}"), { u: ME.user }) : fmt(T("mon.n", "Monitoring {n}"), { n: ls.length + 1 });
+      nd.buses.push({ id, kind: "listen", label, short: "", width: base.width || 2, chain: [], fallback: base.fallback || "",
+        output: true, compensation: "minimal", solo: {}, mode: base.mode || "pfl" });
+      MYMON = id;
+      try { localStorage.setItem(monKey(), id); } catch (e) { /* private window */ }
+    });
+  }
 
   // ─── Document helpers ──────────────────────────────────────────────────────────────────────
   const itemsOf = () => [].concat(
@@ -677,7 +713,7 @@
       if (lbus) {
         const pc2 = cell();
         if (it.t === "strip" || ["group", "master", "aux", "matrix"].indexOf(o.kind) >= 0)
-          bindFlag(div("", pc2), base + ".pfl", { label: "PFL", tone: "warn", size: "small" }, null);
+          bindSolo(div("", pc2), lbus, o.id, { label: "PFL", tone: "warn", size: "small" });
       }
       if (hasTalk) {
         const tc = cell();
@@ -717,7 +753,7 @@
       div("ac-sec", g, esc(T("listen", "Écoute")) + " · " + esc(lb.label || lb.id));
       const src = div("ac-lbar-src", g);
       TEXTS.push(() => {
-        const L = STATE && STATE.listen;
+        const L = listenState();
         if (!L) { src.textContent = ""; return; }
         const n = (L.pfl_strips || []).length + (L.pfl_buses || []).length;
         src.textContent = L.source === "pfl" ? fmt(T("listen.pfl", "PFL ({n})"), { n })
@@ -2314,7 +2350,7 @@
       const r = await fetch(u, { cache: "no-store" });
       if (!r.ok) return;
       const j = await r.json();
-      const nm = { restricted: !!j.restricted, zones: (j.zones || []).slice().sort() };
+      const nm = { restricted: !!j.restricted, zones: (j.zones || []).slice().sort(), user: j.user || "" };
       if (JSON.stringify(nm) !== JSON.stringify(ME)) { ME = nm; if (DOC && ELV) render(); }
     } catch (e) { /* stays open */ }
   }
@@ -2483,7 +2519,8 @@
         LST.mode = "script";
       }
       LST.node.connect(LST.gain);
-      const resp = await fetch(api(PATHS.listenStream), { signal: LST.abort.signal, cache: "no-store" });
+      const lbs = listenBus();
+      const resp = await fetch(api(PATHS.listenStream) + (lbs ? "?bus=" + encodeURIComponent(lbs.id) : ""), { signal: LST.abort.signal, cache: "no-store" });
       if (!resp.ok || !resp.body) throw new Error("HTTP " + resp.status);
       const rd = resp.body.getReader();
       let carry = new Uint8Array(0);
@@ -2620,6 +2657,15 @@
     const L = div("ac-mon-sec", box);
     div("ac-zones-title", L, esc(T("mon.listen", "Écoute")) + (lb ? " · " + esc(lb.label || lb.id) : ""));
     if (!lb) div("ac-zones-note", L, esc(T("mon.no_listen", "Aucun bus d'écoute dans cette console (kind « listen »).")));
+    if (lb && !PUBLIC) {                       // which monitoring: the default one, or one of my own
+      const ls = listens(), g0 = div("ac-mon-row", L);
+      const ps = mk("select", div("", g0), { label: T("mon.which", "Monitoring"), value: lb.id,
+        options: ls.map((b, k) => ({ value: b.id, label: (b.label || b.id) + (k === 0 ? " · " + T("mon.default", "par défaut") : "") })) });
+      ps.on("change", (v) => { if (v && v !== lb.id) pickMonitor(v); });
+      cfgBtn(g0, "+ " + T("mon.create_mine", "Créer le mien"), addMonitor, "ok");
+      if (ls[0] && lb.id !== ls[0].id) cfgBtn(g0, T("mon.remove", "Supprimer ce monitoring"), () => { const id = lb.id;
+        editStructure((nd) => { nd.buses = nd.buses.filter((b) => b.id !== id); prunePatch(nd); MYMON = ""; }); }, "danger");
+    }
     if (lb && !PUBLIC) {
       const g1 = div("ac-mon-row", L);
       // source: PFL list + clear
@@ -2627,18 +2673,17 @@
       div("ac-sec", src, esc(T("mon.source", "Source")));
       const pl = div("ac-mon-pfl", src);
       TEXTS.push(() => {
-        const l = STATE && STATE.listen; if (!l) { pl.textContent = ""; return; }
+        const l = listenState(); if (!l) { pl.textContent = ""; return; }
         const ids = (l.pfl_strips || []).concat(l.pfl_buses || []);
         pl.textContent = ids.length ? ids.map((i) => { const it = findItem(i); return it ? (it.o.label || i) : i; }).join(" · ")
           : (l.source === "fallback" ? fmt(T("listen.fallback", "repli : {b}"), { b: busLabel(l.fallback) }) : T("listen.none", "rien"));
       });
       const clr = mk("toggle", div("", src), { label: T("mon.clear_pfl", "Effacer les PFL"), mode: "momentary", size: "small", tone: "warn" });
       clr.on("change", (on) => { if (!on) return;
-        const l = STATE && STATE.listen; if (!l) return;
-        (l.pfl_strips || []).forEach((i) => sendSet("strips." + i + ".pfl", false));
-        (l.pfl_buses || []).forEach((i) => sendSet("buses." + i + ".pfl", false)); });
+        const l = listenState(); if (!l) return;
+        (l.pfl_strips || []).concat(l.pfl_buses || []).forEach((i) => sendSet(soloPath(lb, i), false)); });
       bindParam("buttons", div("", g1), { label: T("mon.mode", "Mode"), value: "pfl",
-        options: [{ value: "pfl", label: "PFL" }, { value: "afl", label: "AFL" }] }, PATHS.listenMode, { k: "mode", type: "enum" });
+        options: [{ value: "pfl", label: "PFL" }, { value: "afl", label: "AFL" }] }, "buses." + lb.id + ".mode", { k: "mode", type: "enum" });
       const fbs = (DOC.buses || []).filter((b) => PFL_KINDS.indexOf(b.kind) >= 0);
       const fb = mk("select", div("", g1), { label: T("mon.fallback", "Repli (sans PFL)"),
         options: [{ value: "", label: "—" }].concat(fbs.map((b) => ({ value: b.id, label: b.label || b.id }))), value: lb.fallback || "" });

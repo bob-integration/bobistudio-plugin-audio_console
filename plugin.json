@@ -3,7 +3,7 @@
   "type": "audio_console",
   "label": "Console audio",
   "runtime": "docker",
-  "version": "0.4.15",
+  "version": "0.4.16",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -641,6 +641,7 @@
       "/state",
       "/doc",
       "/mutables",
+      "/solos",
       "/set",
       "/mute",
       "/loudness",
@@ -651,6 +652,7 @@
       "/state",
       "/doc",
       "/mutables",
+      "/solos",
       "/loudness"
     ],
     "persist": {
@@ -674,7 +676,7 @@
         "endpoint": "/set",
         "batch": "sets",
         "path_field": "path",
-        "owner": "^(?:strips|buses)\\.([^.]+)"
+        "owner": "^(?:strips|buses)\\.(?:[^.]+\\.solo\\.)?([^.]+)"
       },
       "mute": {
         "endpoint": "/mute",
@@ -749,6 +751,36 @@
             "pfl",
             "afl"
           ]
+        }
+      ]
+    },
+    {
+      "id": "monitor_pfl_on",
+      "label": "PFL dans un monitoring (tranche ou bus)",
+      "endpoint": "/set",
+      "body": {
+        "value": true
+      },
+      "params": [
+        {
+          "key": "path",
+          "label": "Monitoring · tranche ou bus",
+          "options_endpoint": "/solos"
+        }
+      ]
+    },
+    {
+      "id": "monitor_pfl_off",
+      "label": "Retirer un PFL d'un monitoring",
+      "endpoint": "/set",
+      "body": {
+        "value": false
+      },
+      "params": [
+        {
+          "key": "path",
+          "label": "Monitoring · tranche ou bus",
+          "options_endpoint": "/solos"
         }
       ]
     },
@@ -979,6 +1011,10 @@
                   "field": "listen.cut",
                   "label": "Cut",
                   "live": "/doc?live=1"
+                },
+                "mode": {
+                  "field": "listen_mode",
+                  "label": "Mode (PFL / AFL)"
                 }
               }
             }
