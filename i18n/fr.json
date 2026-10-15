@@ -335,5 +335,19 @@
   "plugin.audio_console.vu.note_general": "Ce vu-mètre suit le réglage général. Glissez-le sous un bloc pour le placer à la main.",
   "plugin.audio_console.vu.note_own": "Placé à la main : le réglage général ne le déplace pas.",
   "plugin.audio_console.cfg.strip_meter": "Vu-mètres",
-  "plugin.audio_console.cfg.meter_reset": "{n} placé(s) à la main : suivre le réglage"
+  "plugin.audio_console.cfg.meter_reset": "{n} placé(s) à la main : suivre le réglage",
+  "plugin.audio_console.align.label": "Calage",
+  "plugin.audio_console.align.open": "Calage…",
+  "plugin.audio_console.align.title": "Groupes de calage",
+  "plugin.audio_console.align.note": "La console garde la phase DANS un groupe (les micros d'un même plateau) et n'ajoute aucun retard ENTRE groupes : une source indépendante ne paie pas l'insert d'un micro du plateau. Libre = un groupe à elle seule.",
+  "plugin.audio_console.align.main": "Principal",
+  "plugin.audio_console.align.n": "Groupe {n}",
+  "plugin.audio_console.align.free": "Libre",
+  "plugin.audio_console.align.count": "{n} tranche(s)",
+  "plugin.audio_console.align.remove": "Supprimer {l} (ses tranches rejoignent {f})",
+  "plugin.audio_console.align.free_n": "Libres : {n} tranche(s)",
+  "plugin.audio_console.align.clash": "Même source dans deux groupes (filtre en peigne possible) : ",
+  "plugin.audio_console.align.clash_short": "même source dans deux groupes de calage (voir Calage…)",
+  "plugin.audio_console.align.add": "Groupe",
+  "plugin.audio_console.close": "Fermer"
 }

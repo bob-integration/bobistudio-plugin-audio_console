@@ -352,6 +352,9 @@
   .ac-addsend button, .ac-adddout button { min-height: 44px; }
   .ac-tapchip { min-height: 44px; box-sizing: border-box; display: flex; align-items: center; }
   .ac-vuflag { height: 44px; min-width: 44px; padding-top: 0.55rem; }
+  /* Configuration : outils de la page, panneaux (Calage…, ajout), barre de sélection, pied de carte */
+  .ac-cfg-tools button, .ac-addpanel button, .ac-selbar button, .ac-card-foot button { min-height: 44px; }
+  .ac-addpanel .ac-cfg-name, .ac-card .ac-cfg-name { min-height: 44px; box-sizing: border-box; }
 }
 
 /* Flux de sortie : canaux patchés */

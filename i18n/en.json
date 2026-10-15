@@ -336,5 +336,19 @@
   "plugin.audio_console.vu.note_general": "This meter follows the general setting. Drag it under a block to place it by hand.",
   "plugin.audio_console.vu.note_own": "Placed by hand: the general setting does not move it.",
   "plugin.audio_console.cfg.strip_meter": "Meters",
-  "plugin.audio_console.cfg.meter_reset": "{n} placed by hand: follow the setting"
+  "plugin.audio_console.cfg.meter_reset": "{n} placed by hand: follow the setting",
+  "plugin.audio_console.align.label": "Alignment",
+  "plugin.audio_console.align.open": "Alignment…",
+  "plugin.audio_console.align.title": "Alignment groups",
+  "plugin.audio_console.align.note": "The console keeps phase WITHIN a group (the mics of one studio) and adds no delay BETWEEN groups: an independent source does not pay for the insert on a studio mic. Free = a group of its own.",
+  "plugin.audio_console.align.main": "Main",
+  "plugin.audio_console.align.n": "Group {n}",
+  "plugin.audio_console.align.free": "Free",
+  "plugin.audio_console.align.count": "{n} strip(s)",
+  "plugin.audio_console.align.remove": "Remove {l} (its strips join {f})",
+  "plugin.audio_console.align.free_n": "Free: {n} strip(s)",
+  "plugin.audio_console.align.clash": "Same source in two groups (possible comb filtering): ",
+  "plugin.audio_console.align.clash_short": "same source in two alignment groups (see Alignment…)",
+  "plugin.audio_console.align.add": "Group",
+  "plugin.audio_console.close": "Close"
 }

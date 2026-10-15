@@ -1,6 +1,11 @@
 {
-  "version": "0.4.14",
+  "version": "0.4.15",
   "changelog": [
+    {
+      "version": "0.4.15",
+      "date": "2026-10-15",
+      "notes": "Groupes de calage : la compensation de latence se traite par type de signal. Chaque tranche appartient à un groupe (`align` : id d'un groupe de `align_groups`, ou « free » = Libre, un groupe à elle seule). La console garde la phase DANS un groupe et n'ajoute aucun retard ENTRE groupes : un insert ou un retard sur un micro du plateau ne retarde plus un duplex ou une source externe indépendante. Défaut : un seul groupe « Principal » (g_main), toutes les tranches dedans = la règle d'avant, à l'échantillon près (référence dorée inchangée). Calcul unique `console_model.latency_plan`, désormais partagé par le moteur et le rapport de latence (ils ne peuvent plus diverger) : dans un bus multi-groupe, chaque groupe est à son décalage + un terme commun au bus, donc une route groupe → master ou une sortie n'a qu'un retard à poser ; sortie alignée = D par groupe. Latence publiée par groupe (`/state` → latency.<sortie>.groups) ; saut de latence annoncé par (sortie, groupe) touché. Configuration : choix « Calage » sur chaque carte et sur une sélection, panneau « Calage… » (créer, renommer, supprimer un groupe — ses tranches rejoignent le premier), avertissement si une même source entre dans deux groupes (filtre en peigne). Vérifié par impulsions sur 12 consoles tirées au hasard : chaque arrivée tombe exactement sur la latence de son groupe, la phase est gardée dans chaque groupe, l'exécuteur C reste identique au bit."
+    },
     {
       "version": "0.4.14",
       "date": "2026-10-15",

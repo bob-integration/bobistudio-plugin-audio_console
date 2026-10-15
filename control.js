@@ -772,6 +772,7 @@
       pick.on("change", (v) => { CUR = v; SEL = null; render(); });
     }
     const lat = div("ac-chlat", bar);
+    if (it.t === "strip") div("ac-chlat", bar, esc(T("align.label", "Calage") + " : " + alignName(o.align === "free" ? "free:" + o.id : o.align)));
     TEXTS.push(() => {
       const d0 = (o.direct_outs || [])[0];
       const L = STATE && STATE.latency, r = L && (L[o.id] || (d0 && L[o.id + "/" + d0.id]) || L[o.id + "/mixminus_out"]);
@@ -1711,6 +1712,7 @@
     const sum = div("ac-cfg-sum", head);
     sum.textContent = fmt(T("cfg.sum", "{m} mono, {s} stéréo"), { m: strips.length - nSt, s: nSt });
     if (nWait) div("ac-cfg-warn", sum, " · " + esc(fmt(T("cfg.sum_wait", "{n} source(s) attendue(s)"), { n: nWait })));
+    if (alignClashes().length) div("ac-cfg-warn", sum, " · " + esc(T("align.clash_short", "même source dans deux groupes de calage (voir Calage…)")));
     const tools = div("ac-cfg-tools", head);
     const sh = mk("buttons", div("", tools), { label: T("cfg.show", "Afficher"), value: CFG.show, options: [
       { value: "short", label: T("cfg.show_short", "Nom court") }, { value: "long", label: T("cfg.show_long", "Nom long") }] });
@@ -1720,6 +1722,7 @@
     stripMeterControl(div("", tools), T("cfg.strip_meter", "Vu-mètres"));
     const nOwn = strips.filter((s) => s.meter_after != null).length;
     if (nOwn && !PUBLIC) cfgBtn(tools, fmt(T("cfg.meter_reset", "{n} placé(s) à la main : suivre le réglage"), { n: nOwn }), meterFollowAll);
+    cfgBtn(tools, T("align.open", "Calage…"), () => { CFG.alignOpen = !CFG.alignOpen; render(); });
     if (!PUBLIC) cfgBtn(tools, T("tpl.open", "Gabarits…"), () => { CFG.tplOpen = !CFG.tplOpen; CFG.tpl = null; render(); });
     cfgBtn(tools, "+ " + T("cfg.strips", "Tranches"), () => { CFG.add = CFG.add || { n: 4, w: 1, tpl: T("cfg.strip_tpl", "Entrée {n}"), after: "" }; render(); }, "ok");
 
@@ -1757,6 +1760,7 @@
 
     if (!PUBLIC && (CFG.tplOpen || !strips.length)) renderTemplates(box);
     if (CFG.add) renderAddPanel(box);
+    if (CFG.alignOpen) renderAlignPanel(box);
     renderSelectionBar(box);
     const part = pageStrips.slice(CFG.block * CFG.size, (CFG.block + 1) * CFG.size);
     if (part.length) {
@@ -1908,6 +1912,8 @@
     const acts = div("ac-selbar-acts", bar);
     cfgBtn(acts, T("cfg.mono", "Mono"), () => editMany(CFG.sel, (x) => setWidth(x, 1)));
     cfgBtn(acts, T("cfg.stereo", "Stéréo"), () => editMany(CFG.sel, (x) => setWidth(x, 2)));
+    const sa = mk("select", div("", acts), { label: T("align.label", "Calage"), options: [{ value: "", label: "—" }].concat(alignOpts()), value: "" });
+    sa.on("change", (v) => { if (v) editMany(CFG.sel, (x) => { if (x.align === v) return false; x.align = v; }); });
     cfgBtn(acts, T("cfg.rename_series", "Renommer en série…"), () => { CFG.series = CFG.series || { tpl: T("cfg.strip_tpl", "Entrée {n}") }; render(); });
     cfgBtn(acts, T("cfg.remove", "Supprimer"), () => askRemove("strips", list.map((s) => s.id)), "danger");
     cfgBtn(acts, T("cfg.unselect", "Désélectionner"), () => { CFG.sel.clear(); CFG.series = null; render(); });
@@ -1926,6 +1932,66 @@
       }, "ok");
       cfgBtn(f, T("cancel", "Annuler"), () => { CFG.series = null; render(); });
     }
+  }
+
+  // ── alignment groups (calage) ── phase kept WITHIN a group, no delay added BETWEEN groups
+  // (console_model.latency_plan). A strip is in a group or "free" (a group of its own).
+  const alignGroups = (d) => ((d || DOC).align_groups || []);
+  function alignName(key, d) {
+    d = d || DOC;
+    if (!key) return "";
+    if (key === "free" || key.startsWith("free:")) {
+      const s = key.startsWith("free:") ? (d.strips || []).find((x) => x.id === key.slice(5)) : null;
+      return (s ? (s.label || s.id) + " · " : "") + T("align.free", "Libre");
+    }
+    const gs = alignGroups(d), k = gs.findIndex((g) => g.id === key);
+    return k < 0 ? key : (gs[k].label || (k === 0 ? T("align.main", "Principal") : fmt(T("align.n", "Groupe {n}"), { n: k + 1 })));
+  }
+  const alignOpts = () => alignGroups().map((g) => ({ value: g.id, label: alignName(g.id) }))
+    .concat([{ value: "free", label: T("align.free", "Libre") }]);
+  // Same source in two groups: summed, the two copies are no longer phase-locked (comb filter).
+  function alignClashes() {
+    const by = {};
+    (DOC.strips || []).forEach((s) => ["input", "input_b"].forEach((k) => {
+      const i = s[k]; if (!i || i.kind !== "flow" || !(i.src || i.flow)) return;
+      (i.channels || []).forEach((c) => { const key = (i.src || i.flow) + "#" + c; (by[key] = by[key] || []).push(s); });
+    }));
+    const out = [], seen = new Set();
+    Object.values(by).forEach((list) => {
+      const keys = new Set(list.map((s) => s.align === "free" ? "free:" + s.id : s.align));
+      if (keys.size < 2) return;
+      const names = list.map((s) => s.label || s.id).filter((x, i, a) => a.indexOf(x) === i).join(" · ");
+      if (!seen.has(names)) { seen.add(names); out.push(names); }
+    });
+    return out;
+  }
+  function renderAlignPanel(box) {
+    const p = div("ac-addpanel", box);
+    div("ac-addpanel-title", p, esc(T("align.title", "Groupes de calage")));
+    div("ac-cfg-hint", p, esc(T("align.note", "La console garde la phase DANS un groupe (les micros d'un même plateau) et n'ajoute aucun retard ENTRE groupes : une source indépendante ne paie pas l'insert d'un micro du plateau. Libre = un groupe à elle seule.")));
+    const g = div("ac-addpanel-grid", p), gs = alignGroups();
+    gs.forEach((grp, k) => {
+      const n = DOC.strips.filter((s) => s.align === grp.id).length;
+      div("ac-sec", g, esc(fmt(T("align.count", "{n} tranche(s)"), { n })));
+      const v = div("ac-addpanel-val", g);
+      cfgText(v, grp.label, T("cfg.name", "Nom"), (val) => editStructure((nd) => { const x = alignGroups(nd).find((y) => y.id === grp.id); if (!x || x.label === val) return false; x.label = val; }),
+        { empty: true, placeholder: alignName(grp.id) });
+      if (gs.length > 1 && !PUBLIC) cfgBtn(v, "✕", () => editStructure((nd) => {
+        const rest = alignGroups(nd).filter((y) => y.id !== grp.id);
+        nd.align_groups = rest;
+        nd.strips.forEach((s) => { if (s.align === grp.id) s.align = rest[0].id; });   // its strips join the first group
+      }), "danger", fmt(T("align.remove", "Supprimer {l} (ses tranches rejoignent {f})"), { l: alignName(grp.id), f: alignName(gs[k === 0 ? 1 : 0].id) }));
+    });
+    const nFree = DOC.strips.filter((s) => s.align === "free").length;
+    if (nFree) div("ac-cfg-hint", p, esc(fmt(T("align.free_n", "Libres : {n} tranche(s)"), { n: nFree })));
+    const cl = alignClashes();
+    if (cl.length) div("ac-cfg-warn", p, esc(T("align.clash", "Même source dans deux groupes (filtre en peigne possible) : ") + cl.join(" ; ")));
+    const acts = div("ac-addpanel-acts", p);
+    if (!PUBLIC) cfgBtn(acts, "+ " + T("align.add", "Groupe"), () => editStructure((nd) => {
+      const ag = nd.align_groups = alignGroups(nd).slice();
+      ag.push({ id: freshId("g", idsOf(nd)), label: fmt(T("align.n", "Groupe {n}"), { n: ag.length + 1 }) });
+    }), "ok");
+    cfgBtn(acts, T("close", "Fermer"), () => { CFG.alignOpen = false; render(); });
   }
 
   function renderAddPanel(box) {
@@ -2007,6 +2073,8 @@
       { empty: true, placeholder: shortOf(Object.assign({}, s, { short: "" })), max: 12, cls: "ac-cfg-short" });
     const wd = mk("buttons", div("", main), { label: T("cfg.width", "Largeur"), options: WIDTH_OPTS(), value: s.width });
     wd.on("change", (v) => { v = Number(v); if (v && v !== s.width) editItem("strips", s.id, (x) => setWidth(x, v)); });
+    const al = mk("select", div("", main), { label: T("align.label", "Calage"), options: alignOpts(), value: s.align || (alignGroups()[0] || {}).id });
+    al.on("change", (v) => { if (v && v !== s.align) editItem("strips", s.id, (x) => { x.align = v; }); });
     [["input", "a"], ["input_b", "b"]].forEach(([key, ab]) => sourceRow(main, s, key, ab));
     meterInto(body, "strip", s, "9rem");
     const f = div("ac-card-foot", c);
@@ -2229,7 +2297,7 @@
   function askJumps(jumps) {
     return new Promise((resolve) => {
       const lines = [T("jump_title", "Cette modification décale la latence de sortie :")].concat(jumps.map((j) =>
-        sigName(j.output || "") + " : " + num(j.before_ms, { unit: "ms", precision: 1 }) + " → " + num(j.after_ms, { unit: "ms", precision: 1 })));
+        sigName(j.output || "") + (j.group && (alignGroups().length > 1 || j.group.startsWith("free:")) ? " · " + alignName(j.group) : "") + " : " + num(j.before_ms, { unit: "ms", precision: 1 }) + " → " + num(j.after_ms, { unit: "ms", precision: 1 })));
       showNotice("warn", lines, [
         { label: T("accept_jump", "Accepter le saut"), tone: "warn", fn: () => { hideNotice(); resolve(true); } },
         { label: T("cancel", "Annuler"), fn: () => { hideNotice(); resolve(false); } }]);

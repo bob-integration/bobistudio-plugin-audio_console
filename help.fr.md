@@ -18,7 +18,13 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   dans l'Ordre du signal, sous le bloc qu'il mesure, à glisser sous n'importe quel autre (creux : suit le
   réglage général ; plein : placé à la main) ; placé à la main, il ne suit plus le réglage
   général (« Suivre le réglage général » pour l'y ramener).
-- Latence : chaque sortie publie sa latence et son mode (aligné / minimal) dans `/state`.
+- Latence : chaque sortie publie sa latence et son mode (aligné / minimal) dans `/state`, par groupe de calage.
+- Groupes de calage (Configuration → Tranches → « Calage… », et sur chaque carte) : la console garde la phase
+  DANS un groupe (les micros d'un même plateau) et n'ajoute aucun retard ENTRE groupes — une source externe
+  indépendante (duplex, téléphone, lecture) ne paie pas l'insert d'un micro du plateau. « Libre » = un groupe à
+  elle seule. Par défaut un seul groupe (« Principal ») : tout est aligné, comme avant. Une sortie a donc une
+  latence PAR groupe (« PGM · Plateau 17 ms, Duplex 9 ms »), et un saut n'est annoncé que pour les groupes
+  touchés. Avertissement si une même source entre dans deux groupes (filtre en peigne possible).
 - Une entrée absente ou en retard donne du silence pour la tranche et incrémente son compteur ; rien ne bloque.
 - Composition : vue **Configuration** (droit `console.build`) — la FORME de la console, pas
   l'exploitation. Page Tranches : toutes les tranches en petit (vu-mètre, état de la source : présente,

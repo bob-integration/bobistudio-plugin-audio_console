@@ -17,7 +17,13 @@ ordered processing chains), applied live without cutting existing outputs.
   strip still shows its level. Each meter is also a small « VU » flag in Signal order, under
   the block it measures, to drag under any other (hollow: follows the general setting; filled: placed by hand); once
   placed by hand it no longer follows the general setting (« Follow the general setting » brings it back).
-- Latency: every output reports its latency and mode (aligned / minimal) in `/state`.
+- Latency: every output reports its latency and mode (aligned / minimal) in `/state`, per alignment group.
+- Alignment groups (Configuration → Strips → « Alignment… », and on each card): the console keeps phase
+  WITHIN a group (the mics of one studio) and adds no delay BETWEEN groups — an independent external source
+  (remote, phone, playback) does not pay for the insert on a studio mic. « Free » = a group of its own. By
+  default one group (« Main »): everything aligned, as before. An output therefore has one latency PER group,
+  and a latency jump is announced only for the groups it affects. Warning when one source feeds two groups
+  (possible comb filtering).
 - A missing or late input gives silence for that strip and increments its counter; nothing blocks.
 - Composition: **Configuration** view (`console.build` permission) — the SHAPE of the console, not
   operation. Strips page: every strip as a mini strip (meter, source state: present, expected and

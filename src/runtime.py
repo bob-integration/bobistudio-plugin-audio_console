@@ -368,9 +368,17 @@ class Console:
             self._pending[0].doc, self.lib, self._pending[0].fs, self._pending[0].B, self.margin)
         new = cm.latency_report(new_doc, self.lib, FS, B, self.margin)
         out = []
-        for oid, o in old.items():
+        for oid, o in old.items():          # par GROUPE DE CALAGE présent avant et après (cf. latency_plan)
             n = new.get(oid)
-            if n and n["latency_samples"] != o["latency_samples"]:
+            if not n:
+                continue
+            og, ng = o.get("groups") or {}, n.get("groups") or {}
+            common = [G for G in og if G in ng]
+            moved = [G for G in common if og[G]["latency_samples"] != ng[G]["latency_samples"]]
+            for G in moved:
+                out.append({"output": oid, "group": G, "before_ms": round(og[G]["latency_ms"], 3),
+                            "after_ms": round(ng[G]["latency_ms"], 3)})
+            if not moved and n["latency_samples"] != o["latency_samples"]:
                 out.append({"output": oid, "before_ms": round(o["latency_ms"], 3),
                             "after_ms": round(n["latency_ms"], 3)})
         return out, new

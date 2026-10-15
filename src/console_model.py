@@ -51,6 +51,10 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
   écoute   : bus `listen` = {level_db, dim, dim_db, mono, cut} (contrôles de moniteur, appliqués EN SORTIE du bus) ;
              document : `listen_mode` "pfl" | "afl" (prise PFL avant fader, AFL = fin de chaîne : ce qui va au mix)
   strip_meter : "post" | "pre" — point de mesure des tranches dont `meter_after` est null (réglage à chaud)
+  align_groups : [{id g_*, label}] — GROUPES DE CALAGE (2026-10-15), au moins un ; tranche `align` = id d'un
+             groupe ou "free" (Libre). La phase est gardée DANS un groupe, aucun retard n'est ajouté ENTRE
+             groupes (cf. latency_plan). Défaut : un groupe « g_main » (libellé "" = « Principal » à l'écran),
+             toutes les tranches dedans = la règle d'avant.
 """
 import copy
 import json
@@ -63,9 +67,11 @@ _ID_RE = re.compile(r"^[a-z0-9]+$")
 
 PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT = "s_", "b_", "e_"
 PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE = "m_", "x_", "z_"
-PREFIX_OUTPUT, PREFIX_INPUT, PREFIX_DIRECT = "o_", "i_", "d_"
+PREFIX_OUTPUT, PREFIX_INPUT, PREFIX_DIRECT, PREFIX_ALIGN = "o_", "i_", "d_", "g_"
 PREFIXES = (PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT, PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE, PREFIX_OUTPUT, PREFIX_INPUT,
-            PREFIX_DIRECT)
+            PREFIX_DIRECT, PREFIX_ALIGN)
+FREE = "free"                                              # tranche Libre : un groupe de calage à elle seule
+DEFAULT_ALIGN = "g_main"                                   # id du groupe de calage créé par défaut (déterministe)
 OUT_CHANNELS = 8                                           # tout flux de sortie : 8 canaux (2026-10-15)
 EXPOSE_KINDS = ("master", "listen")                       # bus qui peuvent avoir leur propre flux
 
@@ -331,7 +337,7 @@ def _check_short(o, path, errs):
 def validate(doc, library):
     """Valide un document ; retourne une liste d'erreurs {code, path, message} (vide = valide).
 
-    Codes : bad_document, bad_block_samples, missing_id, bad_prefix, duplicate_id, bad_width,
+    Codes : bad_document, bad_block_samples, bad_align_group, align_group_unknown, missing_id, bad_prefix, duplicate_id, bad_width,
     bad_input, width_channels, unknown_module, unknown_element_kind, element_not_allowed,
     unique_element, unknown_param, bad_param_type, bad_enum, param_out_of_range,
     listen_bus_multiple, listen_fallback_unknown, listen_fallback_kind, pfl_not_allowed,
@@ -360,6 +366,24 @@ def validate(doc, library):
     bus_kind = {b.get("id"): b.get("kind") for b in buses}
     has_listen = LISTEN in bus_kind.values()
     n_listen = 0
+
+    align_ids = set()               # groupes de calage (cf. latency_plan)
+    ag = doc.get("align_groups")
+    if ag is not None:
+        if not isinstance(ag, list) or not ag:
+            _err(errs, "bad_align_group", "align_groups", "liste d'au moins un groupe attendue")
+        else:
+            for n, g in enumerate(ag):
+                gp = "align_groups.%d" % n
+                if not isinstance(g, dict):
+                    _err(errs, "bad_align_group", gp, "objet {id, label} attendu")
+                    continue
+                _check_id(g.get("id"), PREFIX_ALIGN, gp, errs, seen)
+                if not isinstance(g.get("label", ""), str):
+                    _err(errs, "bad_align_group", gp + ".label", "texte attendu")
+                align_ids.add(g.get("id"))
+    else:
+        align_ids.add(DEFAULT_ALIGN)
 
     # 1re passe : buses (ids + genre), pour que les références de tranches se résolvent
     for n, b in enumerate(buses):
@@ -490,6 +514,8 @@ def validate(doc, library):
             _check_compensation(d, True, dp, errs)
         if s.get("meter_after") is not None and s.get("meter_after") not in taps:
             _err(errs, "meter_tap_unknown", p + ".meter_after", "point de mesure inconnu")
+        if "align" in s and s["align"] != FREE and s["align"] not in align_ids:
+            _err(errs, "align_group_unknown", p + ".align", "%r n'est ni un groupe de calage ni « free »" % (s["align"],))
         mo = s.get("mixminus_out")
         if mo:
             mp = p + ".mixminus_out"
@@ -609,6 +635,13 @@ def canonicalize(doc, library):
     d.setdefault("version", 1)
     d.setdefault("block_samples", c["block_samples"]["default"])
     d.setdefault("strip_meter", library["fields"]["strip_meter"]["default"])
+    if not d.get("align_groups"):                          # absent ou vide : le groupe par défaut
+        d["align_groups"] = [{"id": DEFAULT_ALIGN, "label": ""}]
+    if isinstance(d["align_groups"], list):                # sinon : validate le dira (bad_align_group)
+        for g in d["align_groups"]:
+            if isinstance(g, dict):
+                g.setdefault("id", new_id(PREFIX_ALIGN, taken))
+                g.setdefault("label", "")
     d.setdefault("zones", [])
     for z in d["zones"]:
         z.setdefault("id", new_id(PREFIX_ZONE, taken))
@@ -664,6 +697,9 @@ def canonicalize(doc, library):
         s.setdefault("input_active", library["fields"].get("input_active", {}).get("default", "a"))
         s.setdefault("pfl", False)
         s.setdefault("meter_after", None)
+        if s.get("align") is None:
+            ag = d["align_groups"]
+            s["align"] = ag[0].get("id") if isinstance(ag, list) and ag and isinstance(ag[0], dict) else DEFAULT_ALIGN
         s["chain"] = _canon_chain(s.get("chain"), library, taken)
         for e in strip_inserts(s):
             e.setdefault("label", "")
@@ -916,33 +952,54 @@ def _upto(chain, after):
     return out
 
 
-def latency_report(doc, library, sample_rate=48000, block_samples=None, read_margin_samples=None):
-    """Latence de chaque sortie : {id_sortie: {mode, latency_samples, latency_ms}}.
+def align_key(strip, doc):
+    """Groupe de calage d'une tranche : id du groupe, ou « free:<sid> » (Libre = un groupe à elle seule).
+    Sans `align` : le premier groupe du document (le défaut, « Principal »)."""
+    a = strip.get("align")
+    if a == FREE:
+        return "free:" + strip.get("id", "")
+    if a is None:
+        gs = doc.get("align_groups") or []
+        return gs[0].get("id", DEFAULT_ALIGN) if gs and isinstance(gs[0], dict) else DEFAULT_ALIGN
+    return a
 
-    Ids de sortie : l'id du bus (si `output`, hors N-1), "<sid>/<did>" (sortie directe), "<sid>/mixminus_out".
-    Bypass d'un module : sans effet ici (le sec traverse la même ligne à retard : la latence est
-    celle du module, bypassé ou non). Bus d'écoute : sorties « minimale » par nature (monitoring) ;
-    ses sources (PFL de toutes les tranches/bus avant fader + repli) sont alignées ENTRE ELLES comme
-    pour tout bus, de façon STATIQUE (jamais selon l'état vivant du PFL), sa latence est donc B + M +
-    le plus long de ces chemins + sa chaîne, et il n'entre pas dans D.
-    Latence de chemin P(sortie) = somme des latences de module de la tranche jusqu'au point de
-    prélèvement (inclus), puis à chaque bus traversé : max des entrées (les chemins plus courts
-    sont retardés pour s'aligner dans le bus) + latence de sa chaîne. Direct : tranche jusqu'au
-    prélèvement + chaîne de la sortie. N-1 : max des départs vers le bus + chaîne de la sortie.
-    Avec B = bloc, M = marge de lecture :
-      D = B + M + max P(sorties alignées)          (0 s'il n'y en a pas)
-      sortie alignée  : latence = D
-      sortie minimale : latence = B + M + P(sortie)
-    La compensation est une propriété de la SORTIE, pas du bus : une sortie « minimale » ne
-    compte pas dans D. Cas du groupe (décision 2026-10-12) : sa sortie MXL propre peut être
-    minimale, mais son alimentation des masters reste alignée — son chemin compte dans D par
-    celui du master qu'il alimente (bus_in du master)."""
+
+def latency_plan(doc, library, sample_rate=48000, block_samples=None, read_margin_samples=None):
+    """Latences de la console, PAR GROUPE DE CALAGE (2026-10-15). Source UNIQUE : le moteur aligne avec ce
+    plan, `latency_report` le résume — ils ne peuvent plus diverger.
+
+    Groupes de calage : chaque tranche appartient à un groupe (`align`) ; on garde la phase DANS un
+    groupe (les micros d'un même plateau), on n'ajoute aucun retard ENTRE groupes (une source externe
+    indépendante ne paie pas l'insert d'un micro du plateau). Un seul groupe = la règle d'avant, à
+    l'échantillon près.
+
+    Chemin d'une tranche : somme des latences de module jusqu'au point de prélèvement (inclus). Puis :
+      bus d'UN seul groupe : comme avant — max des entrées (les chemins plus courts retardés pour
+        s'aligner), + latence de sa chaîne ;
+      bus de PLUSIEURS groupes : le groupe G y est à O_G + Y(bus), avec O_G = prélèvement le plus tardif
+        du groupe (départs et sorties directes de ses tranches) et Y commun à tous les groupes du bus
+        (= le plus grand dépassement d'une entrée sur son O_G). Les écarts entre groupes sont donc les
+        MÊMES dans tout bus multi-groupe : une route groupe → master, une sortie, n'ont qu'UN retard
+        à poser pour tous les groupes qu'elles portent.
+    Sorties, avec B = bloc, M = marge de lecture, Z = max sur les sorties alignées et leurs groupes de
+    (chemin − O_G) :
+      sortie alignée  : groupe G à D_G = B + M + O_G + Z (retard de sortie : O_G + Z − chemin, le même
+                        pour tous ses groupes)
+      sortie minimale : groupe G à B + M + chemin_G
+    Bus d'écoute : un bus comme les autres (ses entrées : PFL/AFL des tranches et des bus, repli),
+    toujours minimal. Bypass d'un module : sans effet (le sec traverse la même ligne à retard).
+
+    Retour : {B, M, group_of {sid: G}, O {G: n}, Z, bus_in {bid: {G: n}}, bus_out {bid: {G: n}},
+              outputs {oid: {mode, paths {G: n}, pad, latency {G: n}}}} (n en échantillons)."""
     B = block_samples or doc.get("block_samples") or library["console"]["block_samples"]["default"]
     M = library["console"]["read_margin_samples"] if read_margin_samples is None else read_margin_samples
     ml = lambda e: module_latency_samples(e, library, sample_rate, B, M)
     lat = lambda chain: sum(ml(e) for e in chain or [])
     buses = {b["id"]: b for b in doc.get("buses", [])}
     strips = doc.get("strips", [])
+    group_of = {s.get("id"): align_key(s, doc) for s in strips}
+    gs = doc.get("align_groups") or []
+    default = gs[0].get("id", DEFAULT_ALIGN) if gs and isinstance(gs[0], dict) else DEFAULT_ALIGN
 
     def tap(s, after):
         total = 0
@@ -954,63 +1011,114 @@ def latency_report(doc, library, sample_rate=48000, block_samples=None, read_mar
                 break
         return total
 
-    feeds = {}                      # bus -> [latence des départs de tranche]
+    O = {default: 0}
+    feeds = {}                      # bus -> {groupe: [latences des départs de tranche]}
     for s in strips:
+        G = group_of[s.get("id")]
+        O.setdefault(G, 0)
         for x in s.get("sends", []):
-            feeds.setdefault(x["bus"], []).append(tap(s, x["after"]))
+            t = tap(s, x["after"])
+            feeds.setdefault(x["bus"], {}).setdefault(G, []).append(t)
+            O[G] = max(O[G], t)
+        for d in s.get("direct_outs") or []:
+            O[G] = max(O[G], tap(s, d["after"]))
     listen = next((b["id"] for b in doc.get("buses", []) if b.get("kind") == LISTEN), None)
-    if listen:                      # PFL : des départs STATIQUES (prélevés que le PFL soit actif ou non)
+    if listen:                      # PFL / AFL : des départs STATIQUES (prélevés que le PFL soit actif ou non)
         for s in strips:
-            feeds.setdefault(listen, []).append(tap(s, pfl_tap(s.get("chain"))))
-            feeds[listen].append(tap(s, afl_tap(s.get("chain"))))     # AFL : fin de chaîne (statique aussi)
+            G = group_of[s.get("id")]
+            for tp in (pfl_tap, afl_tap):
+                feeds.setdefault(listen, {}).setdefault(G, []).append(tap(s, tp(s.get("chain"))))
     groups_to = {}                  # master -> [groupes]
     for b in buses.values():
         if b.get("kind") == "group":
             for t in b.get("route_to", []):
                 groups_to.setdefault(t, []).append(b["id"])
-    memo = {}
+    memo_in, memo_out = {}, {}
 
     def bus_in(bid):
+        if bid in memo_in:
+            return memo_in[bid]
         b = buses[bid]
+        ins = [{G: max(v)} for G, v in feeds.get(bid, {}).items()]
         if b["kind"] == "matrix":
-            ins = [bus_out(x["bus"]) for x in b.get("sources", []) if x.get("bus") in buses]
+            ins += [bus_out(x["bus"]) for x in b.get("sources", []) if x.get("bus") in buses]
         else:
-            ins = list(feeds.get(bid, [])) + [bus_out(g) for g in groups_to.get(bid, [])]
-        if b["kind"] == LISTEN:     # PFL de bus (avant fader) + repli : alignés entre eux, comme tout bus
-            ins += [bus_in(o["id"]) + sum(ml(e) for e in _upto(o.get("chain"), t(o.get("chain"))))
-                    for o in buses.values() if o["kind"] in PFL_KINDS for t in (pfl_tap, afl_tap)]
+            ins += [bus_out(g) for g in groups_to.get(bid, [])]
+        if b["kind"] == LISTEN:     # PFL / AFL des bus (avant fader / fin de chaîne) + repli
+            for o in buses.values():
+                if o["kind"] in PFL_KINDS:
+                    for t in (pfl_tap, afl_tap):
+                        u = sum(ml(e) for e in _upto(o.get("chain"), t(o.get("chain"))))
+                        ins.append({G: v + u for G, v in bus_in(o["id"]).items()})
             if b.get("fallback") in buses:
                 ins.append(bus_out(b["fallback"]))
-        return max(ins, default=0)
+        S = sorted(set().union(*ins)) if ins else [default]
+        if len(S) == 1:
+            G = S[0]
+            r = {G: max([c[G] for c in ins if G in c], default=0)}
+        else:
+            Y = max(v - O[G] for c in ins for G, v in c.items())
+            r = {G: O[G] + Y for G in S}
+        memo_in[bid] = r
+        return r
 
     def bus_out(bid):
-        if bid not in memo:
+        if bid not in memo_out:
             b = buses[bid]
-            memo[bid] = bus_in(bid) + (0 if b["kind"] == "mixminus" else lat(b.get("chain")))
-        return memo[bid]
+            add = 0 if b["kind"] == "mixminus" else lat(b.get("chain"))
+            memo_out[bid] = {G: v + add for G, v in bus_in(bid).items()}
+        return memo_out[bid]
 
-    outs = []                       # (id, mode, chemin)
+    outs = []                       # (id, mode, {groupe: chemin})
     for b in doc.get("buses", []):
         if b.get("output") and b["kind"] != "mixminus":
             outs.append((b["id"], b.get("compensation", "aligned"), bus_out(b["id"])))
     for s in strips:
+        G = group_of[s.get("id")]
         for d in s.get("direct_outs") or []:
             outs.append(("%s/%s" % (s["id"], d["id"]), d.get("compensation", "aligned"),
-                         tap(s, d["after"]) + lat(d.get("chain"))))
+                         {G: tap(s, d["after"]) + lat(d.get("chain"))}))
         mo = s.get("mixminus_out")
         if mo and mo.get("bus") in buses:
             outs.append((s["id"] + "/mixminus_out", mo.get("compensation", "aligned"),
-                         bus_in(mo["bus"]) + lat(mo.get("chain"))))
+                         {g: v + lat(mo.get("chain")) for g, v in bus_in(mo["bus"]).items()}))
         pre = 0
         for e in s.get("chain", []):                  # envoi d'insert : part au plus tôt (minimale)
             if e.get("kind") == INSERT:
-                outs.append(("%s/%s" % (s["id"], e["id"]), "minimal", pre))
+                outs.append(("%s/%s" % (s["id"], e["id"]), "minimal", {G: pre}))
             pre += ml(e)
-    D = B + M + max((p for _, m, p in outs if m == "aligned"), default=0)
+    Z = max((p - O[G] for _, m, ps in outs if m == "aligned" for G, p in ps.items()), default=None)
+    if Z is None:                   # aucune sortie alignée : D_G n'a pas d'usage, on le pose à B + M + O_G
+        Z = 0
+    outputs = {}
+    for oid, mode, ps in outs:
+        if mode == "aligned":
+            G0 = next(iter(ps))
+            pad = O[G0] + Z - ps[G0]
+            ln = {G: B + M + O[G] + Z for G in ps}
+        else:
+            pad = 0
+            ln = {G: B + M + p for G, p in ps.items()}
+        outputs[oid] = {"mode": mode, "paths": ps, "pad": pad, "latency": ln}
+    return {"B": B, "M": M, "group_of": group_of, "O": O, "Z": Z, "default": default,
+            "bus_in": {bid: bus_in(bid) for bid in buses}, "bus_out": {bid: bus_out(bid) for bid in buses},
+            "outputs": outputs}
+
+
+def latency_report(doc, library, sample_rate=48000, block_samples=None, read_margin_samples=None):
+    """Latence de chaque sortie : {id_sortie: {mode, latency_samples, latency_ms, groups {G: {latency_samples,
+    latency_ms}}}} — calculée par `latency_plan` (voir sa doc pour la règle). `latency_samples` = la plus
+    grande des latences de ses groupes (un seul groupe : la latence de la sortie, comme avant).
+
+    Ids de sortie : l'id du bus (si `output`, hors N-1), "<sid>/<did>" (sortie directe), "<sid>/mixminus_out",
+    "<sid>/<eid>" (envoi d'insert)."""
+    lp = latency_plan(doc, library, sample_rate, block_samples, read_margin_samples)
+    ms = lambda n: n * 1000.0 / sample_rate
     rep = {}
-    for oid, mode, path in outs:
-        n = D if mode == "aligned" else B + M + path
-        rep[oid] = {"mode": mode, "latency_samples": n, "latency_ms": n * 1000.0 / sample_rate}
+    for oid, o in lp["outputs"].items():
+        n = max(o["latency"].values())
+        rep[oid] = {"mode": o["mode"], "latency_samples": n, "latency_ms": ms(n),
+                    "groups": {G: {"latency_samples": v, "latency_ms": ms(v)} for G, v in o["latency"].items()}}
     return rep
 
 

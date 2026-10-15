@@ -320,78 +320,29 @@ class Plan:
 
     # ------------------------------------------------------------------ latences
     def _latency_tables(self):
-        d, lib, fs = self.doc, self.lib, self.fs
-        buses = {b["id"]: b for b in d["buses"]}
-        lat1 = lambda el: cm.module_latency_samples(el, lib, fs, self.B, lib["console"]["read_margin_samples"])
-        latc = lambda chain: sum(lat1(e) for e in chain or [])
+        """Plan de latence PAR GROUPE DE CALAGE : console_model.latency_plan (source unique, partagée avec
+        latency_report). Une tranche s'aligne dans un bus sur la latence de SON groupe ; un bus source
+        (route, PFL de bus, repli) sur celle d'un de ses groupes — les écarts entre ses groupes sont les
+        mêmes à l'arrivée (cf. latency_plan), un seul retard suffit."""
+        lib = self.lib
+        lp = cm.latency_plan(self.doc, lib, self.fs, self.B, lib["console"]["read_margin_samples"])
+        self._lp = lp
+        self.margin = lp["M"]
+        self._out_path = {oid: (o["mode"], o["pad"]) for oid, o in lp["outputs"].items()}
+        for oid, o in lp["outputs"].items():          # latence de traitement (sans B + M), pire groupe
+            self.latency[oid] = max(v - lp["B"] - lp["M"] for v in o["latency"].values())
 
-        def tap(s, after):
-            if after == cm.INPUT:
-                return 0
-            t = 0
-            for e in s["chain"]:
-                t += lat1(e)
-                if e["id"] == after:
-                    break
-            return t
-        feeds, groups_to = {}, {}
-        for s in d["strips"]:
-            for x in s["sends"]:
-                feeds.setdefault(x["bus"], []).append(tap(s, x["after"]))
-        listen = next((b for b in d["buses"] if b["kind"] == cm.LISTEN), None)
-        if listen:                               # PFL : départs statiques (cf. console_model.latency_report)
-            for s in d["strips"]:
-                feeds.setdefault(listen["id"], []).append(tap(s, cm.pfl_tap(s["chain"])))
-                feeds[listen["id"]].append(tap(s, cm.afl_tap(s["chain"])))
-        for b in buses.values():
-            if b["kind"] == "group":
-                for t in b.get("route_to", []):
-                    groups_to.setdefault(t, []).append(b["id"])
-        memo = {}
+    def _grp(self, bid):
+        """Groupe de référence d'un bus (le premier des groupes qu'il porte)."""
+        return min(self._lp["bus_in"][bid])
 
-        def bus_in(bid):
-            b = buses[bid]
-            if b["kind"] == "matrix":
-                ins = [bus_out(x["bus"]) for x in b["sources"] if x["bus"] in buses]
-            else:
-                ins = list(feeds.get(bid, [])) + [bus_out(g) for g in groups_to.get(bid, [])]
-            if b["kind"] == cm.LISTEN:
-                ins += [bus_in(o["id"]) + latc(cm._upto(o["chain"], tp(o["chain"])))
-                        for o in buses.values() if o["kind"] in cm.PFL_KINDS for tp in (cm.pfl_tap, cm.afl_tap)]
-                if b.get("fallback") in buses:
-                    ins.append(bus_out(b["fallback"]))
-            return max(ins, default=0)
+    def _in_lat(self, bid, G):
+        return self._lp["bus_in"][bid][G]
 
-        def bus_out(bid):
-            if bid not in memo:
-                b = buses[bid]
-                memo[bid] = bus_in(bid) + (0 if b["kind"] == "mixminus" else latc(b["chain"]))
-            return memo[bid]
-        self._in_lat = {bid: bus_in(bid) for bid in buses}
-        self._out_lat = {bid: bus_out(bid) for bid in buses}
-        outs = []                                # (oid, mode, chemin) — la compensation est celle de la SORTIE
-        for b in d["buses"]:
-            if b.get("output") and b["kind"] != "mixminus":
-                outs.append((b["id"], b.get("compensation", "aligned"), bus_out(b["id"])))
-        for s in d["strips"]:
-            for dr in s["direct_outs"]:
-                outs.append(("%s/%s" % (s["id"], dr["id"]), dr.get("compensation", "aligned"),
-                             tap(s, dr["after"]) + latc(dr["chain"])))
-            mo = s.get("mixminus_out")
-            if mo:
-                outs.append((s["id"] + "/mixminus_out", mo.get("compensation", "aligned"),
-                             bus_in(mo["bus"]) + latc(mo["chain"])))
-            pre = 0
-            for e in s["chain"]:                 # envoi d'insert : au plus tôt (cf. console_model.latency_report)
-                if e["kind"] == cm.INSERT:
-                    outs.append(("%s/%s" % (s["id"], e["id"]), "minimal", pre))
-                pre += lat1(e)
-        self._max_aligned = max((p for _, m, p in outs if m == "aligned"), default=0)
-        self._out_path = {oid: (m, p) for oid, m, p in outs}
-        M = lib["console"]["read_margin_samples"]
-        self.margin = M
-        for oid, m, p in outs:
-            self.latency[oid] = self._max_aligned if m == "aligned" else p
+    def _bus_route_dl(self, dst, src):
+        """Retard de la route bus `src` → bus `dst` (même valeur pour tous les groupes de `src`)."""
+        G = self._grp(src)
+        return self._lp["bus_in"][dst][G] - self._lp["bus_out"][src][G]
 
     # ------------------------------------------------------------------ fabrication des opérations
     def _mixer(self, ws, wb):
@@ -800,7 +751,7 @@ class Plan:
             b = buses[gid]
             self._bus_ops(b, acc[gid], bus32[gid])
             for mid in b.get("route_to", []):
-                dl = self._in_lat[mid] - self._out_lat[gid]
+                dl = self._bus_route_dl(mid, gid)
                 self._route(gid + ">" + mid, bus32[gid], acc[mid], None, dl)
             if b.get("output"):
                 self._finish_output(gid, bus32[gid])
@@ -824,7 +775,7 @@ class Plan:
                     refresh()
                     self.ctl["buses.%s.sources.%s" % (bid, x["bus"])] = _Ctl(
                         x, {"level_db": lib["fields"]["matrix_source.level_db"]}, refresh, strip_params=False)
-                    dl = self._in_lat[bid] - self._out_lat[x["bus"]]
+                    dl = self._bus_route_dl(bid, x["bus"])
                     self._route("%s<%s" % (bid, x["bus"]), bus32[x["bus"]], acc[bid], g, dl)
             self._bus_ops(b, acc[bid], bus32[bid])
             if b.get("output"):
@@ -839,7 +790,7 @@ class Plan:
             lrefresh()
             self._listen_refresh = lrefresh
             if fb in buses:
-                self._route("%s<%s" % (bid, fb), bus32[fb], acc[bid], fbg, self._in_lat[bid] - self._out_lat[fb])
+                self._route("%s<%s" % (bid, fb), bus32[fb], acc[bid], fbg, self._bus_route_dl(bid, fb))
             self._bus_ops(b, acc[bid], bus32[bid])
             if b.get("output"):
                 self._finish_output(bid, bus32[bid])
@@ -1031,13 +982,14 @@ class Plan:
             x, {"level_db": self.lib["fields"]["send.level_db"], "on": self.lib["fields"]["send.on"]},
             refresh, strip_params=False)
         return self._feed("send", "strips.%s.sends.%s" % (s["id"], x["id"]), x["id"] + "/align", g, cur, lat,
-                          bus, acc, contrib.get((s["id"], bus["id"])))
+                          bus, acc, contrib.get((s["id"], bus["id"])), self._lp["group_of"][s["id"]])
 
-    def _feed(self, kind, path, align_key, g, cur, lat, bus, acc, cb=None):
-        """Départ de `cur` (latence `lat`) vers `bus` : retard d'alignement, puis dst += g·src (float64).
+    def _feed(self, kind, path, align_key, g, cur, lat, bus, acc, cb=None, grp=None):
+        """Départ de `cur` (latence `lat`, groupe de calage `grp`) vers `bus` : retard d'alignement, puis
+        dst += g·src (float64).
         `cb` : accumulateur de contribution N-1 (somme du bus ET contribution propre)."""
         bid = bus["id"]
-        dl = self._in_lat[bid] - lat
+        dl = self._in_lat(bid, grp) - lat
         src = cur
         pre = None
         if dl > 0:
@@ -1103,7 +1055,7 @@ class Plan:
         tap_cb, lat0 = None, 0
         if self._listen is not None and b["kind"] in cm.PFL_KINDS:       # PFL du bus : avant son fader
             pfl_after = cm.pfl_tap(b["chain"])
-            lat0 = self._in_lat[bid]
+            lat0 = self._in_lat(bid, self._grp(bid))
 
             def pfl_tap_cb(eid, cur, lat, ops, b=b, pfl_after=pfl_after):
                 if eid == pfl_after:
@@ -1218,7 +1170,9 @@ class Plan:
             self._ctl_add(path, node, {"pfl": self.lib["fields"]["pfl"]}, refresh_all)
         self._solo[owner].append((owner, tap, g))
         g.target = self._solo_target(node, tap, same)
-        return self._feed("pfl", path + "." + tap, owner + "/" + tap + "/align", g, cur, lat, listen, self._acc)
+        grp = self._lp["group_of"][owner] if path.startswith("strips.") else self._grp(owner)
+        return self._feed("pfl", path + "." + tap, owner + "/" + tap + "/align", g, cur, lat, listen, self._acc,
+                          grp=grp)
 
     def _monitor_ops(self, b, buf):
         """Contrôles de moniteur du bus d'écoute, EN SORTIE de sa chaîne (donc avant la mesure et la sortie) :
@@ -1306,7 +1260,7 @@ class Plan:
 
     def _finish_output(self, oid, buf, talk=None):
         mode, path = self._out_path[oid]
-        extra = self._max_aligned - path if mode == "aligned" else 0
+        extra = path                           # retard de sortie (latency_plan : pad, 0 en minimal)
         if extra > 0:
             dst = self._buf(buf.nch)
             dr = self._delay_run(oid + "/outdelay", buf, dst, extra)
