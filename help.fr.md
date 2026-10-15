@@ -15,7 +15,7 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
 - Vu-mètres de tranche : par défaut en fin de chaîne (ce qui part au mix). Réglage général « Vu-mètres :
   Fin de chaîne / Pré-fader » (page Tranches, à chaud, macros) : en pré-fader, la mesure se prend avant le
   mute et le fader, on voit donc le niveau d'une tranche coupée. Chaque vu-mètre est aussi un petit drapeau « VU »
-  dans l'Ordre du signal, sous le bloc qu'il mesure, à glisser sous n'importe quel autre (creux : suit le
+  dans l'Ordre du signal, planté sur le câble juste après le bloc qu'il mesure, à glisser sur n'importe quel autre (creux : suit le
   réglage général ; plein : placé à la main) ; placé à la main, il ne suit plus le réglage
   général (« Suivre le réglage général » pour l'y ramener).
 - Patch (Configuration → Patch) : le PATCH, pas le routage (les départs restent sur la console).

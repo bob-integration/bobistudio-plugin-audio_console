@@ -14,8 +14,8 @@ ordered processing chains), applied live without cutting existing outputs.
   or no return, the signal passes unchanged at the same latency, never silence.
 - Strip meters: end of chain by default (what goes to the mix). General setting « Meters: End of chain /
   Pre-fader » (Strips page, live, macros): pre-fader measures before the mute and the fader, so a muted
-  strip still shows its level. Each meter is also a small « VU » flag in Signal order, under
-  the block it measures, to drag under any other (hollow: follows the general setting; filled: placed by hand); once
+  strip still shows its level. Each meter is also a small « VU » flag in Signal order, planted
+  on the line right after the block it measures, to drag onto any other (hollow: follows the general setting; filled: placed by hand); once
   placed by hand it no longer follows the general setting (« Follow the general setting » brings it back).
 - Patch (Configuration → Patch): the PATCH, not the routing (sends stay on the console). Inputs: sources
   in rows — internal generators, then one row per 8-channel input flow (folded, the cell shows the patched

@@ -333,7 +333,7 @@
   "plugin.audio_console.vu.general_all": "General setting (all strips)",
   "plugin.audio_console.vu.post": "End of chain",
   "plugin.audio_console.vu.pre": "Pre-fader",
-  "plugin.audio_console.vu.note_general": "This meter follows the general setting. Drag it under a block to place it by hand.",
+  "plugin.audio_console.vu.note_general": "This meter follows the general setting. Drag it onto another block to place it by hand (it measures right after that block).",
   "plugin.audio_console.vu.note_own": "Placed by hand: the general setting does not move it.",
   "plugin.audio_console.cfg.strip_meter": "Meters",
   "plugin.audio_console.cfg.meter_reset": "{n} placed by hand: follow the setting",

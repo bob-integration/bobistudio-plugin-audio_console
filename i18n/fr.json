@@ -332,7 +332,7 @@
   "plugin.audio_console.vu.general_all": "Réglage général (toutes les tranches)",
   "plugin.audio_console.vu.post": "Fin de chaîne",
   "plugin.audio_console.vu.pre": "Pré-fader",
-  "plugin.audio_console.vu.note_general": "Ce vu-mètre suit le réglage général. Glissez-le sous un bloc pour le placer à la main.",
+  "plugin.audio_console.vu.note_general": "Ce vu-mètre suit le réglage général. Glissez-le sur un autre bloc pour le placer à la main (il mesure juste après ce bloc).",
   "plugin.audio_console.vu.note_own": "Placé à la main : le réglage général ne le déplace pas.",
   "plugin.audio_console.cfg.strip_meter": "Vu-mètres",
   "plugin.audio_console.cfg.meter_reset": "{n} placé(s) à la main : suivre le réglage",

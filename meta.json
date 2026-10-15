@@ -1,6 +1,11 @@
 {
-  "version": "0.4.20",
+  "version": "0.4.21",
   "changelog": [
+    {
+      "version": "0.4.21",
+      "date": "2026-10-15",
+      "notes": "Ordre du signal : le drapeau « VU » est planté SUR LE CÂBLE, juste après le bloc mesuré (entre ce bloc et le suivant), hampe vers le haut et fanion au-dessus de la rangée — demandé par l'exploitant, plus lisible qu'accroché sous le bloc. On le glisse sur un bloc ou un intervalle ; creux = réglage général, plein = placé à la main."
+    },
     {
       "version": "0.4.20",
       "date": "2026-10-15",

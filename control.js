@@ -867,8 +867,32 @@
     // The signal row.
     const scroll = div("ac-sig-scroll", host);
     const row = div("ac-sig", scroll);
+    // The strip VU-meter: a small flag planted on the signal line, in the gap right AFTER the block it
+    // measures (gap 0 = the input), its pennant above the row — hollow = general setting, filled = by hand.
+    const vuFlag = (host) => {
+      const own = o.meter_after != null;
+      const c = document.createElement("div");
+      c.setAttribute("role", "button"); c.tabIndex = 0;
+      c.className = "ac-vuflag ac-vuflag--up" + (own ? " ac-vuflag--own" : "") + (SEL && SEL.kind === "meter" ? " sel" : "");
+      c.draggable = !PUBLIC && !COARSE();
+      c.dataset.tap = "meter";
+      const tip = T("vu.name", "Vu-mètre") + " · " + (own ? T("vu.own", "placé ici") : T("vu.general", "général"));
+      c.title = tip; c.setAttribute("aria-label", tip);
+      if (!PUBLIC && COARSE()) pointerDraggable(c, "vu:", T("vu.name", "Vu-mètre"));
+      c.innerHTML = '<span class="ac-vuflag-flag"><span class="ac-vuflag-cloth"><svg viewBox="0 0 10 10" aria-hidden="true"><rect x="0" y="5" width="2" height="5"/>' +
+        '<rect x="4" y="2" width="2" height="8"/><rect x="8" y="0" width="2" height="10"/></svg>' + esc(T("vu.short", "VU")) + "</span></span>";
+      const pick = () => { SEL = { kind: "meter", id: o.id }; render(); };
+      c.addEventListener("click", (ev) => { ev.stopPropagation(); pick(); });
+      c.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+      c.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/plain", "vu:"); ev.dataTransfer.effectAllowed = "move"; });
+      host.appendChild(c);
+    };
     const gap = (idx) => {
       const g = div("ac-gap", row); g.dataset.idx = idx; g.dataset.gap = idx;
+      if (it.t === "strip") {
+        const ch = o.chain || [], before = idx === 0 ? "input" : (ch[idx - 1] || {}).id;
+        if (before && meterTap(o) === before) { g.classList.add("ac-gap--vu"); vuFlag(g); }
+      }
       g.addEventListener("dragover", (ev) => { if (PUBLIC) return; ev.preventDefault(); g.classList.add("over"); });
       g.addEventListener("dragleave", () => g.classList.remove("over"));
       g.addEventListener("drop", (ev) => { ev.preventDefault(); g.classList.remove("over"); onDropGap(ev, idx); });
@@ -904,24 +928,6 @@
         c.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/plain", "dout:" + d.id); ev.dataTransfer.effectAllowed = "move"; });
         t.appendChild(c);
       });
-      if (it.t === "strip" && meterTap(o) === after) {   // the strip VU-meter: a small flag under the block it measures
-        const own = o.meter_after != null;
-        const c = document.createElement("div");
-        c.setAttribute("role", "button"); c.tabIndex = 0;
-        c.className = "ac-vuflag" + (own ? " ac-vuflag--own" : "") + (SEL && SEL.kind === "meter" ? " sel" : "");
-        c.draggable = !PUBLIC && !COARSE();
-        c.dataset.tap = "meter";
-        const tip = T("vu.name", "Vu-mètre") + " · " + (own ? T("vu.own", "placé ici") : T("vu.general", "général"));
-        c.title = tip; c.setAttribute("aria-label", tip);
-        if (!PUBLIC && COARSE()) pointerDraggable(c, "vu:", T("vu.name", "Vu-mètre"));
-        c.innerHTML = '<span class="ac-vuflag-flag"><span class="ac-vuflag-cloth"><svg viewBox="0 0 10 10" aria-hidden="true"><rect x="0" y="5" width="2" height="5"/>' +
-          '<rect x="4" y="2" width="2" height="8"/><rect x="8" y="0" width="2" height="10"/></svg>' + esc(T("vu.short", "VU")) + "</span></span>";
-        const pick = () => { SEL = { kind: "meter", id: o.id }; render(); };
-        c.addEventListener("click", pick);
-        c.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
-        c.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/plain", "vu:"); ev.dataTransfer.effectAllowed = "move"; });
-        t.prepend(c);                                   // first under the block: its pole reaches up to it
-      }
     };
     const dropOnBlock = (node, after) => {
       node.dataset.drop = after;
@@ -1059,7 +1065,7 @@
       }
       stripMeterControl(div("ac-pctl", ctl), T("vu.general_all", "Réglage général (toutes les tranches)"));
       div("ac-panel-note", ctl, esc(o.meter_after == null
-        ? T("vu.note_general", "Ce vu-mètre suit le réglage général. Glissez-le sous un bloc pour le placer à la main.")
+        ? T("vu.note_general", "Ce vu-mètre suit le réglage général. Glissez-le sur un autre bloc pour le placer à la main (il mesure juste après ce bloc).")
         : T("vu.note_own", "Placé à la main : le réglage général ne le déplace pas.")));
     } else {
       div("ac-panel-title", head, esc(T("input", "Entrée")));
@@ -1239,6 +1245,7 @@
     if (where.gap != null) {
       if (d.startsWith("blk:")) moveBlockTo(d.slice(4), where.gap);
       else if (d.startsWith("mod:")) insertModule(d.slice(4), where.gap);
+      else if (d.startsWith("vu:")) { const ch = (curOf(DOC).chain || []); moveMeter(where.gap === 0 ? "input" : (ch[where.gap - 1] || {}).id || "input"); }
     } else if (where.after != null && d.startsWith("tap:")) moveTap(d.slice(4), where.after);
     else if (where.after != null && d.startsWith("dout:")) moveDirect(d.slice(5), where.after);
     else if (where.after != null && d.startsWith("vu:")) moveMeter(where.after);
