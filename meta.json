@@ -1,6 +1,11 @@
 {
-  "version": "0.4.21",
+  "version": "0.4.22",
   "changelog": [
+    {
+      "version": "0.4.22",
+      "date": "2026-10-15",
+      "notes": "Deux entrées et générateur visibles et pilotables à l'écran (ils n'étaient réglables que par macro ou API) : Ordre du signal → le bloc Entrée montre A et B (l'active soulignée, vert A, orange B) et « GÉN » quand la surimpression est en service, mis à jour à chaud ; son panneau donne la bascule A / B, le gain A, le gain B et le générateur (marche, signal, niveau). Vue détaillée : bascule A / B en tête de chaque tranche."
+    },
     {
       "version": "0.4.21",
       "date": "2026-10-15",

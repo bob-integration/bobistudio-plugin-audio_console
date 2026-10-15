@@ -483,5 +483,9 @@
   "plugin.audio_console.rterr.pacer": "Error while publishing flows",
   "plugin.audio_console.rterr.housekeeping": "Housekeeping error",
   "plugin.audio_console.err.bad_action": "Unknown action",
-  "plugin.audio_console.cfg.ll_n": "Level {n}"
+  "plugin.audio_console.cfg.ll_n": "Level {n}",
+  "plugin.audio_console.in.active": "Input in use",
+  "plugin.audio_console.in.gain_a": "Gain A",
+  "plugin.audio_console.in.gain_b": "Gain B",
+  "plugin.audio_console.in.note": "A = main input, B = backup, each with its own gain. Switching is a 20 ms crossfade, never automatic. Sources are patched in Configuration → Patch; the generator replaces the input without touching the patch."
 }

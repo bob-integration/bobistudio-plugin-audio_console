@@ -512,6 +512,33 @@
       div("ac-empty", wrap, esc(T("empty", "La console est vide.")));
   }
 
+  // A strip's two inputs (0.4.9): A main, B backup, each with its own gain; the switch is live (20 ms
+  // crossfade, never automatic). Sources are patched in Configuration → Patch.
+  function srcText(inp) {
+    if (!inp) return "—";
+    if (inp.kind === "generator") return T("generator", "Générateur") + " · " + (inp.gen === "pink" ? T("gen.pink", "Bruit rose") : T("gen.tone", "1 kHz"));
+    const pt = (DOC.inputs || []).find((x) => x.id === inp.src);
+    return pt ? (pt.label || pt.flow || pt.id) + " · " + chText(inp.channels || [0]) : T("cfg.no_src", "— aucune");
+  }
+  function inputLines(o) {
+    const act = o.input_active || "a";
+    return [["a", o.input], ["b", o.input_b]].map(([k, inp]) => '<span class="ac-blk-in' + (act === k ? " ac-blk-in--on ac-blk-in--" + k : "") + '">' +
+      '<b>' + k.toUpperCase() + "</b> " + esc(srcText(inp)) + "</span>").join("") +
+      (o.gen && o.gen.on ? '<span class="ac-blk-gen">' + esc(T("gen.short", "GÉN")) + " · " + esc(o.gen.sig === "pink" ? T("gen.pink", "Bruit rose") : T("gen.tone", "1 kHz")) + "</span>" : "");
+  }
+  function inputControls(host, o, base) {
+    const r = div("ac-gen-row", host);
+    bindParam("buttons", div("", r), { label: T("in.active", "Entrée en service"), value: "a",
+      options: [{ value: "a", label: "A · " + srcText(o.input) }, { value: "b", label: "B · " + srcText(o.input_b) }] },
+      base + ".input_active", { k: "input_active", type: "enum" });
+    const g = div("ac-gen-row", host);
+    const SP_IN_GAIN = { k: "gain_db", min: -40, max: 40, step: 0.1, unit: "dB", def: 0 };
+    bindParam("knob", div("", g), knobOpts(SP_IN_GAIN, { label: T("in.gain_a", "Gain A") }), base + ".input.gain_db", SP_IN_GAIN);
+    bindParam("knob", div("", g), knobOpts(SP_IN_GAIN, { label: T("in.gain_b", "Gain B") }), base + ".input_b.gain_db", SP_IN_GAIN);
+    if (o.gen) genControls(host, base);
+    div("ac-panel-note", host, esc(T("in.note", "A = entrée principale, B = secours, chacune avec son gain. La bascule se fait en fondu de 20 ms, jamais toute seule. Les sources se patchent dans Configuration → Patch ; le générateur remplace l'entrée sans toucher au patch.")));
+  }
+
   // Generator overlay (0.4.17): on a strip it replaces the input (through the chain and fader), on a bus it
   // replaces the output after its chain. Everything live; off, it costs nothing.
   const GEN_SIGS = () => [{ value: "tone", label: T("gen.tone", "1 kHz") }, { value: "pink", label: T("gen.pink", "Bruit rose") }];
@@ -544,6 +571,12 @@
     div("ac-col-sub", head, esc(sub));
     zoneMarker(head, o.id);
 
+    if (it.t === "strip" && o.input) {
+      const ab = div("ac-gen", col);
+      div("ac-sec", ab, esc(T("in.active", "Entrée en service")));
+      bindParam("buttons", div("", ab), { label: "", value: "a", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] },
+        base + ".input_active", { k: "input_active", type: "enum" }).el.title = "A · " + srcText(o.input) + " / B · " + srcText(o.input_b);
+    }
     if (o.gen) genControls(col, base);
     div("ac-sec", col, esc(T("chain", "Chaîne")));
     const chain = div("ac-chain", col);
@@ -945,8 +978,18 @@
     // Input block.
     const inb = div("ac-col-blk", row);
     const inBlock = div("ac-blk ac-blk--input" + (SEL && SEL.kind === "input" ? " sel" : ""), inb,
-      '<span class="ac-blk-k">' + esc(T("input", "Entrée")) + '</span><span class="ac-blk-n">' +
-      esc(o.input ? (o.input.flow || (o.input.kind === "generator" ? T("generator", "Générateur") : "—")) : busKindLabel(o.kind)) + "</span>");
+      '<span class="ac-blk-k">' + esc(T("input", "Entrée")) + "</span>" + (o.input ? inputLines(o) :
+      '<span class="ac-blk-n">' + esc(busKindLabel(o.kind)) + "</span>"));
+    if (o.input) {
+      // A / B and the generator are LIVE settings (no new version, no redraw): follow them here
+      let last = inputLines(o);
+      SYNC.push(() => { const cur = curOf(DOC); if (!cur || !cur.input) return; const h = inputLines(cur);
+        if (h !== last) { last = h; inBlock.innerHTML = '<span class="ac-blk-k">' + esc(T("input", "Entrée")) + "</span>" + h; } });
+      inBlock.setAttribute("role", "button"); inBlock.tabIndex = 0;
+      const pickIn = () => { SEL = { kind: "input", id: o.id }; render(); };
+      inBlock.addEventListener("click", pickIn);
+      inBlock.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pickIn(); } });
+    }
     dropOnBlock(inBlock, "input");
     tapsUnder(inb, "input");
 
@@ -1069,7 +1112,7 @@
         : T("vu.note_own", "Placé à la main : le réglage général ne le déplace pas.")));
     } else {
       div("ac-panel-title", head, esc(T("input", "Entrée")));
-      div("ac-panel-sub", head, esc(o.input ? JSON.stringify(o.input) : ""));
+      if (o.input) inputControls(ctl, o, base);
     }
   }
   // Insert: name, Actif / Inactif (live), return port + channels and external latency (structure).

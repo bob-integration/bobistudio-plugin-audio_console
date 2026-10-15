@@ -29,6 +29,10 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
 - Sources d'écoute externes (panneau Monitoring) : chaque monitoring peut recevoir des prises à écouter
   (off-air, PGM d'une autre régie…), patchées dans la grille ; son repli (sans PFL) est un bus ou l'une
   d'elles, entendue au plus tôt, sans retard d'alignement.
+- Deux entrées par tranche (A principale, B secours, chacune son gain) : Ordre du signal → bloc Entrée (A et
+  B, l'active soulignée : vert A, orange B ; « GÉN » quand le générateur est en service) ; son panneau donne la
+  bascule A / B (fondu de 20 ms, jamais automatique), les deux gains et le générateur. Vue détaillée : bascule
+  A / B en tête de colonne.
 - Générateur en surimpression (vue Console : « GÉN » ; vue détaillée : signal 1 kHz ou bruit rose, niveau) :
   sur une TRANCHE il remplace son entrée et traverse traitements et fader ; sur un BUS (master, groupe,
   aux, matrice) il remplace sa sortie, après sa chaîne, à niveau fixe. Le câblage reste en place : on
