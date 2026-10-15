@@ -153,7 +153,7 @@ class Console:
             self._trim_history()
             report = cm.latency_report(plan.doc, self.lib, plan.fs, plan.B, self.margin)
         self.io.sync_outputs({oid: (out_flow_name(self.hostname, oid), b.nch)
-                              for oid, b in plan.outputs.items()})
+                              for oid, b in plan.flows_out.items()})
         self.report = report
 
     def _trim_history(self):
@@ -210,7 +210,7 @@ class Console:
                 inputs[flow] = a
         if plan.talk_web and engine.WEB_FLOW not in plan.inputs_needed:
             self.talk_jb.pull(B)                    # ordre web non câblé : le tampon est quand même vidé (pas d'overflow)
-        outs = plan.process(inputs)
+        outs = plan.process_published(inputs)        # flux PUBLIÉS : sorties de 8 et bus exposés
         if self.listen_hub.count():
             blk = plan.listen_block()
             if blk is not None:

@@ -1072,11 +1072,30 @@
     });
   }
 
+  // Signals a console can put in an output flow (mirror of console_model.signals) and the patch kept
+  // consistent with them: a removed bus / direct out, or a stereo signal turned mono, leaves no dangling
+  // patch entry behind (the model would refuse the document).
+  function signalsOf(nd) {
+    const out = {}, buses = {};
+    (nd.buses || []).forEach((b) => { buses[b.id] = b; if (b.kind !== "mixminus") out[b.id] = b.width || 1; });
+    (nd.strips || []).forEach((s) => {
+      if (s.direct_out) out[s.id + "/direct_out"] = s.width || 1;
+      if (s.mixminus_out && buses[s.mixminus_out.bus]) out[s.id + "/mixminus_out"] = buses[s.mixminus_out.bus].width || 1;
+    });
+    return out;
+  }
+  function prunePatch(nd) {
+    const sig = signalsOf(nd);
+    (nd.outputs || []).forEach((o) => { o.patch = (o.patch || []).filter((x) => sig[x.src] != null && (x.c || 0) < sig[x.src]); });
+    (nd.buses || []).forEach((b) => { if (b.expose && ["master", "listen"].indexOf(b.kind) < 0) b.expose = false; });
+  }
+
   // validate -> (ask for latency jumps) -> apply, always with base_version.
   async function editStructure(mutator) {
     if (PUBLIC || editBusy || !DOC) return;
     const nd = clone(DOC), savedSel = SEL;
     if (mutator(nd) === false) { SEL = savedSel; return; }
+    prunePatch(nd);
     editBusy = true;
     try {
       const base_version = DOC.version;
@@ -1228,10 +1247,11 @@
       const label = seriesLabels(busKindLabel(kind).toUpperCase() + " {n}", 1, nd.buses)[0];
       const b = { id: freshId("b", taken), kind, label, short: "", width: kind === "mixminus" ? 1 : w };
       if (kind === "mixminus") b.chain = [];
-      else if (kind === "listen") { b.chain = []; b.output = true; b.compensation = "minimal"; if (masters[0]) b.fallback = masters[0].id; }
+      else if (kind === "listen") { b.chain = []; b.output = true; b.expose = true; b.compensation = "minimal"; if (masters[0]) b.fallback = masters[0].id; }
       else {
         b.chain = fixedChain(taken, ["mute", "fader"], false);
         b.output = true;
+        b.expose = false;
         if (kind === "group") b.route_to = masters.slice(0, 1).map((m) => m.id);
         if (kind === "matrix") b.sources = [];
       }
@@ -1279,6 +1299,15 @@
   // What a removal takes with it — said BEFORE, in the notice bar.
   function removalImpact(nd, coll, id) {
     const out = [], zones = (nd.zones || []).filter((z) => (z.members || []).indexOf(id) >= 0);
+    if (coll === "outputs") {
+      const o = nd.outputs.find((x) => x.id === id);
+      out.push(T("cfg.imp_flow", "ce flux disparaît : ce qui le reçoit perd sa source"));
+      if ((o.patch || []).length) out.push(fmt(T("cfg.imp_flow_patch", "{n} canal(aux) patché(s) perdus"), { n: o.patch.length }));
+      return out;
+    }
+    const sig0 = signalsOf(nd), lost = (sids) => (nd.outputs || []).reduce((n, o) => n + (o.patch || []).filter((x) => sids.indexOf(x.src) >= 0).length, 0);
+    const mine = Object.keys(sig0).filter((k) => k === id || k.indexOf(id + "/") === 0);
+    if (lost(mine)) out.push(fmt(T("cfg.imp_patch", "{n} canal(aux) de flux de sortie dépatché(s)"), { n: lost(mine) }));
     if (coll === "strips") {
       const s = nd.strips.find((x) => x.id === id);
       if (s.input.kind === "flow" && s.input.flow) out.push(fmt(T("cfg.imp_input", "son entrée ({f}) est débranchée"), { f: s.input.flow }));
@@ -1299,6 +1328,7 @@
     return out;
   }
   function stripOut(nd, coll, id) {
+    if (coll === "outputs") { nd.outputs = nd.outputs.filter((o) => o.id !== id); return; }
     if (coll === "strips") nd.strips = nd.strips.filter((s) => s.id !== id);
     else {
       const b = nd.buses.find((x) => x.id === id);
@@ -1321,7 +1351,7 @@
     const list = ids.map((id) => DOC[coll].find((x) => x.id === id)).filter(Boolean);
     if (!list.length) return;
     const lines = [list.length === 1 ? fmt(T("cfg.remove_q", "Supprimer « {l} » ?"), { l: list[0].label || list[0].id })
-      : fmt(T("cfg.remove_many_q", "Supprimer {n} tranches ?"), { n: list.length })];
+      : fmt(T("cfg.remove_many_q", "Supprimer {n} éléments ?"), { n: list.length })];
     list.forEach((o) => removalImpact(DOC, coll, o.id).forEach((l) => lines.push((list.length > 1 ? (o.label || o.id) + " : " : "") + l)));
     showNotice("warn", lines, [
       { label: T("cfg.remove", "Supprimer"), tone: "danger", fn: () => { hideNotice(); list.forEach((o) => CFG.sel.delete(o.id));
@@ -1418,10 +1448,12 @@
     nd.buses = t.buses.map(([kind, label, w]) => {
       const b = { id: freshId("b", taken), kind, label, short: "", width: w };
       if (kind === "mixminus") b.chain = [];
-      else if (kind === "listen") { b.chain = []; b.output = true; b.compensation = "minimal"; }
-      else { b.chain = fixedChain(taken, ["mute", "fader"], false); b.output = true; }
+      else if (kind === "listen") { b.chain = []; b.output = true; b.expose = true; b.compensation = "minimal"; }
+      else { b.chain = fixedChain(taken, ["mute", "fader"], false); b.output = true; b.expose = kind === "master" && label === "PGM"; }
       return b;
     });
+    // decided default (2026-10-15): PGM exposed, two empty output flows of 8, the monitoring flow (listen)
+    nd.outputs = [1, 2].map((k) => ({ id: freshId("o", taken), label: T("cfg.out_n", "Sortie") + " " + k, short: "", channels: 8, patch: [] }));
     const master = nd.buses.find((b) => b.kind === "master"), lst = nd.buses.find((b) => b.kind === "listen");
     if (lst && master) lst.fallback = master.id;
     nd.strips = t.strips.map(([label, w]) => {
@@ -1773,7 +1805,7 @@
     if (!CFG.kind || BUS_ORDER.indexOf(CFG.kind) < 0) CFG.kind = kinds[0] || "aux";
     const nTodo = buses.filter((b) => busKey(b) === "wait").length;
     const sum = div("ac-cfg-sum", head);
-    sum.textContent = fmt(T("cfg.bus_sum", "{n} flux de sortie"), { n: buses.filter((b) => b.kind !== "mixminus").length });
+    sum.textContent = fmt(T("cfg.bus_sum", "{n} flux publiés"), { n: (DOC.outputs || []).length + buses.filter((b) => b.expose).length });
     if (nTodo) div("ac-cfg-warn", sum, " · " + esc(fmt(T("cfg.bus_todo", "{n} à compléter"), { n: nTodo })));
     const ov = div("ac-ov", box);
     const blocks = div("ac-ov-blocks", ov);
@@ -1822,6 +1854,46 @@
       mixminus: T("cfg.note_nm", "Les retours N-1 se créent sur les tranches des duplex (exploitation)."),
       listen: T("cfg.listen_note", "Repli, niveau et mode PFL / AFL : section Monitoring.") }[CFG.kind];
     if (note) div("ac-cfg-hint", box, esc(note));
+    renderOutputFlows(box);
+  }
+
+  // Output flows (2026-10-15): what the console PUBLISHES — flows of 8 channels filled by the patch (grid),
+  // plus the masters / listen bus exposed with their own flow. Created and named here; filled in the patch.
+  function renderOutputFlows(box) {
+    const outs = DOC.outputs || [];
+    const nav = div("ac-cfg-nav", box);
+    div("ac-cfg-navlab", nav, esc(T("cfg.out_flows", "Flux de sortie") + " · " + outs.length));
+    const cards = div("ac-cards ac-cards--bus", box);
+    outs.forEach((o, i) => {
+      const c = div("ac-card ac-card--bus", cards);
+      const h = div("ac-card-head", c);
+      div("ac-cfg-kind", h, esc(T("cfg.flow8", "8 canaux")));
+      div("ac-zid", h, esc(o.id));
+      const main = div("ac-card-main", div("ac-card-body", c));
+      cfgText(main, o.label, T("cfg.name", "Nom"), (v) => editItem("outputs", o.id, (x) => { x.label = v; }));
+      const sr = div("ac-card-short", main);
+      div("ac-sec", sr, esc(T("cfg.short", "Court")));
+      cfgText(sr, o.short, T("cfg.short_aria", "Nom court"), (v) => editItem("outputs", o.id, (x) => { x.short = v; }),
+        { empty: true, placeholder: shortOf(Object.assign({}, o, { short: "" })), max: 12, cls: "ac-cfg-short" });
+      const used = new Set((o.patch || []).map((x) => x.ch));
+      const strip = div("ac-out-chs", main);
+      for (let k = 0; k < 8; k++) div("ac-out-ch" + (used.has(k) ? " on" : ""), strip, String(k + 1));
+      div("ac-card-st", main, esc(fmt(T("cfg.out_used", "{n}/8 canaux patchés"), { n: used.size })));
+      const f = div("ac-card-foot", c);
+      cfgBtn(f, "◀", () => moveItem("outputs", o.id, -1), null, T("cfg.move_left", "Reculer d'un cran")).setDisabled(i === 0);
+      cfgBtn(f, "▶", () => moveItem("outputs", o.id, +1), null, T("cfg.move_right", "Avancer d'un cran")).setDisabled(i === outs.length - 1);
+      cfgBtn(f, "✕", () => askRemove("outputs", [o.id]), "danger", T("cfg.remove", "Supprimer"));
+    });
+    const plus = document.createElement("button");
+    plus.type = "button"; plus.className = "ac-card ac-card--add"; plus.disabled = PUBLIC;
+    plus.textContent = "+ " + T("cfg.out_flow", "Flux de sortie");
+    plus.addEventListener("click", () => editStructure((nd) => {
+      nd.outputs = nd.outputs || [];
+      const label = seriesLabels(T("cfg.out_n", "Sortie") + " {n}", 1, nd.outputs)[0];
+      nd.outputs.push({ id: freshId("o", idsOf(nd)), label, short: "", channels: 8, patch: [] });
+    }));
+    cards.appendChild(plus);
+    div("ac-cfg-hint", box, esc(T("cfg.out_hint", "Chaque flux a 8 canaux ; on les remplit dans le patch (bus, sorties directes, retours N-1, envois d'insert). Ce sont ces flux, et les bus exposés, que l'on branche sur la page Câbles.")));
   }
   function busCard(host, b, i, n) {
     const c = div("ac-card ac-card--bus", host);
@@ -1843,6 +1915,10 @@
       const cp = mk("buttons", div("", main), { label: T("cfg.comp", "Latence"), value: b.compensation || "aligned",
         options: [{ value: "aligned", label: compLabel("aligned") }, { value: "minimal", label: compLabel("minimal") }] });
       cp.on("change", (v) => { if (v && v !== (b.compensation || "aligned")) editItem("buses", b.id, (x) => { x.compensation = v; }); });
+    }
+    if (b.kind === "master" || b.kind === "listen") {
+      const ex = mk("toggle", div("", main), { label: T("cfg.expose", "Flux propre (8 canaux)"), size: "small", value: !!b.expose });
+      ex.on("change", (on) => editItem("buses", b.id, (x) => { if (!!x.expose === !!on) return false; x.expose = !!on; }));
     }
     if (busKey(b) === "wait") div("ac-card-st ac-kt-wait", main, esc(b.kind === "group" ? T("cfg.todo_group", "aucun master : n'alimente rien")
       : T("cfg.todo_matrix", "aucune source : muette")));

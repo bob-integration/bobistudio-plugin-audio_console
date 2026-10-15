@@ -796,11 +796,41 @@ class Plan:
         if listen is not None:                   # `listen_mode` : racine du document (chemin à un seul segment)
             self.ctl[""] = _Ctl(d, {"listen_mode": lib["fields"]["listen_mode"]},
                                 lambda: [fn() for fn in self._solo_refresh], strip_params=False)
+        self._publish_flows(d)
         for pool in (self._pool, self._pool64):
             pool.finish()
             for b in pool.bufs:
                 b.bind(pool.mem[b.off:b.off + b.nch * B].reshape(b.nch, B))
         self._runs = [o.run for o in self.ops]
+
+    def _publish_flows(self, d):
+        """Flux PUBLIÉS (2026-10-15) : les sorties de 8 canaux remplies par le patch, et les bus exposés
+        (bus sur les canaux 1..largeur). Simples copies de rangées depuis les signaux, déjà alignés ;
+        tampons du pool, remis à zéro à chaque bloc : un canal non patché est du silence. Les signaux
+        eux-mêmes (`self.outputs`) ne sont plus publiés."""
+        self.flows_out = {}
+        B, n8 = self.B, cm.OUT_CHANNELS
+
+        def build(fid, pairs):
+            buf = self._buf(n8, zero=True)
+
+            def run():
+                for ch, src, c in pairs:
+                    np.copyto(buf.rows[ch], src.rows[c])
+            self.ops.append(Op("flow_out", run, 0, fid,
+                               lambda: [_row(OP_COPY, (B,), (), (src.p[c], buf.p[ch])) for ch, src, c in pairs]))
+            self.flows_out[fid] = buf
+        for b in d["buses"]:
+            if b.get("expose") and b["id"] in self.outputs:
+                src = self.outputs[b["id"]]
+                build(b["id"], [(c, src, c) for c in range(min(src.nch, n8))])
+        for o in d.get("outputs", []):
+            build(o["id"], [(x["ch"], self.outputs[x["src"]], x["c"]) for x in o["patch"] if x["src"] in self.outputs])
+
+    def published(self):
+        """{id de flux publié: float32 (8, B)} du dernier bloc calculé (après `process`)."""
+        with self.lock:
+            return {fid: b.arr.copy() for fid, b in self.flows_out.items()}
 
     def _input_op(self, s, buf, miss, inp=None, key=None, path=None):
         """Lecture d'UNE entrée (A par défaut ; `inp`/`key`/`path` pour l'entrée B) dans `buf`."""
@@ -1305,21 +1335,31 @@ class Plan:
     # ------------------------------------------------------------------ exécution
     def process(self, inputs):
         """inputs : {flux: float32 (canaux, B)} pour UN index commun. Flux absent/court = silence
-        de la tranche + compteur. Retourne {id_sortie: float32 (largeur, B)}."""
+        de la tranche + compteur. Retourne les SIGNAUX {id: float32 (largeur, B)} (bus, directs, N-1)."""
         with self.lock:
-            if self.executor == "c":
-                self._process_c(inputs)
-            else:
-                self._inputs = inputs
-                self._pool.mem.fill(0.0)
-                self._pool64.mem.fill(0.0)
-                old = self.dsp.ftz_enter()           # FTZ|DAZ comme l'exécuteur C, restauré en sortie
-                try:
-                    for r in self._runs:
-                        r()
-                finally:
-                    self.dsp.ftz_leave(old)
+            self._run_block(inputs)
             return {oid: b.arr.copy() for oid, b in self.outputs.items()}
+
+    def process_published(self, inputs):
+        """Comme `process`, mais retourne les FLUX PUBLIÉS {id: float32 (8, B)} — ce que le runtime écrit."""
+        with self.lock:
+            self._run_block(inputs)
+            return {fid: b.arr.copy() for fid, b in self.flows_out.items()}
+
+    def _run_block(self, inputs):
+        """Un bloc, appelé sous self.lock."""
+        if self.executor == "c":
+            self._process_c(inputs)
+            return
+        self._inputs = inputs
+        self._pool.mem.fill(0.0)
+        self._pool64.mem.fill(0.0)
+        old = self.dsp.ftz_enter()                   # FTZ|DAZ comme l'exécuteur C, restauré en sortie
+        try:
+            for r in self._runs:
+                r()
+        finally:
+            self.dsp.ftz_leave(old)
 
     def retire(self):
         """Casse les cycles d'un plan SORTI DU SERVICE (opérations → méthodes liées → plan) pour que le

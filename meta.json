@@ -1,6 +1,11 @@
 {
-  "version": "0.4.9",
+  "version": "0.4.10",
   "changelog": [
+    {
+      "version": "0.4.10",
+      "date": "2026-10-15",
+      "notes": "Flux de sortie de 8 canaux (décision de l'exploitant) : la console ne publie plus un flux par bus, sortie directe ou retour N-1, mais des FLUX DE SORTIE de 8 canaux (`outputs`, remplis par un patch canal par canal : `src` = un signal, `c` = sa voie) et, en plus, les masters et l'écoute EXPOSÉS directement (`expose` : leur propre flux de 8, bus sur 1-2). Un canal non patché est du silence ; un signal peut aller dans plusieurs flux. Document d'avant migré sans perte : masters et écoute exposés, tous les autres signaux rangés à la suite dans des flux de 8 (les câbles vers les anciens flux d'aux, de sortie directe ou de N-1 sont à refaire). Vue Configuration, page Bus : « Flux propre (8 canaux) » sur master et écoute, section Flux de sortie (ajout, nom, nom court, canaux occupés, suppression). Gabarits : PGM exposé, 2 flux de sortie, flux de monitoring. Le patch lui-même se fera dans la grille."
+    },
     {
       "version": "0.4.9",
       "date": "2026-10-15",

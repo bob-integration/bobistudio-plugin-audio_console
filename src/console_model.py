@@ -4,7 +4,7 @@ Bibliothèque seule (stdlib, fonctions pures, aucune E/S hors lecture de `module
 même fichier est lu par l'orchestrateur (arbre de macros, console éteinte) et par le conteneur.
 Spécification : docs/chantiers/CONSOLE_AUDIO.md, § 3 et § 6.
 
-Document : {version, block_samples, strips[], buses[], zones[], label_levels?}. Voir `validate` pour les règles ;
+Document : {version, block_samples, strips[], buses[], zones[], outputs[], label_levels?}. Voir `validate` pour les règles ;
 chaque règle a UN code stable (testé un par un dans tests/verif_console_modele.py).
 
 Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
@@ -18,6 +18,11 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
                                                on=false : le départ est ramené à zéro (rampe), level_db conservé
   direct_out    : {after, chain[], compensation}
   mixminus_out  : {bus, chain[], compensation, talk}   (chaîne APRÈS la soustraction ; talk = ORDRE, momentané)
+  outputs  : [{id o_*, label, short, channels: 8, patch: [{ch 0..7, src, c}]}] — les FLUX DE SORTIE
+             publiés (décision 2026-10-15) : 8 canaux, remplis par le patch ; `src` = un signal de
+             `signals(doc)` (id de bus, "<sid>/direct_out", "<sid>/mixminus_out"), `c` = son canal.
+             bus.expose (master, écoute) : le bus a EN PLUS son propre flux de 8 canaux (bus sur 1..largeur).
+             Les signaux eux-mêmes ne sont plus publiés : seuls `outputs` et les bus exposés le sont.
   label_levels : {long: 2..9|null, short: 2..9|null} — niveau de la page Libellés que remplit le nom
              long / court de chaque sortie, LIÉ dans les deux sens (orchestrateur, app/label_sync.py)
   bus      : {id, kind, label, short, width, chain[], output, compensation?, route_to[]?, sources[]?, pfl?, fallback?}
@@ -41,7 +46,10 @@ _ID_RE = re.compile(r"^[a-z0-9]+$")
 
 PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT = "s_", "b_", "e_"
 PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE = "m_", "x_", "z_"
-PREFIXES = (PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT, PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE)
+PREFIX_OUTPUT = "o_"
+PREFIXES = (PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT, PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE, PREFIX_OUTPUT)
+OUT_CHANNELS = 8                                           # tout flux de sortie : 8 canaux (2026-10-15)
+EXPOSE_KINDS = ("master", "listen")                       # bus qui peuvent avoir leur propre flux
 
 BUS_KINDS = ("group", "master", "aux", "matrix", "mixminus", "listen")
 SEND_TARGETS = ("group", "master", "aux", "mixminus")      # jamais une matrice
@@ -227,6 +235,53 @@ def _check_talkback(tb, library, errs):
 SHORT_MAX = 12
 
 
+def signals(doc):
+    """{id de signal: largeur} — tout ce que la console peut mettre dans un flux de sortie : chaque bus
+    hors N-1 (son mix), la sortie directe et le retour N-1 de chaque tranche qui en a."""
+    out = {}
+    buses = {b.get("id"): b for b in doc.get("buses", []) if isinstance(b, dict)}
+    for b in buses.values():
+        if b.get("kind") in BUS_KINDS and b.get("kind") != "mixminus":
+            out[b["id"]] = b.get("width", 1)
+    for s in doc.get("strips", []):
+        if not isinstance(s, dict):
+            continue
+        if s.get("direct_out"):
+            out["%s/direct_out" % s.get("id")] = s.get("width", 1)
+        mo = s.get("mixminus_out")
+        if mo and mo.get("bus") in buses:
+            out["%s/mixminus_out" % s.get("id")] = buses[mo["bus"]].get("width", 1)
+    return out
+
+
+def _check_outputs(doc, errs, seen):
+    sig = signals(doc)
+    for n, o in enumerate(doc.get("outputs", [])):
+        p = "outputs.%d" % n
+        if not isinstance(o, dict):
+            _err(errs, "bad_output", p, "objet attendu")
+            continue
+        _check_id(o.get("id"), PREFIX_OUTPUT, p, errs, seen)
+        _check_short(o, p, errs)
+        if o.get("channels", OUT_CHANNELS) != OUT_CHANNELS:
+            _err(errs, "output_channels", p + ".channels", "%d canaux par flux de sortie" % OUT_CHANNELS)
+        used = set()
+        for m, x in enumerate(o.get("patch", [])):
+            xp = "%s.patch.%d" % (p, m)
+            ch = x.get("ch") if isinstance(x, dict) else None
+            if not (isinstance(ch, int) and not isinstance(ch, bool) and 0 <= ch < OUT_CHANNELS):
+                _err(errs, "patch_channel", xp + ".ch", "canal 0 à %d attendu" % (OUT_CHANNELS - 1))
+                continue
+            if ch in used:
+                _err(errs, "patch_duplicate", xp + ".ch", "canal %d déjà patché" % ch)
+            used.add(ch)
+            src, c = x.get("src"), x.get("c", 0)
+            if src not in sig:
+                _err(errs, "patch_source_unknown", xp + ".src", "signal %r inconnu" % (src,))
+            elif not (isinstance(c, int) and not isinstance(c, bool) and 0 <= c < sig[src]):
+                _err(errs, "patch_channel", xp + ".c", "canal %r hors du signal %s (largeur %d)" % (c, src, sig[src]))
+
+
 def _check_short(o, path, errs):
     if "short" in o and (not isinstance(o["short"], str) or len(o["short"]) > SHORT_MAX):
         _err(errs, "bad_short", path + ".short", "nom court : texte de %d caractères au plus" % SHORT_MAX)
@@ -242,7 +297,8 @@ def validate(doc, library):
     pfl_without_listen_bus, bad_talkback, talkback_channels, unknown_bus_kind, send_bus_unknown, send_target_kind, send_tap_unknown, out_tap_unknown,
     route_target_unknown, route_target_kind, route_to_not_allowed, matrix_source_unknown,
     matrix_source_kind, mixminus_has_chain, mixminus_bus_output, mixminus_out_without_send,
-    mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short, bad_label_levels.
+    mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short, bad_label_levels,
+    bad_output, output_channels, patch_channel, patch_duplicate, patch_source_unknown, expose_not_allowed.
     (entrée B : mêmes codes que l'entrée A, chemin `.input_b` ; input_active : bad_enum)
     La topologie est acyclique par construction (étages fixes) : seules les règles de genre
     sont imposées, il n'y a pas de détection de cycle."""
@@ -283,6 +339,8 @@ def validate(doc, library):
         else:
             _check_chain(_chain_items(b), p + ".chain", "bus", library, errs, seen)
             _check_compensation(b, kind in ("aux", "group", LISTEN), p, errs)
+        if b.get("expose") and kind not in EXPOSE_KINDS:
+            _err(errs, "expose_not_allowed", p + ".expose", "seuls un master ou l'écoute ont leur propre flux")
         if kind == LISTEN:
             _check_params({k: library["fields"]["listen." + k] for k in LISTEN_FIELDS},
                           {k: b[k] for k in LISTEN_FIELDS if k in b}, p, errs)
@@ -395,6 +453,11 @@ def validate(doc, library):
         _check_talkback(tb, library, errs)
     if "listen_mode" in doc:
         _check_params({"listen_mode": library["fields"]["listen_mode"]}, {"listen_mode": doc["listen_mode"]}, "", errs)
+
+    if not isinstance(doc.get("outputs", []), list):
+        _err(errs, "bad_output", "outputs", "liste attendue")
+    else:
+        _check_outputs(doc, errs, seen)
 
     for n, z in enumerate(doc.get("zones", [])):
         p = "zones.%d" % n
@@ -541,6 +604,35 @@ def canonicalize(doc, library):
         tb.setdefault("dim_db", f["talkback.dim_db"]["default"])
     if any(b.get("kind") == LISTEN for b in d.get("buses", [])):
         d.setdefault("listen_mode", library["fields"]["listen_mode"]["default"])
+    # Flux de sortie (2026-10-15). Document d'AVANT (pas de clé `outputs`) : migré sans perte — masters et
+    # écoute exposés (leur propre flux), tous les autres signaux rangés à la suite dans des flux de 8.
+    if "outputs" not in d:
+        for b in d["buses"]:
+            b["expose"] = b.get("kind") in EXPOSE_KINDS
+        rest = [(sid, w) for sid, w in signals(d).items()
+                if sid not in {b["id"] for b in d["buses"] if b.get("expose")}]
+        outs, cur = [], None
+        for sid, w in rest:
+            if cur is None or len(cur["patch"]) + w > OUT_CHANNELS:
+                cur = {"id": new_id(PREFIX_OUTPUT, taken), "label": "Sortie %d" % (len(outs) + 1), "short": "",
+                       "channels": OUT_CHANNELS, "patch": []}
+                outs.append(cur)
+            for c in range(w):
+                cur["patch"].append({"ch": len(cur["patch"]), "src": sid, "c": c})
+        d["outputs"] = outs
+    else:
+        for b in d["buses"]:
+            b.setdefault("expose", False)
+        outs = []
+        for o in d["outputs"] or []:
+            o = dict(o)
+            o.setdefault("id", new_id(PREFIX_OUTPUT, taken))
+            o.setdefault("label", "")
+            o.setdefault("short", "")
+            o.setdefault("channels", OUT_CHANNELS)
+            o["patch"] = [dict(x, c=x.get("c", 0)) for x in o.get("patch", []) if isinstance(x, dict)]
+            outs.append(o)
+        d["outputs"] = outs
     return d
 
 

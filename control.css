@@ -333,3 +333,9 @@
   .ac-card-cb { width: 1.6rem; height: 1.6rem; }
   .ac-ov-page { min-height: 44px; }
 }
+
+/* Flux de sortie : canaux patchés */
+.ac-out-chs { display: flex; gap: 2px; }
+.ac-out-ch { flex: 1; text-align: center; font-family: var(--font-mono); font-size: 0.7em; padding: 2px 0; border-radius: 2px;
+  color: var(--text-muted); background: var(--bg); border: 1px solid var(--border-soft); }
+.ac-out-ch.on { color: var(--text-strong); border-color: var(--accent); background: var(--accent-soft); }
