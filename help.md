@@ -18,6 +18,10 @@ ordered processing chains), applied live without cutting existing outputs.
   on the line right after the block it measures, to drag onto any other (hollow: follows the general setting; filled: placed by hand); once
   placed by hand it no longer follows the general setting (« Follow the general setting » brings it back).
 - Patch (Configuration → Patch): the PATCH, not the routing (sends stay on the console).
+- Build mode (Console view, configure right): « + » wherever something can be added (aux send, processing,
+  Direct Out, mix-minus, aux, strip, bus); applied at once, or grouped for one « Apply ».
+- Assignments: a row of squares (one per bus, colour per kind), a touch opens the buttons; the panel has
+  Assignments, Outputs (Direct Out, mix-minus following a bus) and, for a matrix, Sources.
 - Detached panel: « Detach ↗ » opens the strip panel in another window (2nd screen); it follows the selection
   or stays locked on its strip; « Attach » puts it back in the console.
 - Multi-select (Console view): a mode; the numbers tick the strips, the bottom panel acts on all of them

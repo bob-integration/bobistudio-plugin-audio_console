@@ -752,6 +752,10 @@
       else if (r.k === "talk") { if (hasTalk) rows.push(r); }
       else rows.push(r);
     });
+    if (CONS.on && canBuild()) {            // construction: rows to add an aux row, a direct out, a mix-minus
+      const fi = rows.findIndex((r) => r.k === "fader"), extra = [{ k: "c_aux" }, { k: "c_do" }, { k: "c_nm" }];
+      rows.splice(fi >= 0 ? fi : rows.length, 0, ...extra);
+    } else if (CONS.on) CONS.on = false;
     renderListenBar();
     const bar = div("ac-laybar", ELV);
     const lsel = mk("buttons", div("", bar), { label: T("lay.layout", "Disposition"), value: layChoice() === "auto" ? "auto" : L.id,
@@ -761,6 +765,7 @@
       const eb = mk("toggle", div("", bar), { label: T("lay.edit", "Dispositions…"), mode: "momentary", size: "small" });
       eb.on("change", (on) => { if (on) openLayoutEditor(); });
       multiBar(bar);
+      consBar(bar);
       if (FW.detached) {
         const fb = mk("toggle", div("ac-fw-chip", bar), { label: T("fw.away", "Fiche dans l'autre fenêtre") + " · " + T("fw.attach", "Rattacher"), mode: "momentary", size: "small" });
         fb.on("change", (on) => { if (!on) return; fwPost({ t: "attach_req" }); try { if (FW.ref && !FW.ref.closed) FW.ref.close(); } catch (e) { /* not ours */ }
@@ -770,15 +775,18 @@
     if (LAY.edit) { renderLayoutEditor(ELV); return; }
     const wrap = div("ac-cw", ELV);
     const scroll = div("ac-cm-scroll", wrap);
-    const grid = div("ac-cm ac-cm--" + (L.width || "normal") + " ctl-dense ctl-tight", scroll);
+    consPending(ELV);
+    const grid = div("ac-cm ac-cm--" + (L.width || "normal") + (CONS.on ? " ac-cm--build" : "") + " ctl-dense ctl-tight", scroll);
     grid.style.setProperty("--ac-rows", rows.length);
     const lg = div("ac-st ac-st--legend", grid);
     const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau"), pfl: "PFL",
       talk: T("legend.talk", "Ordre"), gen: T("legend.gen", "Générateur"), input: T("legend.input", "Entrée"), eq: T("legend.eq", "EQ"), dyn: T("legend.dyn", "Dynamique"),
       assign: T("legend.assign", "Affect.") };
+    const CLG = { c_do: "Direct Out", c_nm: T("asg.nm", "N-1") };
     rows.forEach((r) => {
-      const t = r.k === "send" ? busLabel(r.o) : (LG[r.k] || "");
-      const c = div("ac-cell ac-lg", lg, esc(t)); if (t) c.title = t;
+      if (r.k === "c_aux") { const c = div("ac-cell ac-lg", lg); plusBtn(c, T("cons.aux", "Aux"), "k-aux", () => (CONS.batch ? build("Aux", (nd) => { addBusTo(nd, "aux", 2); }) : addBus("aux", 2))); return; }
+      const t = r.k === "send" ? busLabel(r.o) : (CLG[r.k] || LG[r.k] || "");
+      const c = div("ac-cell ac-lg" + (r.k === "send" ? " ac-lg--aux" : ""), lg, esc(t)); if (t) c.title = t;
     });
     const list = itemsOf();
     list.forEach((it, n) => {
@@ -790,11 +798,16 @@
       rows.forEach((r) => compactCell(div("ac-cell" + (CELL_CLS[r.k] ? " " + CELL_CLS[r.k] : ""), col), r, it, n, list, lbus));
     });
     CURDIS = false;
+    if (CONS.on) {
+      const add = (label, fn) => { const col = div("ac-st ac-st--add", grid); plusBtn(div("ac-cell ac-cell--addcol", col), label, "", fn); };
+      add(T("cons.strip", "Tranche"), () => (CONS.batch ? build(T("cons.strip", "Tranche"), (nd) => { addStripTo(nd); }) : addStrips(1, 1, T("cfg.strip_tpl", "Entrée {n}"))));
+      add(T("cons.bus", "Bus"), (ev, b) => consAddBus(b));
+    }
     if (!list.length) div("ac-empty", scroll, esc(T("empty", "La console est vide.")));
     if (MULTI.on) multiPanel(ELV);
     else if (CUR && findItem(CUR) && DOCK_OPEN && !FW.detached) renderFiche(div("ac-cw-side", wrap));
   }
-  const CELL_CLS = { name: "ac-cell--label", eq: "ac-cell--chip", dyn: "ac-cell--chip", fader: "ac-cell--fader", num: "ac-cell--num" };
+  const CELL_CLS = { c_do: "ac-cell--cons", c_nm: "ac-cell--cons", name: "ac-cell--label", eq: "ac-cell--chip", dyn: "ac-cell--chip", fader: "ac-cell--fader", num: "ac-cell--num" };
   // Selecting = touching the strip's NUMBER (at the bottom, under the thumb) or its name.
   function selectStrip(id) { CUR = id; DOCK_OPEN = true; SEL = null; render(); }
   function compactCell(c, r, it, n, list, lbus) {
@@ -827,11 +840,25 @@
       case "hpf": { const flt = modOf(o, "filter");
         if (flt) bindModuleKnob(div("", c), base, flt, MODS.filter.params[1], "");
         return; }
-      case "eq": case "dyn": itemCell(c, it, base, r); return;
+      case "eq": case "dyn": itemCell(c, it, base, r);
+        if (CONS.on && r.k === "dyn" && (it.t === "strip" || ["group", "master", "aux", "matrix"].indexOf(o.kind) >= 0)) plusBtn(c, "", "", (ev, b) => consAddModule(b, it));
+        return;
       case "assign": assignCell(c, it); return;
       case "send": { const x = (o.sends || []).find((q) => q.bus === r.o);
         if (x) bindSend(div("", c), base, x, "");
+        else if (CONS.on && it.t === "strip") { const bb = (DOC.buses || []).find((q) => q.id === r.o); if (bb) plusBtn(c, "", "k-aux", () => consAddSend(it, bb)); }
         return; }
+      case "c_aux": return;
+      case "c_do":
+        if (it.t !== "strip") return;
+        (o.direct_outs || []).forEach((d) => div("ac-cons-tag k-do", c, esc(doutName(o, d))));
+        plusBtn(c, "DO", "k-do", () => consAddDirect(it));
+        return;
+      case "c_nm":
+        if (it.t !== "strip") return;
+        if (o.mixminus_out) div("ac-cons-tag k-nm", c, esc(busLabel(o.mixminus_out.bus)));
+        else plusBtn(c, "N-1", "k-nm", () => consAddNm(it));
+        return;
       case "pan": { const pan = elOf(o, "pan");
         if (pan) bindParam("knob", div("", c), knobOpts(SP_PAN, { label: "", zero: 0 }), base + ".chain." + pan.id + ".params.pos", SP_PAN);
         return; }
@@ -1146,6 +1173,126 @@
       const add = mk("toggle", div("", r), { label: "+ " + T("asg.src_add", "Source"), mode: "momentary", size: "small" });
       add.on("change", (on) => { if (on) editStructure((nd) => { const n = nd.buses.find((q) => q.id === o.id); (n.sources = n.sources || []).push({ bus: pick, level_db: 0, on: true }); }); });
     }
+  }
+
+  // ═══ Construction mode (0.4.33, mockup H) ══════════════════════════════════════════════════
+  // A MODE for those who may build (console.build): « + » wherever something can be added — a send
+  // to an aux, a module, a direct out, a mix-minus, a strip, a bus, an aux row. Each « + » applies AT
+  // ONCE by default (measured 2026-10-16: a rebuild is not audible); « Regrouper les changements »
+  // queues them for one Apply instead.
+  const CONS = { on: false, batch: false, pending: [] };
+  function build(label, fn) {
+    if (!canBuild()) { toastErr(T("asg.need_build", "Créer une affectation demande le droit de configurer la console")); return; }
+    if (CONS.batch) { CONS.pending.push({ label, fn }); render(); return; }
+    editStructure(fn);
+  }
+  function consApply() {
+    const todo = CONS.pending.slice();
+    if (!todo.length) return;
+    CONS.pending = [];
+    editStructure((nd) => { let any = false; todo.forEach((p) => { if (p.fn(nd) !== false) any = true; }); return any ? undefined : false; });
+  }
+  const findIn = (nd, id) => (nd.strips || []).concat(nd.buses || []).find((x) => x.id === id);
+  function consBar(bar) {
+    if (!canBuild()) return;
+    const t = mk("toggle", div("", bar), { label: T("cons.mode", "CONSTRUCTION"), size: "small", value: CONS.on });
+    t.on("change", (v) => { CONS.on = !!v; if (!CONS.on) { CONS.pending = []; CONS.batch = false; } closePop(); render(); });
+    if (!CONS.on) return;
+    const bt = mk("toggle", div("", bar), { label: T("cons.batch", "Regrouper les changements"), size: "small", value: CONS.batch });
+    bt.on("change", (v) => { CONS.batch = !!v; if (!CONS.batch && CONS.pending.length) consApply(); render(); });
+  }
+  function consPending(host) {
+    if (!CONS.on || !CONS.batch || !CONS.pending.length) return;
+    const p = div("ac-cons-pend", host);
+    div("ac-cons-pend-n", p, esc(fmt(T("cons.pending", "{n} changement(s) en attente"), { n: CONS.pending.length })));
+    div("ac-cons-pend-l", p, esc(CONS.pending.map((x) => x.label).join(" · ")));
+    const c = mk("toggle", div("", p), { label: T("cancel", "Annuler"), mode: "momentary", size: "small" });
+    c.on("change", (on) => { if (on) { CONS.pending = []; render(); } });
+    const a = mk("toggle", div("", p), { label: T("cons.apply", "Appliquer"), mode: "momentary", size: "small", tone: "ok" });
+    a.on("change", (on) => { if (on) consApply(); });
+  }
+  // a « + » button in a cell
+  function plusBtn(host, label, kindCls, fn) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-plus" + (kindCls ? " " + kindCls : "");
+    b.textContent = "+" + (label ? " " + label : "");
+    b.setAttribute("aria-label", label || "+");
+    b.disabled = PUBLIC || CURDIS;
+    b.addEventListener("click", (ev) => fn(ev, b));
+    host.appendChild(b);
+    return b;
+  }
+  // a small menu under an anchor (same pop-over as the assignments)
+  function popMenu(anchor, title, items) {
+    closePop();
+    POP = div("ac-pop ctl-dense", document.body);
+    div("ac-pop-t", POP, esc(title));
+    const g = div("ac-asg-grid", POP);
+    items.forEach((it) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-asg-btn" + (it.cls ? " " + it.cls + " on" : "");
+      b.textContent = it.label; b.addEventListener("click", () => { closePop(); it.fn(); }); g.appendChild(b); });
+    const r = anchor.getBoundingClientRect(), w = Math.min(440, window.innerWidth - 32);
+    POP.style.width = w + "px";
+    POP.style.left = Math.max(16, Math.min(window.innerWidth - w - 16, r.left)) + "px";
+    POP.style.top = Math.min(window.innerHeight - 60, r.bottom + 6) + "px";
+    document.addEventListener("pointerdown", popAway, true);
+  }
+  const MOD_TYPES = ["filter", "eq4", "comp", "gate", "limiter", "gain", "delay"];
+  function consAddModule(anchor, it) {
+    const o = it.o;
+    popMenu(anchor, (o.label || o.id) + " · " + T("cons.add_mod", "Ajouter un traitement"), MOD_TYPES.filter((t) => MODS[t]).map((t) => ({ label: MOD_LABEL(t), fn: () =>
+      build(MOD_LABEL(t) + " → " + (o.short || o.label || o.id), (nd) => {
+        const n = findIn(nd, o.id); if (!n) return false;
+        const spec = MODS[t], params = {};
+        if (spec.bands) spec.bands.forEach((b) => { params[b] = {}; spec.params.forEach((sp) => { params[b][sp.k] = sp.def; }); });
+        else spec.params.forEach((sp) => { params[sp.k] = sp.def; });
+        const c = n.chain = n.chain || [], fi = c.findIndex((e) => e.kind === "mute" || e.kind === "fader");   // before mute / fader: pre-fader processing
+        c.splice(fi >= 0 ? fi : c.length, 0, { id: rid("m"), kind: "module", type: t, params });
+      }) })));
+  }
+  function consAddSend(it, bus) {
+    const o = it.o;
+    build(T("cons.send", "Départ") + " " + (o.short || o.label || o.id) + " → " + (bus.label || bus.id), (nd) => {
+      const n = findIn(nd, o.id); if (!n || (n.sends || []).some((x) => x.bus === bus.id)) return false;
+      const c = n.chain || [];
+      (n.sends = n.sends || []).push({ id: rid("x"), bus: bus.id, after: c.length ? c[c.length - 1].id : "input", level_db: -120, on: true });
+    });
+  }
+  function consAddDirect(it) {
+    const o = it.o;
+    build("Direct Out → " + (o.short || o.label || o.id), (nd) => { const n = findIn(nd, o.id); if (!n) return false;
+      const c = n.chain || [];
+      (n.direct_outs = n.direct_outs || []).push({ id: rid("d"), label: "", after: c.length ? c[c.length - 1].id : "input", chain: [], compensation: "aligned" }); });
+  }
+  function consAddNm(it) {
+    const o = it.o;
+    build("N-1 → " + (o.short || o.label || o.id), (nd) => { const n = findIn(nd, o.id), m1 = (nd.buses || []).find((b) => b.kind === "master");
+      if (!n || n.mixminus_out || !m1) return false;
+      const bid = freshId("b", idsOf(nd));
+      nd.buses.push({ id: bid, kind: "mixminus", label: "N-1 " + (o.short || o.label || o.id), short: "", width: m1.width || 2, follow: m1.id });
+      n.mixminus_out = { bus: bid, chain: [], compensation: "minimal", talk: false }; });
+  }
+  function consAddBus(anchor) {
+    popMenu(anchor, T("cons.add_bus", "Ajouter un bus"), ["group", "master", "aux", "matrix"].map((k) => ({ label: busKindLabel(k), cls: KIND_CLS[k],
+      fn: () => (CONS.batch ? build(busKindLabel(k), (nd) => { addBusTo(nd, k, 2); }) : addBus(k, 2)) })));
+  }
+  // addStrips() on a given draft (batch mode): one muted mono strip assigned to the first master
+  function addStripTo(nd) {
+    const taken = idsOf(nd), master = (nd.buses || []).find((b) => b.kind === "master");
+    const label = seriesLabels(T("cfg.strip_tpl", "Entrée {n}"), 1, nd.strips)[0];
+    const st = { id: freshId("s", taken), label, short: "", width: 1, input: { kind: "flow", flow: "", channels: [0] },
+      chain: fixedChain(taken, ["trim", "mute", "fader", "pan"], true), sends: [], direct_outs: [], mixminus_out: null };
+    if (master) st.sends.push({ id: freshId("x", taken), bus: master.id, after: mixTap(st), level_db: 0 });
+    nd.strips.push(st);
+  }
+  // addBus() on a given draft (batch mode): same rules
+  function addBusTo(nd, kind, w) {
+    const taken = idsOf(nd), masters = nd.buses.filter((b) => b.kind === "master");
+    const label = seriesLabels(busKindLabel(kind).toUpperCase() + " {n}", 1, nd.buses)[0];
+    const b = { id: freshId("b", taken), kind, label, short: "", width: w, chain: fixedChain(taken, ["mute", "fader"], false), output: true, expose: false };
+    if (kind === "group") b.route_to = masters.slice(0, 1).map((m) => m.id);
+    if (kind === "matrix") b.sources = [];
+    let at = -1; nd.buses.forEach((x, k) => { if (x.kind === kind) at = k; });
+    nd.buses.splice(at < 0 ? nd.buses.length : at + 1, 0, b);
   }
 
   // ═══ Detached panel (0.4.31) ══════════════════════════════════════════════════════════════

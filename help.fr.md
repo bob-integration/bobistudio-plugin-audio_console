@@ -19,6 +19,10 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   réglage général ; plein : placé à la main) ; placé à la main, il ne suit plus le réglage
   général (« Suivre le réglage général » pour l'y ramener).
 - Patch (Configuration → Patch) : le PATCH, pas le routage (les départs restent sur la console).
+- Mode Construction (vue Console, droit de configurer) : des « + » partout où l'on peut ajouter (départ aux,
+  traitement, Direct Out, N-1, aux, tranche, bus) ; appliqué aussitôt, ou regroupé pour un seul « Appliquer ».
+- Affectations : rangée de cases (une par bus, couleur par type), un appui ouvre les boutons ; la fiche a les
+  sections Affectations, Sorties (Direct Out, N-1 qui suit un bus) et, pour une matrice, Sources.
 - Fiche décrochée : « Décrocher ↗ » ouvre la fiche dans une autre fenêtre (2e écran) ; elle suit la sélection
   ou reste verrouillée sur sa tranche ; « Rattacher » la remet dans la console.
 - Sélection multiple (vue Console) : un mode ; les numéros cochent les tranches, le panneau du bas agit sur

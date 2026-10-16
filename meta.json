@@ -1,6 +1,11 @@
 {
-  "version": "0.4.32",
+  "version": "0.4.33",
   "changelog": [
+    {
+      "version": "0.4.33",
+      "date": "2026-10-16",
+      "notes": "Vue Console : mode CONSTRUCTION (maquette H), proposé au seul droit de configurer. Des « + » partout où l'on peut ajouter : départ vers un aux (créé à −∞), traitement (avant mute / fader), Direct Out, N-1 (suit le Master 1), rangée d'aux, tranche, bus. Chaque « + » s'applique AUSSITÔT (une reconstruction a été mesurée inaudible) ; « Regrouper les changements » les met en attente pour un seul « Appliquer »."
+    },
     {
       "version": "0.4.32",
       "date": "2026-10-16",

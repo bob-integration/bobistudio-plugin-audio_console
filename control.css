@@ -201,6 +201,21 @@
 .ac-src-row { align-items: center; }
 .ac-src-name { min-width: 6rem; font-weight: 600; display: flex; align-items: center; gap: 6px; }
 .ac-src-name::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: var(--k, var(--border)); }
+/* mode Construction (0.4.33) : des « + » partout où l'on peut ajouter */
+.ac-cm--build { outline: 1px dashed var(--text-muted); outline-offset: 4px; border-radius: var(--radius-small); }
+.ac-plus { all: unset; box-sizing: border-box; cursor: pointer; min-height: 32px; min-width: 32px; width: 100%; display: flex; align-items: center; justify-content: center;
+  font-size: 0.8em; font-weight: 700; color: var(--k, var(--text)); border: 1px dashed var(--k, var(--text-muted)); border-radius: var(--radius-small); }
+.ac-plus:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ac-plus:disabled { opacity: .4; cursor: default; }
+.ac-cell--addcol { grid-row: 1 / -1; height: 100%; }
+.ac-st--add { background: none; border-style: dashed; }
+.ac-st--add .ac-plus { height: 100%; font-size: 0.9em; }
+.ac-cons-tag { font-size: 0.68em; font-weight: 600; padding: 1px 4px; border-radius: 3px; color: #19191c; background: var(--k); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-lg--aux { color: var(--k-aux); }
+.ac-cons-pend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); margin-bottom: var(--space-2, 0.5rem); padding: var(--space-2, 0.5rem) var(--space-3, 0.75rem);
+  border: 1px solid var(--text-muted); border-radius: var(--radius-small); }
+.ac-cons-pend-n { font-weight: 700; }
+.ac-cons-pend-l { flex: 1; min-width: 0; color: var(--text-muted); font-size: 0.85em; }
 /* sélection multiple (0.4.30) : un MODE — les numéros cochent, la barre d'actions agit sur la sélection */
 .ac-st--msel { box-shadow: inset 0 0 0 2px var(--accent); }
 .ac-st-num--multi { font-size: 0.95em; }
