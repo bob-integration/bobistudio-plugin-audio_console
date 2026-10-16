@@ -409,7 +409,7 @@
     for (const e of s.chain || []) { if (e.id === eid) return w; if (e.kind === "pan") w = 2; }
     return w;
   }
-  const doutName = (s, d) => d.label || (T("direct", "Sortie directe") + ((s.direct_outs || []).length > 1
+  const doutName = (s, d) => d.label || (T("direct", "Direct Out") + ((s.direct_outs || []).length > 1
     ? " " + ((s.direct_outs || []).indexOf(d) + 1) : ""));
 
   function summary(e) {
@@ -774,7 +774,8 @@
     grid.style.setProperty("--ac-rows", rows.length);
     const lg = div("ac-st ac-st--legend", grid);
     const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau"), pfl: "PFL",
-      talk: T("legend.talk", "Ordre"), gen: T("legend.gen", "Générateur"), input: T("legend.input", "Entrée"), eq: T("legend.eq", "EQ"), dyn: T("legend.dyn", "Dynamique") };
+      talk: T("legend.talk", "Ordre"), gen: T("legend.gen", "Générateur"), input: T("legend.input", "Entrée"), eq: T("legend.eq", "EQ"), dyn: T("legend.dyn", "Dynamique"),
+      assign: T("legend.assign", "Affect.") };
     rows.forEach((r) => {
       const t = r.k === "send" ? busLabel(r.o) : (LG[r.k] || "");
       const c = div("ac-cell ac-lg", lg, esc(t)); if (t) c.title = t;
@@ -827,6 +828,7 @@
         if (flt) bindModuleKnob(div("", c), base, flt, MODS.filter.params[1], "");
         return; }
       case "eq": case "dyn": itemCell(c, it, base, r); return;
+      case "assign": assignCell(c, it); return;
       case "send": { const x = (o.sends || []).find((q) => q.bus === r.o);
         if (x) bindSend(div("", c), base, x, "");
         return; }
@@ -923,7 +925,7 @@
     { id: "std", builtin: true, width: "normal", auto_min: null, auto_max: null, rows: [
       { k: "name" }, { k: "trim" }, { k: "hpf" }, { k: "eq", items: [{ el: "on" }] },
       { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "gate.on" }, { el: "gate.gr" }] },
-      { k: "auxes" }, { k: "pan" }, { k: "mute" }, { k: "pfl" }, { k: "talk" }, { k: "gen" }, { k: "fader" }, { k: "num" }] },
+      { k: "assign" }, { k: "auxes" }, { k: "pan" }, { k: "mute" }, { k: "pfl" }, { k: "talk" }, { k: "gen" }, { k: "fader" }, { k: "num" }] },
     { id: "stage", builtin: true, width: "normal", auto_min: null, auto_max: null, rows: [
       { k: "name" }, { k: "input" },
       { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "comp.threshold", form: "knob" }] },
@@ -941,9 +943,9 @@
     dyn: { items: [["comp.on"], ["comp.gr"], ["comp.threshold", 1], ["comp.ratio", 1], ["comp.makeup_db", 1],
       ["gate.on"], ["gate.gr"], ["gate.threshold", 1], ["gate.range_db", 1], ["lim.on"], ["lim.gr"], ["lim.ceiling_db", 1]],
       def: [{ el: "comp.on" }, { el: "comp.gr" }] },
-    auxes: {}, send: { bus: true }, pan: {}, mute: {}, pfl: {}, talk: {}, gen: {}, fader: { fixed: true }, num: { fixed: true },
+    assign: {}, auxes: {}, send: { bus: true }, pan: {}, mute: {}, pfl: {}, talk: {}, gen: {}, fader: { fixed: true }, num: { fixed: true },
   };
-  const ROW_LABEL = (k) => T("lay.row." + k, ({ name: "Nom", input: "Entrée A / B", trim: "Trim", hpf: "Filtre", eq: "Égaliseur",
+  const ROW_LABEL = (k) => T("lay.row." + k, ({ name: "Nom", input: "Entrée A / B", trim: "Trim", hpf: "Filtre", eq: "Égaliseur", assign: "Affectations",
     dyn: "Dynamique", auxes: "Départs aux", send: "Départ", pan: "Pan", mute: "Mute", pfl: "PFL", talk: "Ordre",
     gen: "Générateur", fader: "Niveau", num: "Numéro" })[k] || k);
   const MODKEY = { comp: "comp", gate: "gate", lim: "limiter", hpf: "filter" };
@@ -984,6 +986,167 @@
     return true;
   }
 
+
+  // ═══ Routing: assignments, outputs, matrix sources (0.4.32, mockups I and K) ═════════════════
+  // Colour per bus KIND, the same everywhere (decided 2026-10-16): master red, group blue, aux yellow,
+  // matrix purple, mix-minus cyan, direct out grey. Turning an EXISTING assignment on/off is live; creating
+  // one, a route, a source or an output is structure (console.build).
+  const KIND_CLS = { master: "k-master", group: "k-group", aux: "k-aux", matrix: "k-matrix", mixminus: "k-nm", direct: "k-do" };
+  const canBuild = () => !PUBLIC && LAY.canShare;
+  const busesOf = (kinds) => (DOC.buses || []).filter((b) => kinds.indexOf(b.kind) >= 0);
+  const sendTo = (o, bid) => (o.sends || []).find((x) => x.bus === bid);
+  // [{bus, on, path|null}] — what a strip / group / matrix can be routed to, and its state now
+  function assignTargets(it) {
+    const o = it.o, base = baseOf(it);
+    if (it.t === "strip") return busesOf(["group", "master"]).map((b) => { const x = sendTo(o, b.id);
+      return { bus: b, on: !!x && x.on !== false, path: x ? base + ".sends." + x.id + ".on" : null }; });
+    if (o.kind === "group") return busesOf(["master"]).map((b) => ({ bus: b, on: (o.route_to || []).indexOf(b.id) >= 0, path: null, route: true }));
+    if (o.kind === "matrix") return busesOf(["master", "group", "aux"]).map((b) => { const x = (o.sources || []).find((q) => q.bus === b.id);
+      return { bus: b, on: !!x && x.on !== false, path: x ? base + ".sources." + b.id + ".on" : null, source: true, present: !!x }; });
+    return [];
+  }
+  function assignSet(it, t, on) {
+    const o = it.o;
+    if (t.path) { setAt(DOC, t.path, on); sendSet(t.path, on); syncAll(); return; }          // live
+    if (!canBuild()) { toastErr(T("asg.need_build", "Créer une affectation demande le droit de configurer la console")); return; }
+    editStructure((nd) => {
+      const n = (nd.strips || []).concat(nd.buses || []).find((x) => x.id === o.id); if (!n) return false;
+      if (it.t === "strip") {
+        if (!on) return false;
+        const c = n.chain || [];
+        (n.sends = n.sends || []).push({ id: rid("x"), bus: t.bus.id, after: c.length ? c[c.length - 1].id : "input", level_db: 0 });
+      } else if (t.route) {
+        const r = n.route_to || [];
+        n.route_to = on ? r.concat(r.indexOf(t.bus.id) >= 0 ? [] : [t.bus.id]) : r.filter((x) => x !== t.bus.id);
+      } else if (t.source) {
+        if (!on) return false;
+        (n.sources = n.sources || []).push({ bus: t.bus.id, level_db: 0, on: true });
+      }
+    });
+  }
+  // The row element: one small square per target bus, filled = routed; a touch opens the buttons.
+  function assignCell(c, it) {
+    const ts = assignTargets(it);
+    if (!ts.length) return;
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-asg";
+    b.setAttribute("aria-label", fmt(T("asg.open", "Affectations de {n}"), { n: it.o.label || it.o.id }));
+    const paint = () => {
+      const now = assignTargets(it), rows = {};
+      now.forEach((t) => (rows[t.bus.kind] = rows[t.bus.kind] || []).push(t));
+      b.innerHTML = Object.keys(rows).map((k) => '<span class="ac-asg-row">' + rows[k].map((t) =>
+        '<span class="ac-asg-sq ' + KIND_CLS[k] + (t.on ? " on" : "") + '" title="' + esc(t.bus.label || t.bus.id) + '"></span>').join("") + "</span>").join("");
+    };
+    paint(); SYNC.push(paint);
+    b.addEventListener("click", () => assignPop(b, it));
+    c.appendChild(b);
+  }
+  let POP = null;
+  function closePop() { if (POP) { POP.remove(); POP = null; document.removeEventListener("pointerdown", popAway, true); } }
+  function popAway(ev) { if (POP && !POP.contains(ev.target) && !ev.target.closest(".ac-asg")) closePop(); }
+  function assignPop(anchor, it) {
+    closePop();
+    POP = div("ac-pop ctl-dense", document.body);
+    div("ac-pop-t", POP, esc((it.o.label || it.o.id) + " · " + T("asg.title", "Affectations")));
+    assignControls(POP, it, closePop);
+    const r = anchor.getBoundingClientRect(), w = Math.min(440, window.innerWidth - 32);
+    POP.style.width = w + "px";
+    POP.style.left = Math.max(16, Math.min(window.innerWidth - w - 16, r.left)) + "px";
+    POP.style.top = Math.min(window.innerHeight - 40, r.bottom + 6) + "px";
+    document.addEventListener("pointerdown", popAway, true);
+    POP.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closePop(); });
+  }
+  // Toggle buttons, grouped by kind (shared by the pop-over and the panel's « Affectations » section)
+  function assignControls(host, it, after) {
+    const ts = assignTargets(it), byKind = {};
+    ts.forEach((t) => (byKind[t.bus.kind] = byKind[t.bus.kind] || []).push(t));
+    const KT = { group: T("asg.groups", "GROUPES"), master: T("asg.masters", "MASTERS"), aux: T("asg.auxes", "AUX") };
+    Object.keys(byKind).forEach((k) => {
+      div("ac-asg-k " + KIND_CLS[k], host, esc(KT[k] || busKindLabel(k).toUpperCase()));
+      const g = div("ac-asg-grid", host);
+      byKind[k].forEach((t) => {
+        const dis = !t.path && !canBuild();
+        const btn = document.createElement("button");
+        btn.type = "button"; btn.className = "ac-asg-btn " + KIND_CLS[k] + (t.on ? " on" : "");
+        btn.textContent = t.bus.short || t.bus.label || t.bus.id;
+        btn.setAttribute("aria-pressed", t.on ? "true" : "false");
+        btn.disabled = PUBLIC || CURDIS || dis;
+        btn.addEventListener("click", () => { assignSet(it, t, !t.on); if (after) after(); });
+        g.appendChild(btn);
+      });
+    });
+    if (!ts.length) div("ac-empty", host, esc(T("asg.none", "Aucun bus à affecter.")));
+  }
+  // Panel « Sorties » of a strip: direct outs (tap point), mix-minus (followed mix, talkback)
+  function ficheOutputs(s, it, base) {
+    const o = it.o;
+    div("ac-tag k-do", s, esc(T("asg.direct", "DIRECT OUT")));
+    (o.direct_outs || []).forEach((d) => {
+      const r = div("ac-frow ac-out-row", s);
+      div("ac-out-name", r, esc(doutName(o, d)) + '<span class="ac-out-sub">' + esc(T("tap_after", "pris après") + " : " + tapLabel(o, d.after)) + "</span>");
+      if (canBuild()) { const x = mk("toggle", div("", r), { label: "×", mode: "momentary", size: "small", tone: "danger" });
+        x.el.setAttribute("aria-label", T("remove", "Retirer")); x.on("change", (on) => { if (on) editStructure((nd) => { const n = nd.strips.find((q) => q.id === o.id);
+          n.direct_outs = (n.direct_outs || []).filter((q) => q.id !== d.id); }); }); }
+    });
+    if (canBuild()) {
+      const r = div("ac-frow", s);
+      const taps = [{ value: "input", label: T("tap.input", "entrée") }].concat((o.chain || []).map((e) => ({ value: e.id, label: tapLabel(o, e.id) })));
+      let at = taps[taps.length - 1].value;
+      const sel = mk("select", div("", r), { label: T("asg.tap", "Point de prise"), options: taps, value: at });
+      sel.on("change", (v) => { at = v; });
+      const add = mk("toggle", div("", r), { label: "+ " + T("asg.direct_add", "Direct Out"), mode: "momentary", size: "small" });
+      add.on("change", (on) => { if (on) editStructure((nd) => { const n = nd.strips.find((q) => q.id === o.id);
+        (n.direct_outs = n.direct_outs || []).push({ id: rid("d"), label: "", after: at, chain: [], compensation: "aligned" }); }); });
+    }
+    div("ac-tag k-nm", s, esc(T("asg.nm", "N-1")));
+    const mo = o.mixminus_out;
+    if (mo) {
+      const nb = (DOC.buses || []).find((b) => b.id === mo.bus) || {};
+      const box = div("ac-nm-box", s);
+      div("ac-out-sub", box, esc(T("asg.nm_from", "Mélange d'origine (moins cette tranche)")));
+      const opts = busesOf(["master", "group", "aux"]).map((b) => ({ value: b.id, label: b.short || b.label || b.id }))
+        .concat([{ value: "", label: T("asg.nm_manual", "Manuel") }]);
+      const fsel = mk("buttons", div("", box), { label: "", options: opts, value: nb.follow || "" });
+      if (!canBuild()) fsel.setDisabled(true);
+      fsel.on("change", (v) => { if ((nb.follow || "") === v) return; editStructure((nd) => { const b = nd.buses.find((q) => q.id === mo.bus); if (b) b.follow = v || null; }); });
+      if (!nb.follow) div("ac-out-sub", box, esc(T("asg.nm_manual_hint", "Manuel : ce qui y entre se règle dans l'Ordre du signal (départs vers le N-1).")));
+      const r = div("ac-frow", box);
+      bindMomentary(div("", r), base + ".mixminus_out.talk", { label: T("talkback", "ORDRE"), tone: "warn", needsTalk: true });
+    } else if (canBuild() && busesOf(["master"]).length) {
+      const add = mk("toggle", div("", s), { label: "+ " + T("asg.nm_add", "Retour N-1"), mode: "momentary", size: "small" });
+      add.on("change", (on) => { if (!on) return; editStructure((nd) => {
+        const n = nd.strips.find((q) => q.id === o.id), m1 = (nd.buses || []).find((b) => b.kind === "master");
+        const bid = freshId("b", idsOf(nd));
+        nd.buses.push({ id: bid, kind: "mixminus", label: "N-1 " + (o.short || o.label || o.id), short: "", width: m1.width || 2, follow: m1.id });
+        n.mixminus_out = { bus: bid, chain: [], compensation: "minimal", talk: false };
+      }); });
+      div("ac-out-sub", s, esc(T("asg.nm_add_hint", "Le retour suit le Master 1 (PGM) par défaut ; modifiable ensuite.")));
+    }
+  }
+  // Panel « Sources » of a matrix: level, cut (level kept), remove; + source
+  function ficheSources(s, it, base) {
+    const o = it.o;
+    (o.sources || []).forEach((x) => {
+      const b = (DOC.buses || []).find((q) => q.id === x.bus) || { kind: "", label: x.bus };
+      const r = div("ac-frow ac-src-row", s);
+      div("ac-src-name " + (KIND_CLS[b.kind] || ""), r, esc(b.short || b.label || b.id));
+      const sp = { k: "level_db", min: -Infinity, max: 12, scale: "db", unit: "dB", def: 0, inf: true };
+      bindParam("knob", div("", r), knobOpts(sp, { label: "" }), base + ".sources." + x.bus + ".level_db", sp);
+      bindParam("toggle", div("", r), { label: T("asg.src_on", "ACTIVE"), size: "small", tone: "ok" }, base + ".sources." + x.bus + ".on", { k: "on", type: "bool" });
+      if (canBuild()) { const rm = mk("toggle", div("", r), { label: "×", mode: "momentary", size: "small", tone: "danger" });
+        rm.el.setAttribute("aria-label", T("remove", "Retirer"));
+        rm.on("change", (on) => { if (on) editStructure((nd) => { const n = nd.buses.find((q) => q.id === o.id); n.sources = (n.sources || []).filter((q) => q.bus !== x.bus); }); }); }
+    });
+    const free = busesOf(["master", "group", "aux"]).filter((b) => !(o.sources || []).some((q) => q.bus === b.id));
+    if (canBuild() && free.length) {
+      const r = div("ac-frow", s);
+      let pick = free[0].id;
+      const sel = mk("select", div("", r), { label: T("asg.src_add_label", "Source"), options: free.map((b) => ({ value: b.id, label: b.label || b.id })), value: pick });
+      sel.on("change", (v) => { pick = v; });
+      const add = mk("toggle", div("", r), { label: "+ " + T("asg.src_add", "Source"), mode: "momentary", size: "small" });
+      add.on("change", (on) => { if (on) editStructure((nd) => { const n = nd.buses.find((q) => q.id === o.id); (n.sources = n.sources || []).push({ bus: pick, level_db: 0, on: true }); }); });
+    }
+  }
 
   // ═══ Detached panel (0.4.31) ══════════════════════════════════════════════════════════════
   // The strip panel in a window of its own (2nd screen), served by the orchestrator (/plugin-window,
@@ -1409,6 +1572,9 @@
     if (it.t === "strip" && o.input) secs.push(["in", T("fiche.tab.in", "ENTRÉE")]);
     if (eqs.length) secs.push(["eq", T("fiche.tab.eq", "EQ")]);
     if (dyns.length) secs.push(["dyn", T("fiche.tab.dyn", "DYN")]);
+    const hasAsg = assignTargets(it).length > 0;
+    if (hasAsg) secs.push(["assign", o.kind === "matrix" ? T("fiche.tab.sources", "SOURCES") : T("fiche.tab.assign", "AFFECT.")]);
+    if (it.t === "strip") secs.push(["outs", T("fiche.tab.outs", "SORTIES")]);
     if ((o.sends || []).length) secs.push(["sends", T("fiche.tab.sends", "DÉPARTS")]);
     const tabs = div("ac-fiche-tabs", f), body = div("ac-fiche-body", f), anchors = {};
     secs.forEach(([k, txt]) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-fiche-tab"; b.textContent = txt;
@@ -1431,10 +1597,14 @@
       : T("fiche.eq", "Filtre · égaliseur")), it, base, m, fl));
     dyns.forEach((m) => { const same = dyns.filter((x) => x.type === m.type);
       ficheDyn(section("dyn", MOD_LABEL(m.type) + (same.length > 1 ? " " + (same.indexOf(m) + 1) : "")), it, base, m); });
-    if ((o.sends || []).length) {
+    if (hasAsg && o.kind !== "matrix") assignControls(section("assign", T("fiche.assign", "Affectations")), it);
+    if (o.kind === "matrix") ficheSources(section("assign", T("fiche.sources", "Sources")), it, base);
+    if (it.t === "strip") ficheOutputs(section("outs", T("fiche.outs", "Sorties")), it, base);
+    const plainSends = (o.sends || []).filter((x) => !isAssign(x) && !x.mirror);   // assignments: own section ; mirrors: driven
+    if (plainSends.length) {
       const s = section("sends", T("fiche.sends", "Départs"));
       const r = div("ac-frow ac-frow--wrap", s);
-      (o.sends || []).forEach((x) => bindSend(div("", r), base, x, busLabel(x.bus)));
+      plainSends.forEach((x) => bindSend(div("", r), base, x, busLabel(x.bus)));
     }
     insertsOf(body, o, base);
     const foot = div("ac-fiche-foot", f);
@@ -1815,7 +1985,7 @@
       (o.sends || []).filter((x) => x.after === after).forEach((x) => {
         const c = document.createElement("div");
         c.setAttribute("role", "button"); c.tabIndex = 0; c.className = "ac-tapchip" + (SEL && SEL.kind === "tap" && SEL.id === x.id ? " sel" : "");
-        const asg = isAssign(x);                    // an assignment stays at the end of the chain: not movable
+        const asg = isAssign(x) || !!x.mirror;      // an assignment stays at the end of the chain, a mirror follows: not movable
         c.draggable = !PUBLIC && !COARSE() && !asg;
         c.dataset.tap = x.id;
         if (!PUBLIC && COARSE() && !asg) pointerDraggable(c, "tap:" + x.id, busLabel(x.bus));

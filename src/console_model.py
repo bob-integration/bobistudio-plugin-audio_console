@@ -30,6 +30,11 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
                   (après fader et pan), "pre" = avant le premier mute/fader (comme le PFL : on voit le niveau d'une
                   tranche coupée). Le général se change À CHAUD (le moteur mesure aux deux points, cf. engine.py)
   mixminus_out  : {bus, chain[], compensation, talk}   (chaîne APRÈS la soustraction ; talk = ORDRE, momentané)
+  mixminus (bus): `follow` = id d'un master | groupe | aux, ou null (0.4.32). Le N-1 SUIT ce bus : canonicalize lui
+                  donne, dans chaque tranche qui y arrive (affectation directe, départ aux, ou affectation à un groupe
+                  routé vers lui), un départ MIROIR {…, mirror: <id du départ suivi>} — même prise, même niveau ; le moteur
+                  lie son gain à celui du départ suivi (marche / arrêt et niveau À CHAUD). Le fader d'un groupe n'est pas
+                  reproduit. null : départs manuels, comme avant.
   inputs   : [{id i_*, label, short, flow}] — les FLUX D'ENTRÉE de la console (prises), branchés sur la page
              Câbles AU NIVEAU FLUX (un flux de 8 canaux par prise). Une entrée de tranche (A, B) ou l'ordre
              désigne une prise (`src`) et ses canaux ; son `flow` en est recopié par canonicalize (le moteur
@@ -44,7 +49,7 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
   bus      : {id, kind, label, short, width, chain[], output, compensation?, route_to[]?, sources[]?, pfl?, fallback?}
              output : TOUJOURS vrai hors N-1 (décision 2026-10-14 : un bus sans sortie n'a pas de raison
              d'être) — canonicalize l'impose ; le moteur sait encore traiter false (anciens documents)
-  matrix   : sources = [{bus, level_db}]
+  matrix   : sources = [{bus, level_db, on}]   on=false : la source est coupée en rampe, son niveau conservé (0.4.32)
   module   : params.bypass (bool, vivant) : passe-plat à latence INCHANGÉE (cf. engine.py)
   listen   : bus d'ÉCOUTE = un monitoring ; AUTANT QU'ON VEUT (2026-10-15 : un par défaut, chaque exploitant
              utilise celui-là ou crée le sien). Chacun porte SA sélection `solo` {id tranche|bus: bool} (PFL),
@@ -93,6 +98,7 @@ SEND_TARGETS = ("group", "master", "aux", "mixminus")      # jamais une matrice
 # Vers un groupe ou un master, un départ est une AFFECTATION (décision 2026-10-16) : en fin de chaîne,
 # 0 dB, un seul par bus — seul `on` se règle. Aux et N-1 gardent prise et niveau.
 ASSIGN_KINDS = ("group", "master")
+FOLLOW_KINDS = ("master", "group", "aux")                    # ce qu'un N-1 peut suivre (`follow`)
 MATRIX_SOURCES = ("master", "group", "aux")
 SLOT_ELEMENTS = ("trim", "mute", "fader", "pan")           # éléments uniques
 COMPENSATIONS = ("aligned", "minimal")
@@ -380,7 +386,7 @@ def validate(doc, library):
     matrix_source_kind, mixminus_has_chain, mixminus_bus_output, mixminus_out_without_send,
     mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short, bad_label_levels,
     bad_output, output_channels, patch_channel, patch_duplicate, patch_source_unknown, expose_not_allowed,
-    bad_input_port, input_src_unknown, assign_shape.
+    bad_input_port, input_src_unknown, assign_shape, mixminus_follow_kind, send_mirror_unknown.
     (entrée B : mêmes codes que l'entrée A, chemin `.input_b` ; input_active : bad_enum)
     La topologie est acyclique par construction (étages fixes) : seules les règles de genre
     sont imposées, il n'y a pas de détection de cycle."""
@@ -431,6 +437,9 @@ def validate(doc, library):
         if b.get("width", 1) not in (1, 2) or isinstance(b.get("width"), bool):
             _err(errs, "bad_width", p + ".width", "1 ou 2 attendu")
         if kind == "mixminus":
+            fw = b.get("follow")
+            if fw not in (None, "") and bus_kind.get(fw) not in FOLLOW_KINDS:
+                _err(errs, "mixminus_follow_kind", p + ".follow", "un N-1 suit un master, un groupe ou un aux")
             if _chain_items(b):
                 _err(errs, "mixminus_has_chain", p + ".chain", "le N-1 est une somme propre, sans chaîne")
             if b.get("output"):
@@ -505,7 +514,8 @@ def validate(doc, library):
                     _err(errs, "matrix_source_unknown", sp, "bus %r inconnu", src)
                 elif bus_kind[src] not in MATRIX_SOURCES:
                     _err(errs, "matrix_source_kind", sp, "une matrice se nourrit de master|group|aux")
-                _check_params({"level_db": library["fields"]["matrix_source.level_db"], "bus": {"type": "str"}},
+                _check_params({"level_db": library["fields"]["matrix_source.level_db"],
+                               "on": library["fields"]["matrix_source.on"], "bus": {"type": "str"}},
                               {k: v for k, v in (s or {}).items() if k != "bus"} if isinstance(s, dict) else {},
                               sp, errs)
         elif b.get("sources"):
@@ -562,6 +572,9 @@ def validate(doc, library):
                 sent_to.add(tgt)
             _check_params({"level_db": library["fields"]["send.level_db"], "on": library["fields"]["send.on"]},
                           {k: v for k, v in x.items() if k in ("level_db", "on")}, xp, errs)
+            if x.get("mirror") is not None and not any(isinstance(y, dict) and y.get("id") == x["mirror"]
+                                                       for y in s.get("sends", [])):
+                _err(errs, "send_mirror_unknown", xp + ".mirror", "départ suivi %r absent de la tranche", x.get("mirror"))
         douts = s.get("direct_outs", [])
         if not isinstance(douts, list):
             _err(errs, "bad_direct_out", p + ".direct_outs", "liste attendue")
@@ -794,7 +807,7 @@ def canonicalize(doc, library):
         if k == "group":
             b.setdefault("route_to", [])
         if k == "matrix":
-            b["sources"] = [dict(s, level_db=s.get("level_db", 0.0)) for s in b.get("sources", [])]
+            b["sources"] = [dict(s, level_db=s.get("level_db", 0.0), on=s.get("on", True)) for s in b.get("sources", [])]
     bus_kinds = {b.get("id"): b.get("kind") for b in d["buses"] if isinstance(b, dict)}
     gen = library["inputs"]["generator"]["fields"]
     renamed = {}                                 # ancien id de signal -> nouveau (patch des sorties)
@@ -962,7 +975,48 @@ def canonicalize(doc, library):
                           for x in o.get("patch", []) if isinstance(x, dict)]
             outs.append(o)
         d["outputs"] = outs
+    _canon_follow(d, taken)
     return d
+
+
+def _canon_follow(d, taken):
+    """N-1 qui SUIVENT un bus (`follow`) : un départ miroir par tranche qui arrive à ce bus (cf. docstring)."""
+    buses = {b.get("id"): b for b in d.get("buses", []) if isinstance(b, dict)}
+    for mm in buses.values():
+        if mm.get("kind") != "mixminus":
+            continue
+        f = mm.setdefault("follow", None) or None
+        mid = mm.get("id")
+        if not f or buses.get(f, {}).get("kind") not in FOLLOW_KINDS:
+            for s in d.get("strips", []):              # N-1 manuel : plus de miroir
+                for x in s.get("sends", []):
+                    if isinstance(x, dict) and x.get("bus") == mid:
+                        x.pop("mirror", None)
+            continue
+        via = {g for g, b in buses.items() if b.get("kind") == "group" and f in (b.get("route_to") or [])}
+        for s in d.get("strips", []):
+            sends = [x for x in s.get("sends", []) if isinstance(x, dict)]
+            ref = (next((x for x in sends if x.get("bus") == f), None)
+                   or next((x for x in sends if x.get("bus") in via), None))
+            own = (s.get("mixminus_out") or {}).get("bus") == mid
+            cur = next((x for x in sends if x.get("bus") == mid), None)
+            if ref is None and not own:
+                s["sends"] = [x for x in s.get("sends", []) if not (isinstance(x, dict) and x.get("bus") == mid)]
+                continue
+            new = dict(cur or {"id": new_id(PREFIX_SEND, taken), "bus": mid},
+                       after=ref["after"] if ref else strip_end(s), level_db=ref.get("level_db", 0.0) if ref else 0.0,
+                       on=bool(ref.get("on", True)) if ref else False, mirror=ref["id"] if ref else None)
+            out, put = [], False
+            for x in s.get("sends", []):
+                if isinstance(x, dict) and x.get("bus") == mid:
+                    if not put:
+                        out.append(new)
+                        put = True
+                    continue
+                out.append(x)
+            if not put:
+                out.append(new)
+            s["sends"] = out
 
 
 def pfl_tap(chain):
@@ -1310,7 +1364,7 @@ def param_paths(doc):
       buses.<lid>.level_db | dim | dim_db | mono | cut | mode   buses.<lid>.solo.<id> (PFL de <id> dans CE
       monitoring)     listen_mode (alias : mode du premier)
       strips.<sid>.direct_outs.<did>.chain.<eid>.params.<p>   strips.<sid>.mixminus_out.chain.<eid>.params.<p>
-      buses.<bid>.chain.<eid>.params.<p>         buses.<bid>.sources.<src_bus_id>.level_db
+      buses.<bid>.chain.<eid>.params.<p>         buses.<bid>.sources.<src_bus_id>.level_db | .on
     Un module à groupes (eq4) donne params.<groupe>.<p>."""
     out = []
     has_listen = any(b.get("kind") == LISTEN for b in doc.get("buses", []))
@@ -1320,7 +1374,7 @@ def param_paths(doc):
         out += ["%s.gen.%s" % (sp, k) for k in GEN_FIELDS]
         out += _chain_paths(sp, s.get("chain"))
         kinds = {b.get("id"): b.get("kind") for b in doc.get("buses", [])}
-        out += ["%s.sends.%s.%s" % (sp, x["id"], f) for x in s.get("sends", [])
+        out += ["%s.sends.%s.%s" % (sp, x["id"], f) for x in s.get("sends", []) if not x.get("mirror")   # miroir : piloté par le suivi
                 for f in (("on",) if kinds.get(x.get("bus")) in ASSIGN_KINDS else ("level_db", "on"))]
         for do in s.get("direct_outs") or []:
             out += _chain_paths("%s.direct_outs.%s" % (sp, do["id"]), do.get("chain"))
@@ -1333,7 +1387,7 @@ def param_paths(doc):
     for b in doc.get("buses", []):
         bp = "buses.%s" % b["id"]
         out += _chain_paths(bp, b.get("chain"))
-        out += ["%s.sources.%s.level_db" % (bp, x["bus"]) for x in b.get("sources", [])]
+        out += ["%s.sources.%s.%s" % (bp, x["bus"], f) for x in b.get("sources", []) for f in ("level_db", "on")]
         if b.get("kind") in GEN_KINDS:
             out += ["%s.gen.%s" % (bp, k) for k in GEN_FIELDS]
         if has_listen and b.get("kind") in PFL_KINDS:

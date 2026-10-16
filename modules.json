@@ -126,6 +126,10 @@
    "unit": "dB",
    "default": 0.0
   },
+  "matrix_source.on": {
+   "type": "bool",
+   "default": true
+  },
   "send.on": {
    "type": "bool",
    "default": true

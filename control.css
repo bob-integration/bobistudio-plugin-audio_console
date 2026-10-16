@@ -172,6 +172,35 @@
 
 /* barre des dispositions + grille et fiche côte à côte */
 .ac-laybar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); margin-bottom: var(--space-2, 0.5rem); }
+/* couleur PAR TYPE de bus (décidé 2026-10-16) : master rouge, groupe bleu, aux jaune, matrice violet, N-1 cyan, direct out gris */
+.ac-root { --k-master: #e5605a; --k-group: #5b9be0; --k-aux: #e2c84a; --k-matrix: #b483f0; --k-nm: #45c8c8; --k-do: #cfcfd6; }
+.k-master { --k: var(--k-master); } .k-group { --k: var(--k-group); } .k-aux { --k: var(--k-aux); }
+.k-matrix { --k: var(--k-matrix); } .k-nm { --k: var(--k-nm); } .k-do { --k: var(--k-do); }
+/* rangée Affectations : une case par bus, pleine = affecté ; un appui ouvre les boutons */
+.ac-asg { all: unset; box-sizing: border-box; cursor: pointer; min-height: 44px; width: 100%; display: flex; flex-direction: column; justify-content: center; gap: 4px;
+  padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--bg); }
+.ac-asg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ac-asg-row { display: flex; gap: 3px; justify-content: center; flex-wrap: wrap; }
+.ac-asg-sq { width: 11px; height: 11px; box-sizing: border-box; border-radius: 2px; border: 1.5px solid var(--k); opacity: .6; }
+.ac-asg-sq.on { background: var(--k); opacity: 1; }
+.ac-pop { position: fixed; z-index: 50; padding: var(--space-3, 0.75rem); background: var(--bg-elev); border: 1px solid var(--border-strong, var(--border));
+  border-radius: var(--radius); box-shadow: 0 12px 32px rgba(0,0,0,.45); display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); }
+.ac-pop-t { font-weight: 700; }
+.ac-asg-k { font-size: 0.72em; font-weight: 600; letter-spacing: .08em; color: var(--k); }
+.ac-asg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr)); gap: 6px; }
+.ac-asg-btn { min-height: 44px; padding: 0 10px; border-radius: var(--radius-small); cursor: pointer; font: inherit; font-weight: 600;
+  color: var(--text-muted); background: transparent; border: 1px solid var(--border); }
+.ac-asg-btn.on { color: var(--text-strong); background: color-mix(in srgb, var(--k) 30%, transparent); border-color: var(--k); }
+.ac-asg-btn:disabled { opacity: .45; cursor: default; }
+.ac-asg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ac-tag { align-self: flex-start; font-size: 0.7em; font-weight: 700; letter-spacing: .06em; padding: 2px 7px; border-radius: 3px; color: #19191c; background: var(--k); }
+.ac-out-row { align-items: center; }
+.ac-out-name { flex: 1; display: flex; flex-direction: column; font-weight: 600; }
+.ac-out-sub { font-size: 0.8em; font-weight: 400; color: var(--text-muted); }
+.ac-nm-box { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding: var(--space-2, 0.5rem); border: 1px solid var(--k-nm); border-radius: var(--radius-small); }
+.ac-src-row { align-items: center; }
+.ac-src-name { min-width: 6rem; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.ac-src-name::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: var(--k, var(--border)); }
 /* sélection multiple (0.4.30) : un MODE — les numéros cochent, la barre d'actions agit sur la sélection */
 .ac-st--msel { box-shadow: inset 0 0 0 2px var(--accent); }
 .ac-st-num--multi { font-size: 0.95em; }

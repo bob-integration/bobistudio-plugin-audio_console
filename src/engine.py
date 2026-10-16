@@ -737,6 +737,7 @@ class Plan:
                 contrib[(s["id"], mo["bus"])] = self._buf64(buses[mo["bus"]]["width"])
         self.slots = {}
         self._mod_slots = {}                     # id(slot parent) -> [(id du module, type, slot du module)]
+        self._mirrors = []                       # (chemin du départ suivi, rafraîchissement du miroir) — N-1 qui suit
         self._acc = acc
         self._listens = [b for b in d["buses"] if b["kind"] == cm.LISTEN]
         listen = self._listen = self._listens[0] if self._listens else None
@@ -799,6 +800,10 @@ class Plan:
                 ops, dcur, _ = self._chain(dr["chain"], cp, "%s.direct_outs.%s" % (sp, dr["id"]), dslot, None, tl)
                 direct_ops.append((oid, ops, dcur))
         self.ops += strip_ops
+        for path, mref in self._mirrors:         # régler le départ suivi règle aussi son miroir (même bloc)
+            c = self.ctl.get(path)
+            if c is not None:
+                c.refresh = (lambda a, b: lambda: (a(), b()))(c.refresh, mref)
         for oid, snd in self._insert_sends:          # envois d'insert : signaux du patch, au plus tôt
             self._finish_output(oid, snd)
         for oid, ops, dcur in direct_ops:
@@ -829,11 +834,13 @@ class Plan:
             b = buses[bid]
             for x in b["sources"]:
                 if x["bus"] in buses:
-                    g = self._st("src:%s:%s" % (bid, x["bus"]), ("gain",), lambda x=x: Gain(db_lin(x["level_db"])))
-                    refresh = lambda g=g, x=x: setattr(g, "target", db_lin(x["level_db"]))
+                    tgt = lambda x=x: db_lin(x["level_db"]) if x.get("on", True) else 0.0     # coupée : rampe vers 0, niveau conservé
+                    g = self._st("src:%s:%s" % (bid, x["bus"]), ("gain",), lambda tgt=tgt: Gain(tgt()))
+                    refresh = lambda g=g, tgt=tgt: setattr(g, "target", tgt())
                     refresh()
                     self.ctl["buses.%s.sources.%s" % (bid, x["bus"])] = _Ctl(
-                        x, {"level_db": lib["fields"]["matrix_source.level_db"]}, refresh, strip_params=False)
+                        x, {"level_db": lib["fields"]["matrix_source.level_db"], "on": lib["fields"]["matrix_source.on"]},
+                        refresh, strip_params=False)
                     dl = self._bus_route_dl(bid, x["bus"])
                     self._route("%s<%s" % (bid, x["bus"]), bus32[x["bus"]], acc[bid], g, dl)
             self._bus_ops(b, acc[bid], bus32[bid])
@@ -1121,12 +1128,20 @@ class Plan:
 
     def _send_op(self, s, x, cur, lat, acc, contrib, buses):
         bus = buses[x["bus"]]
-        tgt = lambda: db_lin(x["level_db"]) if x.get("on", True) else 0.0     # off : rampe vers 0, niveau conservé
+        src = next((y for y in s["sends"] if y["id"] == x.get("mirror")), None) if x.get("mirror") else None
+        if src is not None:                       # miroir d'un N-1 qui suit un bus : le gain du départ SUIVI
+            tgt = lambda: db_lin(src["level_db"]) if src.get("on", True) else 0.0
+        else:
+            tgt = lambda: db_lin(x["level_db"]) if x.get("on", True) else 0.0     # off : rampe vers 0, niveau conservé
         g = self._st(x["id"], ("gain",), lambda: Gain(tgt()))
         refresh = lambda: setattr(g, "target", tgt())
         refresh()
+        if src is not None:
+            self._mirrors.append(("strips.%s.sends.%s" % (s["id"], src["id"]), refresh))
         spec = {"on": self.lib["fields"]["send.on"]}        # affectation (groupe, master) : on seulement
-        if bus["kind"] not in cm.ASSIGN_KINDS:
+        if src is not None:
+            spec = {}                                       # miroir : rien à régler, il suit
+        elif bus["kind"] not in cm.ASSIGN_KINDS:
             spec["level_db"] = self.lib["fields"]["send.level_db"]
         self.ctl["strips.%s.sends.%s" % (s["id"], x["id"])] = _Ctl(x, spec, refresh, strip_params=False)
         return self._feed("send", "strips.%s.sends.%s" % (s["id"], x["id"]), x["id"] + "/align", g, cur, lat,

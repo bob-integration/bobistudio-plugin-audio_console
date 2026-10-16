@@ -1,6 +1,11 @@
 {
-  "version": "0.4.31",
+  "version": "0.4.32",
   "changelog": [
+    {
+      "version": "0.4.32",
+      "date": "2026-10-16",
+      "notes": "Routage (maquettes I et K). Rangée de disposition « Affectations » (dans la disposition Standard) : une case par bus, couleur par type (master rouge, groupe bleu, aux jaune, matrice violet, N-1 cyan, direct out gris), pleine = affecté ; un appui ouvre les boutons. Fiche : sections Affectations (tranche → groupes / masters ; groupe → masters), Sources (matrice : niveau, ACTIVE, retrait, + source) et Sorties (Direct Out avec point de prise ; N-1). Basculer une affectation existante est à chaud ; en créer une, une route, une source ou une sortie est une structure (droit de configurer). Modèle : source de matrice coupable sans perdre son niveau (`sources[].on`, à chaud, macros) ; N-1 qui SUIT un bus (`follow`, défaut Master 1 à la création) : départs miroirs générés par la remise en forme, gain lié au départ suivi À CHAUD (moteur) ; le fader d'un groupe suivi n'est pas reproduit. Codes : mixminus_follow_kind, send_mirror_unknown. ABI du plan inchangée."
+    },
     {
       "version": "0.4.31",
       "date": "2026-10-16",

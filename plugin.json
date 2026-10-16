@@ -3,7 +3,7 @@
   "type": "audio_console",
   "label": "Console audio",
   "runtime": "docker",
-  "version": "0.4.31",
+  "version": "0.4.32",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -844,6 +844,79 @@
           "options_endpoint": "/loudness"
         }
       ]
+    },
+    {
+      "id": "announce",
+      "label": "Annoncer une tranche ou un bus (voix de synthèse)",
+      "core": "voice_ident",
+      "params": [
+        {
+          "key": "node",
+          "label": "Tranche ou bus",
+          "options_endpoint": "/mutables"
+        },
+        {
+          "key": "say",
+          "label": "Annonce",
+          "options": [
+            {
+              "value": "",
+              "label": "Comme réglé sur la tranche"
+            },
+            {
+              "value": "long",
+              "label": "Nom long"
+            },
+            {
+              "value": "short",
+              "label": "Nom court"
+            },
+            {
+              "value": "custom",
+              "label": "Texte"
+            }
+          ]
+        },
+        {
+          "key": "text",
+          "label": "Texte annoncé (si « Texte »)",
+          "type": "text",
+          "optional": true
+        },
+        {
+          "key": "lang",
+          "label": "Langue",
+          "options": [
+            {
+              "value": "",
+              "label": "Comme réglé sur la tranche"
+            },
+            {
+              "value": "fr",
+              "label": "FR"
+            },
+            {
+              "value": "en",
+              "label": "EN"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "announce_stop",
+      "label": "Couper l'annonce d'une tranche ou d'un bus",
+      "core": "voice_ident",
+      "body": {
+        "on": false
+      },
+      "params": [
+        {
+          "key": "node",
+          "label": "Tranche ou bus",
+          "options_endpoint": "/mutables"
+        }
+      ]
     }
   ],
   "param_tree": {
@@ -1028,7 +1101,12 @@
                 "field": "bus"
               },
               "field": {
-                "level_db": "matrix_source.level_db"
+                "level_db": "matrix_source.level_db",
+                "on": "matrix_source.on"
+              },
+              "field_labels": {
+                "level_db": "niveau",
+                "on": "active"
               }
             },
             {
