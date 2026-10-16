@@ -18,6 +18,8 @@ ordered processing chains), applied live without cutting existing outputs.
   on the line right after the block it measures, to drag onto any other (hollow: follows the general setting; filled: placed by hand); once
   placed by hand it no longer follows the general setting (« Follow the general setting » brings it back).
 - Patch (Configuration → Patch): the PATCH, not the routing (sends stay on the console).
+- Stereo link (compressor, gate): one detector for both channels, the image does not move. Stereo input mode
+  (Configuration): swap L/R, one side only, mono sum, M/S.
 - VCA: control groups (no signal); columns on the left of the Console view, « VCA n » spills its members;
   assignment in Configuration, multi-select or Build mode; Mute Safe in the strip's card.
 - Listening: transport of your choice — uncompressed (~1.5 Mbit/s) or Opus over WebRTC (~100 kbit/s, ~60 ms more)

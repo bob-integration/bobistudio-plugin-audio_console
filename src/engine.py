@@ -76,7 +76,7 @@ WEB_FLOW = "@web_talkback"                      # flux d'entrée fictif de l'ord
 VOICE_PREFIX = "@voice:"                        # flux fictif de l'identification vocale d'un nœud (runtime : clip en boucle)
 GEN_SEL = {"tone": 0.0, "pink": 1.0, "voice": 2.0}
 MONO_K = float(np.float32(2.0 ** -0.5))         # moniteur MONO : (L+R)·k, loi −3 dB du moteur
-PLAN_ABI = 6                                    # doit égaler dsp_plan_abi_version() du .so
+PLAN_ABI = 7                                    # doit égaler dsp_plan_abi_version() du .so
 SLOT_N = 16        # slot de mesure : 0 crête, 1 Σ², 2 n, 3 GR comp, 4 gate, 5-6 crête/canal, 7-8 Σ²/canal, 9-10 GR comp/canal,
                    # 11-12 gate/canal, 13 GR limiteur, 14-15 GR limiteur/canal (séparé du compresseur depuis l'ABI 6)
 # Réduction de gain : chaque module de dynamique écrit dans SON slot (mêmes indices) ; meters() les replie
@@ -85,7 +85,8 @@ GR_IDX = {"comp": (3, 9), "gate": (4, 11), "limiter": (13, 14)}   # type -> (tot
 OP_DTYPE = np.dtype([("i", np.int32, 8), ("d", np.float64, 2), ("p", np.uint64, 6)])   # 96 octets
 (OP_INPUT, OP_GEN_TONE, OP_GEN_PINK, OP_GAIN, OP_PAN, OP_BIQUAD, OP_EQ4, OP_COMP, OP_GATE,
  OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER,
- OP_BP_SAVE, OP_BP_MIX, OP_MIXF, OP_MONO) = range(1, 22)
+ OP_BP_SAVE, OP_BP_MIX, OP_MIXF, OP_MONO,
+ OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS) = range(1, 26)
 _SIGS = {
     "gain_ramp": (None, [_VP, _VP, _I, _F, _F]),
     "xfade": (None, [_VP, _VP, _I, _F, _F]),
@@ -101,6 +102,11 @@ _SIGS = {
     "biquad": (None, [_VP, _VP, _I, _VP, _VP]),
     "biquad_chain": (None, [_VP, _VP, _I, _VP, _VP, _I]),
     "comp": (None, [_VP, _VP, _I, _VP, _VP]),
+    "comp_det": (None, [_VP, _VP, _I, _VP, _VP]),
+    "gate_det": (None, [_VP, _VP, _I, _VP, _VP]),
+    "absmax2": (None, [_VP, _VP, _VP, _I]),
+    "mulg": (None, [_VP, _VP, _I]),
+    "ms_decode": (None, [_VP, _VP, _I, _F]),
     "gate": (None, [_VP, _VP, _I, _VP, _VP]),
     "limiter": (None, [_VP, _VP, _I, _I, _VP, _VP]),
     "delay": (None, [_VP, _VP, _I, _VP, _I, _I, _VP]),
@@ -637,6 +643,33 @@ class Plan:
                 def refresh():
                     prm[:] = dm.gate_params(p["threshold"], p["range_db"], p["attack_ms"],
                                             p["hold_ms"], p["release_ms"])
+            link = bool(p.get("link")) and nch == 2
+            if link:                              # LIÉ : un détecteur sur max(|G|, |D|), le même gain sur les deux canaux
+                sts = self._st(eid, (t, "link"), lambda: mk()[:1])
+                refresh()
+                reg(refresh)
+                pp, sp1 = ptr(prm), ptr(sts[0])
+                kb, gb = self._buf(1), self._buf(1)
+                det, amx, mul, kind = getattr(F, t + "_det"), F.absmax2, F.mulg, (0 if t == "comp" else 1)
+
+                def run_l():
+                    amx(cur.p[0], cur.p[1], kb.p[0], B)
+                    det(kb.p[0], gb.p[0], B, pp, sp1)
+                    for c in range(nch):
+                        mul(cur.p[c], gb.p[0], B)
+                    if slot is not None and live():
+                        s_ = sts[0]
+                        v = s_[2] if t == "comp" else -s_[3]
+                        i0, ic = (3, 9) if t == "comp" else (4, 11)
+                        slot[i0] = max(slot[i0], v)
+                        for c in range(nch):
+                            slot[ic + c] = max(slot[ic + c], v)
+                ops.append(Op(t, run_l, nch, key,
+                              lambda: [_row(OP_ABSMAX2, (), (), (cur.p[0], cur.p[1], kb.p[0])),
+                                       _row(OP_DYN_DET, (kind, nch), (), (kb.p[0], pp, sp1, _addr(slot) if slot is not None else 0,
+                                                                          wet_p(), gb.p[0])),
+                                       _row(OP_MULG, (nch,), (), (cur.p[0], gb.p[0]))]))
+                return self._bypass_ops(ops, key, eid, cur, wet, 0) if wet else ops
             sts = self._st(eid, (t, nch), mk)
             refresh()
             reg(refresh)
@@ -778,6 +811,7 @@ class Plan:
             sp = "strips.%s" % sid
             buf0 = self._buf(w)
             strip_ops.extend(self._dual_input_ops(s, buf0, miss))
+            strip_ops.extend(self._input_mode_ops(s, buf0))                 # G↔D, G/D seule, mono, M/S
             strip_ops.extend(self._gen_overlay_ops(s, sp, buf0))       # surimpression : À L'ENTRÉE
             by_tap = {}
             for x in s["sends"]:
@@ -1062,6 +1096,30 @@ class Plan:
         ops.append(Op("ab_mix", mix, nch, sp + ".input_active",
                       lambda: [_row(OP_BP_MIX, (nch,), (), (buf.p[0], bufb.p[0], _addr(w.a)))]))
         return ops
+
+    def _input_mode_ops(self, s, buf):
+        """Mode d'entrée d'une tranche stéréo (structure ; cf. console_model.INPUT_MODES)."""
+        mode = s.get("input_mode", "normal")
+        if buf.nch != 2 or mode == "normal":
+            return []
+        B, path = self.B, "strips.%s.input_mode" % s["id"]
+        L, R = buf.p[0], buf.p[1]
+        if mode in ("left", "right"):
+            src, dst = (0, 1) if mode == "left" else (1, 0)
+            return [Op("copy", lambda: np.copyto(buf.arr[dst], buf.arr[src]), 1, path,
+                       lambda: [_row(OP_COPY, (B,), (), (buf.p[src], buf.p[dst]))])]
+        if mode == "swap":
+            tmp = self._buf(1)
+            return [Op("swap", lambda: (np.copyto(tmp.arr[0], buf.arr[0]), np.copyto(buf.arr[0], buf.arr[1]), np.copyto(buf.arr[1], tmp.arr[0])), 1, path,
+                       lambda: [_row(OP_COPY, (B,), (), (L, tmp.p[0])), _row(OP_COPY, (B,), (), (R, L)), _row(OP_COPY, (B,), (), (tmp.p[0], R))])]
+        if mode == "mono":
+            one = self._st("in_mono:" + s["id"], ("gain",), lambda: Gain(1.0))
+            one.cur = one.target = 1.0
+            mx = self.F.mono_xfade
+            return [Op("mono", lambda: mx(L, R, B, 1.0, 1.0, MONO_K), 1, path,
+                       lambda: [_row(OP_MONO, (), (MONO_K,), (L, _addr(one.a)))])]
+        ms = self.F.ms_decode
+        return [Op("ms", lambda: ms(L, R, B, MONO_K), 1, path, lambda: [_row(OP_MS, (), (MONO_K,), (L,))])]
 
     def _gen_overlay_ops(self, node, path, buf):
         """Surimpression du générateur (`node.gen`) sur `buf` : buf = w·buf + (1 − w)·générateur, w de 1 (coupé)
@@ -1633,6 +1691,8 @@ class Plan:
             raise ParamError(errs)
         if ctl.latency_param and rest[0] == ctl.latency_param:
             raise StructureChange("%s change une latence : reconfiguration de structure" % path)
+        if isinstance(spec, dict) and spec.get("structure"):
+            raise StructureChange("%s change la structure du plan : reconfiguration de structure" % path)
         if spec["type"] == "float":
             value = float(value)
         elif spec["type"] == "int":

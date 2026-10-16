@@ -1,6 +1,11 @@
 {
-  "version": "0.4.41",
+  "version": "0.4.42",
   "changelog": [
+    {
+      "version": "0.4.42",
+      "date": "2026-10-17",
+      "notes": "LIEN STÉRÉO des dynamiques : compresseur et gate d'une tranche / d'un bus stéréo peuvent être liés (`link`, structure) — un détecteur sur max(|G|, |D|), le même gain sur les deux canaux : l'image ne bouge plus quand un seul côté comprime ; défaut LIÉ pour un module neuf, documents existants inchangés. MODE D'ENTRÉE d'une tranche stéréo (`input_mode`, Configuration) : normal, inverser G/D, gauche seule, droite seule, somme mono, M/S → G/D. Noyau : détecteurs séparés (comp_det, gate_det), absmax2, mulg, ms_decode (DSP_ABI 6) ; plan : OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS (PLAN_ABI 7) ; chemins historiques inchangés au bit. Code : bad_input_mode."
+    },
     {
       "version": "0.4.41",
       "date": "2026-10-17",

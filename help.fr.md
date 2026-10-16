@@ -19,6 +19,8 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   réglage général ; plein : placé à la main) ; placé à la main, il ne suit plus le réglage
   général (« Suivre le réglage général » pour l'y ramener).
 - Patch (Configuration → Patch) : le PATCH, pas le routage (les départs restent sur la console).
+- Lien stéréo (compresseur, gate) : un seul détecteur pour les deux canaux, l'image ne bouge pas. Mode d'entrée
+  stéréo (Configuration) : inverser G/D, une seule voie, somme mono, M/S.
 - VCA : groupes de commande (sans signal) ; colonnes à gauche de la vue Console, « VCA n » déploie ses membres ;
   affectation en Configuration, sélection multiple ou mode Construction ; Mute Safe dans la carte de la tranche.
 - Écoute : transport au choix — non compressé (~1,5 Mbit/s) ou Opus en WebRTC (~100 kbit/s, ~60 ms de plus) pour

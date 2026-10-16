@@ -20,9 +20,11 @@
 #define M_PI 3.14159265358979323846
 #endif
 #define DSP_FS 48000.0
-#define DSP_ABI 5   /* 2 : + dsp_plan_run ; 3 : + accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ;
+#define DSP_ABI 6   /* 2 : + dsp_plan_run ; 3 : + accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ;
                        4 : + dsp_xfade (bypass de module), mesures par canal, PFL/écoute, ordre (talkback) ;
-                       5 : + dsp_mono_xfade (contrôle MONO du moniteur d'écoute) */
+                       5 : + dsp_mono_xfade (contrôle MONO du moniteur d'écoute) ;
+                       6 : + détecteurs séparés dsp_comp_det / dsp_gate_det, dsp_absmax2, dsp_mulg, dsp_ms_decode
+                           (lien stéréo des dynamiques, key / sidechain, mode d'entrée M/S — 0.4.42) */
 #define LOG2_10_OVER_20 0.16609640474436813 /* 10^(x/20) = 2^(x * ce facteur) */
 #define DB_PER_LOG2 6.020599913279624       /* 20*log10(v) = 6.0206 * log2(v) */
 
@@ -190,6 +192,76 @@ void dsp_gate(const float *in, float *out, int n, const double *p, double *st) {
     st[1] = g;                         /* reste négatif ou nul : pas de dénormal à craindre */
     st[2] = hold;
     st[3] = gmin;
+}
+
+/* ---------------------------------------------------------------- détecteurs séparés (0.4.42) */
+/* Mêmes lois que dsp_comp / dsp_gate, mais le DÉTECTEUR lit `key` et le gain linéaire par échantillon
+ * est écrit dans `g` au lieu d'être appliqué : un détecteur commun aux deux canaux d'une tranche stéréo
+ * (lien : key = max(|G|, |D|)) ou un signal de commande externe (key / sidechain). dsp_mulg l'applique.
+ * dsp_comp / dsp_gate restent tels quels (chemin historique, résultats inchangés au bit). */
+void dsp_comp_det(const float *key, float *g, int n, const double *p, double *st) {
+    const float thr = (float)p[0], ratio = (float)p[1], knee = (float)p[2];
+    const double ca = tau_coef(p[3]), cr = tau_coef(p[4]), cd = tau_coef(p[6]);
+    const float makeup = (float)p[5];
+    const float slope = 1.0f / ratio - 1.0f;
+    double env = st[0], gr = st[1], grmax = 0.0;
+    for (int i = 0; i < n; i++) {
+        double ax = fabs((double)key[i]);
+        env = (ax > env) ? ax : env * cd;
+        float lvl = lin_to_db((float)env);
+        float over = lvl - thr, red;
+        if (2.0f * over <= -knee) red = 0.0f;
+        else if (2.0f * fabsf(over) < knee) {
+            float t = over + 0.5f * knee;
+            red = -slope * t * t / (2.0f * knee);
+        } else red = -slope * over;
+        double c = (red > gr) ? ca : cr;
+        gr = c * gr + (1.0 - c) * red;
+        if (gr > grmax) grmax = gr;
+        g[i] = db_to_lin(makeup - (float)gr);
+    }
+    st[0] = flush_tiny(env);
+    st[1] = flush_tiny(gr);
+    st[2] = grmax;
+}
+
+void dsp_gate_det(const float *key, float *gout, int n, const double *p, double *st) {
+    const float thr = (float)p[0];
+    const double range = p[1], ca = tau_coef(p[2]), cr = tau_coef(p[4]), cd = tau_coef(p[5]);
+    const double hold_n = p[3] * 1e-3 * DSP_FS;
+    double env = st[0], g = st[1], hold = st[2], gmin = 0.0;
+    for (int i = 0; i < n; i++) {
+        double ax = fabs((double)key[i]);
+        env = (ax > env) ? ax : env * cd;
+        float lvl = lin_to_db((float)env);
+        double target;
+        if (lvl > thr) { hold = hold_n; target = 0.0; }
+        else if (hold > 0.0) { hold -= 1.0; target = 0.0; }
+        else target = -range;
+        double c = (target > g) ? ca : cr;
+        g = c * g + (1.0 - c) * target;
+        if (g < gmin) gmin = g;
+        gout[i] = db_to_lin((float)g);
+    }
+    st[0] = flush_tiny(env);
+    st[1] = g;
+    st[2] = hold;
+    st[3] = gmin;
+}
+
+/* out = max(|a|, |b|) : la commande d'un détecteur lié sur deux canaux */
+void dsp_absmax2(const float *a, const float *b, float *out, int n) {
+    for (int i = 0; i < n; i++) { float x = fabsf(a[i]), y = fabsf(b[i]); out[i] = x > y ? x : y; }
+}
+
+/* x *= g, échantillon par échantillon */
+void dsp_mulg(float *x, const float *g, int n) {
+    for (int i = 0; i < n; i++) x[i] *= g[i];
+}
+
+/* M/S -> G/D : la rangée l porte M, r porte S ; l = (M + S)·k, r = (M − S)·k */
+void dsp_ms_decode(float *l, float *r, int n, float k) {
+    for (int i = 0; i < n; i++) { float m = l[i], s = r[i]; l[i] = (m + s) * k; r[i] = (m - s) * k; }
 }
 
 /* ---------------------------------------------------------------- limiteur à anticipation */

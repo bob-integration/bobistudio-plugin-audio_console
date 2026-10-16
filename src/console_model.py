@@ -30,6 +30,8 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
                   (après fader et pan), "pre" = avant le premier mute/fader (comme le PFL : on voit le niveau d'une
                   tranche coupée). Le général se change À CHAUD (le moteur mesure aux deux points, cf. engine.py)
   mixminus_out  : {bus, chain[], compensation, talk}   (chaîne APRÈS la soustraction ; talk = ORDRE, momentané)
+  input_mode : tranche stéréo, après la bascule A/B (0.4.42, structure) : normal | swap (G↔D) | left (G sur les deux) |
+             right | mono ((G+D)·√½ sur les deux) | ms (M/S → G/D : G = (M+S)·√½, D = (M−S)·√½ ; M sur le 1er canal)
   vcas     : [{id v_*, label, short, level_db, mute, vca}] (0.4.36) — groupes de COMMANDE, sans signal ; `vca` (tranche,
              groupe, aux, VCA) = SON VCA (un seul) ; le gain se plie dans le fader du membre (dB additionnés, plafond
              +12, −∞ absorbant), le mute dans son mute (jamais écrit) ; tranche `mute_safe` : le mute d'un VCA ne la
@@ -96,6 +98,8 @@ PREFIXES = (PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT, PREFIX_MODULE, PREFIX_SEND
 # VCA (0.4.36, docs/chantiers/CONSOLE_VCA.md) : groupes de COMMANDE, aucun signal. Membres : tranches, groupes, aux,
 # autres VCA (imbrication ≤ VCA_MAX_DEPTH). Un membre = un seul VCA (champ `vca` côté membre).
 VCA_MEMBER_KINDS = ("group", "aux")
+# Mode d'entrée d'une tranche STÉRÉO (0.4.42), appliqué juste après la bascule A/B : structure.
+INPUT_MODES = ("normal", "swap", "left", "right", "mono", "ms")
 VCA_MAX_DEPTH = 3
 FREE = "free"                                              # tranche Libre : un groupe de calage à elle seule
 DEFAULT_ALIGN = "g_main"                                   # id du groupe de calage créé par défaut (déterministe)
@@ -396,7 +400,7 @@ def validate(doc, library):
     mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short, bad_label_levels,
     bad_output, output_channels, patch_channel, patch_duplicate, patch_source_unknown, expose_not_allowed,
     bad_input_port, input_src_unknown, assign_shape, mixminus_follow_kind, send_mirror_unknown,
-    bad_vca, vca_unknown, vca_member_kind, vca_member_no_fader, vca_cycle, vca_too_deep.
+    bad_vca, vca_unknown, vca_member_kind, vca_member_no_fader, vca_cycle, vca_too_deep, bad_input_mode.
     (entrée B : mêmes codes que l'entrée A, chemin `.input_b` ; input_active : bad_enum)
     La topologie est acyclique par construction (étages fixes) : seules les règles de genre
     sont imposées, il n'y a pas de détection de cycle."""
@@ -705,6 +709,10 @@ def validate(doc, library):
             if depth > VCA_MAX_DEPTH:
                 _err(errs, "vca_too_deep", p + ".vca", "imbrication > %d niveaux", VCA_MAX_DEPTH)
                 break
+    for n, s in enumerate(strips):
+        im = s.get("input_mode", "normal")
+        if im not in INPUT_MODES or (im != "normal" and s.get("width", 1) != 2):
+            _err(errs, "bad_input_mode", "strips.%d.input_mode" % n, "mode %r : normal|swap|left|right|mono|ms, et sur une tranche stéréo", im)
     for coll, items in (("strips", strips), ("buses", buses)):
         for n, o in enumerate(items):
             vid = o.get("vca")
@@ -1049,6 +1057,9 @@ def canonicalize(doc, library):
         if isinstance(s, dict):
             s.setdefault("vca", None)
             s.setdefault("mute_safe", False)           # Mute Safe : le mute d'un VCA ne coupe jamais cette tranche
+            s.setdefault("input_mode", "normal")
+            if s.get("width", 1) != 2 and s["input_mode"] in INPUT_MODES:
+                s["input_mode"] = "normal"             # tranche passée en mono : le mode stéréo n'a plus de sens
     for b in d.get("buses", []):
         if isinstance(b, dict) and b.get("kind") in VCA_MEMBER_KINDS:
             b.setdefault("vca", None)

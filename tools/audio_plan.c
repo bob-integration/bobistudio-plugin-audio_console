@@ -14,12 +14,13 @@
 #include <math.h>
 #include "audio_dsp.h"
 
-#define PLAN_ABI 6   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
+#define PLAN_ABI 7   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
                         3 : slots de mesure à 13 doubles (par canal), OP_BP_SAVE/OP_BP_MIX (bypass),
                             OP_MIXF (ordre vers une sortie N-1), canal et drapeau bypass dans OP_COMP/GATE/LIMITER ;
                         4 : OP_MONO (moniteur d'écoute) ;
                         5 : porte et niveau vivants des générateurs (surimpression, 0.4.17) ;
-                        6 : slot à 16 doubles, réduction du limiteur séparée de celle du compresseur (0.4.25) */
+                        6 : slot à 16 doubles, réduction du limiteur séparée de celle du compresseur (0.4.25) ;
+                        7 : OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS (lien stéréo, key, mode d'entrée M/S — 0.4.42) */
 /* Slot de mesure (double[16]) : 0 crête, 1 Σ², 2 n, 3 GR compresseur max, 4 gate max,
  * 5..6 crête par canal, 7..8 Σ² par canal, 9..10 GR compresseur par canal, 11..12 gate par canal,
  * 13 GR limiteur max, 14..15 GR limiteur par canal. */
@@ -27,7 +28,8 @@
 enum {
     OP_INPUT = 1, OP_GEN_TONE, OP_GEN_PINK, OP_GAIN, OP_PAN, OP_BIQUAD, OP_EQ4, OP_COMP, OP_GATE,
     OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER,
-    OP_BP_SAVE, OP_BP_MIX, OP_MIXF, OP_MONO
+    OP_BP_SAVE, OP_BP_MIX, OP_MIXF, OP_MONO,
+    OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS
 };
 
 /* Enregistrement d'opération (96 octets, sans remplissage). i[0] = code. Les pointeurs sont des
@@ -205,6 +207,34 @@ static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr
             g[0] = g1;
             break;
         }
+        case OP_ABSMAX2:                       /* p0 a, p1 b, p2 sortie (1 rangée) */
+            dsp_absmax2(PF(0), PF(1), PF(2), B);
+            break;
+        case OP_DYN_DET: {                     /* i1 0 = comp | 1 = gate, i2 nb canaux à créditer ; p0 commande, p1 params,
+                                                  p2 état, p3 slot (0 = aucun), p4 poids bypass (0 = aucun), p5 gain (1 rangée) */
+            double *st = PD(2), *slot = PD(3), *wet = PD(4);
+            int live = !(wet && wet[1] == 0.0);
+            if (o->i[1] == 0) {
+                dsp_comp_det(PF(0), PF(5), B, PD(1), st);
+                if (slot && live) {
+                    if (st[2] > slot[3]) slot[3] = st[2];
+                    for (int c = 0; c < o->i[2]; c++) if (st[2] > slot[9 + c]) slot[9 + c] = st[2];
+                }
+            } else {
+                dsp_gate_det(PF(0), PF(5), B, PD(1), st);
+                if (slot && live) {
+                    if (-st[3] > slot[4]) slot[4] = -st[3];
+                    for (int c = 0; c < o->i[2]; c++) if (-st[3] > slot[11 + c]) slot[11 + c] = -st[3];
+                }
+            }
+            break;
+        }
+        case OP_MULG:                          /* i1 nb canaux ; p0 tampon, p1 gain (1 rangée) */
+            for (int c = 0; c < o->i[1]; c++) dsp_mulg(PF(0) + (size_t)c * B, PF(1), B);
+            break;
+        case OP_MS:                            /* d0 k ; p0 tampon stéréo (2 rangées) */
+            dsp_ms_decode(PF(0), PF(0) + B, B, (float)o->d[0]);
+            break;
         case OP_MONO: {                        /* d0 k ; p0 tampon stéréo (2 rangées), p1 poids mono {cur,cible} */
             double *g = PD(1);
             dsp_mono_xfade(PF(0), PF(0) + B, B, (float)g[0], (float)g[1], (float)o->d[0]);

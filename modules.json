@@ -569,6 +569,11 @@
      "unit": "dB",
      "default": 0.0
     },
+    "link": {
+     "type": "bool",
+     "default": false,
+     "structure": true
+    },
     "bypass": {
      "type": "bool",
      "default": false
@@ -619,6 +624,11 @@
      "step": 1,
      "unit": "ms",
      "default": 150.0
+    },
+    "link": {
+     "type": "bool",
+     "default": false,
+     "structure": true
     },
     "bypass": {
      "type": "bool",

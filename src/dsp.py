@@ -15,7 +15,7 @@ from collections import deque
 import numpy as np
 
 FS = 48000
-ABI = 5          # 3 : accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ; 4 : dsp_xfade (bypass), mesures par canal, PFL, ordre ; 5 : dsp_mono_xfade (moniteur d'écoute)
+ABI = 6          # 6 : détecteurs séparés, absmax2, mulg, ms_decode (0.4.42) ; 3 : accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ; 4 : dsp_xfade (bypass), mesures par canal, PFL, ordre ; 5 : dsp_mono_xfade (moniteur d'écoute)
 _VP = ctypes.c_void_p
 _I = ctypes.c_int
 _F = ctypes.c_float

@@ -97,13 +97,15 @@
       { k: "attack_ms", min: 0.1, max: 200, step: 0.1, unit: "ms", def: 10 },
       { k: "release_ms", min: 5, max: 2000, step: 1, unit: "ms", def: 120 },
       { k: "makeup_db", min: 0, max: 24, step: 0.1, unit: "dB", def: 0 },
-      { k: "knee_db", min: 0, max: 24, step: 0.1, unit: "dB", def: 0 }] },
+      { k: "knee_db", min: 0, max: 24, step: 0.1, unit: "dB", def: 0 },
+      { k: "link", type: "bool", def: true, structural: true, stereo: true }] },
     gate: { params: [
       { k: "threshold", min: -90, max: 0, step: 0.5, unit: "dB", def: -50 },
       { k: "range_db", min: 0, max: 90, step: 0.5, unit: "dB", def: 40 },
       { k: "attack_ms", min: 0.1, max: 100, step: 0.1, unit: "ms", def: 2 },
       { k: "hold_ms", min: 0, max: 2000, step: 1, unit: "ms", def: 50 },
-      { k: "release_ms", min: 5, max: 2000, step: 1, unit: "ms", def: 150 }] },
+      { k: "release_ms", min: 5, max: 2000, step: 1, unit: "ms", def: 150 },
+      { k: "link", type: "bool", def: true, structural: true, stereo: true }] },
     limiter: { params: [
       { k: "ceiling_db", min: -24, max: 0, step: 0.1, unit: "dB", def: -1 },
       { k: "lookahead_ms", min: 0, max: 20, step: 0.1, unit: "ms", def: 1, structural: true },
@@ -270,7 +272,7 @@
   const specLabel = (sp) => T("p." + sp.k, ({ gain_db: "Gain", invert: "Inverser", mode: "Mode", freq: "Fréq.", slope: "Pente", q: "Q",
     type: "Type", gain: "Gain", enabled: "Actif", threshold: "Seuil", ratio: "Ratio", attack_ms: "Attaque",
     release_ms: "Relâche", makeup_db: "Makeup", knee_db: "Genou", range_db: "Plage", hold_ms: "Maintien",
-    ceiling_db: "Plafond", lookahead_ms: "Anticipation", ms: "Retard", pos: "Pan", level_db: "Niveau" })[sp.k] || sp.k);
+    ceiling_db: "Plafond", lookahead_ms: "Anticipation", ms: "Retard", pos: "Pan", level_db: "Niveau", link: "Lien stéréo" })[sp.k] || sp.k);
 
   // A control bound to one document path.
   function bindParam(kind, host, opts, path, sp) {
@@ -2243,7 +2245,8 @@
     });
     const r = div("ac-frow ac-frow--wrap", s);
     (MODS[m.type].params || []).forEach((sp) => {
-      if (sp.structural) return;                 // lookahead: structure (latency), set in Ordre du signal
+      if (sp.stereo && (o.width || 1) !== 2) return;   // stereo link: only on a stereo strip / bus
+      if (sp.structural && !sp.stereo) return;   // lookahead: structure (latency), set in Ordre du signal
       paramControl(div("", r), path + ".params." + sp.k, sp);
     });
   }
@@ -3197,6 +3200,7 @@
   function setWidth(x, v) {
     if (x.width === v) return false;
     x.width = v;
+    if (v !== 2) x.input_mode = "normal";       // stereo input modes make no sense on a mono strip
     if (x.input && x.input.kind === "flow") { const c0 = (x.input.channels || [0])[0] || 0; x.input.channels = v === 2 ? [c0, (x.input.channels || [])[1] != null ? x.input.channels[1] : c0 + 1] : [c0]; }
   }
 
@@ -3802,6 +3806,13 @@
     if (vcaList().length) {
       const vs = mk("select", div("", main), { label: "VCA", options: vcaOpts(), value: s.vca || "" });
       vs.on("change", (v) => { if ((s.vca || "") !== v) editItem("strips", s.id, (x) => { x.vca = v || null; }); });
+    }
+    if (s.width === 2) {
+      const im = mk("select", div("", main), { label: T("im.label", "Entrée stéréo"), value: s.input_mode || "normal", options: [
+        { value: "normal", label: T("im.normal", "Normale") }, { value: "swap", label: T("im.swap", "Inverser G / D") },
+        { value: "left", label: T("im.left", "Gauche seule") }, { value: "right", label: T("im.right", "Droite seule") },
+        { value: "mono", label: T("im.mono", "Somme mono") }, { value: "ms", label: T("im.ms", "M/S → G/D") }] });
+      im.on("change", (v) => { if (v && v !== (s.input_mode || "normal")) editItem("strips", s.id, (x) => { x.input_mode = v; }); });
     }
     const ms = mk("toggle", div("", main), { label: T("vca.mute_safe", "Mute Safe"), size: "small", value: !!s.mute_safe });
     ms.el.title = T("vca.mute_safe_hint", "Le mute d'un VCA ne coupe jamais cette tranche");
