@@ -1,6 +1,11 @@
 {
-  "version": "0.4.34",
+  "version": "0.4.35",
   "changelog": [
+    {
+      "version": "0.4.35",
+      "date": "2026-10-16",
+      "notes": "Écoute dans le navigateur : choix du TRANSPORT — non compressé (L16, /listen.pcm, ~1,5 Mbit/s) ou Opus en WebRTC (~100 kbit/s, ~60 ms de plus), par le relais à la demande de la passerelle (/api/webrtc/console-listen/<vmid>, WHEP). Choix retenu par navigateur ; WebRTC proposé seulement si la passerelle a le relais (raison traduite sinon). Tampon de gigue et pertes lus par getStats. L'ordre reste en /talk.pcm."
+    },
     {
       "version": "0.4.34",
       "date": "2026-10-16",

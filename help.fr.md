@@ -19,6 +19,8 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   réglage général ; plein : placé à la main) ; placé à la main, il ne suit plus le réglage
   général (« Suivre le réglage général » pour l'y ramener).
 - Patch (Configuration → Patch) : le PATCH, pas le routage (les départs restent sur la console).
+- Écoute : transport au choix — non compressé (~1,5 Mbit/s) ou Opus en WebRTC (~100 kbit/s, ~60 ms de plus) pour
+  une liaison faible ; WebRTC demande la passerelle WebRTC avec son relais d'écoute.
 - Synoptique : câbles colorés par type ; toucher un nœud ne garde que ses câbles ; tirer un câble depuis une
   pastille (ou toucher la pastille puis la destination) crée l'affectation, le départ, la route ou la source.
 - Mode Construction (vue Console, droit de configurer) : des « + » partout où l'on peut ajouter (départ aux,

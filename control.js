@@ -4415,9 +4415,61 @@
   const dbToGain = (db) => (db === -Infinity || db <= -90 ? 0 : Math.pow(10, db / 20));
 
   const LST = { on: false, abort: null, ctx: null, node: null, gain: null, ring: null, bufMs: 0, under: 0, dropped: 0, err: "",
-    vol: 0, muted: false, mode: "", poll: null };
+    vol: 0, muted: false, mode: "", poll: null, pc: null, loc: null, el: null };
+  // Transport of the browser listening (0.4.35): « l16 » (uncompressed, /listen.pcm) or « webrtc » (Opus via the
+  // gateway's on-demand relay, /api/webrtc/console-listen/<vmid>) for links that cannot carry 1.5 Mbit/s.
+  const LTR = { want: "l16", avail: null, reason: "", info: null, at: 0 };
+  try { LTR.want = localStorage.getItem("ac.listen.transport") === "webrtc" ? "webrtc" : "l16"; } catch (e) { /* private window */ }
+  async function listenProbe(force) {
+    if (PUBLIC) { LTR.avail = false; LTR.reason = "public"; return; }
+    if (!force && Date.now() - LTR.at < 10000 && LTR.avail !== null) return;
+    const lb = listenBus();
+    try {
+      const r = await fetch("/api/webrtc/console-listen/" + VMID + (lb ? "?bus=" + encodeURIComponent(lb.id) : ""), { cache: "no-store" });
+      const j = await r.json().catch(() => ({}));
+      LTR.avail = !!(r.ok && j.available); LTR.reason = j.reason || (r.ok ? "" : "http_" + r.status); LTR.info = j;
+    } catch (e) { LTR.avail = false; LTR.reason = "gateway_unreachable"; }
+    LTR.at = Date.now();
+  }
+  async function listenStartWebrtc() {
+    await listenProbe(true);
+    if (!LTR.avail) throw new Error(T("lst.webrtc." + LTR.reason, T("lst.webrtc_off", "WebRTC indisponible")));
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    LST.ctx = new Ctx({ sampleRate: 48000, latencyHint: "interactive" });
+    LST.gain = LST.ctx.createGain(); LST.gain.connect(LST.ctx.destination); applyListenGain();
+    const pc = LST.pc = new RTCPeerConnection();
+    pc.addTransceiver("audio", { direction: "recvonly" });
+    pc.ontrack = (ev) => {
+      const ms = ev.streams && ev.streams[0] ? ev.streams[0] : new MediaStream([ev.track]);
+      // Chrome only feeds WebAudio from a remote WebRTC stream that is also attached to a media element
+      const el = LST.el = document.createElement("audio"); el.muted = true; el.srcObject = ms; el.play().catch(() => {});
+      LST.node = LST.ctx.createMediaStreamSource(ms); LST.node.connect(LST.gain);
+    };
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise((res) => { if (pc.iceGatheringState === "complete") return res();
+      const t = setTimeout(res, 2000); pc.addEventListener("icegatheringstatechange", () => { if (pc.iceGatheringState === "complete") { clearTimeout(t); res(); } }); });
+    const r = await fetch(LTR.info.whep_url, { method: "POST", headers: { "Content-Type": "application/sdp" }, body: pc.localDescription.sdp });
+    if (r.status !== 201) { let code = "relay_failed"; try { code = (await r.json()).error || code; } catch (e) { /* not JSON */ }
+      throw new Error(T("lst.webrtc." + code, T("lst.webrtc_off", "WebRTC indisponible"))); }
+    LST.loc = r.headers.get("Location");
+    await pc.setRemoteDescription({ type: "answer", sdp: await r.text() });
+    LST.mode = "webrtc";
+    LST.poll = setInterval(async () => {          // jitter buffer and losses, from the receiver's statistics
+      if (!LST.pc) return;
+      try { (await LST.pc.getStats()).forEach((x) => { if (x.type === "inbound-rtp" && x.kind === "audio") {
+        LST.bufMs = x.jitterBufferEmittedCount ? 1000 * x.jitterBufferDelay / x.jitterBufferEmittedCount : 0;
+        LST.under = x.packetsLost || 0; LST.dropped = x.concealedSamples || 0; } }); } catch (e) { /* closed */ }
+    }, 500);
+    pc.onconnectionstatechange = () => { if (["failed", "closed"].indexOf(pc.connectionState) >= 0 && LST.on) { LST.err = T("lst.ended", "Flux terminé"); listenStop(true); } };
+  }
   async function listenStart() {
     if (LST.on) return;
+    if (LTR.want === "webrtc") {
+      LST.err = ""; LST.on = true; LST.under = 0; LST.dropped = 0; LST.bufMs = 0;
+      try { await listenStartWebrtc(); } catch (e) { LST.err = String(e && e.message || e); listenStop(true); }
+      if (MON.syncLst) MON.syncLst();
+      return;
+    }
     LST.err = ""; LST.on = true; LST.under = 0; LST.dropped = 0; LST.bufMs = 0;
     LST.abort = new AbortController();
     try {
@@ -4465,6 +4517,9 @@
   }
   function listenStop(keepErr) {
     LST.on = false;
+    if (LST.pc) { try { LST.pc.close(); } catch (e) { /* done */ } LST.pc = null; }
+    if (LST.loc) { fetch(LST.loc, { method: "DELETE" }).catch(() => {}); LST.loc = null; }
+    if (LST.el) { try { LST.el.srcObject = null; } catch (e) { /* done */ } LST.el = null; }
     if (LST.abort) { try { LST.abort.abort(); } catch (e) { /* done */ } LST.abort = null; }
     if (LST.poll) { clearInterval(LST.poll); LST.poll = null; }
     try { if (LST.node) LST.node.disconnect(); } catch (e) { /* done */ }
@@ -4653,6 +4708,21 @@
       // browser listening
       const bl = div("ac-mon-browser", L);
       div("ac-sec", bl, esc(T("mon.browser", "Écouter dans le navigateur")));
+      const trow = div("ac-mon-row", bl);
+      const tsel = BC().create("buttons", div("", trow), { label: T("mon.transport", "Transport"), value: LTR.want, options: [
+        { value: "l16", label: T("mon.tr_l16", "Non compressé") }, { value: "webrtc", label: T("mon.tr_webrtc", "Opus (WebRTC)") }] });
+      CTLS.push(tsel);
+      const tnote = div("ac-mon-note", trow);
+      const tsync = () => {
+        tnote.textContent = LTR.want === "webrtc" ? (LTR.avail === false ? T("lst.webrtc." + LTR.reason, T("lst.webrtc_off", "WebRTC indisponible"))
+          : T("mon.tr_webrtc_note", "~100 kbit/s, ~60 ms de plus")) : T("mon.tr_l16_note", "~1,5 Mbit/s, latence minimale");
+        tnote.classList.toggle("ac-mon-err", LTR.want === "webrtc" && LTR.avail === false);
+      };
+      tsel.on("change", (v) => { if (!v || v === LTR.want) return; LTR.want = v;
+        try { localStorage.setItem("ac.listen.transport", v); } catch (e) { /* private window */ }
+        const was = LST.on; if (was) listenStop();
+        listenProbe(true).then(() => { tsync(); if (was) listenStart(); }); tsync(); });
+      listenProbe(false).then(tsync); tsync();
       const row = div("ac-mon-row", bl);
       const bt = BC().create("toggle", div("", row), { label: T("mon.listen_btn", "Écouter"), value: LST.on, tone: "ok" });
       CTLS.push(bt);
@@ -4671,7 +4741,7 @@
         bt.set(LST.on);
         rb.set(LST.bufMs); rl.set(listenLatencyMs()); ru.set(LST.under);
         const e = !secure() ? T("mon.insecure_note", "Mode compatibilité (ScriptProcessor) : interface sans HTTPS.") : "";
-        msg.textContent = LST.err ? fmt(T("mon.error", "Erreur : {m}"), { m: LST.err }) : (LST.on ? (LST.mode === "worklet" ? "AudioWorklet" : "ScriptProcessor") + (e && LST.mode === "script" ? " — " + e : "") : "");
+        msg.textContent = LST.err ? fmt(T("mon.error", "Erreur : {m}"), { m: LST.err }) : (LST.on ? (LST.mode === "webrtc" ? "WebRTC · Opus" : LST.mode === "worklet" ? "AudioWorklet" : "ScriptProcessor") + (e && LST.mode === "script" ? " — " + e : "") : "");
         msg.classList.toggle("ac-mon-err", !!LST.err);
       };
       TEXTS.push(() => MON.syncLst && MON.syncLst());

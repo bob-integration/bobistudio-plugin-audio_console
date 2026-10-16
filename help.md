@@ -18,6 +18,8 @@ ordered processing chains), applied live without cutting existing outputs.
   on the line right after the block it measures, to drag onto any other (hollow: follows the general setting; filled: placed by hand); once
   placed by hand it no longer follows the general setting (« Follow the general setting » brings it back).
 - Patch (Configuration → Patch): the PATCH, not the routing (sends stay on the console).
+- Listening: transport of your choice — uncompressed (~1.5 Mbit/s) or Opus over WebRTC (~100 kbit/s, ~60 ms more)
+  for a weak link; WebRTC needs the WebRTC gateway with its listen relay.
 - Synoptic: cables coloured per kind; touching a node keeps only its cables; drawing a cable from a port (or
   touching the port then the destination) creates the assignment, send, route or source.
 - Build mode (Console view, configure right): « + » wherever something can be added (aux send, processing,
