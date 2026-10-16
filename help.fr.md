@@ -45,7 +45,8 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
 - Vue Console — fiche de tranche : toucher le NUMÉRO en bas d'une tranche (ou son nom) la sélectionne et ouvre sa
   fiche à droite (◀ ▶ pour passer à la voisine, ⟩ pour replier) : entrée A/B et gains, générateur, courbe de
   l'égaliseur — calculée avec les formules des filtres du moteur — avec une poignée par bande à faire glisser
-  (horizontal : fréquence, vertical : gain), onglets de bande, type et rotatifs ; pour chaque compresseur, gate et
+  (horizontal : fréquence, vertical : gain), onglets de bande, type et rotatifs (filtre : pente 6 à 24 dB/octave,
+  Butterworth) ; pour chaque compresseur, gate et
   limiteur : courbe de transfert, réduction de gain et ses dernières secondes, rotatifs ; départs, inserts, MUTE / PFL / ORDRE.
 - Générateur en surimpression (vue Console : « GÉN » ; vue détaillée : signal 1 kHz ou bruit rose, niveau) :
   sur une TRANCHE il remplace son entrée et traverse traitements et fader ; sur un BUS (master, groupe,

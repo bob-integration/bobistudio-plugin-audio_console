@@ -1,6 +1,11 @@
 {
-  "version": "0.4.25",
+  "version": "0.4.26",
   "changelog": [
+    {
+      "version": "0.4.26",
+      "date": "2026-10-16",
+      "notes": "Filtre (coupe-bas / coupe-haut) : réglage de PENTE, 6, 12, 18 ou 24 dB/octave (`slope`, défaut 12). Toutes les pentes sont des Butterworth : le Q du filtre est RETIRÉ (effacé des documents existants à la remise en forme, `RETIRED_PARAMS` ; un filtre réglé avec un autre Q que 0,707 change donc légèrement de forme). Le moteur passe désormais le filtre dans une chaîne de 4 biquads : changer de pente à chaud ne recalcule que les coefficients, sans reconstruire le plan (ABI inchangée). Courbe de la fiche et résumé du module suivent la pente ; pilotable par les macros (catalogue `modules.json`)."
+    },
     {
       "version": "0.4.25",
       "date": "2026-10-16",

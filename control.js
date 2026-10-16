@@ -83,7 +83,7 @@
     filter: { params: [
       { k: "mode", type: "enum", options: ["hpf", "lpf"], def: "hpf" },
       { k: "freq", min: 10, max: 20000, unit: "Hz", scale: "log", def: 80 },
-      { k: "q", min: 0.1, max: 10, step: 0.01, def: 0.707 }] },
+      { k: "slope", type: "enum", options: ["6", "12", "18", "24"], def: "12", unit: "dB/oct" }] },
     eq4: { bands: ["b1", "b2", "b3", "b4"], params: [
       { k: "type", type: "enum", options: ["peak", "lowshelf", "highshelf"], def: "peak" },
       { k: "freq", min: 20, max: 20000, unit: "Hz", scale: "log", def: 1000 },
@@ -266,7 +266,7 @@
     if (sp.scale) o.scale = sp.scale;
     return Object.assign(o, extra || {});
   }
-  const specLabel = (sp) => T("p." + sp.k, ({ gain_db: "Gain", invert: "Inverser", mode: "Mode", freq: "Fréq.", q: "Q",
+  const specLabel = (sp) => T("p." + sp.k, ({ gain_db: "Gain", invert: "Inverser", mode: "Mode", freq: "Fréq.", slope: "Pente", q: "Q",
     type: "Type", gain: "Gain", enabled: "Actif", threshold: "Seuil", ratio: "Ratio", attack_ms: "Attaque",
     release_ms: "Relâche", makeup_db: "Makeup", knee_db: "Genou", range_db: "Plage", hold_ms: "Maintien",
     ceiling_db: "Plafond", lookahead_ms: "Anticipation", ms: "Retard", pos: "Pan", level_db: "Niveau" })[sp.k] || sp.k);
@@ -294,7 +294,7 @@
   function paramControl(host, path, sp, extra) {
     if (sp.type === "bool") return bindParam("toggle", host, Object.assign({ label: specLabel(sp), size: "small" }, extra), path, sp);
     if (sp.type === "enum") {
-      return bindParam("buttons", host, Object.assign({ label: specLabel(sp),
+      return bindParam("buttons", host, Object.assign({ label: specLabel(sp) + (sp.unit ? " (" + sp.unit + ")" : ""),
         options: sp.options.map((v) => ({ value: v, label: T("opt." + v, v.toUpperCase()) })) }, extra), path, sp);
     }
     return bindParam("knob", host, knobOpts(sp, Object.assign({ label: specLabel(sp) }, extra)), path, sp);
@@ -410,7 +410,7 @@
   function summary(e) {
     const p = e.params || {};
     switch (e.type) {
-      case "filter": return String(p.mode || "hpf").toUpperCase() + " " + num(p.freq, { scale: "log", unit: "Hz" });
+      case "filter": return String(p.mode || "hpf").toUpperCase() + " " + num(p.freq, { scale: "log", unit: "Hz" }) + " · " + (p.slope || "12") + " dB/oct";
       case "eq4": { const n = ["b1", "b2", "b3", "b4"].filter((b) => p[b] && p[b].enabled).length;
         return fmt(T("sum.bands", "{n} bande(s) actives"), { n }); }
       case "comp": return num(p.ratio, { precision: 1 }) + ":1 · " + num(p.threshold, { unit: "dB", precision: 0 });
@@ -1029,7 +1029,21 @@
     return [A * ((A + 1) + (A - 1) * c + t), -2 * A * ((A - 1) + (A + 1) * c), A * ((A + 1) + (A - 1) * c - t),
       (A + 1) - (A - 1) * c + t, 2 * ((A - 1) - (A + 1) * c), (A + 1) - (A - 1) * c - t];
   }
+  // Slope of the HPF / LPF → sections of a Butterworth cascade (same table as dsp.SLOPE_SECTIONS):
+  // null = 1st-order section; no adjustable Q at any slope.
+  const SLOPE_SECTIONS = { "6": [null], "12": [0.7071067811865476], "18": [null, 1.0], "24": [0.5411961001461970, 1.3065629648763766] };
+  function firstOrder(mode, fc) {
+    const k = Math.tan(Math.PI * fc / FS_UI);
+    return mode === "lpf" ? [k, k, 0, 1 + k, k - 1, 0] : [1, -1, 0, 1 + k, k - 1, 0];
+  }
+  function slopeFilter(p) {
+    const mode = p.mode === "lpf" ? "lpf" : "hpf";
+    return (SLOPE_SECTIONS[String(p.slope || "12")] || SLOPE_SECTIONS["12"])
+      .map((sq) => sq === null ? firstOrder(mode, p.freq) : rbj(mode, p.freq, 0, sq));
+  }
+  // `co`: one section's 6 coefficients, or a list of sections (cascade: dB add up)
   function magDb(co, f) {
+    if (Array.isArray(co[0])) return co.reduce((a, x) => a + magDb(x, f), 0);
     const w = 2 * Math.PI * f / FS_UI, c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
     const nr = co[0] + co[1] * c1 + co[2] * c2, ni = -(co[1] * s1 + co[2] * s2);
     const dr = co[3] + co[4] * c1 + co[5] * c2, di = -(co[4] * s1 + co[5] * s2);
@@ -1038,7 +1052,7 @@
   // Filters of a strip, as drawn: [{id, coef, on}] — a bypassed module or a disabled band draws flat.
   function eqFilters(m, f) {
     const out = [];
-    if (f && f.params) out.push({ id: "hpf", on: !f.params.bypass, coef: rbj(f.params.mode === "lpf" ? "lpf" : "hpf", f.params.freq, 0, f.params.q) });
+    if (f && f.params) out.push({ id: "hpf", on: !f.params.bypass, coef: slopeFilter(f.params) });
     if (m && m.params) BANDS.forEach((b) => { const p = m.params[b] || {};
       out.push({ id: b, on: !m.params.bypass && !!p.enabled, coef: rbj(p.type || "peak", p.freq || 1000, p.gain || 0, p.q || 1) }); });
     return out;

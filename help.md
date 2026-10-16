@@ -44,7 +44,7 @@ ordered processing chains), applied live without cutting existing outputs.
 - Console view — strip panel: touching a strip's NUMBER at the bottom (or its name) selects it and opens its panel on
   the right (◀ ▶ for the neighbour, ⟩ to fold): input A/B and gains, generator, the equaliser curve — computed with
   the engine's own filter formulas — with one handle per band to drag (horizontal: frequency, vertical: gain), band
-  tabs, type and knobs; for each compressor, gate and limiter: transfer curve, gain reduction and its last seconds,
+  tabs, type and knobs (filter: slope 6 to 24 dB/octave, Butterworth); for each compressor, gate and limiter: transfer curve, gain reduction and its last seconds,
   knobs; sends, inserts, MUTE / PFL / TALKBACK.
 - Generator overlay (Console view: « GEN »; detailed view: 1 kHz tone or pink noise, level): on a STRIP it
   replaces the input and goes through processing and fader; on a BUS (master, group, aux, matrix) it

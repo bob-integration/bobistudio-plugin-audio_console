@@ -305,6 +305,31 @@ def highpass(fc, q=0.7071067811865476, fs=FS):
     return _norm((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al)
 
 
+# Pente du filtre coupe-bas / coupe-haut (dB/octave) → Q des sections d'une cascade de Butterworth
+# (None = section du 1er ordre). Pas de Q réglable, à aucune pente (retiré en 0.4.26).
+SLOPE_SECTIONS = {"6": (None,), "12": (0.7071067811865476,), "18": (None, 1.0),
+                  "24": (0.5411961001461970, 1.3065629648763766)}
+SLOPE_MAX_SECTIONS = 4                    # le moteur passe le filtre dans une chaîne de 4 biquads
+IDENTITY = (1.0, 0.0, 0.0, 0.0, 0.0)
+
+
+def _first_order(mode, fc, fs):
+    k = math.tan(math.pi * fc / fs)
+    if mode == "lpf":
+        return _norm(k, k, 0.0, 1 + k, k - 1, 0.0)
+    return _norm(1.0, -1.0, 0.0, 1 + k, k - 1, 0.0)
+
+
+def slope_filter(mode, fc, slope, fs=FS):
+    """Coefficients (SLOPE_MAX_SECTIONS, 5) du filtre `mode` ("hpf"|"lpf") à la pente `slope`,
+    complétés de sections neutres. Une pente inconnue retombe sur 12 dB/oct."""
+    f2 = lowpass if mode == "lpf" else highpass
+    out = []
+    for sq in SLOPE_SECTIONS.get(str(slope), SLOPE_SECTIONS["12"]):
+        out.append(_first_order(mode, fc, fs) if sq is None else f2(fc, sq, fs))
+    return out + [IDENTITY] * (SLOPE_MAX_SECTIONS - len(out))
+
+
 def peaking(fc, gain_db, q=1.0, fs=FS):
     c, s = _w0(fc, fs)
     A = 10 ** (gain_db / 40.0)

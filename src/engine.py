@@ -546,21 +546,24 @@ class Plan:
         ptr = lambda a: int(a.ctypes.data)
         L_dry = 0                                 # latence du module : le sec doit la subir aussi
         if t == "filter":
-            coef = np.zeros((1, 5), np.float64)
-            zs = self._st(eid, ("biquad", nch, 1), lambda: [dm.biquad_state(1) for _ in range(nch)])
+            # une cascade de 4 biquads, quelle que soit la pente : changer de pente à chaud ne recalcule
+            # que les coefficients (sections inutilisées neutres), sans reconstruire le plan
+            ns = dm.SLOPE_MAX_SECTIONS
+            coef = np.zeros((ns, 5), np.float64)
+            act = np.ones(1, np.int32)
+            zs = self._st(eid, ("biquad", nch, ns), lambda: [dm.biquad_state(ns) for _ in range(nch)])
 
             def refresh():
-                f = dm.highpass if p["mode"] == "hpf" else dm.lowpass
-                coef[0] = f(p["freq"], p["q"], fs)
+                coef[:] = dm.slope_filter(p["mode"], p["freq"], p.get("slope", "12"), fs)
             refresh()
             reg(refresh)
-            cp, zp, bq = ptr(coef), [ptr(z) for z in zs], F.biquad
+            cp, zp, bc = ptr(coef), [ptr(z) for z in zs], F.biquad_chain
 
             def run():
                 for c in range(nch):
-                    bq(cur.p[c], cur.p[c], B, cp, zp[c])
+                    bc(cur.p[c], cur.p[c], B, cp, zp[c], ns)
             ops.append(Op("biquad", run, nch, key,
-                          lambda: [_row(OP_BIQUAD, (), (), (cur.p[c], cp, zp[c])) for c in range(nch)]))
+                          lambda: [_row(OP_EQ4, (), (), (cur.p[c], cp, zp[c], _addr(act))) for c in range(nch)]))
         elif t == "eq4":
             coef = np.zeros((4, 5), np.float64)
             act = np.zeros(1, np.int32)

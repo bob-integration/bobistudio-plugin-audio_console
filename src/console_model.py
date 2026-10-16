@@ -678,6 +678,11 @@ def _fill(specs, params):
     return params
 
 
+# Paramètres RETIRÉS d'un module : effacés à la remise en forme, pour qu'un document écrit avant
+# leur retrait reste valide (sinon « paramètre inconnu » et la console refuserait de démarrer).
+RETIRED_PARAMS = {"filter": ("q",)}       # 0.4.26 : le filtre n'a plus de Q, sa pente fait la forme
+
+
 def _canon_chain(chain, lib, taken):
     out = []
     for el in chain or []:
@@ -687,7 +692,10 @@ def _canon_chain(chain, lib, taken):
         spec = (lib["modules"].get(el.get("type")) if el.get("kind") == "module"
                 else lib["elements"].get(el.get("kind")))
         if spec:
-            el["params"] = _fill(spec["params"], el.get("params"))
+            params = el.get("params")
+            if el.get("kind") == "module" and isinstance(params, dict) and RETIRED_PARAMS.get(el.get("type")):
+                params = {k: v for k, v in params.items() if k not in RETIRED_PARAMS[el["type"]]}
+            el["params"] = _fill(spec["params"], params)
         out.append(el)
     return out
 

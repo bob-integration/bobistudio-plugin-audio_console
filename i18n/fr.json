@@ -66,6 +66,7 @@
   "plugin.audio_console.p.ceiling_db": "Plafond",
   "plugin.audio_console.p.enabled": "Actif",
   "plugin.audio_console.p.freq": "Fréq.",
+  "plugin.audio_console.p.slope": "Pente",
   "plugin.audio_console.p.gain": "Gain",
   "plugin.audio_console.p.gain_db": "Gain",
   "plugin.audio_console.p.hold_ms": "Maintien",
