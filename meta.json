@@ -1,6 +1,11 @@
 {
-  "version": "0.4.36",
+  "version": "0.4.37",
   "changelog": [
+    {
+      "version": "0.4.37",
+      "date": "2026-10-17",
+      "notes": "VCA — interface. Vue Console : colonnes VCA à GAUCHE (fader de niveau, mute, nom, ivoire), puce ivoire sur chaque membre (« · M » quand le VCA le coupe ; Mute Safe respecté), bouton « VCA n » qui DÉPLOIE le VCA (seuls ses membres, par navigateur). Configuration → Bus : cartes VCA (nom, court, VCA parent, membres, suppression : membres et VCA enfants remontés), « + VCA » ; carte de tranche : VCA et Mute Safe (réglage complet, pas sur la surface) ; groupes et aux : VCA ; sélection de tranches : VCA en série. Sélection multiple : « Affecter à un VCA ». Mode Construction : « + VCA »."
+    },
     {
       "version": "0.4.36",
       "date": "2026-10-17",

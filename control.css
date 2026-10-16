@@ -173,7 +173,7 @@
 /* barre des dispositions + grille et fiche côte à côte */
 .ac-laybar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); margin-bottom: var(--space-2, 0.5rem); }
 /* couleur PAR TYPE de bus (décidé 2026-10-16) : master rouge, groupe bleu, aux jaune, matrice violet, N-1 cyan, direct out gris */
-.ac-root { --k-master: #e5605a; --k-group: #5b9be0; --k-aux: #e2c84a; --k-matrix: #b483f0; --k-nm: #45c8c8; --k-do: #cfcfd6; }
+.ac-root { --k-vca: #e8e1c8; --k-master: #e5605a; --k-group: #5b9be0; --k-aux: #e2c84a; --k-matrix: #b483f0; --k-nm: #45c8c8; --k-do: #cfcfd6; }
 .k-master { --k: var(--k-master); } .k-group { --k: var(--k-group); } .k-aux { --k: var(--k-aux); }
 .k-matrix { --k: var(--k-matrix); } .k-nm { --k: var(--k-nm); } .k-do { --k: var(--k-do); }
 /* rangée Affectations : une case par bus, pleine = affecté ; un appui ouvre les boutons */
@@ -648,3 +648,14 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .ac-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-small); }
 @media (pointer: coarse) { .ac-switch { width: 44px; } .ac-switch svg { width: 44px; } }
 .ac-mon-note { font-size: 0.82em; color: var(--text-muted); align-self: center; }
+/* VCA (0.4.37) : ivoire, colonnes à gauche, puce sur les membres */
+.ac-st--vca { background: color-mix(in srgb, var(--k-vca) 8%, var(--bg-elev)); border-color: color-mix(in srgb, var(--k-vca) 45%, transparent); }
+.ac-st--vca.sel { border-color: var(--k-vca); box-shadow: 0 0 0 2px var(--k-vca); }
+.ac-vca-name { color: var(--k-vca); }
+.ac-vca-num { background: color-mix(in srgb, var(--k-vca) 18%, var(--bg)); border-color: var(--k-vca); color: var(--k-vca); font-size: 0.8em; }
+.ac-vca-num.sel { background: var(--k-vca); color: #19191c; }
+.ac-vca-chip { margin-top: 2px; font-size: 0.62em; font-weight: 700; padding: 0 4px; border-radius: 3px; color: #19191c; background: var(--k-vca);
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-vca-chip.muted { background: #8a2c31; color: #ffd0d0; }
+.k-vca-t { color: var(--k-vca); }
+.ac-card--vca { border-color: color-mix(in srgb, var(--k-vca) 45%, transparent); }
