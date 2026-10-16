@@ -659,3 +659,9 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .ac-vca-chip.muted { background: #8a2c31; color: #ffd0d0; }
 .k-vca-t { color: var(--k-vca); }
 .ac-card--vca { border-color: color-mix(in srgb, var(--k-vca) 45%, transparent); }
+.ac-vca-mark { position: absolute; left: 10%; right: 10%; height: 3px; border-radius: 2px; background: var(--k-vca); box-shadow: 0 0 0 1px #19191c;
+  bottom: calc(var(--ctl-tp) * (100% - var(--ctl-thumb)) + var(--ctl-thumb) / 2); transform: translateY(50%); pointer-events: none; z-index: 2; }
+.ac-vca-pfl { min-height: 32px; min-width: 44px; padding: 0 10px; border-radius: var(--radius-small); cursor: pointer; font: inherit; font-size: 0.75em; font-weight: 700;
+  color: var(--text-muted); background: transparent; border: 1px solid var(--border); }
+.ac-vca-pfl.on { color: #19191c; background: var(--warn, #e8a33d); border-color: var(--warn, #e8a33d); }
+.ac-vca-pfl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

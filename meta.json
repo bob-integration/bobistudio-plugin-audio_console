@@ -1,6 +1,11 @@
 {
-  "version": "0.4.39",
+  "version": "0.4.40",
   "changelog": [
+    {
+      "version": "0.4.40",
+      "date": "2026-10-17",
+      "notes": "VCA : REPÈRE ivoire sur le fader de chaque membre = son niveau réel avec le(s) VCA (fader + VCA, plafond, −∞), le fader du membre ne bouge pas ; PFL du VCA = PFL de tous ses membres dans le monitoring choisi (allumé si tous le sont ; un appui les allume tous, ou les éteint tous s'ils l'étaient)."
+    },
     {
       "version": "0.4.39",
       "date": "2026-10-17",

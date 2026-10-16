@@ -893,8 +893,9 @@
         METERS.push({ inst: mk("meter", div("ac-fm-meter", fr), { channels: o.width === 2 ? 2 : 1, floor: -60, ceil: 0, warnAt: -12, errAt: -3, readout: false, holdMs: 1500,
           label: T("meter", "Niveau") }), kind: it.t, id: o.id });
         const fh = div("ac-fm-fader", fr);
-        if (fad) bindParam("fader", fh, { min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: "", ticks: [10, 0, -10, -30, -Infinity] },
+        if (fad) { const fi = bindParam("fader", fh, { min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: "", ticks: [10, 0, -10, -30, -Infinity] },
           base + ".chain." + fad.id + ".params.gain_db", SP_FADER);
+          if (o.vca) vcaMark(fi, base + ".chain." + fad.id + ".params.gain_db", o); }
         return; }
       case "num": {
         const b = document.createElement("button");
@@ -1228,6 +1229,7 @@
         const c = div("ac-cell" + (CELL_CLS[r.k] ? " " + CELL_CLS[r.k] : ""), col);
         if (r.k === "name") { div("ac-st-label ac-vca-name", c, esc(v.label || v.id)); div("ac-st-sub", c, "VCA"); }
         else if (r.k === "mute") bindFlag(div("", c), "vcas." + v.id + ".mute", { label: FIXED_LABEL("mute").toUpperCase(), tone: "danger", size: "small" }, null);
+        else if (r.k === "pfl") vcaPfl(div("", c), v);
         else if (r.k === "fader") { const fh = div("ac-fm-fader ac-vca-fader", div("ac-fm", c));
           bindParam("fader", fh, { min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: "", ticks: [10, 0, -10, -30, -Infinity] }, "vcas." + v.id + ".level_db", SP_VCA); }
         else if (r.k === "num") {
@@ -1242,6 +1244,33 @@
       });
       CURDIS = false;
     });
+  }
+  // Mark on a member's fader: where its level REALLY is with its VCA(s) (fader + VCA, capped, −∞ absorbing)
+  function vcaMark(fi, path, o) {
+    const body = fi && fi.el && fi.el.querySelector(".ctl-fader__body"); if (!body || !fi.scale) return;
+    const m = document.createElement("span"); m.className = "ac-vca-mark"; m.setAttribute("aria-hidden", "true"); body.appendChild(m);
+    const paint = () => {
+      const g = fromWire(getAt(DOC, path), SP_FADER), [tot] = vcaEffect(o.vca);
+      const eff = tot === null || g === -Infinity ? -Infinity : Math.min(10, g + tot);
+      m.hidden = tot === 0 || !o.vca;
+      m.style.setProperty("--ctl-tp", fi.scale.toPos(Math.max(fi.scale.min, eff)).toFixed(5));
+      m.title = fmt(T("vca.effective", "Niveau réel avec le VCA : {v}"), { v: eff === -Infinity ? "−∞" : eff.toFixed(1) + " dB" });
+    };
+    paint(); SYNC.push(paint);
+  }
+  // PFL of a VCA = PFL of all its members in the chosen monitoring (on if they all are)
+  function vcaPfl(host, v) {
+    const lb = listenBus(); if (!lb) return;
+    const mem = () => vcaMembers(v.id).filter((it) => it.t === "strip" || ["group", "master", "aux", "matrix"].indexOf(it.o.kind) >= 0);
+    const allOn = () => { const m = mem(); return m.length > 0 && m.every((it) => !!getAt(DOC, soloPath(lb, it.o.id))); };
+    // a plain button: the wanted state is decided at the touch (all on → all off, else all on)
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-vca-pfl"; b.textContent = "PFL"; b.disabled = PUBLIC || CURDIS;
+    const paint = () => { const on = allOn(); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); };
+    b.addEventListener("click", () => { const want = !allOn();
+      mem().forEach((it) => { if (!canOperate(it.o.id)) return; const pth = soloPath(lb, it.o.id); setAt(DOC, pth, want); sendSet(pth, want); });
+      paint(); syncAll(); });
+    host.appendChild(b); paint(); SYNC.push(paint);
   }
   function assignVca(ids, vid, coll) {
     editStructure((nd) => { let n = 0;

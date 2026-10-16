@@ -534,6 +534,7 @@
   "plugin.audio_console.ident.err_tts_missing": "Speech synthesis service missing",
   "plugin.audio_console.ident.err_no_address": "Console address not found",
   "plugin.audio_console.lay.layout": "Layout",
+  "plugin.audio_console.vca.effective": "Actual level with the VCA: {v}",
   "plugin.audio_console.vca.none": "— none",
   "plugin.audio_console.vca.member_of": "Member of VCA {v}",
   "plugin.audio_console.vca.mute_safe": "Mute Safe",
