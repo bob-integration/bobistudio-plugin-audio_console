@@ -604,6 +604,7 @@
   "plugin.audio_console.lay.p.makeup_db": "gain de rattrapage",
   "plugin.audio_console.lay.p.range_db": "plage",
   "plugin.audio_console.lay.p.ceiling_db": "plafond",
+  "plugin.audio_console.lay.p.slope": "pente",
   "plugin.audio_console.lay.s.freq": "f",
   "plugin.audio_console.lay.s.q": "Q",
   "plugin.audio_console.lay.s.threshold": "Seuil",

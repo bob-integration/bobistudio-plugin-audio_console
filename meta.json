@@ -1,6 +1,11 @@
 {
-  "version": "0.4.26",
+  "version": "0.4.27",
   "changelog": [
+    {
+      "version": "0.4.27",
+      "date": "2026-10-16",
+      "notes": "Vue Console, dispositions : nouvel élément « Coupe-bas · pente » dans la rangée Égaliseur — un seul bouton qui passe à la pente suivante (6 → 12 → 18 → 24 dB/oct) à chaque appui, cible de 44 px, tient dans une colonne étroite."
+    },
     {
       "version": "0.4.26",
       "date": "2026-10-16",

@@ -605,6 +605,7 @@
   "plugin.audio_console.lay.p.makeup_db": "make-up gain",
   "plugin.audio_console.lay.p.range_db": "range",
   "plugin.audio_console.lay.p.ceiling_db": "ceiling",
+  "plugin.audio_console.lay.p.slope": "slope",
   "plugin.audio_console.lay.s.freq": "f",
   "plugin.audio_console.lay.s.q": "Q",
   "plugin.audio_console.lay.s.threshold": "Thresh.",

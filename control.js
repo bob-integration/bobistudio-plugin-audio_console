@@ -915,7 +915,7 @@
   const BANDS = ["b1", "b2", "b3", "b4"];
   const ROW_KINDS = {
     name: { fixed: true }, input: {}, trim: {}, hpf: {},
-    eq: { items: [["on"], ["curve"], ["hpf.on"], ["hpf.freq", 1]].concat(
+    eq: { items: [["on"], ["curve"], ["hpf.on"], ["hpf.freq", 1], ["hpf.slope"]].concat(
       [].concat(...BANDS.map((b) => [[b + ".gain", 1], [b + ".freq", 1], [b + ".q", 1]]))), def: [{ el: "on" }] },
     dyn: { items: [["comp.on"], ["comp.gr"], ["comp.threshold", 1], ["comp.ratio", 1], ["comp.makeup_db", 1],
       ["gate.on"], ["gate.gr"], ["gate.threshold", 1], ["gate.range_db", 1], ["lim.on"], ["lim.gr"], ["lim.ceiling_db", 1]],
@@ -999,9 +999,27 @@
       if (p === "gr") { const m = modOf(o, MODKEY[a]); if (m) grOf(host, it, m); return; }
       const q = elParam(o, base, el);
       if (!q) return;
+      if (q.sp.type === "enum") { cycleParam(host, q.path, q.sp); return; }
       if (x.form === "value") bindParam("hfader", div("ac-cm-val", host), Object.assign(knobOpts(q.sp), { label: q.short }), q.path, q.sp);
       else bindParam("knob", div("", host), knobOpts(q.sp, { label: q.short }), q.path, q.sp);
     });
+  }
+  // An enum in a strip column (the filter's slope): ONE button that steps to the next option — four
+  // buttons do not fit a narrow column, and a list is no thumb target.
+  function cycleParam(host, path, sp) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-cm-cycle"; b.disabled = PUBLIC || CURDIS;
+    const show = () => { const v = String(getAt(DOC, path) ?? sp.def);
+      b.textContent = v + (sp.unit ? " " + sp.unit : "");
+      b.setAttribute("aria-label", specLabel(sp) + " " + b.textContent); };
+    b.addEventListener("click", () => {
+      if (b.disabled) return;
+      const opts = sp.options, i = opts.indexOf(String(getAt(DOC, path) ?? sp.def));
+      const v = opts[(i + 1) % opts.length];
+      setAt(DOC, path, v); sendSet(path, v); show();
+    });
+    host.appendChild(b); show();
+    SYNC.push(() => { if (!writing(path)) show(); });
   }
   // Mini response curve of a strip's EQ (and filter): a picture, a touch opens the panel on the EQ.
   function miniCurve(host, it, m, f) {

@@ -162,6 +162,10 @@
 .ac-st-num.sel { background: var(--accent); color: var(--bg); border-color: var(--accent); }
 .ac-st-num:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ac-cell--num { padding: 2px; }
+.ac-cm-cycle { all: unset; box-sizing: border-box; cursor: pointer; width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: center;
+  font-family: var(--font-mono); font-size: 0.72em; white-space: nowrap; color: var(--text-strong); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-small); }
+.ac-cm-cycle:disabled { cursor: default; opacity: 0.5; }
+.ac-cm-cycle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ac-st--bus .ac-st-num { font-size: 0.72em; font-family: var(--font-mono); }
 .ac-mini-curve { all: unset; cursor: pointer; display: block; width: 64px; height: 22px; border-radius: 3px; background: var(--bg); }
 .ac-mini-curve svg { width: 64px; height: 22px; display: block; }
