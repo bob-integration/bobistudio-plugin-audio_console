@@ -643,6 +643,10 @@ class Plan:
                 def refresh():
                     prm[:] = dm.gate_params(p["threshold"], p["range_db"], p["attack_ms"],
                                             p["hold_ms"], p["release_ms"])
+            kspec = el.get("key") if isinstance(el.get("key"), dict) else {"kind": "self"}
+            if kspec.get("kind", "self") != "self" or p.get("key_hpf", 0.0) > 0.0:
+                return self._keyed_dyn(t, el, p, kspec, cur=cur, nch=nch, slot=slot, live=live, wet=wet,
+                                       wet_p=wet_p, prm=prm, mk=mk, refresh=refresh, reg=reg)
             link = bool(p.get("link")) and nch == 2
             if link:                              # LIÉ : un détecteur sur max(|G|, |D|), le même gain sur les deux canaux
                 sts = self._st(eid, (t, "link"), lambda: mk()[:1])
@@ -666,7 +670,7 @@ class Plan:
                             slot[ic + c] = max(slot[ic + c], v)
                 ops.append(Op(t, run_l, nch, key,
                               lambda: [_row(OP_ABSMAX2, (), (), (cur.p[0], cur.p[1], kb.p[0])),
-                                       _row(OP_DYN_DET, (kind, nch), (), (kb.p[0], pp, sp1, _addr(slot) if slot is not None else 0,
+                                       _row(OP_DYN_DET, (kind, nch, 0), (), (kb.p[0], pp, sp1, _addr(slot) if slot is not None else 0,
                                                                           wet_p(), gb.p[0])),
                                        _row(OP_MULG, (nch,), (), (cur.p[0], gb.p[0]))]))
                 return self._bypass_ops(ops, key, eid, cur, wet, 0) if wet else ops
@@ -798,6 +802,14 @@ class Plan:
         self._mod_slots = {}                     # id(slot parent) -> [(id du module, type, slot du module)]
         self._mirrors = []                       # (chemin du départ suivi, rafraîchissement du miroir) — N-1 qui suit
         self._vca_refresh = []                   # rafraîchissements des faders / mutes des membres de VCA
+        self._key_sig, self._key_feed = {}, {}  # key « signal » : id du module -> tampon ; id de la source -> tampons
+        for o in d["strips"] + d["buses"]:
+            for e in o.get("chain") or []:
+                k = e.get("key") if e.get("kind") == "module" and e.get("type") in cm.KEY_MODULES else None
+                if isinstance(k, dict) and k.get("kind") == "signal" and k.get("src"):
+                    kb = self._buf(1)            # persistant : garde le bloc d'avant si la source est calculée après
+                    self._key_sig[e["id"]] = kb
+                    self._key_feed.setdefault(k["src"], []).append(kb)
         self._acc = acc
         self._listens = [b for b in d["buses"] if b["kind"] == cm.LISTEN]
         listen = self._listen = self._listens[0] if self._listens else None
@@ -852,6 +864,7 @@ class Plan:
                     dcopy[dr["id"]] = (cp, lat)
             ops, cur, lat = self._chain(s["chain"], buf0, sp, slot, tap_cb)
             strip_ops += ops
+            strip_ops += self._key_feed_ops(sid, cur)        # key / sidechain d'autres modules : fin de chaîne
             if listen and pfl_after != cm.afl_tap(s["chain"]):       # AFL : fin de chaîne (cf. _pfl_op)
                 strip_ops += self._pfl_op(s, sp, cur, lat, afl=True)
             for dr in s["direct_outs"]:
@@ -1097,6 +1110,107 @@ class Plan:
                       lambda: [_row(OP_BP_MIX, (nch,), (), (buf.p[0], bufb.p[0], _addr(w.a)))]))
         return ops
 
+    def _keyed_dyn(self, t, el, p, key, cur, nch, slot, live, wet, wet_p, prm, mk, refresh, reg):
+        """Compresseur / gate dont le détecteur écoute un KEY (autre tranche / bus, prise patchée) ou son propre signal
+        FILTRÉ (coupe-bas `key_hpf`) : détecteurs séparés (OP_DYN_DET) puis gain appliqué (OP_MULG)."""
+        eid, F, B, dm, fs = el["id"], self.F, self.B, self.dsp_mod, self.fs
+        kind = 0 if t == "comp" else 1
+        refresh()
+        ops, groups = [], []                      # [(lignes de commande, premier canal ciblé, nb canaux ciblés)]
+        if key.get("kind") == "signal":
+            kb_src = self._key_sig.get(eid)
+            groups.append(([(kb_src, 0)] if kb_src is not None else [], 0, nch))
+        elif key.get("kind") == "flow":
+            kin = self._buf(max(1, len(key.get("channels") or [0])))
+            miss = self._st("keymiss:" + eid, ("cnt",), lambda: np.zeros(1, np.int64))
+            ops.append(self._input_op({"id": eid, "input": key}, kin, miss, inp=key, key=eid + "/key",
+                                      path="key:" + eid))
+            groups.append(([(kin, c) for c in range(kin.nch)], 0, nch))
+        elif bool(p.get("link")) and nch == 2:
+            groups.append(([(cur, 0), (cur, 1)], 0, 2))
+        else:
+            groups.extend(([(cur, c)], c, 1) for c in range(nch))
+        # (tampon, canal) : les adresses ne sont connues qu'à la fin de la compilation (pool) — résolues à l'exécution
+        ns = dm.SLOPE_MAX_SECTIONS
+        hp_on = np.zeros(1, np.int32)
+        coefs = []
+        det, amx, mul, bq = getattr(F, t + "_det"), F.absmax2, F.mulg, F.biquad_chain
+        for gi, (src_rows, c0, cn) in enumerate(groups):
+            kb, gb = self._buf(1), self._buf(1)
+            st = self._st(eid, (t, "det", gi, len(groups)), lambda: mk()[:1])[0]
+            coef = np.zeros((ns, 5), np.float64)
+            zs = self._st(eid + "/khp%d" % gi, ("biquad", 1, ns), lambda: [dm.biquad_state(ns)])[0]
+            coefs.append(coef)
+            pp, sp, cp, zp = int(prm.ctypes.data), int(st.ctypes.data), int(coef.ctypes.data), int(zs.ctypes.data)
+            src = list(src_rows)
+
+            def run(src=src, kb=kb, gb=gb, pp=pp, sp=sp, cp=cp, zp=zp, c0=c0, cn=cn, st=st):
+                src_rows = [b_.p[c_] for b_, c_ in src]
+                if len(src_rows) == 2:
+                    amx(src_rows[0], src_rows[1], kb.p[0], B)
+                elif len(src_rows) == 1:
+                    ctypes.memmove(kb.p[0], src_rows[0], B * 4)
+                else:
+                    kb.arr.fill(0.0)
+                if hp_on[0]:
+                    bq(kb.p[0], kb.p[0], B, cp, zp, ns)
+                det(kb.p[0], gb.p[0], B, pp, sp)
+                mul(cur.p[c0], gb.p[0], B) if cn == 1 else [mul(cur.p[c0 + c], gb.p[0], B) for c in range(cn)]
+                if slot is not None and live():
+                    v = st[2] if t == "comp" else -st[3]
+                    i0, ic = (3, 9) if t == "comp" else (4, 11)
+                    slot[i0] = max(slot[i0], v)
+                    for c in range(c0, c0 + cn):
+                        slot[ic + c] = max(slot[ic + c], v)
+
+            def emit(src=src, kb=kb, gb=gb, pp=pp, sp=sp, cp=cp, zp=zp, c0=c0, cn=cn):
+                src_rows = [b_.p[c_] for b_, c_ in src]
+                r = []
+                if len(src_rows) == 2:
+                    r.append(_row(OP_ABSMAX2, (), (), (src_rows[0], src_rows[1], kb.p[0])))
+                elif len(src_rows) == 1:
+                    r.append(_row(OP_COPY, (B,), (), (src_rows[0], kb.p[0])))
+                else:
+                    r.append(_row(OP_COPY, (B,), (), (_addr(self._zeros_b()), kb.p[0])))
+                r.append(_row(OP_EQ4, (), (), (kb.p[0], cp, zp, _addr(hp_on))))
+                r.append(_row(OP_DYN_DET, (kind, cn, c0), (), (kb.p[0], pp, sp, _addr(slot) if slot is not None else 0, wet_p(), gb.p[0])))
+                r.append(_row(OP_MULG, (cn,), (), (cur.p[c0], gb.p[0])))
+                return r
+            ops.append(Op(t, run, cn, "key:" + eid, emit))
+        self._keep.append(hp_on)
+
+        def refresh_all():
+            refresh()
+            f = float(p.get("key_hpf", 0.0) or 0.0)
+            hp_on[0] = 1 if f > 0.0 else 0
+            if f > 0.0:
+                for coef in coefs:
+                    coef[:] = dm.slope_filter("hpf", f, "12", fs)
+        refresh_all()
+        reg(refresh_all)
+        return self._bypass_ops(ops, "key:" + eid, eid, cur, wet, 0) if wet is not None else ops
+
+    def _zeros_b(self):
+        z = getattr(self, "_zb", None)
+        if z is None or z.size != self.B:
+            z = self._zb = np.zeros(self.B, np.float32)
+            self._keep.append(z)
+        return z
+
+    def _key_feed_ops(self, src_id, cur):
+        """Copie (mono : canal ; stéréo : max(|G|, |D|)) de la fin de chaîne de `src_id` vers les tampons de key
+        des modules qui l'écoutent."""
+        out, B = [], self.B
+        for kb in self._key_feed.get(src_id, []):
+            if cur.nch == 2:
+                amx = self.F.absmax2
+                out.append(Op("key_feed", lambda kb=kb: amx(cur.p[0], cur.p[1], kb.p[0], B), 1, "key:" + src_id,
+                              lambda kb=kb: [_row(OP_ABSMAX2, (), (), (cur.p[0], cur.p[1], kb.p[0]))]))
+            else:
+                out.append(Op("key_feed", lambda kb=kb: np.copyto(kb.arr[0], cur.arr[0]), 1, "key:" + src_id,
+                              lambda kb=kb: [_row(OP_COPY, (B,), (), (cur.p[0], kb.p[0]))]))
+        return out
+
     def _input_mode_ops(self, s, buf):
         """Mode d'entrée d'une tranche stéréo (structure ; cf. console_model.INPUT_MODES)."""
         mode = s.get("input_mode", "normal")
@@ -1315,6 +1429,7 @@ class Plan:
             tap_cb = pfl_tap_cb
         ops, cur, lat = self._chain(b["chain"], buf, "buses.%s" % bid, slot, tap_cb, lat0)
         self.ops += ops
+        self.ops += self._key_feed_ops(bid, cur)
         if tap_cb is not None and cm.pfl_tap(b["chain"]) != cm.afl_tap(b["chain"]):
             self.ops += self._pfl_op(b, "buses.%s" % bid, cur, lat, afl=True)
         if b["kind"] in cm.GEN_KINDS:            # surimpression : EN SORTIE, après la chaîne (niveau fixe)

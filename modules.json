@@ -569,6 +569,14 @@
      "unit": "dB",
      "default": 0.0
     },
+    "key_hpf": {
+     "type": "float",
+     "min": 0,
+     "max": 1000,
+     "step": 1,
+     "unit": "Hz",
+     "default": 0.0
+    },
     "link": {
      "type": "bool",
      "default": false,
@@ -624,6 +632,14 @@
      "step": 1,
      "unit": "ms",
      "default": 150.0
+    },
+    "key_hpf": {
+     "type": "float",
+     "min": 0,
+     "max": 1000,
+     "step": 1,
+     "unit": "Hz",
+     "default": 0.0
     },
     "link": {
      "type": "bool",

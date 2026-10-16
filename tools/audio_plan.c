@@ -210,7 +210,7 @@ static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr
         case OP_ABSMAX2:                       /* p0 a, p1 b, p2 sortie (1 rangée) */
             dsp_absmax2(PF(0), PF(1), PF(2), B);
             break;
-        case OP_DYN_DET: {                     /* i1 0 = comp | 1 = gate, i2 nb canaux à créditer ; p0 commande, p1 params,
+        case OP_DYN_DET: {                     /* i1 0 = comp | 1 = gate, i2 nb canaux à créditer, i3 1er canal ; p0 commande, p1 params,
                                                   p2 état, p3 slot (0 = aucun), p4 poids bypass (0 = aucun), p5 gain (1 rangée) */
             double *st = PD(2), *slot = PD(3), *wet = PD(4);
             int live = !(wet && wet[1] == 0.0);
@@ -218,13 +218,13 @@ static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr
                 dsp_comp_det(PF(0), PF(5), B, PD(1), st);
                 if (slot && live) {
                     if (st[2] > slot[3]) slot[3] = st[2];
-                    for (int c = 0; c < o->i[2]; c++) if (st[2] > slot[9 + c]) slot[9 + c] = st[2];
+                    for (int c = o->i[3]; c < o->i[3] + o->i[2]; c++) if (st[2] > slot[9 + c]) slot[9 + c] = st[2];
                 }
             } else {
                 dsp_gate_det(PF(0), PF(5), B, PD(1), st);
                 if (slot && live) {
                     if (-st[3] > slot[4]) slot[4] = -st[3];
-                    for (int c = 0; c < o->i[2]; c++) if (-st[3] > slot[11 + c]) slot[11 + c] = -st[3];
+                    for (int c = o->i[3]; c < o->i[3] + o->i[2]; c++) if (-st[3] > slot[11 + c]) slot[11 + c] = -st[3];
                 }
             }
             break;

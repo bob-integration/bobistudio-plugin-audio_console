@@ -1,6 +1,11 @@
 {
-  "version": "0.4.42",
+  "version": "0.4.43",
   "changelog": [
+    {
+      "version": "0.4.43",
+      "date": "2026-10-17",
+      "notes": "KEY / SIDECHAIN du compresseur et du gate (`key` de l'élément, structure) : propre, une autre tranche ou un bus (groupe, master, aux, matrice — pris en fin de chaîne ; un bloc de retard si la source est calculée après), ou une PRISE patchée dans la grille (colonne « Key » de la tranche / du bus). Coupe-bas du key (`key_hpf`, à chaud, macros). DUCKER : « Ducker… » dans la fiche d'une tranche crée un compresseur dont le key est la tranche choisie (−40 dB, 4:1, 5 / 500 ms, coupe-bas 120 Hz). Moteur : détecteurs séparés, crédit de réduction par canal (OP_DYN_DET : 1er canal) ; parité Python / C avec keys aléatoires. Codes : bad_key, key_src_unknown."
+    },
     {
       "version": "0.4.42",
       "date": "2026-10-17",

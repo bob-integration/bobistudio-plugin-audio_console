@@ -98,6 +98,7 @@
       { k: "release_ms", min: 5, max: 2000, step: 1, unit: "ms", def: 120 },
       { k: "makeup_db", min: 0, max: 24, step: 0.1, unit: "dB", def: 0 },
       { k: "knee_db", min: 0, max: 24, step: 0.1, unit: "dB", def: 0 },
+      { k: "key_hpf", min: 0, max: 1000, step: 1, unit: "Hz", def: 0 },
       { k: "link", type: "bool", def: true, structural: true, stereo: true }] },
     gate: { params: [
       { k: "threshold", min: -90, max: 0, step: 0.5, unit: "dB", def: -50 },
@@ -105,6 +106,7 @@
       { k: "attack_ms", min: 0.1, max: 100, step: 0.1, unit: "ms", def: 2 },
       { k: "hold_ms", min: 0, max: 2000, step: 1, unit: "ms", def: 50 },
       { k: "release_ms", min: 5, max: 2000, step: 1, unit: "ms", def: 150 },
+      { k: "key_hpf", min: 0, max: 1000, step: 1, unit: "Hz", def: 0 },
       { k: "link", type: "bool", def: true, structural: true, stereo: true }] },
     limiter: { params: [
       { k: "ceiling_db", min: -24, max: 0, step: 0.1, unit: "dB", def: -1 },
@@ -272,7 +274,7 @@
   const specLabel = (sp) => T("p." + sp.k, ({ gain_db: "Gain", invert: "Inverser", mode: "Mode", freq: "Fréq.", slope: "Pente", q: "Q",
     type: "Type", gain: "Gain", enabled: "Actif", threshold: "Seuil", ratio: "Ratio", attack_ms: "Attaque",
     release_ms: "Relâche", makeup_db: "Makeup", knee_db: "Genou", range_db: "Plage", hold_ms: "Maintien",
-    ceiling_db: "Plafond", lookahead_ms: "Anticipation", ms: "Retard", pos: "Pan", level_db: "Niveau", link: "Lien stéréo" })[sp.k] || sp.k);
+    ceiling_db: "Plafond", lookahead_ms: "Anticipation", ms: "Retard", pos: "Pan", level_db: "Niveau", link: "Lien stéréo", key_hpf: "Coupe-bas key" })[sp.k] || sp.k);
 
   // A control bound to one document path.
   function bindParam(kind, host, opts, path, sp) {
@@ -1524,6 +1526,41 @@
     }
   }
 
+  // ═══ Key / sidechain (0.4.43) ════════════════════════════════════════════════════════════════
+  // What the detector of a compressor / gate listens to: itself, another strip or a bus (taken at the end
+  // of its chain), or an input port patched in Configuration → Patch. Structure (console.build).
+  function keyTargets(o) {
+    return (DOC.strips || []).filter((x) => x.id !== o.id).map((x) => ({ value: "s:" + x.id, label: x.label || x.id }))
+      .concat((DOC.buses || []).filter((b) => b.id !== o.id && ["group", "master", "aux", "matrix"].indexOf(b.kind) >= 0)
+        .map((b) => ({ value: "s:" + b.id, label: (b.label || b.id) + " · " + busKindLabel(b.kind) })));
+  }
+  function keySelector(host, it, m) {
+    const o = it.o, k = m.key || { kind: "self" };
+    const cur = k.kind === "signal" ? "s:" + k.src : k.kind === "flow" ? "flow" : "self";
+    const row = div("ac-frow", host);
+    const sel = mk("select", div("", row), { label: T("key.label", "Key"), value: cur, options: [{ value: "self", label: T("key.self", "Propre") }]
+      .concat(keyTargets(o)).concat([{ value: "flow", label: T("key.flow", "Prise (grille de patch)") }]) });
+    if (!canBuild()) sel.setDisabled(true);
+    sel.on("change", (v) => { if (!v || v === cur) return;
+      editStructure((nd) => { const n = (nd.strips || []).concat(nd.buses || []).find((x) => x.id === o.id); const e = n && (n.chain || []).find((x) => x.id === m.id);
+        if (!e) return false;
+        e.key = v === "self" ? { kind: "self" } : v === "flow" ? { kind: "flow", src: "", flow: "", channels: [0] } : { kind: "signal", src: v.slice(2) }; }); });
+    if (k.kind === "flow") {
+      const port = (DOC.inputs || []).find((x) => x.id === k.src);
+      div("ac-out-sub", row, esc(port ? (port.label || port.flow || port.id) + " · " + chText(k.channels || [0]) : T("key.unpatched", "à patcher : Configuration → Patch")));
+    }
+  }
+  function duckerMenu(anchor, it) {
+    const o = it.o;
+    popMenu(anchor, (o.label || o.id) + " · " + T("ducker.when", "baisser quand… parle"), (DOC.strips || []).filter((x) => x.id !== o.id).map((x) => ({
+      label: x.label || x.id, fn: () => build(T("ducker.title", "Ducker") + " " + (o.short || o.label || o.id) + " ← " + (x.short || x.label || x.id), (nd) => {
+        const n = nd.strips.find((q) => q.id === o.id); if (!n) return false;
+        const c = n.chain = n.chain || [], fi = c.findIndex((e) => e.kind === "mute" || e.kind === "fader");
+        c.splice(fi >= 0 ? fi : c.length, 0, { id: rid("m"), kind: "module", type: "comp", key: { kind: "signal", src: x.id },
+          params: { threshold: -40, ratio: 4, knee_db: 6, attack_ms: 5, release_ms: 500, makeup_db: 0, key_hpf: 120, link: true } });
+      }) })));
+  }
+
   // ═══ Construction mode (0.4.33, mockup H) ══════════════════════════════════════════════════
   // A MODE for those who may build (console.build): « + » wherever something can be added — a send
   // to an aux, a module, a direct out, a mix-minus, a strip, a bus, an aux row. Each « + » applies AT
@@ -2099,6 +2136,11 @@
       : T("fiche.eq", "Filtre · égaliseur")), it, base, m, fl));
     dyns.forEach((m) => { const same = dyns.filter((x) => x.type === m.type);
       ficheDyn(section("dyn", MOD_LABEL(m.type) + (same.length > 1 ? " " + (same.indexOf(m) + 1) : "")), it, base, m); });
+    if (it.t === "strip" && canBuild() && (DOC.strips || []).length > 1) {
+      const ds = section("dyn", T("ducker.title", "Ducker"));
+      div("ac-out-sub", ds, esc(T("ducker.hint", "Baisser cette tranche quand une autre parle (compresseur dont le key est l'autre tranche).")));
+      plusBtn(div("ac-frow", ds), T("ducker.add", "Ducker…"), "", (ev, b) => duckerMenu(b, it));
+    }
     if (hasAsg && o.kind !== "matrix") assignControls(section("assign", T("fiche.assign", "Affectations")), it);
     if (o.kind === "matrix") ficheSources(section("assign", T("fiche.sources", "Sources")), it, base);
     if (it.t === "strip") ficheOutputs(section("outs", T("fiche.outs", "Sorties")), it, base);
@@ -2243,6 +2285,7 @@
       const pts = a.map((v, i) => (i * 200 / (HIST_N - 1)).toFixed(1) + " " + (Math.min(20, v) * 2.5).toFixed(1));
       hist.innerHTML = '<svg viewBox="0 0 200 50" preserveAspectRatio="none" aria-hidden="true"><path class="ac-gr-hist" d="M0 0 L' + pts.join(" L") + " L" + ((n - 1) * 200 / (HIST_N - 1)).toFixed(1) + ' 0 Z"/></svg>';
     });
+    if (m.type === "comp" || m.type === "gate") keySelector(s, it, m);
     const r = div("ac-frow ac-frow--wrap", s);
     (MODS[m.type].params || []).forEach((sp) => {
       if (sp.stereo && (o.width || 1) !== 2) return;   // stereo link: only on a stereo strip / bus
@@ -3900,6 +3943,7 @@
   const GENS = () => [{ id: "tone", label: T("gen.tone", "1 kHz") }, { id: "pink", label: T("gen.pink", "Bruit rose") }];
   function destOf(nd, gid, key) {
     if (gid === "talkback") return nd.talkback && nd.talkback.input;
+    if (key.startsWith("key:")) { const e = keyDest(nd, gid, key); return e ? e.key : null; }
     if (key.startsWith("ext:")) {
       const l = (nd.buses || []).find((b) => b.id === gid), x = l && (l.externals || []).find((z) => z.id === key.slice(4));
       return x ? x.input : null;
@@ -3909,13 +3953,21 @@
     if (key.startsWith("ins:")) { const e = (s.chain || []).find((x) => x.id === key.slice(4)); return e ? e.return : null; }
     return s[key];
   }
+  // key / sidechain patched on a port (0.4.43): destination « key:<module id> » of a strip or a bus
+  function keyDest(nd, gid, key) {
+    const n = (nd.strips || []).concat(nd.buses || []).find((x) => x.id === gid);
+    const e = n && (n.chain || []).find((x) => x.id === key.slice(4));
+    return e || null;
+  }
   function setDest(nd, gid, key, v) {
     if (gid === "talkback") { nd.talkback.input = v; return; }
+    if (key.startsWith("key:")) { const e = keyDest(nd, gid, key); if (e) e.key = Object.assign({ kind: "flow" }, v, { kind: "flow" }); return; }
     if (key.startsWith("ext:")) { const l = nd.buses.find((b) => b.id === gid); l.externals.find((z) => z.id === key.slice(4)).input = v; return; }
     const s = nd.strips.find((x) => x.id === gid);
     if (key.startsWith("ins:")) { const e = s.chain.find((x) => x.id === key.slice(4)); e.return = v; } else s[key] = v;
   }
   const isPatched = (d) => !!d && (d.kind === "generator" || !!d.src);
+  const keyedOf = (o) => (o.chain || []).filter((e) => e.kind === "module" && e.key && e.key.kind === "flow");
   const chText = (chs) => chs.length > 1 ? (chs[0] + 1) + "-" + (chs[chs.length - 1] + 1) : String(chs[0] + 1);
   function inCols() {
     const q = PATCH.q.trim().toLowerCase(), ports = DOC.inputs || [], cols = [];
@@ -3926,9 +3978,15 @@
       if (PATCH.show.a) subs.push({ key: "input", label: "A", w: s.width || 1, gen: true });
       if (PATCH.show.b) subs.push({ key: "input_b", label: "B", w: s.width || 1, gen: true });
       if (PATCH.show.ins) insList(s).forEach((e, k) => subs.push({ key: "ins:" + e.id, label: T("patch.ins", "Ins") + " " + (k + 1), title: insName(s, e), w: widthBefore(s, e.id) }));
+      if (PATCH.show.ins) keyedOf(s).forEach((e) => subs.push({ key: "key:" + e.id, label: "Key", title: MOD_LABEL(e.type) + " · key", w: (e.key.channels || [0]).length }));
       const keep = subs.filter((c) => (!PATCH.unp || !isPatched(destOf(DOC, s.id, c.key)))
         && hit(name, pname(destOf(DOC, s.id, c.key)), c.title));
       if (keep.length) cols.push({ gid: s.id, kind: T("patch.strip", "TRANCHE"), label: name, active: s.input_active || "a", subs: keep });
+    });
+    if (PATCH.show.ins) (DOC.buses || []).forEach((b) => {         // bus whose compressor / gate is keyed on a port
+      const keep = keyedOf(b).map((e) => ({ key: "key:" + e.id, label: "Key", title: MOD_LABEL(e.type) + " · key", w: (e.key.channels || [0]).length }))
+        .filter((c) => (!PATCH.unp || !isPatched(destOf(DOC, b.id, c.key))) && hit(b.label, c.title, pname(destOf(DOC, b.id, c.key))));
+      if (keep.length) cols.push({ gid: b.id, kind: busKindLabel(b.kind).toUpperCase(), label: b.label || b.id, subs: keep });
     });
     if (PATCH.show.tb) listens().forEach((l) => {
       const keep = (l.externals || []).map((x) => ({ key: "ext:" + x.id, label: x.label || x.id, title: x.label, w: l.width || 1 }))

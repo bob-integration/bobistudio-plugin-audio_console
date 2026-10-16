@@ -30,6 +30,9 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
                   (après fader et pan), "pre" = avant le premier mute/fader (comme le PFL : on voit le niveau d'une
                   tranche coupée). Le général se change À CHAUD (le moteur mesure aux deux points, cf. engine.py)
   mixminus_out  : {bus, chain[], compensation, talk}   (chaîne APRÈS la soustraction ; talk = ORDRE, momentané)
+  key (élément comp / gate, 0.4.43, structure) : {kind: "self"} | {kind: "signal", src: <tranche | groupe | master | aux |
+             matrice>} (pris en FIN de chaîne de la source ; un bloc de retard si la source est calculée après) |
+             {kind: "flow", src: <prise>, flow, channels[1|2]} (patché dans la grille) ; params.key_hpf : coupe-bas du key
   input_mode : tranche stéréo, après la bascule A/B (0.4.42, structure) : normal | swap (G↔D) | left (G sur les deux) |
              right | mono ((G+D)·√½ sur les deux) | ms (M/S → G/D : G = (M+S)·√½, D = (M−S)·√½ ; M sur le 1er canal)
   vcas     : [{id v_*, label, short, level_db, mute, vca}] (0.4.36) — groupes de COMMANDE, sans signal ; `vca` (tranche,
@@ -100,6 +103,10 @@ PREFIXES = (PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT, PREFIX_MODULE, PREFIX_SEND
 VCA_MEMBER_KINDS = ("group", "aux")
 # Mode d'entrée d'une tranche STÉRÉO (0.4.42), appliqué juste après la bascule A/B : structure.
 INPUT_MODES = ("normal", "swap", "left", "right", "mono", "ms")
+# Key / sidechain (0.4.43) : ce qu'écoute le détecteur d'un compresseur / gate (`key` de l'élément de chaîne).
+KEY_MODULES = ("comp", "gate")
+KEY_KINDS = ("self", "signal", "flow")
+KEY_SIGNAL_KINDS = ("group", "master", "aux", "matrix")      # bus utilisables comme key (+ toute tranche)
 VCA_MAX_DEPTH = 3
 FREE = "free"                                              # tranche Libre : un groupe de calage à elle seule
 DEFAULT_ALIGN = "g_main"                                   # id du groupe de calage créé par défaut (déterministe)
@@ -400,7 +407,8 @@ def validate(doc, library):
     mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short, bad_label_levels,
     bad_output, output_channels, patch_channel, patch_duplicate, patch_source_unknown, expose_not_allowed,
     bad_input_port, input_src_unknown, assign_shape, mixminus_follow_kind, send_mirror_unknown,
-    bad_vca, vca_unknown, vca_member_kind, vca_member_no_fader, vca_cycle, vca_too_deep, bad_input_mode.
+    bad_vca, vca_unknown, vca_member_kind, vca_member_no_fader, vca_cycle, vca_too_deep, bad_input_mode,
+    bad_key, key_src_unknown.
     (entrée B : mêmes codes que l'entrée A, chemin `.input_b` ; input_active : bad_enum)
     La topologie est acyclique par construction (étages fixes) : seules les règles de genre
     sont imposées, il n'y a pas de détection de cycle."""
@@ -709,6 +717,23 @@ def validate(doc, library):
             if depth > VCA_MAX_DEPTH:
                 _err(errs, "vca_too_deep", p + ".vca", "imbrication > %d niveaux", VCA_MAX_DEPTH)
                 break
+    sig_ok = {s.get("id") for s in strips} | {b.get("id") for b in buses if b.get("kind") in KEY_SIGNAL_KINDS}
+    for coll, items in (("strips", strips), ("buses", buses)):
+        for n, o in enumerate(items):
+            for k, e in enumerate(o.get("chain") or []):
+                if not (isinstance(e, dict) and e.get("kind") == "module" and "key" in e):
+                    continue
+                kp, key = "%s.%d.chain.%d.key" % (coll, n, k), e.get("key")
+                if e.get("type") not in KEY_MODULES or not isinstance(key, dict) or key.get("kind") not in KEY_KINDS:
+                    _err(errs, "bad_key", kp, "key : self | signal | flow, sur un compresseur ou un gate")
+                elif key["kind"] == "signal" and (key.get("src") not in sig_ok or key.get("src") == o.get("id")):
+                    _err(errs, "key_src_unknown", kp + ".src", "signal %r inconnu (tranche, groupe, master, aux, matrice)", key.get("src"))
+                elif key["kind"] == "flow":
+                    ch = key.get("channels")
+                    if not isinstance(ch, list) or not 1 <= len(ch) <= 2 or not all(isinstance(c, int) and not isinstance(c, bool) and 0 <= c < 64 for c in ch):
+                        _err(errs, "bad_key", kp + ".channels", "1 ou 2 canaux attendus")
+                    elif key.get("src") and key["src"] not in ports:
+                        _err(errs, "input_src_unknown", kp + ".src", "prise %r inconnue", key.get("src"))
     for n, s in enumerate(strips):
         im = s.get("input_mode", "normal")
         if im not in INPUT_MODES or (im != "normal" and s.get("width", 1) != 2):
@@ -978,6 +1003,13 @@ def canonicalize(doc, library):
     # entrée qui porte un flux sans prise (document d'avant, ou écrit à la main) en reçoit une.
     flow_ins = [s[k] for s in d["strips"] for k in ("input", "input_b") if s[k].get("kind") == "flow"]
     flow_ins += [e["return"] for s in d["strips"] for e in strip_inserts(s)]
+    for o in d["strips"] + d["buses"]:                     # key / sidechain lu sur une prise (grille de patch)
+        for e in o.get("chain") or []:
+            if isinstance(e, dict) and e.get("kind") == "module" and e.get("type") in KEY_MODULES:
+                k = e.setdefault("key", {"kind": "self"})
+                if isinstance(k, dict) and k.get("kind") == "flow":
+                    k.setdefault("src", ""); k.setdefault("flow", ""); k.setdefault("channels", [0])
+                    flow_ins.append(k)
     if isinstance(d.get("talkback"), dict) and d["talkback"]["input"].get("kind") == "flow":
         flow_ins.append(d["talkback"]["input"])
     flow_ins += [x["input"] for b in d["buses"] if b.get("kind") == LISTEN and isinstance(b.get("externals"), list)
