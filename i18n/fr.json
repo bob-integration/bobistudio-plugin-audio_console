@@ -527,6 +527,7 @@
   "plugin.audio_console.lay.err.save": "Disposition non enregistrée",
   "plugin.audio_console.lay.err.no_name": "Donnez un nom à la disposition",
   "plugin.audio_console.fiche.eq": "Filtre · égaliseur",
+  "plugin.audio_console.fiche.eq_n": "Filtre · égaliseur {n}",
   "plugin.audio_console.fiche.out": "sortie",
   "plugin.audio_console.fiche.in": "entrée",
   "plugin.audio_console.fiche": "Fiche",

@@ -1,6 +1,11 @@
 {
-  "version": "0.4.27",
+  "version": "0.4.28",
   "changelog": [
+    {
+      "version": "0.4.28",
+      "date": "2026-10-16",
+      "notes": "Modules en double sur une tranche : la réduction de gain est mesurée PAR MODULE (chaque compresseur, gate ou limiteur écrit dans son propre slot ; `meters.<tranche>.modules.<id>` = {type, gr_db, gr_db_ch}) — deux compresseurs n'affichent plus la même barre. Les champs historiques (gr_db, comp_db, gate_db, lim_db) restent, = le max des modules du type. Fiche de tranche : une section par égaliseur (le k-ième filtre avec le k-ième EQ), une par module de dynamique, numérotées quand un type se répète ; historique de réduction par module. Aucun changement d'ABI du plan C."
+    },
     {
       "version": "0.4.27",
       "date": "2026-10-16",

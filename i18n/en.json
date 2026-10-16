@@ -528,6 +528,7 @@
   "plugin.audio_console.lay.err.save": "Layout not saved",
   "plugin.audio_console.lay.err.no_name": "Give the layout a name",
   "plugin.audio_console.fiche.eq": "Filter · equaliser",
+  "plugin.audio_console.fiche.eq_n": "Filter · equaliser {n}",
   "plugin.audio_console.fiche.out": "output",
   "plugin.audio_console.fiche.in": "input",
   "plugin.audio_console.fiche": "Strip panel",

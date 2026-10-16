@@ -646,7 +646,7 @@
         if (e.type === "comp" || e.type === "gate") {
           const g = mk("grmeter", div("ac-mod-gr", row), { orientation: "horizontal", max: 20, readout: false, ticks: [0, 6, 12, 20],
             label: T("gr", "Réduction") });
-          METERS.push({ inst: g, kind: it.t, id: o.id, field: e.type === "gate" ? "gate_db" : "gr_db", gr: true });
+          METERS.push({ inst: g, kind: it.t, id: o.id, field: e.type === "gate" ? "gate_db" : "gr_db", gr: true, mod: e.id });
         }
       } else {
         const row = div("ac-fixed ac-fixed--" + e.kind, chain);
@@ -972,9 +972,15 @@
     const ch = bindParam("toggle", div("", host), { label: T("chip." + m.type, CHIP[m.type]), size: "small", tone: "ok" }, bp, SP_IN);
     ch.on("change", () => { CUR = it.o.id; DOCK_OPEN = true; FICHE.jump = section; setTimeout(render, 150); });
   }
+  // Gain reduction of ONE module (engine ≥ 0.4.28), else the strip's per-type field (older engine).
+  function grOfMeter(g, field, mod) {
+    const md = mod && g.modules && g.modules[mod];
+    const ch = md ? md.gr_db_ch : g[field.replace("_db", "_db_ch")], tot = md ? md.gr_db : g[field];
+    return Math.abs(Array.isArray(ch) && ch.length ? Math.max.apply(null, ch.map(Math.abs)) : (tot || 0));
+  }
   function grOf(host, it, m) {
     const g = mk("grmeter", div("", host), { orientation: "horizontal", max: 20, readout: false, ticks: [] });
-    METERS.push({ inst: g, kind: it.t, id: it.o.id, field: GR_FIELD[m.type], gr: true });
+    METERS.push({ inst: g, kind: it.t, id: it.o.id, field: GR_FIELD[m.type], gr: true, mod: m.id });
   }
   // Spec + path of an element bound to a module parameter ("b3.gain", "comp.threshold", "hpf.freq").
   function elParam(o, base, el) {
@@ -1176,8 +1182,10 @@
       if (tr) bindParam("knob", div("", g), knobOpts(SP_TRIM, { label: T("el.trim", "Trim") }), base + ".chain." + tr.id + ".params.gain_db", SP_TRIM);
       if (o.gen) { const gs = div("ac-fsub", s); genControls(gs, base); }
     }
-    if (eqs.length) ficheEq(section("eq", T("fiche.eq", "Filtre · égaliseur")), it, base);
-    dyns.forEach((m) => ficheDyn(section("dyn", MOD_LABEL(m.type)), it, base, m));
+    eqPairs(eqs).forEach(([m, fl], i, all) => ficheEq(section("eq", all.length > 1 ? fmt(T("fiche.eq_n", "Filtre · égaliseur {n}"), { n: i + 1 })
+      : T("fiche.eq", "Filtre · égaliseur")), it, base, m, fl));
+    dyns.forEach((m) => { const same = dyns.filter((x) => x.type === m.type);
+      ficheDyn(section("dyn", MOD_LABEL(m.type) + (same.length > 1 ? " " + (same.indexOf(m) + 1) : "")), it, base, m); });
     if ((o.sends || []).length) {
       const s = section("sends", T("fiche.sends", "Départs"));
       const r = div("ac-frow ac-frow--wrap", s);
@@ -1211,15 +1219,21 @@
   }
   // EQ + filter: the curve with one handle per band (drag: frequency ↔, gain ↕), band tabs, type
   // buttons and the knobs of the band in hand. The handle writes the same paths as the knobs.
-  function ficheEq(s, it, base) {
-    const o = it.o, m = modOf(o, "eq4"), f = modOf(o, "filter");
+  // EQ sections of a strip: [eq4 | null, filter | null] pairs, the k-th filter with the k-th EQ (one
+  // section each when a strip has two EQs: two curves, two sets of handles that do not mix).
+  function eqPairs(eqs) {
+    const e = eqs.filter((x) => x.type === "eq4"), f = eqs.filter((x) => x.type === "filter");
+    return Array.from({ length: Math.max(e.length, f.length) }, (_, i) => [e[i] || null, f[i] || null]);
+  }
+  function ficheEq(s, it, base, m, f) {
+    const o = it.o, bk = o.id + ":" + ((m || f).id);
     const r0 = div("ac-frow", s);
     if (f) chipOf(r0, it, base, f, "eq");
     if (m) chipOf(r0, it, base, m, "eq");
     const W = 360, H = 150;
     const box = div("ac-eq-box", s);
     const bands = (m ? BANDS : []).concat(f ? ["hpf"] : []);
-    let sel = FICHE.band[o.id] && bands.indexOf(FICHE.band[o.id]) >= 0 ? FICHE.band[o.id] : (m ? "b1" : "hpf");
+    let sel = FICHE.band[bk] && bands.indexOf(FICHE.band[bk]) >= 0 ? FICHE.band[bk] : (m ? "b1" : "hpf");
     const handles = () => {
       const mm = m && getAt(DOC, base + ".chain." + m.id), ff = f && getAt(DOC, base + ".chain." + f.id);
       const fl = eqFilters(mm, ff), tot = (fr) => fl.filter((x) => x.on).reduce((a, x) => a + magDb(x.coef, fr), 0);
@@ -1241,7 +1255,7 @@
       box.addEventListener("pointerdown", (ev) => {
         const g = ev.target.closest(".ac-eq-h"); if (!g) return;
         const b = g.dataset.b; ev.preventDefault();
-        if (b !== sel) { sel = b; FICHE.band[o.id] = b; paintBand(); }
+        if (b !== sel) { sel = b; FICHE.band[bk] = b; paintBand(); }
         drag = { b, id: ev.pointerId }; box.setPointerCapture(ev.pointerId); box.classList.add("ctl-dragging");
       });
       box.addEventListener("pointermove", (ev) => {
@@ -1269,7 +1283,7 @@
         const t = document.createElement("button"); t.type = "button"; t.className = "ac-eq-tab" + (b === sel ? " sel" : "");
         t.textContent = b === "hpf" ? T("chip.filter", "HPF") : b.slice(1);
         t.setAttribute("aria-pressed", b === sel ? "true" : "false");
-        t.addEventListener("click", () => { sel = b; FICHE.band[o.id] = b; paintBand(); draw(); });
+        t.addEventListener("click", () => { sel = b; FICHE.band[bk] = b; paintBand(); draw(); });
         tabs.appendChild(t);
       });
       // the band's own controls are rebuilt: their instances leave the registry with the old nodes
@@ -1304,11 +1318,11 @@
     const side = div("ac-dyn-side", row);
     div("ac-fsec-k", side, esc(m.type === "gate" ? T("fiche.atten", "Atténuation") : T("fiche.gr", "Réduction de gain")));
     const g = mk("grmeter", div("", side), { orientation: "horizontal", max: 20, readout: true, ticks: [0, 6, 12, 20], label: "" });
-    METERS.push({ inst: g, kind: it.t, id: o.id, field: GR_FIELD[m.type], gr: true });
+    METERS.push({ inst: g, kind: it.t, id: o.id, field: GR_FIELD[m.type], gr: true, mod: m.id });
     const hist = div("ac-dyn-hist", side), field = GR_FIELD[m.type];
     GRAPHS.push((st) => {
       const mt = ((st.meters || {})[it.t === "bus" ? "buses" : "strips"] || {})[o.id];
-      const a = grHistory(o.id, field, mt ? Math.abs(mt[field] || 0) : 0), n = a.length;
+      const a = grHistory(o.id, m.id, mt ? grOfMeter(mt, field, m.id) : 0), n = a.length;
       const pts = a.map((v, i) => (i * 200 / (HIST_N - 1)).toFixed(1) + " " + (Math.min(20, v) * 2.5).toFixed(1));
       hist.innerHTML = '<svg viewBox="0 0 200 50" preserveAspectRatio="none" aria-hidden="true"><path class="ac-gr-hist" d="M0 0 L' + pts.join(" L") + " L" + ((n - 1) * 200 / (HIST_N - 1)).toFixed(1) + ' 0 Z"/></svg>';
     });
@@ -3978,7 +3992,7 @@
     METERS.forEach((m) => {
       const g = (M[m.kind === "bus" ? "buses" : "strips"] || {})[m.id];
       if (!g) return;
-      if (m.gr) { const ch = g[m.field.replace("_db", "_db_ch")]; m.inst.set(Math.abs(Array.isArray(ch) && ch.length ? Math.max.apply(null, ch.map(Math.abs)) : (g[m.field] || 0))); }
+      if (m.gr) m.inst.set(grOfMeter(g, m.field, m.mod));
       else m.inst.set({ peak: g.peak_db_ch || [g.peak_db], rms: g.rms_db_ch || [g.rms_db] });
     });
     READS.forEach((r) => r.inst.set(r.f(s)));

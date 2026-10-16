@@ -79,6 +79,9 @@ MONO_K = float(np.float32(2.0 ** -0.5))         # moniteur MONO : (L+R)·k, loi 
 PLAN_ABI = 6                                    # doit égaler dsp_plan_abi_version() du .so
 SLOT_N = 16        # slot de mesure : 0 crête, 1 Σ², 2 n, 3 GR comp, 4 gate, 5-6 crête/canal, 7-8 Σ²/canal, 9-10 GR comp/canal,
                    # 11-12 gate/canal, 13 GR limiteur, 14-15 GR limiteur/canal (séparé du compresseur depuis l'ABI 6)
+# Réduction de gain : chaque module de dynamique écrit dans SON slot (mêmes indices) ; meters() les replie
+# dans celui de la tranche ou du bus (champs historiques = max) et les publie aussi un par un (0.4.28).
+GR_IDX = {"comp": (3, 9), "gate": (4, 11), "limiter": (13, 14)}   # type -> (total, 1er canal)
 OP_DTYPE = np.dtype([("i", np.int32, 8), ("d", np.float64, 2), ("p", np.uint64, 6)])   # 96 octets
 (OP_INPUT, OP_GEN_TONE, OP_GEN_PINK, OP_GAIN, OP_PAN, OP_BIQUAD, OP_EQ4, OP_COMP, OP_GATE,
  OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER,
@@ -317,6 +320,7 @@ class Plan:
         self._pool64 = _Pool(np.float64)         # accumulateurs de bus : somme en double, UN arrondi vers float32
         self.over = {}                           # oid -> slot float64[4] du témoin de dépassement
         self.ops, self.ctl, self.slots = [], {}, {}
+        self._mod_slots = {}
         self._slot_nch = {}                      # (kind, id) -> canaux du point de mesure
         self._meter_pre = set()                  # tranches qui suivent `strip_meter` ET ont un point « pre » distinct
         self._tb_refresh = []                    # rafraîchissements des gains d'ordre (niveau/atténuation vivants)
@@ -527,6 +531,9 @@ class Plan:
         spec = self.lib["modules"][t]
         dm, F, B, fs, nch = self.dsp_mod, self.F, self.B, self.fs, cur.nch
         ops = []
+        if t in GR_IDX and slot is not None:      # un slot PAR module : deux compresseurs ne se confondent plus
+            parent, slot = slot, np.zeros(SLOT_N)
+            self._mod_slots.setdefault(id(parent), []).append((eid, t, slot))
         lat_param = spec["latency"].get("param") if spec["latency"]["kind"] == "param_ms" else None
         # bypass : poids du TRAITÉ {cur, cible} (1 = actif, 0 = bypassé). Un retard n'en a pas : il EST
         # une latence, son « bypass » (passe-plat retardé) serait identique au signal traité.
@@ -729,6 +736,7 @@ class Plan:
             if mo:
                 contrib[(s["id"], mo["bus"])] = self._buf64(buses[mo["bus"]]["width"])
         self.slots = {}
+        self._mod_slots = {}                     # id(slot parent) -> [(id du module, type, slot du module)]
         self._acc = acc
         self._listens = [b for b in d["buses"] if b["kind"] == cm.LISTEN]
         listen = self._listen = self._listens[0] if self._listens else None
@@ -1608,12 +1616,22 @@ class Plan:
                 pk = [_dbfs(lv[5 + c]) for c in range(lnch)]
                 rm = [_dbfs(math.sqrt(lv[7 + c] / n) if n else 0.0) for c in range(lnch)]
                 chs = range(nch)                          # réduction de gain : toujours le slot de la tranche
+                mods = {}
+                for mid, mt, ms in self._mod_slots.get(id(sl), ()):
+                    i0, ic = GR_IDX[mt]
+                    for i in (i0, ic, ic + 1):
+                        sl[i] = max(sl[i], ms[i])
+                    mods[mid] = {"type": mt, "gr_db": float(ms[i0]), "gr_db_ch": [float(ms[ic + c]) for c in chs]}
+                    if reset:
+                        ms[:] = 0.0
                 # gr_db : réduction la plus forte, compresseur OU limiteur (champ historique) ;
                 # comp_db / lim_db : chacun séparément, pour les courbes de la fiche
                 m = {"peak_db": max(pk), "rms_db": max(rm), "peak_db_ch": pk, "rms_db_ch": rm,
                      "gr_db": max(sl[3], sl[13]), "gr_db_ch": [float(max(sl[9 + c], sl[14 + c])) for c in chs],
                      "comp_db": float(sl[3]), "lim_db": float(sl[13]),
                      "gate_db": sl[4], "gate_db_ch": [float(sl[11 + c]) for c in chs]}
+                if mods:
+                    m["modules"] = mods                   # réduction PAR module (id d'élément de chaîne)
                 if kind == "talkback":
                     out["talkback"] = dict(m, missing_blocks=int(self.states["missing:talkback"][1][0]))
                 elif kind == "strip":
