@@ -4586,6 +4586,8 @@
     const pc = LST.pc = new RTCPeerConnection();
     pc.addTransceiver("audio", { direction: "recvonly" });
     pc.ontrack = (ev) => {
+      // a short jitter buffer (Chrome waits ~100 ms by default): listening is monitoring, not playback
+      try { if ("jitterBufferTarget" in ev.receiver) ev.receiver.jitterBufferTarget = 40; else ev.receiver.playoutDelayHint = 0.04; } catch (e) { /* not supported */ }
       const ms = ev.streams && ev.streams[0] ? ev.streams[0] : new MediaStream([ev.track]);
       // Chrome only feeds WebAudio from a remote WebRTC stream that is also attached to a media element
       const el = LST.el = document.createElement("audio"); el.muted = true; el.srcObject = ms; el.play().catch(() => {});
@@ -4663,8 +4665,8 @@
   }
   function listenStop(keepErr) {
     LST.on = false;
-    if (LST.pc) { try { LST.pc.close(); } catch (e) { /* done */ } LST.pc = null; }
-    if (LST.loc) { fetch(LST.loc, { method: "DELETE" }).catch(() => {}); LST.loc = null; }
+    if (LST.loc) { fetch(LST.loc, { method: "DELETE" }).catch(() => {}); LST.loc = null; }      // the session first, then the peer
+    if (LST.pc) { const pc = LST.pc; LST.pc = null; setTimeout(() => { try { pc.close(); } catch (e) { /* done */ } }, 300); }
     if (LST.el) { try { LST.el.srcObject = null; } catch (e) { /* done */ } LST.el = null; }
     if (LST.abort) { try { LST.abort.abort(); } catch (e) { /* done */ } LST.abort = null; }
     if (LST.poll) { clearInterval(LST.poll); LST.poll = null; }

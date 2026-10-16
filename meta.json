@@ -1,6 +1,11 @@
 {
-  "version": "0.4.40",
+  "version": "0.4.41",
   "changelog": [
+    {
+      "version": "0.4.41",
+      "date": "2026-10-17",
+      "notes": "Écoute WebRTC : session WHEP fermée AVANT la connexion (plus de 404 à l'arrêt) ; tampon de gigue court demandé (jitterBufferTarget 40 ms, sans effet mesuré sous Chrome : ~96 ms). Vérifié de bout en bout (passerelle bobi-webrtc 0.6.1) : connecté, 0 perte, ~99 kbit/s."
+    },
     {
       "version": "0.4.40",
       "date": "2026-10-17",
