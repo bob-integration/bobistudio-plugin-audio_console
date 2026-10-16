@@ -1,6 +1,11 @@
 {
-  "version": "0.4.29",
+  "version": "0.4.30",
   "changelog": [
+    {
+      "version": "0.4.30",
+      "date": "2026-10-16",
+      "notes": "Vue Console : SÉLECTION MULTIPLE (maquette D). Un MODE : toucher le numéro (ou le nom) d'une tranche ou d'un bus l'ajoute à la sélection ou l'en retire ; un panneau d'actions, fixé en bas de l'écran, agit sur tout ce qui est sélectionné et que l'utilisateur a le droit d'exploiter (zones) : mute / rétablir, PFL / retirer, toutes sur A / B, générateur 1 kHz / voix / couper, niveau relatif (−3, −1, +1, +3 dB ; un fader à −∞ n'est jamais rouvert), départ relatif par aux. Sélections NOMMÉES enregistrées par l'orchestrateur comme les dispositions (personnelles, ou partagées avec le droit de configurer ; /api/console-zones/<vmid>/selections)."
+    },
     {
       "version": "0.4.29",
       "date": "2026-10-16",

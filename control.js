@@ -752,6 +752,7 @@
     if (!PUBLIC) {
       const eb = mk("toggle", div("", bar), { label: T("lay.edit", "Dispositions…"), mode: "momentary", size: "small" });
       eb.on("change", (on) => { if (on) openLayoutEditor(); });
+      multiBar(bar);
     }
     if (LAY.edit) { renderLayoutEditor(ELV); return; }
     const wrap = div("ac-cw", ELV);
@@ -769,13 +770,15 @@
     list.forEach((it, n) => {
       const o = it.o, base = baseOf(it);
       CURDIS = !canOperate(o.id);
-      const col = div("ac-st ac-st--" + it.t + (o.id === CUR ? " sel" : "") + (CURDIS ? " ac-st--dim" : "") + (it.t === "bus" && list[n - 1] && list[n - 1].t === "strip" ? " ac-st--first-bus" : ""), grid);
+      const msel = MULTI.on && MULTI.sel.indexOf(o.id) >= 0;
+      const col = div("ac-st ac-st--" + it.t + (!MULTI.on && o.id === CUR ? " sel" : "") + (msel ? " ac-st--msel" : "") + (CURDIS ? " ac-st--dim" : "") + (it.t === "bus" && list[n - 1] && list[n - 1].t === "strip" ? " ac-st--first-bus" : ""), grid);
       col.dataset.id = o.id;
       rows.forEach((r) => compactCell(div("ac-cell" + (CELL_CLS[r.k] ? " " + CELL_CLS[r.k] : ""), col), r, it, n, list, lbus));
     });
     CURDIS = false;
     if (!list.length) div("ac-empty", scroll, esc(T("empty", "La console est vide.")));
-    if (CUR && findItem(CUR) && DOCK_OPEN) renderFiche(div("ac-cw-side", wrap));
+    if (MULTI.on) multiPanel(ELV);
+    else if (CUR && findItem(CUR) && DOCK_OPEN) renderFiche(div("ac-cw-side", wrap));
   }
   const CELL_CLS = { name: "ac-cell--label", eq: "ac-cell--chip", dyn: "ac-cell--chip", fader: "ac-cell--fader", num: "ac-cell--num" };
   // Selecting = touching the strip's NUMBER (at the bottom, under the thumb) or its name.
@@ -788,7 +791,7 @@
         lb.type = "button"; lb.className = "ac-st-label"; lb.dataset.id = o.id;
         const sub = it.t === "strip" ? ((o.input && o.input.flow) || (o.input && o.input.kind === "generator" ? T("generator", "Générateur") : "")) : busKindLabel(o.kind);
         lb.textContent = o.label || o.id; lb.title = (o.label || o.id) + (sub ? " · " + sub : "");
-        lb.addEventListener("click", () => selectStrip(o.id));
+        lb.addEventListener("click", () => (MULTI.on ? toggleMember(o.id) : selectStrip(o.id)));
         lb.addEventListener("keydown", (ev) => {
           if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
           ev.preventDefault();
@@ -845,12 +848,13 @@
         return; }
       case "num": {
         const b = document.createElement("button");
-        b.type = "button"; b.className = "ac-st-num" + (o.id === CUR ? " sel" : "");
-        b.textContent = it.t === "strip" ? String(n + 1) : busKindLabel(o.kind);
+        const on = MULTI.on ? MULTI.sel.indexOf(o.id) >= 0 : o.id === CUR;
+        b.type = "button"; b.className = "ac-st-num" + (on ? " sel" : "") + (MULTI.on ? " ac-st-num--multi" : "");
+        b.textContent = (MULTI.on ? (on ? "✓ " : "") : "") + (it.t === "strip" ? String(n + 1) : busKindLabel(o.kind));
         b.title = o.label || o.id;
-        b.setAttribute("aria-pressed", o.id === CUR ? "true" : "false");
-        b.setAttribute("aria-label", fmt(T("lay.select", "Sélectionner {n}"), { n: o.label || o.id }));
-        b.addEventListener("click", () => selectStrip(o.id));
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+        b.setAttribute("aria-label", fmt(MULTI.on ? T("multi.toggle", "Ajouter ou retirer {n}") : T("lay.select", "Sélectionner {n}"), { n: o.label || o.id }));
+        b.addEventListener("click", () => (MULTI.on ? toggleMember(o.id) : selectStrip(o.id)));
         c.appendChild(b);
         return; }
       default:
@@ -965,6 +969,167 @@
     if (!r.ok) { toastErr(T("lay.err." + (j.error_code || "save"), T("lay.err.save", "Disposition non enregistrée"))); return false; }
     LAY[which] = j.layouts || [];
     return true;
+  }
+
+
+  // ═══ Multi-select (0.4.30) ═════════════════════════════════════════════════════════════════
+  // A MODE: while on, touching a strip's number adds it to / removes it from the selection instead of
+  // opening its panel; the action bar acts on every selected strip the user may operate. Named
+  // selections are stored by the orchestrator like the layouts (mine | shared with console.build).
+  const MULTI = { on: false, sel: [], mine: [], shared: [], canShare: false, naming: false };
+  async function loadSelections() {
+    const u = orch("/selections");
+    if (!u) return;
+    try {
+      const r = await fetch(u, { cache: "no-store" });
+      if (r.ok) { const j = await r.json(); MULTI.mine = j.mine || []; MULTI.shared = j.shared || []; MULTI.canShare = !!j.can_share; }
+    } catch (e) { /* named selections unavailable: the mode still works */ }
+  }
+  async function saveSelections(which, list) {
+    const u = orch("/selections");
+    if (!u) return false;
+    const r = await fetch(u, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ which, selections: list }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { toastErr(T("multi.err." + (j.error_code || "save"), T("multi.err.save", "Sélection non enregistrée"))); return false; }
+    MULTI[which] = j.selections || [];
+    return true;
+  }
+  function setMulti(on) { MULTI.on = on; MULTI.naming = false; if (!on) MULTI.sel = []; render(); }
+  function toggleMember(id) {
+    const i = MULTI.sel.indexOf(id);
+    if (i >= 0) MULTI.sel.splice(i, 1); else MULTI.sel.push(id);
+    render();
+  }
+  // targets = selected items that still exist and that this user may operate
+  function multiTargets() {
+    const all = itemsOf();
+    return MULTI.sel.map((id) => all.find((x) => x.o.id === id)).filter((x) => x && canOperate(x.o.id));
+  }
+  function multiBar(bar) {
+    const t = mk("toggle", div("", bar), { label: T("multi.mode", "SÉLECTION MULTIPLE"), size: "small", value: MULTI.on });
+    t.on("change", (v) => setMulti(!!v));
+    if (!MULTI.on) return;
+    const saved = MULTI.mine.map((x) => ({ x, which: "mine" })).concat(MULTI.shared.map((x) => ({ x, which: "shared" })));
+    if (saved.length) div("ac-multi-k", bar, esc(T("multi.saved", "Sélections")));
+    saved.forEach(({ x, which }) => {
+      const w = div("ac-multi-chip" + (which === "shared" ? " ac-multi-chip--shared" : ""), bar);
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "ac-multi-pick"; b.textContent = x.name;
+      b.title = which === "shared" ? T("multi.shared", "Partagée par la console") : T("multi.mine", "Personnelle");
+      b.addEventListener("click", () => { const ids = itemsOf().map((i) => i.o.id); MULTI.sel = x.members.filter((m) => ids.indexOf(m) >= 0); render(); });
+      w.appendChild(b);
+      if (which === "mine" || MULTI.canShare) {
+        const del = document.createElement("button");
+        del.type = "button"; del.className = "ac-multi-del"; del.textContent = "×";
+        del.setAttribute("aria-label", fmt(T("multi.delete", "Supprimer la sélection {n}"), { n: x.name }));
+        del.addEventListener("click", async () => { if (await saveSelections(which, MULTI[which].filter((y) => y.id !== x.id))) render(); });
+        w.appendChild(del);
+      }
+    });
+    if (MULTI.sel.length && orch("/selections")) {
+      if (!MULTI.naming) {
+        const sv = mk("toggle", div("", bar), { label: "+ " + T("multi.save", "Enregistrer"), mode: "momentary", size: "small" });
+        sv.on("change", (on) => { if (on) { MULTI.naming = true; render(); } });
+      } else {
+        const f = div("ac-multi-name", bar);
+        const inp = document.createElement("input");
+        inp.type = "text"; inp.maxLength = 60; inp.className = "ac-zinput"; inp.placeholder = T("multi.name", "Nom de la sélection");
+        inp.setAttribute("aria-label", T("multi.name", "Nom de la sélection"));
+        f.appendChild(inp);
+        const go = async (which) => {
+          const name = inp.value.trim();
+          if (!name) { inp.focus(); return; }
+          const sel = { id: rid("sel"), name, members: MULTI.sel.slice() };
+          if (await saveSelections(which, MULTI[which].concat([sel]))) { MULTI.naming = false; render(); }
+        };
+        const a = mk("toggle", div("", f), { label: T("multi.save_mine", "Pour moi"), mode: "momentary", size: "small" });
+        a.on("change", (on) => { if (on) go("mine"); });
+        if (MULTI.canShare) {
+          const b2 = mk("toggle", div("", f), { label: T("multi.save_shared", "Pour la console"), mode: "momentary", size: "small" });
+          b2.on("change", (on) => { if (on) go("shared"); });
+        }
+        const c = mk("toggle", div("", f), { label: T("cancel", "Annuler"), mode: "momentary", size: "small" });
+        c.on("change", (on) => { if (on) { MULTI.naming = false; render(); } });
+        requestAnimationFrame(() => inp.focus());
+      }
+    }
+  }
+  // One action applied to every target; `fn(it, base, o)` returns true when it did something.
+  function multiDo(fn) {
+    const ts = multiTargets();
+    let n = 0;
+    ts.forEach((it) => { if (fn(it, baseOf(it), it.o)) n++; });
+    const skipped = MULTI.sel.length - ts.length;
+    if (skipped > 0) toastErr(fmt(T("multi.skipped", "{n} sans droit d'exploitation : ignorée(s)"), { n: skipped }));
+    syncAll();
+    return n;
+  }
+  const clampDb = (v, sp) => Math.max(WIRE_FLOOR, Math.min(sp.max, Math.round(v * 10) / 10));
+  function multiPanel(host) {
+    const ts = multiTargets(), p = div("ac-multi ctl-dense", host);
+    const head = div("ac-multi-head", p);
+    div("ac-multi-n", head, esc(fmt(T("multi.count", "{n} sélectionnée(s)"), { n: MULTI.sel.length })));
+    div("ac-multi-names", head, esc(ts.map((x) => x.o.short || x.o.label || x.o.id).join(" · ")));
+    if (!MULTI.sel.length) { div("ac-multi-hint", p, esc(T("multi.hint", "Touchez les numéros des tranches à ajouter à la sélection."))); return; }
+    const clr = mk("toggle", div("ac-multi-clr", head), { label: T("multi.clear", "Tout désélectionner"), mode: "momentary", size: "small" });
+    clr.on("change", (on) => { if (on) { MULTI.sel = []; render(); } });
+    const groups = div("ac-multi-groups", p);
+    const group = (title) => { const g = div("ac-multi-g", groups); div("ac-multi-gt", g, esc(title)); return div("ac-multi-gb", g); };
+    const btn = (host2, label, tone, fn) => { const b = mk("toggle", div("", host2), { label, mode: "momentary", tone }); b.on("change", (on) => { if (on) fn(); }); };
+    const mute = (on) => multiDo((it, base, o) => {
+      const m = elOf(o, "mute"); if (!m) return false;
+      setAt(DOC, base + ".chain." + m.id + ".params.on", on); mutePending[o.id] = Date.now();
+      post("/mute", { id: o.id, on }).then((r) => { if (writeRefused(r)) fetchDoc(true); else if (!r.ok) { toastErr(T("err.mute", "Mute refusé")); fetchDoc(true); } });
+      return true;
+    });
+    let g = group(T("multi.g.cut", "COUPURE"));
+    btn(g, FIXED_LABEL("mute").toUpperCase(), "danger", () => mute(true));
+    btn(g, T("multi.unmute", "Rétablir"), null, () => mute(false));
+    const lb = listenBus();
+    if (lb) {
+      g = group(T("multi.g.listen", "ÉCOUTE"));
+      const pfl = (on) => multiDo((it, base, o) => { if (it.t !== "strip" && ["group", "master", "aux", "matrix"].indexOf(o.kind) < 0) return false;
+        const pth = soloPath(lb, o.id); setAt(DOC, pth, on); sendSet(pth, on); return true; });
+      btn(g, "PFL", "warn", () => pfl(true));
+      btn(g, T("multi.unpfl", "Retirer PFL"), null, () => pfl(false));
+    }
+    if (ts.some((x) => x.t === "strip")) {
+      g = group(T("multi.g.input", "ENTRÉE"));
+      const ab = (v) => multiDo((it, base) => { if (it.t !== "strip") return false; setAt(DOC, base + ".input_active", v); sendSet(base + ".input_active", v); return true; });
+      btn(g, T("multi.all_a", "Toutes sur A"), "ok", () => ab("a"));
+      btn(g, T("multi.all_b", "Toutes sur B"), null, () => ab("b"));
+    }
+    if (ts.some((x) => x.o.gen)) {
+      g = group(T("multi.g.ident", "IDENTIFIER"));
+      const gen = (sig) => multiDo((it, base, o) => {
+        if (!o.gen) return false;
+        if (sig) { setAt(DOC, base + ".gen.sig", sig); sendSet(base + ".gen.sig", sig); if (sig === "voice") identPush(o.id, true); }
+        setAt(DOC, base + ".gen.on", !!sig); sendSet(base + ".gen.on", !!sig);
+        return true;
+      });
+      btn(g, T("multi.gen_tone", "GÉN 1 kHz"), "warn", () => gen("tone"));
+      if (TTS_OK !== false) btn(g, T("multi.gen_voice", "Voix"), null, () => gen("voice"));
+      btn(g, T("multi.gen_off", "Couper"), null, () => gen(null));
+    }
+    g = group(T("multi.g.level", "NIVEAU · RELATIF"));
+    const lvl = (d) => multiDo((it, base, o) => {
+      const f = elOf(o, "fader"); if (!f) return false;
+      const pth = base + ".chain." + f.id + ".params.gain_db", cur = getAt(DOC, pth);
+      if (typeof cur !== "number" || cur <= WIRE_FLOOR) return false;     // −∞ stays −∞: a relative move never opens a closed fader
+      const v = clampDb(cur + d, SP_FADER); setAt(DOC, pth, v); sendSet(pth, v); return true;
+    });
+    [-3, -1, 1, 3].forEach((d) => btn(g, (d > 0 ? "+" : "−") + Math.abs(d) + " dB", null, () => lvl(d)));
+    (DOC.buses || []).filter((b) => b.kind === "aux").forEach((b) => {
+      if (!ts.some((x) => (x.o.sends || []).some((q) => q.bus === b.id))) return;
+      g = group(fmt(T("multi.g.send", "DÉPART {b} · RELATIF"), { b: (b.label || b.id).toUpperCase() }));
+      const snd = (d) => multiDo((it, base, o) => {
+        const x = (o.sends || []).find((q) => q.bus === b.id); if (!x) return false;
+        const pth = base + ".sends." + x.id + ".level_db", cur = getAt(DOC, pth);
+        if (typeof cur !== "number" || cur <= WIRE_FLOOR) return false;
+        const v = clampDb(cur + d, SP_SEND); setAt(DOC, pth, v); sendSet(pth, v); return true;
+      });
+      [-3, 3].forEach((d) => btn(g, (d > 0 ? "+" : "−") + Math.abs(d) + " dB", null, () => snd(d)));
+    });
   }
 
   // ─── One row's cell for one strip / bus ──────────────────────────────────────────────────────
@@ -4061,6 +4226,7 @@
     fetchMe();
     ttsCheck();
     loadLayouts().then(() => { if (alive) render(); });
+    loadSelections().then(() => { if (alive && MULTI.on) render(); });
     window.addEventListener("resize", onResize);
     poll();
   }
