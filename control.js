@@ -2585,6 +2585,13 @@
     CURDIS = false;
   }
 
+  // « Ordre du signal » : order and structure, not the place to tune a processor (operator's decision,
+  // 2026-10-14/17) — this opens the strip panel of the Console view on the right section.
+  function ficheLink(host, o, section) {
+    const b = BC().create("toggle", div("ac-pctl", host), { label: T("chain.to_fiche", "Régler dans la fiche") + " ↗", mode: "momentary", size: "small", tone: "ok" });
+    CTLS.push(b);
+    b.on("change", (on) => { if (!on) return; DOCK_OPEN = true; FICHE.jump = section; setView("console", o.id); });
+  }
   function renderPanel(it, host) {
     const o = it.o, base = baseOf(it);
     const panel = div("ac-panel", host);
@@ -2610,31 +2617,13 @@
       const pb = base + ".chain." + e.id + ".params";
       if (mod) {
         bindParam("toggle", div("ac-pctl", ctl), { label: T("in", "IN"), size: "small", tone: "ok" }, pb + ".bypass", SP_IN);
+        // NOT the place to tune a compressor or an EQ (operator's decision): only what is structure stays here
         const spec = MODS[e.type];
-        if (!spec) { div("", ctl, esc(T("no_editor", "Pas d'éditeur pour ce module."))); return; }
-        if (spec.bands) {
-          spec.bands.forEach((band) => {
-            const g = div("ac-band", ctl);
-            div("ac-sec", g, esc(T("band", "Bande") + " " + band.slice(1)));
-            spec.params.forEach((sp) => {
-              const path = pb + "." + band + "." + sp.k;
-              if (sp.k === "enabled") return;
-              if (sp.k === "freq") {
-                // frequency + integrated push = band enabled
-                const on = !!getAt(DOC, pb + "." + band + ".enabled");
-                const kn = mk("knob", div("ac-pctl", g), knobOpts(sp, { label: specLabel(sp), push: { value: on }, value: getAt(DOC, path) }));
-                kn.on("input", (v) => sendSet(path, v));
-                kn.on("push", (v) => sendSet(pb + "." + band + ".enabled", v));
-                SYNC.push(() => { if (writing(path)) return; const v = getAt(DOC, path); if (v !== undefined) kn.set(v);
-                  const en = getAt(DOC, pb + "." + band + ".enabled"); if (en !== undefined && !writing(pb + "." + band + ".enabled")) kn.setPush(!!en); });
-              } else paramControl(div("ac-pctl", g), path, sp, {});
-            });
-          });
-        } else {
-          spec.params.forEach((sp) => paramControl(div("ac-pctl", ctl), pb + "." + sp.k, sp, {}));
-        }
-        if (e.type === "delay" || e.type === "limiter")
-          div("ac-panel-note", ctl, esc(T("structural_note", "Ce réglage change une latence : il passe par une modification de structure (validation puis application).")));
+        const structural = spec ? spec.params.filter((sp) => sp.structural || e.type === "gain") : [];   // gain / polarity: no panel section, kept here
+        structural.forEach((sp) => paramControl(div("ac-pctl", ctl), pb + "." + sp.k, sp, {}));
+        if (structural.some((sp) => sp.structural)) div("ac-panel-note", ctl, esc(T("structural_note", "Ce réglage change une latence : il passe par une modification de structure (validation puis application).")));
+        if (e.type !== "gain" && e.type !== "delay") ficheLink(ctl, o, ["eq4", "filter"].indexOf(e.type) >= 0 ? "eq" : "dyn");
+        if (e.type !== "gain" && e.type !== "delay") div("ac-panel-note", ctl, esc(T("chain.settings_in_fiche", "Les réglages du traitement se font dans la fiche de la tranche (vue Console).")));
       } else if (e.kind === "trim") paramControl(div("ac-pctl", ctl), pb + ".gain_db", SP_TRIM, {});
       else if (e.kind === "pan") bindParam("knob", div("ac-pctl", ctl), knobOpts(SP_PAN, { label: FIXED_LABEL("pan"), zero: 0 }), pb + ".pos", SP_PAN);
       else if (e.kind === "fader") bindParam("fader", div("ac-pctl ac-pctl--wide", ctl), { orientation: "horizontal", min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: FIXED_LABEL("fader") }, pb + ".gain_db", SP_FADER);

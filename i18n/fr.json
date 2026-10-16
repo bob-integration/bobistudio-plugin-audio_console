@@ -533,6 +533,8 @@
   "plugin.audio_console.ident.err_tts_missing": "Service de synthèse vocale absent",
   "plugin.audio_console.ident.err_no_address": "Adresse de la console introuvable",
   "plugin.audio_console.lay.layout": "Disposition",
+  "plugin.audio_console.chain.to_fiche": "Régler dans la fiche",
+  "plugin.audio_console.chain.settings_in_fiche": "Les réglages du traitement se font dans la fiche de la tranche (vue Console).",
   "plugin.audio_console.vca.none": "— aucun",
   "plugin.audio_console.vca.member_of": "Membre du VCA {v}",
   "plugin.audio_console.vca.mute_safe": "Mute Safe",

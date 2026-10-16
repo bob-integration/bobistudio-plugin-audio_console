@@ -1,6 +1,11 @@
 {
-  "version": "0.4.37",
+  "version": "0.4.38",
   "changelog": [
+    {
+      "version": "0.4.38",
+      "date": "2026-10-17",
+      "notes": "Ordre du signal : ce n'est plus l'endroit où l'on règle un traitement (décision de l'exploitant). Sélectionner un module (EQ, filtre, compresseur, gate, limiteur) n'offre plus que l'ordre et les actions annexes — avancer, reculer, retirer, IN — plus ses réglages de STRUCTURE (anticipation, retard) et « Régler dans la fiche ↗ » qui ouvre la fiche de la tranche sur la bonne section. Éléments fixes, départs, inserts, entrées : inchangés."
+    },
     {
       "version": "0.4.37",
       "date": "2026-10-17",
