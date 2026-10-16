@@ -2585,13 +2585,6 @@
     CURDIS = false;
   }
 
-  // « Ordre du signal » : order and structure, not the place to tune a processor (operator's decision,
-  // 2026-10-14/17) — this opens the strip panel of the Console view on the right section.
-  function ficheLink(host, o, section) {
-    const b = BC().create("toggle", div("ac-pctl", host), { label: T("chain.to_fiche", "Régler dans la fiche") + " ↗", mode: "momentary", size: "small", tone: "ok" });
-    CTLS.push(b);
-    b.on("change", (on) => { if (!on) return; DOCK_OPEN = true; FICHE.jump = section; setView("console", o.id); });
-  }
   function renderPanel(it, host) {
     const o = it.o, base = baseOf(it);
     const panel = div("ac-panel", host);
@@ -2622,8 +2615,6 @@
         const structural = spec ? spec.params.filter((sp) => sp.structural || e.type === "gain") : [];   // gain / polarity: no panel section, kept here
         structural.forEach((sp) => paramControl(div("ac-pctl", ctl), pb + "." + sp.k, sp, {}));
         if (structural.some((sp) => sp.structural)) div("ac-panel-note", ctl, esc(T("structural_note", "Ce réglage change une latence : il passe par une modification de structure (validation puis application).")));
-        if (e.type !== "gain" && e.type !== "delay") ficheLink(ctl, o, ["eq4", "filter"].indexOf(e.type) >= 0 ? "eq" : "dyn");
-        if (e.type !== "gain" && e.type !== "delay") div("ac-panel-note", ctl, esc(T("chain.settings_in_fiche", "Les réglages du traitement se font dans la fiche de la tranche (vue Console).")));
       } else if (e.kind === "trim") paramControl(div("ac-pctl", ctl), pb + ".gain_db", SP_TRIM, {});
       else if (e.kind === "pan") bindParam("knob", div("ac-pctl", ctl), knobOpts(SP_PAN, { label: FIXED_LABEL("pan"), zero: 0 }), pb + ".pos", SP_PAN);
       else if (e.kind === "fader") bindParam("fader", div("ac-pctl ac-pctl--wide", ctl), { orientation: "horizontal", min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: FIXED_LABEL("fader") }, pb + ".gain_db", SP_FADER);

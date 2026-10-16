@@ -1,6 +1,11 @@
 {
-  "version": "0.4.38",
+  "version": "0.4.39",
   "changelog": [
+    {
+      "version": "0.4.39",
+      "date": "2026-10-17",
+      "notes": "Ordre du signal : bouton « Régler dans la fiche » retiré (demande de l'exploitant) ; un module sélectionné garde l'ordre, IN et ses réglages de structure."
+    },
     {
       "version": "0.4.38",
       "date": "2026-10-17",
