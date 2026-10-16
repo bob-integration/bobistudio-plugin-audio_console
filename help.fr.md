@@ -37,6 +37,16 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   son nom court ou un texte libre (français ou anglais). La synthèse est faite par le service OPTIONNEL
   « Synthèse vocale » de l'orchestrateur (Réglages → Synthèse vocale → Installer) ; sans lui, l'option est
   signalée comme non installée. Le clip est mis en cache et renvoyé tout seul après un redémarrage de la console.
+- Vue Console — dispositions : une disposition choisit les rangées affichées et leur ordre, la largeur des tranches
+  et, pour l'égaliseur et la dynamique, les ÉLÉMENTS montrés (marche/arrêt, mini-courbe, gain / fréquence / Q d'une
+  bande, seuil, rapport, réduction de gain…) en rotatif ou en valeur. Trois sont fournies (Standard, Son plateau,
+  Téléphone) ; « Dispositions… » pour créer les siennes ou, avec le droit `console.build`, les partager à toute la
+  console. « Auto » prend celle dont les bornes contiennent la largeur de l'écran ; le choix est retenu par ce navigateur.
+- Vue Console — fiche de tranche : toucher le NUMÉRO en bas d'une tranche (ou son nom) la sélectionne et ouvre sa
+  fiche à droite (◀ ▶ pour passer à la voisine, ⟩ pour replier) : entrée A/B et gains, générateur, courbe de
+  l'égaliseur — calculée avec les formules des filtres du moteur — avec une poignée par bande à faire glisser
+  (horizontal : fréquence, vertical : gain), onglets de bande, type et rotatifs ; pour chaque compresseur, gate et
+  limiteur : courbe de transfert, réduction de gain et ses dernières secondes, rotatifs ; départs, inserts, MUTE / PFL / ORDRE.
 - Générateur en surimpression (vue Console : « GÉN » ; vue détaillée : signal 1 kHz ou bruit rose, niveau) :
   sur une TRANCHE il remplace son entrée et traverse traitements et fader ; sur un BUS (master, groupe,
   aux, matrice) il remplace sa sortie, après sa chaîne, à niveau fixe. Le câblage reste en place : on

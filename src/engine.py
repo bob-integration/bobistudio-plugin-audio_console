@@ -37,7 +37,7 @@ Conventions
   × gain d'atténuation (dim_db si `talk`) + ordre × level_db, APRÈS la soustraction, la chaîne de sortie
   et le retard d'alignement (l'ordre n'est jamais retardé ni traité), juste avant le témoin « over ».
   Mono → stéréo : loi centrale −3 dB comme partout. Pas de source câblée : aucune opération (silence).
-- Mesures par canal : slot de 13 doubles, cf. SLOT_N.
+- Mesures par canal : slot de 16 doubles, cf. SLOT_N.
 - Verrou : `process` et `set` se sérialisent (le C relâche le GIL ; un coefficient modifié en
   cours d'appel serait lu déchiré).
 
@@ -76,8 +76,9 @@ WEB_FLOW = "@web_talkback"                      # flux d'entrée fictif de l'ord
 VOICE_PREFIX = "@voice:"                        # flux fictif de l'identification vocale d'un nœud (runtime : clip en boucle)
 GEN_SEL = {"tone": 0.0, "pink": 1.0, "voice": 2.0}
 MONO_K = float(np.float32(2.0 ** -0.5))         # moniteur MONO : (L+R)·k, loi −3 dB du moteur
-PLAN_ABI = 5                                    # doit égaler dsp_plan_abi_version() du .so
-SLOT_N = 13        # slot de mesure : 0 crête, 1 Σ², 2 n, 3 GR, 4 gate, 5-6 crête/canal, 7-8 Σ²/canal, 9-10 GR/canal, 11-12 gate/canal
+PLAN_ABI = 6                                    # doit égaler dsp_plan_abi_version() du .so
+SLOT_N = 16        # slot de mesure : 0 crête, 1 Σ², 2 n, 3 GR comp, 4 gate, 5-6 crête/canal, 7-8 Σ²/canal, 9-10 GR comp/canal,
+                   # 11-12 gate/canal, 13 GR limiteur, 14-15 GR limiteur/canal (séparé du compresseur depuis l'ABI 6)
 OP_DTYPE = np.dtype([("i", np.int32, 8), ("d", np.float64, 2), ("p", np.uint64, 6)])   # 96 octets
 (OP_INPUT, OP_GEN_TONE, OP_GEN_PINK, OP_GAIN, OP_PAN, OP_BIQUAD, OP_EQ4, OP_COMP, OP_GATE,
  OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER,
@@ -638,8 +639,8 @@ class Plan:
                 if slot is not None and live():
                     for c, s_ in enumerate(sts):
                         v = -20.0 * math.log10(max(s_[3], 1e-9))
-                        slot[3] = max(slot[3], v)
-                        slot[9 + c] = max(slot[9 + c], v)
+                        slot[13] = max(slot[13], v)
+                        slot[14 + c] = max(slot[14 + c], v)
             ops.append(Op("limiter", run, nch, key,
                           lambda: [_row(OP_LIMITER, (L, c), (), (cur.p[c], pp, sp[c],
                                                                 _addr(slot) if slot is not None else 0, wet_p()))
@@ -1604,8 +1605,11 @@ class Plan:
                 pk = [_dbfs(lv[5 + c]) for c in range(lnch)]
                 rm = [_dbfs(math.sqrt(lv[7 + c] / n) if n else 0.0) for c in range(lnch)]
                 chs = range(nch)                          # réduction de gain : toujours le slot de la tranche
+                # gr_db : réduction la plus forte, compresseur OU limiteur (champ historique) ;
+                # comp_db / lim_db : chacun séparément, pour les courbes de la fiche
                 m = {"peak_db": max(pk), "rms_db": max(rm), "peak_db_ch": pk, "rms_db_ch": rm,
-                     "gr_db": sl[3], "gr_db_ch": [float(sl[9 + c]) for c in chs],
+                     "gr_db": max(sl[3], sl[13]), "gr_db_ch": [float(max(sl[9 + c], sl[14 + c])) for c in chs],
+                     "comp_db": float(sl[3]), "lim_db": float(sl[13]),
                      "gate_db": sl[4], "gate_db_ch": [float(sl[11 + c]) for c in chs]}
                 if kind == "talkback":
                     out["talkback"] = dict(m, missing_blocks=int(self.states["missing:talkback"][1][0]))

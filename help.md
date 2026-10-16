@@ -36,6 +36,16 @@ ordered processing chains), applied live without cutting existing outputs.
   free text (French or English) in a loop. Synthesis is done by the orchestrator's OPTIONAL « Speech
   synthesis » service (Settings → Speech synthesis → Install); without it, the option says it is not
   installed. The clip is cached and sent again by itself after a console restart.
+- Console view — layouts: a layout picks the rows shown and their order, the strip width and, for the equaliser and
+  the dynamics, the ELEMENTS shown (on/off, mini curve, a band's gain / frequency / Q, threshold, ratio, gain
+  reduction…) as a knob or a value. Three are built in (Standard, Stage sound, Phone); « Layouts… » to make your
+  own or, with the `console.build` permission, share them with the whole console. « Auto » takes the one whose bounds
+  hold the screen width; the choice is remembered by this browser.
+- Console view — strip panel: touching a strip's NUMBER at the bottom (or its name) selects it and opens its panel on
+  the right (◀ ▶ for the neighbour, ⟩ to fold): input A/B and gains, generator, the equaliser curve — computed with
+  the engine's own filter formulas — with one handle per band to drag (horizontal: frequency, vertical: gain), band
+  tabs, type and knobs; for each compressor, gate and limiter: transfer curve, gain reduction and its last seconds,
+  knobs; sends, inserts, MUTE / PFL / TALKBACK.
 - Generator overlay (Console view: « GEN »; detailed view: 1 kHz tone or pink noise, level): on a STRIP it
   replaces the input and goes through processing and fader; on a BUS (master, group, aux, matrix) it
   replaces the output, after the chain, at a fixed level. The wiring stays in place: identify a strip or a

@@ -1,6 +1,11 @@
 {
-  "version": "0.4.24",
+  "version": "0.4.25",
   "changelog": [
+    {
+      "version": "0.4.25",
+      "date": "2026-10-16",
+      "notes": "Vue Console : DISPOSITIONS et FICHE de tranche. Une disposition choisit les rangées affichées, leur ordre, la largeur des tranches et, pour l'égaliseur et la dynamique, les ÉLÉMENTS montrés (marche/arrêt, mini-courbe, gain / fréquence / Q d'une bande, seuil, rapport, réduction de gain…) et leur forme (rotatif ou valeur). Trois dispositions fournies (Standard, Son plateau, Téléphone) ; les siennes et celles partagées par la console sont enregistrées par l'orchestrateur (`/api/console-zones/<vmid>/layouts`, partager = `console.build`) ; choix automatique selon la largeur de l'écran. Le NUMÉRO en bas de tranche sélectionne (cible de 44 px). La sélection ouvre la fiche en panneau latéral : entrée A/B et gains, générateur, courbe d'égaliseur EXACTE (formules des filtres du moteur) avec une poignée par bande à faire glisser, onglets de bande, type et rotatifs ; courbe de transfert de chaque compresseur / gate / limiteur, réduction de gain et son historique ; départs ; inserts ; MUTE / PFL / ORDRE. Moteur : la réduction du limiteur est mesurée à part de celle du compresseur (`comp_db`, `lim_db` ; `gr_db` = la plus forte, inchangé ; ABI du noyau 6)."
+    },
     {
       "version": "0.4.24",
       "date": "2026-10-15",

@@ -241,10 +241,10 @@
   }
 
   // ─── Registries for the current rendering ──────────────────────────────────────────────────
-  let CTLS = [], SYNC = [], METERS = [], READS = [], TEXTS = [];
+  let CTLS = [], SYNC = [], METERS = [], READS = [], TEXTS = [], GRAPHS = [];   // GRAPHS: redrawn at each /state
   function resetRegistries() {
     CTLS.forEach((c) => { try { c.destroy(); } catch (e) { /* already gone */ } });
-    CTLS = []; SYNC = []; METERS = []; READS = []; TEXTS = [];
+    CTLS = []; SYNC = []; METERS = []; READS = []; TEXTS = []; GRAPHS = [];
   }
   function mk(kind, host, opts) {
     const inst = BC().create(kind, host, opts);
@@ -492,7 +492,7 @@
     ELV.innerHTML = "";
     CURDIS = false;
     if (VIEW === "config" && PUBLIC) VIEW = "console";
-    if (VIEW === "chain") renderChain(ELV, false); else if (VIEW === "detail") renderDetail();
+    if (VIEW === "chain") renderChain(ELV); else if (VIEW === "detail") renderDetail();
     else if (VIEW === "config") renderConfig(); else renderCompact();
     renderZones();
     renderMonitor();
@@ -723,22 +723,42 @@
   // editor of that ONE strip) above the grid.
   let focusId = null;
   const pickItem = (id) => { CUR = id; SEL = null; render(); };
-  function openModule(id, modId) { CUR = id; SEL = { kind: "block", id: modId }; DOCK_OPEN = true; render(); }
 
   function renderCompact() {
     const auxes = (DOC.buses || []).filter((b) => b.kind === "aux");
     const lbus = listenBus(), hasTalk = (DOC.strips || []).some((x) => x.mixminus_out);
-    const rows = ["label", "trim", "hpf", "eq", "comp", "gate"].concat(auxes.map(() => "aux"), ["pan", "mute"],
-      lbus ? ["pfl"] : [], hasTalk ? ["talk"] : [], ["gen", "fader", "num"]);
+    const L = activeLayout();
+    lastLayId = L.id;
+    // the layout's rows, expanded against THIS document: one row per aux bus, a send row only if
+    // its bus exists, PFL / talkback rows only where they mean something
+    const rows = [];
+    L.rows.forEach((r) => {
+      if (!ROW_KINDS[r.k]) return;                                   // newer vocabulary: skipped
+      if (r.k === "auxes") auxes.forEach((a) => rows.push({ k: "send", o: a.id }));
+      else if (r.k === "send") { if ((DOC.buses || []).some((b) => b.id === r.o)) rows.push(r); }
+      else if (r.k === "pfl") { if (lbus) rows.push(r); }
+      else if (r.k === "talk") { if (hasTalk) rows.push(r); }
+      else rows.push(r);
+    });
     renderListenBar();
-    if (CUR && findItem(CUR)) renderDock();
-    const scroll = div("ac-cm-scroll", ELV);
-    const grid = div("ac-cm ctl-dense ctl-tight", scroll);
+    const bar = div("ac-laybar", ELV);
+    const lsel = mk("buttons", div("", bar), { label: T("lay.layout", "Disposition"), value: layChoice() === "auto" ? "auto" : L.id,
+      options: [{ value: "auto", label: T("lay.auto_short", "Auto") + " · " + layName(L) }].concat(layAll().map((l) => ({ value: l.id, label: layName(l) }))) });
+    lsel.on("change", (v) => { if (v) setLayChoice(v); });
+    if (!PUBLIC) {
+      const eb = mk("toggle", div("", bar), { label: T("lay.edit", "Dispositions…"), mode: "momentary", size: "small" });
+      eb.on("change", (on) => { if (on) openLayoutEditor(); });
+    }
+    if (LAY.edit) { renderLayoutEditor(ELV); return; }
+    const wrap = div("ac-cw", ELV);
+    const scroll = div("ac-cm-scroll", wrap);
+    const grid = div("ac-cm ac-cm--" + (L.width || "normal") + " ctl-dense ctl-tight", scroll);
     grid.style.setProperty("--ac-rows", rows.length);
     const lg = div("ac-st ac-st--legend", grid);
-    const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau"), pfl: "PFL", talk: T("legend.talk", "Ordre"), gen: T("legend.gen", "Générateur") };
-    rows.forEach((r, i) => {
-      const t = r === "aux" ? busLabel(auxes[i - 6].id) : (LG[r] || "");
+    const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau"), pfl: "PFL",
+      talk: T("legend.talk", "Ordre"), gen: T("legend.gen", "Générateur"), input: T("legend.input", "Entrée"), eq: T("legend.eq", "EQ"), dyn: T("legend.dyn", "Dynamique") };
+    rows.forEach((r) => {
+      const t = r.k === "send" ? busLabel(r.o) : (LG[r.k] || "");
       const c = div("ac-cell ac-lg", lg, esc(t)); if (t) c.title = t;
     });
     const list = itemsOf();
@@ -747,84 +767,90 @@
       CURDIS = !canOperate(o.id);
       const col = div("ac-st ac-st--" + it.t + (o.id === CUR ? " sel" : "") + (CURDIS ? " ac-st--dim" : "") + (it.t === "bus" && list[n - 1] && list[n - 1].t === "strip" ? " ac-st--first-bus" : ""), grid);
       col.dataset.id = o.id;
-      const cell = (cls) => div("ac-cell" + (cls ? " " + cls : ""), col);
-      // label + input
-      const lc = cell("ac-cell--label");
-      const lb = document.createElement("button");
-      lb.type = "button"; lb.className = "ac-st-label"; lb.dataset.id = o.id;
-      const sub = it.t === "strip" ? ((o.input && o.input.flow) || (o.input && o.input.kind === "generator" ? T("generator", "Générateur") : "")) : busKindLabel(o.kind);
-      lb.textContent = o.label || o.id; lb.title = (o.label || o.id) + (sub ? " · " + sub : "");
-      lb.addEventListener("click", () => pickItem(o.id));
-      lb.addEventListener("keydown", (ev) => {
-        if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
-        ev.preventDefault();
-        const i = list.findIndex((x) => x.o.id === o.id) + (ev.key === "ArrowLeft" ? -1 : 1);
-        if (i >= 0 && i < list.length) { focusId = list[i].o.id; pickItem(list[i].o.id); }
-      });
-      lc.appendChild(lb);
-      div("ac-st-sub", lc, esc(sub)).title = sub;
-      zoneMarker(lc, o.id);
-      // trim
-      const tr = cell(), trim = elOf(o, "trim");
-      if (trim) bindParam("knob", div("", tr), knobOpts(SP_TRIM, { label: "" }), base + ".chain." + trim.id + ".params.gain_db", SP_TRIM);
-      // filter
-      const hc = cell(), flt = (o.chain || []).find((e) => e.kind === "module" && e.type === "filter");
-      if (flt) bindModuleKnob(div("", hc), base, flt, MODS.filter.params[1], "");
-      // EQ / COMP / GATE chips
-      [["eq4", "EQ"], ["comp", "COMP"], ["gate", "GATE"]].forEach(([type, txt]) => {
-        const cc = cell("ac-cell--chip"), m = (o.chain || []).find((e) => e.kind === "module" && e.type === type);
-        if (!m) return;
-        // latched chip = module "in" (pressed) / bypassed (released); the click also opens the dock on it
-        const bp = base + ".chain." + m.id + ".params.bypass";
-        const ch = bindParam("toggle", div("", cc), { label: txt, size: "small", tone: "ok" }, bp, SP_IN);
-        ch.on("change", () => { CUR = o.id; SEL = { kind: "block", id: m.id }; DOCK_OPEN = true; setTimeout(render, 150); });
-        if (type !== "eq4") {
-          const g = mk("grmeter", div("", cc), { orientation: "horizontal", max: 20, readout: false, ticks: [] });
-          METERS.push({ inst: g, kind: it.t, id: o.id, field: type === "gate" ? "gate_db" : "gr_db", gr: true });
-        }
-      });
-      // one send row per aux bus
-      auxes.forEach((a) => {
-        const ac = cell(), x = (o.sends || []).find((q) => q.bus === a.id);
-        if (x) bindSend(div("", ac), base, x, "");
-      });
-      // pan, mute
-      const pc = cell(), pan = elOf(o, "pan");
-      if (pan) bindParam("knob", div("", pc), knobOpts(SP_PAN, { label: "", zero: 0 }), base + ".chain." + pan.id + ".params.pos", SP_PAN);
-      const mc = cell(), mute = elOf(o, "mute");
-      if (mute) {
-        const mp = base + ".chain." + mute.id + ".params.on";
-        const m = mk("toggle", div("", mc), { label: FIXED_LABEL("mute").toUpperCase(), tone: "danger", size: "small", value: !!getAt(DOC, mp) });
-        m.on("change", (on) => { if (PUBLIC) return; setAt(DOC, mp, on); mutePending[o.id] = Date.now();
-          post("/mute", { id: o.id, on }).then((r) => { if (writeRefused(r)) fetchDoc(true); else if (!r.ok) { toastErr(T("err.mute", "Mute refusé")); fetchDoc(true); } }); });
-        SYNC.push(() => { if (Date.now() - (mutePending[o.id] || 0) < 800) return; const v = getAt(DOC, mp); if (v !== undefined) m.set(!!v); });
-      }
-      if (lbus) {
-        const pc2 = cell();
-        if (it.t === "strip" || ["group", "master", "aux", "matrix"].indexOf(o.kind) >= 0)
-          bindSolo(div("", pc2), lbus, o.id, { label: "PFL", tone: "warn", size: "small" });
-      }
-      if (hasTalk) {
-        const tc = cell();
-        if (o.mixminus_out) bindMomentary(div("", tc), base + ".mixminus_out.talk", { label: T("talkback", "ORDRE"), tone: "warn", size: "small", needsTalk: true });
-      }
-      // generator overlay: identify a strip / a feed in one gesture, the wiring stays in place
-      const gc = cell();
-      if (o.gen) bindFlag(div("", gc), base + ".gen.on", { label: T("gen.short", "GÉN"), tone: "warn", size: "small" }, null);
-      // fader + meter side by side
-      const fc = cell("ac-cell--fader"), fad = elOf(o, "fader");
-      const fr = div("ac-fm", fc);
-      METERS.push({ inst: mk("meter", div("ac-fm-meter", fr), { channels: o.width === 2 ? 2 : 1, floor: -60, ceil: 0, warnAt: -12, errAt: -3, readout: false, holdMs: 1500,
-        label: T("meter", "Niveau") }), kind: it.t, id: o.id });
-      const fh = div("ac-fm-fader", fr);
-      if (fad) bindParam("fader", fh, { min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: "", ticks: [10, 0, -10, -30, -Infinity] },
-        base + ".chain." + fad.id + ".params.gain_db", SP_FADER);
-      const nc = cell("ac-cell--num");
-      nc.textContent = it.t === "strip" ? String(n + 1) : busKindLabel(o.kind);
-      nc.title = o.id;
+      rows.forEach((r) => compactCell(div("ac-cell" + (CELL_CLS[r.k] ? " " + CELL_CLS[r.k] : ""), col), r, it, n, list, lbus));
     });
     CURDIS = false;
     if (!list.length) div("ac-empty", scroll, esc(T("empty", "La console est vide.")));
+    if (CUR && findItem(CUR) && DOCK_OPEN) renderFiche(div("ac-cw-side", wrap));
+  }
+  const CELL_CLS = { name: "ac-cell--label", eq: "ac-cell--chip", dyn: "ac-cell--chip", fader: "ac-cell--fader", num: "ac-cell--num" };
+  // Selecting = touching the strip's NUMBER (at the bottom, under the thumb) or its name.
+  function selectStrip(id) { CUR = id; DOCK_OPEN = true; SEL = null; render(); }
+  function compactCell(c, r, it, n, list, lbus) {
+    const o = it.o, base = baseOf(it);
+    switch (r.k) {
+      case "name": {
+        const lb = document.createElement("button");
+        lb.type = "button"; lb.className = "ac-st-label"; lb.dataset.id = o.id;
+        const sub = it.t === "strip" ? ((o.input && o.input.flow) || (o.input && o.input.kind === "generator" ? T("generator", "Générateur") : "")) : busKindLabel(o.kind);
+        lb.textContent = o.label || o.id; lb.title = (o.label || o.id) + (sub ? " · " + sub : "");
+        lb.addEventListener("click", () => selectStrip(o.id));
+        lb.addEventListener("keydown", (ev) => {
+          if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+          ev.preventDefault();
+          const i = list.findIndex((x) => x.o.id === o.id) + (ev.key === "ArrowLeft" ? -1 : 1);
+          if (i >= 0 && i < list.length) { focusId = list[i].o.id; selectStrip(list[i].o.id); }
+        });
+        c.appendChild(lb);
+        div("ac-st-sub", c, esc(sub)).title = sub;
+        zoneMarker(c, o.id);
+        return;
+      }
+      case "input":
+        if (it.t === "strip" && o.input) bindParam("buttons", div("", c), { label: "", value: "a", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] },
+          base + ".input_active", { k: "input_active", type: "enum" });
+        return;
+      case "trim": { const trim = elOf(o, "trim");
+        if (trim) bindParam("knob", div("", c), knobOpts(SP_TRIM, { label: "" }), base + ".chain." + trim.id + ".params.gain_db", SP_TRIM);
+        return; }
+      case "hpf": { const flt = modOf(o, "filter");
+        if (flt) bindModuleKnob(div("", c), base, flt, MODS.filter.params[1], "");
+        return; }
+      case "eq": case "dyn": itemCell(c, it, base, r); return;
+      case "send": { const x = (o.sends || []).find((q) => q.bus === r.o);
+        if (x) bindSend(div("", c), base, x, "");
+        return; }
+      case "pan": { const pan = elOf(o, "pan");
+        if (pan) bindParam("knob", div("", c), knobOpts(SP_PAN, { label: "", zero: 0 }), base + ".chain." + pan.id + ".params.pos", SP_PAN);
+        return; }
+      case "mute": { const mute = elOf(o, "mute");
+        if (!mute) return;
+        const mp = base + ".chain." + mute.id + ".params.on";
+        const m = mk("toggle", div("", c), { label: FIXED_LABEL("mute").toUpperCase(), tone: "danger", size: "small", value: !!getAt(DOC, mp) });
+        m.on("change", (on) => { if (PUBLIC) return; setAt(DOC, mp, on); mutePending[o.id] = Date.now();
+          post("/mute", { id: o.id, on }).then((rr) => { if (writeRefused(rr)) fetchDoc(true); else if (!rr.ok) { toastErr(T("err.mute", "Mute refusé")); fetchDoc(true); } }); });
+        SYNC.push(() => { if (Date.now() - (mutePending[o.id] || 0) < 800) return; const v = getAt(DOC, mp); if (v !== undefined) m.set(!!v); });
+        return; }
+      case "pfl":
+        if (it.t === "strip" || ["group", "master", "aux", "matrix"].indexOf(o.kind) >= 0)
+          bindSolo(div("", c), lbus, o.id, { label: "PFL", tone: "warn", size: "small" });
+        return;
+      case "talk":
+        if (o.mixminus_out) bindMomentary(div("", c), base + ".mixminus_out.talk", { label: T("talkback", "ORDRE"), tone: "warn", size: "small", needsTalk: true });
+        return;
+      case "gen":
+        if (o.gen) bindFlag(div("", c), base + ".gen.on", { label: T("gen.short", "GÉN"), tone: "warn", size: "small" }, null);
+        return;
+      case "fader": {
+        const fad = elOf(o, "fader"), fr = div("ac-fm", c);
+        METERS.push({ inst: mk("meter", div("ac-fm-meter", fr), { channels: o.width === 2 ? 2 : 1, floor: -60, ceil: 0, warnAt: -12, errAt: -3, readout: false, holdMs: 1500,
+          label: T("meter", "Niveau") }), kind: it.t, id: o.id });
+        const fh = div("ac-fm-fader", fr);
+        if (fad) bindParam("fader", fh, { min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: "", ticks: [10, 0, -10, -30, -Infinity] },
+          base + ".chain." + fad.id + ".params.gain_db", SP_FADER);
+        return; }
+      case "num": {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "ac-st-num" + (o.id === CUR ? " sel" : "");
+        b.textContent = it.t === "strip" ? String(n + 1) : busKindLabel(o.kind);
+        b.title = o.label || o.id;
+        b.setAttribute("aria-pressed", o.id === CUR ? "true" : "false");
+        b.setAttribute("aria-label", fmt(T("lay.select", "Sélectionner {n}"), { n: o.label || o.id }));
+        b.addEventListener("click", () => selectStrip(o.id));
+        c.appendChild(b);
+        return; }
+      default:
+    }
   }
   function zoneMarker(host, id) {
     const zs = zonesOf(id);
@@ -866,17 +892,540 @@
     }
   }
 
-  function renderDock() {
-    const it = findItem(CUR);
-    const dock = div("ac-dock", ELV);
-    const head = div("ac-dock-head", dock);
-    const tg = BC().create("toggle", div("", head), { label: T("dock", "Réglages de tranche") + " — " + (it.o.label || it.o.id), value: DOCK_OPEN });
-    CTLS.push(tg);
-    tg.on("change", (v) => { DOCK_OPEN = !!v; render(); });
-    const ob = BC().create("toggle", div("", head), { label: T("open_chain", "Ouvrir l'ordre du signal"), mode: "momentary", size: "small" });
-    CTLS.push(ob);
-    ob.on("change", (on) => { if (on) setView("chain", CUR); });
-    if (DOCK_OPEN) renderChain(div("ac-dock-body", dock), true);
+  // ═══ Layouts of the Console view (0.4.25) ═════════════════════════════════════════════════════
+  // A layout says which rows each strip shows, in which order, and which ELEMENTS a row carries
+  // (EQ on/off, a band's gain, the compressor threshold…) and in which form (knob | value).
+  // Stored by the orchestrator (/api/console-zones/<vmid>/layouts): the operator's own ones and the
+  // console's shared ones; the built-in ones always exist. The choice is per browser (localStorage).
+  const LAY = { mine: [], shared: [], canShare: false, loaded: false, edit: null };
+  const BUILTIN_LAYOUTS = [
+    { id: "std", builtin: true, width: "normal", auto_min: null, auto_max: null, rows: [
+      { k: "name" }, { k: "trim" }, { k: "hpf" }, { k: "eq", items: [{ el: "on" }] },
+      { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "gate.on" }, { el: "gate.gr" }] },
+      { k: "auxes" }, { k: "pan" }, { k: "mute" }, { k: "pfl" }, { k: "talk" }, { k: "gen" }, { k: "fader" }, { k: "num" }] },
+    { id: "stage", builtin: true, width: "normal", auto_min: null, auto_max: null, rows: [
+      { k: "name" }, { k: "input" },
+      { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "comp.threshold", form: "knob" }] },
+      { k: "auxes" }, { k: "mute" }, { k: "pfl" }, { k: "fader" }, { k: "num" }] },
+    { id: "phone", builtin: true, width: "narrow", auto_min: null, auto_max: 600, rows: [
+      { k: "name" }, { k: "mute" }, { k: "pfl" }, { k: "fader" }, { k: "num" }] },
+  ];
+  // Rows an operator can place. `fixed`: always there (name, level, number). `items`: elements to pick,
+  // [key, takes a form]. The vocabulary is the UI's: the server keeps unknown keys, an older UI skips them.
+  const BANDS = ["b1", "b2", "b3", "b4"];
+  const ROW_KINDS = {
+    name: { fixed: true }, input: {}, trim: {}, hpf: {},
+    eq: { items: [["on"], ["curve"], ["hpf.on"], ["hpf.freq", 1]].concat(
+      [].concat(...BANDS.map((b) => [[b + ".gain", 1], [b + ".freq", 1], [b + ".q", 1]]))), def: [{ el: "on" }] },
+    dyn: { items: [["comp.on"], ["comp.gr"], ["comp.threshold", 1], ["comp.ratio", 1], ["comp.makeup_db", 1],
+      ["gate.on"], ["gate.gr"], ["gate.threshold", 1], ["gate.range_db", 1], ["lim.on"], ["lim.gr"], ["lim.ceiling_db", 1]],
+      def: [{ el: "comp.on" }, { el: "comp.gr" }] },
+    auxes: {}, send: { bus: true }, pan: {}, mute: {}, pfl: {}, talk: {}, gen: {}, fader: { fixed: true }, num: { fixed: true },
+  };
+  const ROW_LABEL = (k) => T("lay.row." + k, ({ name: "Nom", input: "Entrée A / B", trim: "Trim", hpf: "Filtre", eq: "Égaliseur",
+    dyn: "Dynamique", auxes: "Départs aux", send: "Départ", pan: "Pan", mute: "Mute", pfl: "PFL", talk: "Ordre",
+    gen: "Générateur", fader: "Niveau", num: "Numéro" })[k] || k);
+  const MODKEY = { comp: "comp", gate: "gate", lim: "limiter", hpf: "filter" };
+  const elLabel = (el) => {
+    const [a, b] = el.split(".");
+    if (/^b[1-4]$/.test(a)) return fmt(T("lay.el.band", "Bande {n} · {p}"), { n: a.slice(1), p: T("lay.p." + b, b) });
+    if (!b) return T("lay.el." + a, a);
+    return (a === "hpf" ? T("lay.el.hpf", "Coupe-bas") : MOD_LABEL(MODKEY[a] || a)) + " · " + T("lay.p." + b, b);
+  };
+  const layName = (l) => l.builtin ? T("lay.builtin." + l.id, l.id) : l.name;
+  const layAll = () => LAY.mine.concat(LAY.shared, BUILTIN_LAYOUTS);
+  const layKey = () => "ac_layout_" + VMID;
+  function layChoice() { try { return localStorage.getItem(layKey()) || "auto"; } catch (e) { return "auto"; } }
+  function setLayChoice(id) { try { localStorage.setItem(layKey(), id); } catch (e) { /* private window */ } render(); }
+  // "auto": the first layout (mine, then shared, then built-in) whose bounds hold the screen width.
+  function activeLayout() {
+    const c = layChoice(), all = layAll();
+    if (c !== "auto") { const l = all.find((x) => x.id === c); if (l) return l; }
+    const w = window.innerWidth || 1280;
+    return all.find((l) => (l.auto_min != null || l.auto_max != null) && (l.auto_min == null || w >= l.auto_min) && (l.auto_max == null || w <= l.auto_max))
+      || LAY.mine[0] || LAY.shared[0] || BUILTIN_LAYOUTS[0];
+  }
+  async function loadLayouts() {
+    const u = orch("/layouts");
+    if (!u) { LAY.loaded = true; return; }
+    try {
+      const r = await fetch(u, { cache: "no-store" });
+      if (r.ok) { const j = await r.json(); LAY.mine = j.mine || []; LAY.shared = j.shared || []; LAY.canShare = !!j.can_share; }
+    } catch (e) { /* built-in layouts stay usable */ }
+    LAY.loaded = true;
+  }
+  async function saveLayouts(which, list) {
+    const r = await fetch(orch("/layouts"), { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ which, layouts: list.map((l) => { const c = clone(l); delete c.builtin; return c; }) }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { toastErr(T("lay.err." + (j.error_code || "save"), T("lay.err.save", "Disposition non enregistrée"))); return false; }
+    LAY[which] = j.layouts || [];
+    return true;
+  }
+
+  // ─── One row's cell for one strip / bus ──────────────────────────────────────────────────────
+  const modOf = (o, type) => (o.chain || []).find((e) => e.kind === "module" && e.type === type);
+  const GR_FIELD = { comp: "comp_db", gate: "gate_db", limiter: "lim_db" };
+  const CHIP = { eq4: "EQ", comp: "COMP", gate: "GATE", limiter: "LIM", filter: "HPF" };
+  function chipOf(host, it, base, m, section) {
+    const bp = base + ".chain." + m.id + ".params.bypass";
+    const ch = bindParam("toggle", div("", host), { label: T("chip." + m.type, CHIP[m.type]), size: "small", tone: "ok" }, bp, SP_IN);
+    ch.on("change", () => { CUR = it.o.id; DOCK_OPEN = true; FICHE.jump = section; setTimeout(render, 150); });
+  }
+  function grOf(host, it, m) {
+    const g = mk("grmeter", div("", host), { orientation: "horizontal", max: 20, readout: false, ticks: [] });
+    METERS.push({ inst: g, kind: it.t, id: it.o.id, field: GR_FIELD[m.type], gr: true });
+  }
+  // Spec + path of an element bound to a module parameter ("b3.gain", "comp.threshold", "hpf.freq").
+  function elParam(o, base, el) {
+    const [a, p] = el.split(".");
+    if (/^b[1-4]$/.test(a)) {
+      const m = modOf(o, "eq4"); if (!m) return null;
+      const sp = MODS.eq4.params.find((x) => x.k === p);
+      return sp && { m, sp, path: base + ".chain." + m.id + ".params." + a + "." + p, short: "B" + a.slice(1) + (p === "gain" ? "" : " " + T("lay.s." + p, p)) };
+    }
+    const m = modOf(o, MODKEY[a]); if (!m) return null;
+    const sp = (MODS[m.type].params || []).find((x) => x.k === p);
+    return sp && { m, sp, path: base + ".chain." + m.id + ".params." + p, short: T("lay.s." + p, specLabel(sp)) };
+  }
+  function itemCell(host, it, base, row) {
+    const o = it.o, items = row.items || (ROW_KINDS[row.k] || {}).def || [];
+    items.forEach((x) => {
+      const el = x.el;
+      if (el === "on") { const m = modOf(o, "eq4"); if (m) chipOf(host, it, base, m, "eq"); return; }
+      if (el === "curve") { const m = modOf(o, "eq4"), f = modOf(o, "filter"); if (m || f) miniCurve(host, it, m, f); return; }
+      const [a, p] = el.split(".");
+      if (p === "on") { const m = modOf(o, MODKEY[a]); if (m) chipOf(host, it, base, m, a === "hpf" ? "eq" : "dyn"); return; }
+      if (p === "gr") { const m = modOf(o, MODKEY[a]); if (m) grOf(host, it, m); return; }
+      const q = elParam(o, base, el);
+      if (!q) return;
+      if (x.form === "value") bindParam("hfader", div("ac-cm-val", host), Object.assign(knobOpts(q.sp), { label: q.short }), q.path, q.sp);
+      else bindParam("knob", div("", host), knobOpts(q.sp, { label: q.short }), q.path, q.sp);
+    });
+  }
+  // Mini response curve of a strip's EQ (and filter): a picture, a touch opens the panel on the EQ.
+  function miniCurve(host, it, m, f) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-mini-curve"; b.setAttribute("aria-label", T("fiche.eq", "Filtre · égaliseur"));
+    b.addEventListener("click", () => { CUR = it.o.id; DOCK_OPEN = true; FICHE.jump = "eq"; render(); });
+    host.appendChild(b);
+    const base = baseOf(it), draw = () => {
+      const mm = m && getAt(DOC, base + ".chain." + m.id), ff = f && getAt(DOC, base + ".chain." + f.id);
+      b.innerHTML = eqSvg(mm, ff, 64, 22, { mini: true });
+    };
+    draw(); SYNC.push(draw);
+  }
+
+  // ─── Exact response of the engine's filters (RBJ cookbook, same formulas as dsp.py) ────────
+  const FS_UI = 48000;
+  function rbj(type, fc, g, q) {
+    const w = 2 * Math.PI * fc / FS_UI, c = Math.cos(w), s = Math.sin(w), A = Math.pow(10, g / 40), al = s / (2 * q);
+    if (type === "hpf") return [(1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al];
+    if (type === "lpf") return [(1 - c) / 2, 1 - c, (1 - c) / 2, 1 + al, -2 * c, 1 - al];
+    if (type === "peak") return [1 + al * A, -2 * c, 1 - al * A, 1 + al / A, -2 * c, 1 - al / A];
+    const t = 2 * Math.sqrt(A) * al;
+    if (type === "lowshelf") return [A * ((A + 1) - (A - 1) * c + t), 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - t),
+      (A + 1) + (A - 1) * c + t, -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - t];
+    return [A * ((A + 1) + (A - 1) * c + t), -2 * A * ((A - 1) + (A + 1) * c), A * ((A + 1) + (A - 1) * c - t),
+      (A + 1) - (A - 1) * c + t, 2 * ((A - 1) - (A + 1) * c), (A + 1) - (A - 1) * c - t];
+  }
+  function magDb(co, f) {
+    const w = 2 * Math.PI * f / FS_UI, c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+    const nr = co[0] + co[1] * c1 + co[2] * c2, ni = -(co[1] * s1 + co[2] * s2);
+    const dr = co[3] + co[4] * c1 + co[5] * c2, di = -(co[4] * s1 + co[5] * s2);
+    return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
+  }
+  // Filters of a strip, as drawn: [{id, coef, on}] — a bypassed module or a disabled band draws flat.
+  function eqFilters(m, f) {
+    const out = [];
+    if (f && f.params) out.push({ id: "hpf", on: !f.params.bypass, coef: rbj(f.params.mode === "lpf" ? "lpf" : "hpf", f.params.freq, 0, f.params.q) });
+    if (m && m.params) BANDS.forEach((b) => { const p = m.params[b] || {};
+      out.push({ id: b, on: !m.params.bypass && !!p.enabled, coef: rbj(p.type || "peak", p.freq || 1000, p.gain || 0, p.q || 1) }); });
+    return out;
+  }
+  const FMIN = 20, FMAX = 20000, GMAX = 18;
+  const fx = (f, W) => W * Math.log(f / FMIN) / Math.log(FMAX / FMIN);
+  const xf = (x, W) => FMIN * Math.pow(FMAX / FMIN, x / W);
+  const gy = (g, H) => H / 2 - g / GMAX * (H / 2 - 4);
+  const yg = (y, H) => (H / 2 - y) / (H / 2 - 4) * GMAX;
+  function eqSvg(m, f, W, H, opt) {
+    const fl = eqFilters(m, f).filter((x) => x.on), pts = [];
+    const N = opt.mini ? 48 : 160;
+    for (let i = 0; i <= N; i++) {
+      const fr = FMIN * Math.pow(FMAX / FMIN, i / N);
+      let g = 0; fl.forEach((x) => { g += magDb(x.coef, fr); });
+      pts.push(fx(fr, W).toFixed(1) + " " + gy(Math.max(-GMAX, Math.min(GMAX, g)), H).toFixed(1));
+    }
+    const path = "M" + pts.join(" L");
+    let grid = "";
+    if (!opt.mini) {
+      [100, 1000, 10000].forEach((fr) => { grid += '<line class="ac-g-major" x1="' + fx(fr, W) + '" y1="0" x2="' + fx(fr, W) + '" y2="' + H + '"/>'
+        + '<text class="ac-g-txt" x="' + (fx(fr, W) + 3) + '" y="' + (H - 4) + '">' + (fr >= 1000 ? fr / 1000 + " k" : fr) + "</text>"; });
+      [50, 200, 500, 2000, 5000].forEach((fr) => { grid += '<line class="ac-g-minor" x1="' + fx(fr, W) + '" y1="0" x2="' + fx(fr, W) + '" y2="' + H + '"/>'; });
+      [12, 6, -6, -12].forEach((g) => { grid += '<line class="ac-g-minor" x1="0" y1="' + gy(g, H) + '" x2="' + W + '" y2="' + gy(g, H) + '"/>'
+        + '<text class="ac-g-txt" x="3" y="' + (gy(g, H) - 2) + '">' + (g > 0 ? "+" : "") + g + "</text>"; });
+    }
+    grid += '<line class="ac-g-zero" x1="0" y1="' + gy(0, H) + '" x2="' + W + '" y2="' + gy(0, H) + '"/>';
+    return '<svg viewBox="0 0 ' + W + " " + H + '" class="ac-eq-svg" aria-hidden="true">' + grid
+      + '<path class="ac-eq-fill" d="' + path + " L" + W + " " + gy(0, H) + " L0 " + gy(0, H) + ' Z"/><path class="ac-eq-line" d="' + path + '"/>'
+      + (opt.handles || "") + "</svg>";
+  }
+  // Static transfer curve of a dynamics module (input dB → output dB), the engine's own law.
+  function dynOut(type, p, x) {
+    if (type === "comp") {
+      const t = p.threshold, k = p.knee_db || 0, sl = 1 / (p.ratio || 1) - 1, over = x - t;
+      let red = 0;
+      if (2 * over <= -k) red = 0; else if (k > 0 && 2 * Math.abs(over) < k) { const u = over + k / 2; red = -sl * u * u / (2 * k); } else red = -sl * over;
+      return x - red + (p.makeup_db || 0);
+    }
+    if (type === "gate") return x > p.threshold ? x : x - (p.range_db || 0);
+    if (type === "limiter") return Math.min(x, p.ceiling_db);
+    return x;
+  }
+  function dynSvg(type, p, S) {
+    const dx = (d) => (d + 60) / 60 * S, dy = (d) => S - (d + 60) / 60 * S, pts = [];
+    for (let i = 0; i <= 120; i++) { const x = -60 + i / 2; pts.push(dx(x).toFixed(1) + " " + dy(Math.max(-60, Math.min(0, dynOut(type, p, x)))).toFixed(1)); }
+    const thr = type === "limiter" ? p.ceiling_db : p.threshold;
+    let g = "";
+    [-48, -36, -24, -12].forEach((d) => { g += '<line class="ac-g-minor" x1="' + dx(d) + '" y1="0" x2="' + dx(d) + '" y2="' + S + '"/><line class="ac-g-minor" x1="0" y1="' + dy(d) + '" x2="' + S + '" y2="' + dy(d) + '"/>'; });
+    return '<svg viewBox="0 0 ' + S + " " + S + '" class="ac-dyn-svg" aria-hidden="true">' + g
+      + '<line class="ac-g-diag" x1="0" y1="' + S + '" x2="' + S + '" y2="0"/><line class="ac-g-thr" x1="' + dx(thr) + '" y1="0" x2="' + dx(thr) + '" y2="' + S + '"/>'
+      + '<path class="ac-eq-line" d="M' + pts.join(" L") + '"/>'
+      + '<text class="ac-g-txt" x="3" y="10">' + esc(T("fiche.out", "sortie")) + '</text><text class="ac-g-txt" x="' + (S - 3) + '" y="' + (S - 4) + '" text-anchor="end">' + esc(T("fiche.in", "entrée")) + "</text></svg>";
+  }
+
+  // ─── Strip panel (« fiche ») : the side panel of the Console view ────────────────────────────
+  const FICHE = { jump: null, band: {}, hist: {} };
+  const HIST_N = 80;                       // gain-reduction history: last 80 polls (~8 s at 10 Hz)
+  function grHistory(id, field, v) {
+    const k = id + "/" + field, a = FICHE.hist[k] || (FICHE.hist[k] = []);
+    a.push(v); if (a.length > HIST_N) a.shift();
+    return a;
+  }
+  function renderFiche(host) {
+    const list = itemsOf(), it = findItem(CUR);
+    if (!it) return;
+    const o = it.o, base = baseOf(it), idx = list.findIndex((x) => x.o.id === o.id);
+    CURDIS = !canOperate(o.id);
+    const f = div("ac-fiche ctl-dense", host);
+    const head = div("ac-fiche-head", f);
+    div("ac-sec", head, esc(T("fiche", "Fiche")));
+    const nav = div("ac-fiche-nav", head);
+    const navBtn = (txt, aria, fn, cls) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-fiche-btn" + (cls ? " " + cls : "");
+      b.textContent = txt; b.setAttribute("aria-label", aria); b.addEventListener("click", fn); nav.appendChild(b); return b; };
+    navBtn("◀", T("fiche.prev", "Tranche précédente"), () => { if (idx > 0) pickItem(list[idx - 1].o.id); }).disabled = idx <= 0;
+    navBtn("▶", T("fiche.next", "Tranche suivante"), () => { if (idx < list.length - 1) pickItem(list[idx + 1].o.id); }).disabled = idx >= list.length - 1;
+    navBtn(T("fiche.chain", "Ordre du signal") + " ▸", T("open_chain", "Ouvrir l'ordre du signal"), () => setView("chain", o.id), "ac-fiche-btn--wide");
+    navBtn("⟩", T("fiche.fold", "Replier la fiche"), () => { DOCK_OPEN = false; render(); });
+    const title = div("ac-fiche-title", f);
+    title.innerHTML = '<span class="ac-fiche-name">' + esc((it.t === "strip" ? (idx + 1) + " · " : "") + (o.label || o.id)) + "</span>"
+      + '<span class="ac-fiche-sub">' + esc(it.t === "strip" ? ((o.width === 2 ? T("stereo", "stéréo") : T("mono", "mono"))) : busKindLabel(o.kind)) + "</span>";
+    const eqs = (o.chain || []).filter((e) => e.kind === "module" && (e.type === "eq4" || e.type === "filter"));
+    const dyns = (o.chain || []).filter((e) => e.kind === "module" && GR_FIELD[e.type]);
+    const secs = [];
+    if (it.t === "strip" && o.input) secs.push(["in", T("fiche.tab.in", "ENTRÉE")]);
+    if (eqs.length) secs.push(["eq", T("fiche.tab.eq", "EQ")]);
+    if (dyns.length) secs.push(["dyn", T("fiche.tab.dyn", "DYN")]);
+    if ((o.sends || []).length) secs.push(["sends", T("fiche.tab.sends", "DÉPARTS")]);
+    const tabs = div("ac-fiche-tabs", f), body = div("ac-fiche-body", f), anchors = {};
+    secs.forEach(([k, txt]) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-fiche-tab"; b.textContent = txt;
+      b.addEventListener("click", () => { if (anchors[k]) anchors[k].scrollIntoView({ block: "start", behavior: "smooth" }); }); tabs.appendChild(b); });
+    const section = (k, title) => { const s = div("ac-fsec", body); anchors[k] = anchors[k] || s; div("ac-fsec-title", s, esc(title)); return s; };
+
+    if (it.t === "strip" && o.input) {
+      const s = section("in", T("fiche.in_sec", "Entrée"));
+      const r = div("ac-frow", s);
+      bindParam("buttons", div("", r), { label: "", value: "a", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] }, base + ".input_active", { k: "input_active", type: "enum" });
+      const SP_IN_GAIN = { k: "gain_db", min: -40, max: 40, step: 0.1, unit: "dB", def: 0 };
+      const g = div("ac-frow", s);
+      bindParam("knob", div("", g), knobOpts(SP_IN_GAIN, { label: T("fiche.gain_a", "Gain A") }), base + ".input.gain_db", SP_IN_GAIN).el.title = srcText(o.input);
+      if (o.input_b) bindParam("knob", div("", g), knobOpts(SP_IN_GAIN, { label: T("fiche.gain_b", "Gain B") }), base + ".input_b.gain_db", SP_IN_GAIN).el.title = srcText(o.input_b);
+      const tr = elOf(o, "trim");
+      if (tr) bindParam("knob", div("", g), knobOpts(SP_TRIM, { label: T("el.trim", "Trim") }), base + ".chain." + tr.id + ".params.gain_db", SP_TRIM);
+      if (o.gen) { const gs = div("ac-fsub", s); genControls(gs, base); }
+    }
+    if (eqs.length) ficheEq(section("eq", T("fiche.eq", "Filtre · égaliseur")), it, base);
+    dyns.forEach((m) => ficheDyn(section("dyn", MOD_LABEL(m.type)), it, base, m));
+    if ((o.sends || []).length) {
+      const s = section("sends", T("fiche.sends", "Départs"));
+      const r = div("ac-frow ac-frow--wrap", s);
+      (o.sends || []).forEach((x) => bindSend(div("", r), base, x, busLabel(x.bus)));
+    }
+    insertsOf(body, o, base);
+    const foot = div("ac-fiche-foot", f);
+    const mute = elOf(o, "mute");
+    if (mute) {
+      const mp = base + ".chain." + mute.id + ".params.on";
+      const m = mk("toggle", div("", foot), { label: FIXED_LABEL("mute").toUpperCase(), tone: "danger", value: !!getAt(DOC, mp) });
+      m.on("change", (on) => { if (PUBLIC) return; setAt(DOC, mp, on); mutePending[o.id] = Date.now();
+        post("/mute", { id: o.id, on }).then((r) => { if (writeRefused(r)) fetchDoc(true); else if (!r.ok) { toastErr(T("err.mute", "Mute refusé")); fetchDoc(true); } }); });
+      SYNC.push(() => { if (Date.now() - (mutePending[o.id] || 0) < 800) return; const v = getAt(DOC, mp); if (v !== undefined) m.set(!!v); });
+    }
+    const lb = listenBus();
+    if (lb && (it.t === "strip" || ["group", "master", "aux", "matrix"].indexOf(o.kind) >= 0)) bindSolo(div("", foot), lb, o.id, { label: "PFL", tone: "warn" });
+    if (o.mixminus_out) bindMomentary(div("", foot), base + ".mixminus_out.talk", { label: T("talkback", "ORDRE"), tone: "warn", needsTalk: true });
+    if (FICHE.jump && anchors[FICHE.jump]) { const a = anchors[FICHE.jump]; requestAnimationFrame(() => { body.scrollTop = a.offsetTop - body.offsetTop; }); }
+    FICHE.jump = null;
+    CURDIS = false;
+  }
+  // Inserts: on / off only here (the return and its latency are structure: Ordre du signal).
+  function insertsOf(body, o, base) {
+    const ins = insList(o);
+    if (!ins.length) return;
+    const s = div("ac-fsec", body);
+    div("ac-fsec-title", s, esc(T("fiche.inserts", "Inserts")));
+    const r = div("ac-frow ac-frow--wrap", s);
+    ins.forEach((e) => bindParam("toggle", div("", r), { label: insName(o, e), size: "small", tone: "ok" }, base + ".chain." + e.id + ".params.on", { k: "on", type: "bool" }));
+  }
+  // EQ + filter: the curve with one handle per band (drag: frequency ↔, gain ↕), band tabs, type
+  // buttons and the knobs of the band in hand. The handle writes the same paths as the knobs.
+  function ficheEq(s, it, base) {
+    const o = it.o, m = modOf(o, "eq4"), f = modOf(o, "filter");
+    const r0 = div("ac-frow", s);
+    if (f) chipOf(r0, it, base, f, "eq");
+    if (m) chipOf(r0, it, base, m, "eq");
+    const W = 360, H = 150;
+    const box = div("ac-eq-box", s);
+    const bands = (m ? BANDS : []).concat(f ? ["hpf"] : []);
+    let sel = FICHE.band[o.id] && bands.indexOf(FICHE.band[o.id]) >= 0 ? FICHE.band[o.id] : (m ? "b1" : "hpf");
+    const handles = () => {
+      const mm = m && getAt(DOC, base + ".chain." + m.id), ff = f && getAt(DOC, base + ".chain." + f.id);
+      const fl = eqFilters(mm, ff), tot = (fr) => fl.filter((x) => x.on).reduce((a, x) => a + magDb(x.coef, fr), 0);
+      let h = "";
+      bands.forEach((b) => {
+        const p = b === "hpf" ? (ff || {}).params || {} : ((mm || {}).params || {})[b] || {};
+        const on = b === "hpf" ? !(ff.params || {}).bypass : !!p.enabled && !((mm || {}).params || {}).bypass;
+        const fr = p.freq || 1000, y = b === "hpf" ? gy(-3, H) : gy(Math.max(-GMAX, Math.min(GMAX, tot(fr))), H);
+        h += '<g class="ac-eq-h' + (b === sel ? " sel" : "") + (on ? "" : " off") + '" data-b="' + b + '"><circle cx="' + fx(fr, W).toFixed(1) + '" cy="' + y.toFixed(1)
+          + '" r="' + (b === sel ? 11 : 9) + '"/><text x="' + fx(fr, W).toFixed(1) + '" y="' + (y + 3.5).toFixed(1) + '">' + (b === "hpf" ? "H" : b.slice(1)) + "</text></g>";
+      });
+      return { h, mm, ff };
+    };
+    const draw = () => { const q = handles(); box.innerHTML = eqSvg(q.mm, q.ff, W, H, { handles: q.h }); };
+    draw(); SYNC.push(draw);
+    // drag a handle: pointer events (finger and mouse alike), coalesced through sendSet
+    if (!PUBLIC && !CURDIS) {
+      let drag = null;
+      box.addEventListener("pointerdown", (ev) => {
+        const g = ev.target.closest(".ac-eq-h"); if (!g) return;
+        const b = g.dataset.b; ev.preventDefault();
+        if (b !== sel) { sel = b; FICHE.band[o.id] = b; paintBand(); }
+        drag = { b, id: ev.pointerId }; box.setPointerCapture(ev.pointerId); box.classList.add("ctl-dragging");
+      });
+      box.addEventListener("pointermove", (ev) => {
+        if (!drag || ev.pointerId !== drag.id) return;
+        const svg = box.querySelector("svg"), rc = svg.getBoundingClientRect();
+        const x = Math.max(0, Math.min(W, (ev.clientX - rc.left) / rc.width * W)), y = Math.max(0, Math.min(H, (ev.clientY - rc.top) / rc.height * H));
+        const fr = Math.round(Math.max(drag.b === "hpf" ? 10 : 20, Math.min(20000, xf(x, W))));
+        if (drag.b === "hpf") { const pth = base + ".chain." + f.id + ".params.freq"; setAt(DOC, pth, fr); sendSet(pth, fr); }
+        else {
+          const pb = base + ".chain." + m.id + ".params." + drag.b, gain = Math.round(Math.max(-GMAX, Math.min(GMAX, yg(y, H))) * 10) / 10;
+          setAt(DOC, pb + ".freq", fr); sendSet(pb + ".freq", fr);
+          const t = getAt(DOC, pb + ".type");
+          if (t !== undefined) { setAt(DOC, pb + ".gain", gain); sendSet(pb + ".gain", gain); }
+          if (!getAt(DOC, pb + ".enabled")) { setAt(DOC, pb + ".enabled", true); sendSet(pb + ".enabled", true); }
+        }
+        syncAll();
+      });
+      const end = (ev) => { if (drag && ev.pointerId === drag.id) { drag = null; box.classList.remove("ctl-dragging"); } };
+      box.addEventListener("pointerup", end); box.addEventListener("pointercancel", end);
+    }
+    const tabs = div("ac-eq-tabs", s), ctl = div("ac-fsub", s);
+    const paintBand = () => {
+      tabs.innerHTML = "";
+      bands.forEach((b) => {
+        const t = document.createElement("button"); t.type = "button"; t.className = "ac-eq-tab" + (b === sel ? " sel" : "");
+        t.textContent = b === "hpf" ? T("chip.filter", "HPF") : b.slice(1);
+        t.setAttribute("aria-pressed", b === sel ? "true" : "false");
+        t.addEventListener("click", () => { sel = b; FICHE.band[o.id] = b; paintBand(); draw(); });
+        tabs.appendChild(t);
+      });
+      // the band's own controls are rebuilt: their instances leave the registry with the old nodes
+      ctl.innerHTML = "";
+      if (sel === "hpf") {
+        const fb = base + ".chain." + f.id + ".params.";
+        const r = div("ac-frow", ctl);
+        MODS.filter.params.forEach((sp) => paramControl(div("", r), fb + sp.k, sp));
+      } else {
+        const pb = base + ".chain." + m.id + ".params." + sel + ".";
+        const r1 = div("ac-frow", ctl);
+        const by = (k) => MODS.eq4.params.find((x) => x.k === k);
+        paramControl(div("", r1), pb + "enabled", by("enabled"));
+        bindParam("buttons", div("", r1), { label: "", options: by("type").options.map((v) => ({ value: v, label: T("opt." + v, v) })) }, pb + "type", by("type"));
+        const r2 = div("ac-frow", ctl);
+        ["freq", "gain", "q"].forEach((k) => paramControl(div("", r2), pb + k, by(k), k === "gain" ? { zero: 0 } : null));
+      }
+      syncAll();
+    };
+    paintBand();
+  }
+  // Dynamics module: transfer curve (the engine's law, live with the settings), gain reduction now
+  // and its last seconds, the module's knobs.
+  function ficheDyn(s, it, base, m) {
+    const o = it.o, path = base + ".chain." + m.id;
+    const r0 = div("ac-frow", s);
+    chipOf(r0, it, base, m, "dyn");
+    const row = div("ac-dyn-row", s);
+    const cv = div("ac-dyn-curve", row);
+    const draw = () => { const cur = getAt(DOC, path); if (cur) cv.innerHTML = dynSvg(m.type, cur.params || {}, 150); };
+    draw(); SYNC.push(draw);
+    const side = div("ac-dyn-side", row);
+    div("ac-fsec-k", side, esc(m.type === "gate" ? T("fiche.atten", "Atténuation") : T("fiche.gr", "Réduction de gain")));
+    const g = mk("grmeter", div("", side), { orientation: "horizontal", max: 20, readout: true, ticks: [0, 6, 12, 20], label: "" });
+    METERS.push({ inst: g, kind: it.t, id: o.id, field: GR_FIELD[m.type], gr: true });
+    const hist = div("ac-dyn-hist", side), field = GR_FIELD[m.type];
+    GRAPHS.push((st) => {
+      const mt = ((st.meters || {})[it.t === "bus" ? "buses" : "strips"] || {})[o.id];
+      const a = grHistory(o.id, field, mt ? Math.abs(mt[field] || 0) : 0), n = a.length;
+      const pts = a.map((v, i) => (i * 200 / (HIST_N - 1)).toFixed(1) + " " + (Math.min(20, v) * 2.5).toFixed(1));
+      hist.innerHTML = '<svg viewBox="0 0 200 50" preserveAspectRatio="none" aria-hidden="true"><path class="ac-gr-hist" d="M0 0 L' + pts.join(" L") + " L" + ((n - 1) * 200 / (HIST_N - 1)).toFixed(1) + ' 0 Z"/></svg>';
+    });
+    const r = div("ac-frow ac-frow--wrap", s);
+    (MODS[m.type].params || []).forEach((sp) => {
+      if (sp.structural) return;                 // lookahead: structure (latency), set in Ordre du signal
+      paramControl(div("", r), path + ".params." + sp.k, sp);
+    });
+  }
+
+  // ─── Layout editor (overlay of the Console view) ─────────────────────────────────────────────
+  function openLayoutEditor() {
+    const cur = activeLayout();
+    LAY.edit = { which: cur.builtin ? "mine" : (LAY.mine.indexOf(cur) >= 0 ? "mine" : "shared"), lay: clone(cur), row: 0, dirty: false };
+    if (cur.builtin) { LAY.edit.lay.id = rid("l"); LAY.edit.lay.name = fmt(T("lay.copy_of", "{n} (copie)"), { n: layName(cur) }); delete LAY.edit.lay.builtin; LAY.edit.dirty = true; }
+    render();
+  }
+  function renderLayoutEditor(host) {
+    const E = LAY.edit, L = E.lay;
+    const ov = div("ac-lay", host);
+    const head = div("ac-lay-head", ov);
+    div("ac-lay-title", head, esc(T("lay.title", "Dispositions de la vue Console")));
+    const close = document.createElement("button"); close.type = "button"; close.className = "ac-fiche-btn"; close.textContent = "✕";
+    close.setAttribute("aria-label", T("close", "Fermer")); close.addEventListener("click", () => { LAY.edit = null; render(); }); head.appendChild(close);
+    const cols = div("ac-lay-cols", ov);
+    // list of layouts
+    const left = div("ac-lay-list", cols);
+    const pick = (l, which) => { LAY.edit = { which, lay: clone(l), row: 0, dirty: false }; render(); };
+    const group = (title, arr, which) => {
+      if (!arr.length && which !== "mine") return;
+      div("ac-sec", left, esc(title));
+      arr.forEach((l) => {
+        const b = document.createElement("button"); b.type = "button"; b.className = "ac-lay-item" + (l.id === L.id ? " sel" : "");
+        b.innerHTML = '<span class="ac-lay-name">' + esc(layName(l)) + '</span><span class="ac-lay-desc">' + esc(fmt(T("lay.n_rows", "{n} rangées"), { n: l.rows.length })
+          + (l.auto_max != null ? " · ≤ " + l.auto_max + " px" : "") + (l.auto_min != null ? " · ≥ " + l.auto_min + " px" : "")) + "</span>";
+        b.addEventListener("click", () => { if (l.builtin) { const c = clone(l); c.id = rid("l"); c.name = fmt(T("lay.copy_of", "{n} (copie)"), { n: layName(l) }); delete c.builtin; LAY.edit = { which: "mine", lay: c, row: 0, dirty: true }; render(); } else pick(l, which); });
+        left.appendChild(b);
+      });
+    };
+    group(T("lay.mine", "Mes dispositions"), LAY.mine, "mine");
+    group(T("lay.shared", "Partagées par la console"), LAY.shared, "shared");
+    group(T("lay.builtin", "Fournies (copier pour modifier)"), BUILTIN_LAYOUTS, "builtin");
+    const auto = mk("toggle", div("ac-lay-auto", left), { label: T("lay.auto", "Choisir selon la largeur de l'écran"), value: layChoice() === "auto" });
+    auto.on("change", (v) => { try { localStorage.setItem(layKey(), v ? "auto" : activeLayout().id); } catch (e) { /* private window */ } });
+    div("ac-lay-desc", left, esc(fmt(T("lay.this_screen", "cet écran : {w} px → « {n} »"), { w: window.innerWidth, n: layName(activeLayout()) })));
+    // editor
+    const mid = div("ac-lay-edit", cols);
+    const top = div("ac-frow ac-frow--wrap", mid);
+    const nm = document.createElement("input"); nm.type = "text"; nm.maxLength = 60; nm.className = "ac-zinput"; nm.value = L.name || "";
+    nm.setAttribute("aria-label", T("lay.name", "Nom")); nm.placeholder = T("lay.name", "Nom");
+    nm.addEventListener("input", () => { L.name = nm.value; E.dirty = true; });
+    div("", top).appendChild(nm);
+    const wd = mk("buttons", div("", top), { label: T("lay.width", "Largeur des tranches"), value: L.width || "normal", options: [
+      { value: "narrow", label: T("lay.w.narrow", "Étroite") }, { value: "normal", label: T("lay.w.normal", "Normale") }, { value: "wide", label: T("lay.w.wide", "Large") }] });
+    wd.on("change", (v) => { if (v) { L.width = v; E.dirty = true; } });
+    const bound = (k, lab) => {
+      const i = document.createElement("input"); i.type = "number"; i.min = 0; i.max = 10000; i.className = "ac-zinput ac-lay-num"; i.value = L[k] == null ? "" : L[k];
+      i.setAttribute("aria-label", lab); i.placeholder = lab;
+      i.addEventListener("change", () => { L[k] = i.value === "" ? null : Math.max(0, Math.min(10000, parseInt(i.value, 10) || 0)); E.dirty = true; });
+      const w = div("ac-lay-bound", top); div("ac-lay-desc", w, esc(lab)); w.appendChild(i);
+    };
+    bound("auto_min", T("lay.auto_min", "Auto dès (px)"));
+    bound("auto_max", T("lay.auto_max", "Auto jusqu'à (px)"));
+    div("ac-sec", mid, esc(T("lay.rows", "Rangées affichées, de haut en bas")));
+    const rows = div("ac-lay-rows", mid);
+    L.rows.forEach((r, i) => {
+      const line = div("ac-lay-row" + (i === E.row ? " sel" : "") + ((ROW_KINDS[r.k] || {}).fixed ? " fixed" : ""), rows);
+      const sel = document.createElement("button"); sel.type = "button"; sel.className = "ac-lay-row-name";
+      sel.textContent = ROW_LABEL(r.k) + (r.k === "send" ? " · " + busLabel(r.o) : "");
+      sel.addEventListener("click", () => { E.row = i; render(); });
+      line.appendChild(sel);
+      div("ac-lay-desc", line, esc(rowSummary(r)));
+      const btn = (txt, aria, fn, dis) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-fiche-btn"; b.textContent = txt;
+        b.setAttribute("aria-label", aria); b.disabled = !!dis; b.addEventListener("click", fn); line.appendChild(b); };
+      btn("▲", T("lay.up", "Monter"), () => { L.rows.splice(i - 1, 0, L.rows.splice(i, 1)[0]); E.row = i - 1; E.dirty = true; render(); }, i === 0);
+      btn("▼", T("lay.down", "Descendre"), () => { L.rows.splice(i + 1, 0, L.rows.splice(i, 1)[0]); E.row = i + 1; E.dirty = true; render(); }, i === L.rows.length - 1);
+      btn("−", T("lay.remove", "Retirer la rangée"), () => { L.rows.splice(i, 1); E.row = Math.min(E.row, L.rows.length - 1); E.dirty = true; render(); }, (ROW_KINDS[r.k] || {}).fixed);
+    });
+    div("ac-sec", mid, esc(T("lay.add", "À ajouter")));
+    const add = div("ac-frow ac-frow--wrap", mid);
+    const addRow = (r) => { L.rows.splice(Math.max(0, L.rows.length - 2), 0, r); E.row = L.rows.indexOf(r); E.dirty = true; render(); };
+    Object.keys(ROW_KINDS).forEach((k) => {
+      const K = ROW_KINDS[k];
+      if (K.fixed || K.bus || L.rows.some((r) => r.k === k)) return;
+      const b = document.createElement("button"); b.type = "button"; b.className = "ac-lay-add"; b.textContent = "+ " + ROW_LABEL(k);
+      b.addEventListener("click", () => addRow(K.def ? { k, items: clone(K.def) } : { k })); add.appendChild(b);
+    });
+    (DOC.buses || []).filter((bu) => bu.kind !== "listen" && !L.rows.some((r) => r.k === "send" && r.o === bu.id)).forEach((bu) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "ac-lay-add"; b.textContent = "+ " + ROW_LABEL("send") + " · " + (bu.label || bu.id);
+      b.addEventListener("click", () => addRow({ k: "send", o: bu.id })); add.appendChild(b);
+    });
+    // contents of the selected row
+    const right = div("ac-lay-content", cols);
+    const R = L.rows[E.row];
+    if (R && ROW_KINDS[R.k] && ROW_KINDS[R.k].items) {
+      div("ac-sec", right, esc(T("lay.content", "Contenu de la rangée")) + " · " + esc(ROW_LABEL(R.k)));
+      div("ac-lay-desc", right, esc(T("lay.content_hint", "Cocher ce que la tranche montre, choisir la forme. Le reste reste dans la fiche.")));
+      if (!R.items) R.items = clone(ROW_KINDS[R.k].def || []);
+      ROW_KINDS[R.k].items.forEach(([el, formed]) => {
+        const has = R.items.find((x) => x.el === el);
+        const line = div("ac-lay-el" + (has ? " on" : ""), right);
+        const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!has; cb.id = "ac-lay-el-" + el.replace(/\W/g, "_");
+        cb.addEventListener("change", () => {
+          if (cb.checked) R.items.push(formed ? { el, form: "knob" } : { el });
+          else R.items = R.items.filter((x) => x.el !== el);
+          E.dirty = true; render();
+        });
+        const lab = document.createElement("label"); lab.htmlFor = cb.id; lab.textContent = elLabel(el);
+        line.appendChild(cb); line.appendChild(lab);
+        if (formed && has) {
+          const fm = mk("buttons", div("", line), { label: "", value: has.form || "knob", options: [
+            { value: "knob", label: T("lay.form.knob", "Rotatif") }, { value: "value", label: T("lay.form.value", "Valeur") }] });
+          fm.on("change", (v) => { if (v) { has.form = v; E.dirty = true; } });
+        }
+      });
+      if (R.items.length > (L.width === "wide" ? 6 : L.width === "narrow" ? 2 : 4))
+        div("ac-lay-warn", right, esc(T("lay.too_many", "Beaucoup d'éléments pour cette largeur : la rangée sera haute.")));
+    } else if (R) {
+      div("ac-sec", right, esc(ROW_LABEL(R.k)));
+      div("ac-lay-desc", right, esc(T("lay.no_content", "Cette rangée n'a pas d'éléments à choisir.")));
+    }
+    // actions
+    const acts = div("ac-lay-acts", ov);
+    const act = (txt, fn, tone) => { const b = mk("toggle", div("", acts), { label: txt, mode: "momentary", tone }); b.on("change", (on) => { if (on) fn(); }); };
+    const canWrite = E.which === "mine" || LAY.canShare;
+    if (canWrite) act(T("lay.save", "Enregistrer"), async () => {
+      if (!(L.name || "").trim()) { toastErr(T("lay.err.no_name", "Donnez un nom à la disposition")); return; }
+      const list = clone(LAY[E.which]), i = list.findIndex((x) => x.id === L.id);
+      if (i >= 0) list[i] = L; else list.push(L);
+      if (await saveLayouts(E.which, list)) { E.dirty = false; setLayChoice(L.id); }
+    }, "ok");
+    if (E.which === "mine" && LAY.canShare) act(T("lay.share", "Partager à la console"), async () => {
+      const c = clone(L); c.id = rid("l");
+      if (await saveLayouts("shared", LAY.shared.concat([c]))) render();
+    });
+    if (E.which === "shared") act(T("lay.copy_mine", "Copier dans mes dispositions"), async () => {
+      const c = clone(L); c.id = rid("l");
+      if (await saveLayouts("mine", LAY.mine.concat([c]))) { LAY.edit = { which: "mine", lay: c, row: 0, dirty: false }; render(); }
+    });
+    if (canWrite && LAY[E.which].some((x) => x.id === L.id)) act(T("lay.delete", "Supprimer"), async () => {
+      if (await saveLayouts(E.which, LAY[E.which].filter((x) => x.id !== L.id))) { if (layChoice() === L.id) setLayChoice("auto"); LAY.edit = null; render(); }
+    }, "danger");
+    act(T("lay.use", "Utiliser"), () => { if (LAY[E.which] && LAY[E.which].some((x) => x.id === L.id)) setLayChoice(L.id); LAY.edit = null; render(); });
+  }
+  function rowSummary(r) {
+    if (r.k === "send") return busLabel(r.o);
+    if (!ROW_KINDS[r.k] || !ROW_KINDS[r.k].items) return "";
+    const it = r.items || ROW_KINDS[r.k].def || [];
+    return it.map((x) => elLabel(x.el) + (x.form === "value" ? " (" + T("lay.form.value", "Valeur") + ")" : "")).join(" · ");
   }
 
   const mutePending = {};
@@ -884,7 +1433,7 @@
   // ═══ View A — signal-order editor ═════════════════════════════════════════════════════════════
   function selectBlock(id) { SEL = { kind: "block", id }; if (VIEW === "chain") { render(); } }
 
-  function renderChain(host, dock) {
+  function renderChain(host) {
     const list = itemsOf();
     if (!list.length) { div("ac-empty", host, esc(T("empty", "La console est vide."))); return; }
     if (!CUR || !findItem(CUR)) CUR = list[0].o.id;
@@ -892,13 +1441,10 @@
     CURDIS = !canOperate(o.id);
 
     const bar = div("ac-chbar", host);
-    if (dock) div("ac-dock-title", bar, esc(o.label || o.id));
-    const pick = dock ? null : BC().create("select", div("ac-pick", bar), { label: T("edit_target", "Tranche / bus"),
+    const pick = BC().create("select", div("ac-pick", bar), { label: T("edit_target", "Tranche / bus"),
       options: list.map((x) => ({ value: x.o.id, label: (x.t === "strip" ? "" : "▸ ") + (x.o.label || x.o.id) })), value: CUR });
-    if (pick) {
-      CTLS.push(pick);
-      pick.on("change", (v) => { CUR = v; SEL = null; render(); });
-    }
+    CTLS.push(pick);
+    pick.on("change", (v) => { CUR = v; SEL = null; render(); });
     const lat = div("ac-chlat", bar);
     if (it.t === "strip") div("ac-chlat", bar, esc(T("align.label", "Calage") + " : " + alignName(o.align === "free" ? "free:" + o.id : o.align)));
     TEXTS.push(() => {
@@ -3404,6 +3950,7 @@
       else m.inst.set({ peak: g.peak_db_ch || [g.peak_db], rms: g.rms_db_ch || [g.rms_db] });
     });
     READS.forEach((r) => r.inst.set(r.f(s)));
+    GRAPHS.forEach((f) => { try { f(s); } catch (e) { /* node gone */ } });
     TEXTS.forEach((f) => { try { f(); } catch (e) { /* node gone */ } });
     if (s.mutes) { /* mute state flows through the document sync */ }
   }
@@ -3450,10 +3997,20 @@
     shell();
     fetchMe();
     ttsCheck();
+    loadLayouts().then(() => { if (alive) render(); });
+    window.addEventListener("resize", onResize);
     poll();
+  }
+  // « auto » layout: a new screen width can pick another layout (debounced, never during a drag)
+  let resizeT = null, lastLayId = null;
+  function onResize() {
+    clearTimeout(resizeT);
+    resizeT = setTimeout(() => { if (!alive || VIEW !== "console" || document.querySelector(".ctl-dragging")) return;
+      const id = activeLayout().id; if (id !== lastLayId) { lastLayId = id; render(); } }, 300);
   }
   function unmount() {
     alive = false;
+    window.removeEventListener("resize", onResize);
     listenStop(); micDisarm();
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
     resetRegistries();
