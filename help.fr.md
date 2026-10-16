@@ -19,6 +19,8 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   réglage général ; plein : placé à la main) ; placé à la main, il ne suit plus le réglage
   général (« Suivre le réglage général » pour l'y ramener).
 - Patch (Configuration → Patch) : le PATCH, pas le routage (les départs restent sur la console).
+- Synoptique : câbles colorés par type ; toucher un nœud ne garde que ses câbles ; tirer un câble depuis une
+  pastille (ou toucher la pastille puis la destination) crée l'affectation, le départ, la route ou la source.
 - Mode Construction (vue Console, droit de configurer) : des « + » partout où l'on peut ajouter (départ aux,
   traitement, Direct Out, N-1, aux, tranche, bus) ; appliqué aussitôt, ou regroupé pour un seul « Appliquer ».
 - Affectations : rangée de cases (une par bus, couleur par type), un appui ouvre les boutons ; la fiche a les

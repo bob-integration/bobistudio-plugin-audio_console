@@ -459,7 +459,8 @@
     const sw = BC().create("buttons", div("ac-vsw", views), { options: [
       { value: "console", label: T("view.console", "Console") },
       { value: "detail", label: T("view.detail", "Vue détaillée") },
-      { value: "chain", label: T("view.chain", "Ordre du signal") }].concat(PUBLIC ? [] : [
+      { value: "chain", label: T("view.chain", "Ordre du signal") },
+      { value: "synoptic", label: T("view.synoptic", "Synoptique") }].concat(PUBLIC ? [] : [
       { value: "config", label: T("view.config", "Configuration") }]), value: VIEW });
     sw.on("change", (v) => { if (v) setView(v); });
     shell.sw = sw;
@@ -504,7 +505,7 @@
     if (VIEW === "config" && PUBLIC) VIEW = "console";
     if (WIN) renderFicheWin();
     else if (VIEW === "chain") renderChain(ELV); else if (VIEW === "detail") renderDetail();
-    else if (VIEW === "config") renderConfig(); else renderCompact();
+    else if (VIEW === "config") renderConfig(); else if (VIEW === "synoptic") renderSynoptic(); else renderCompact();
     if (FW.ch) { if (WIN) { if (FW.sent !== CUR && !FW.locked) { FW.sent = CUR; fwPost({ t: "sel", id: CUR }); } } else fwSendSel(false); }
     renderZones();
     renderMonitor();
@@ -1172,6 +1173,208 @@
       sel.on("change", (v) => { pick = v; });
       const add = mk("toggle", div("", r), { label: "+ " + T("asg.src_add", "Source"), mode: "momentary", size: "small" });
       add.on("change", (on) => { if (on) editStructure((nd) => { const n = nd.buses.find((q) => q.id === o.id); (n.sources = n.sources || []).push({ bus: pick, level_db: 0, on: true }); }); });
+    }
+  }
+
+  // ═══ Synoptic (0.4.34, mockup J) ═════════════════════════════════════════════════════════════
+  // Strips | groups · aux · mix-minus | masters · matrices, cables coloured by the KIND of their
+  // destination. Selecting a node keeps only ITS cables (where a strip goes / what reaches a bus, groups
+  // included); « Seulement ce qui y va » also hides the nodes those cables do not touch. A cable is drawn
+  // with the finger (drag from a node's port to a destination) or by touch-touch (port, then
+  // destination): strip → group/master = assignment, strip → aux = send at −∞, group → master = route,
+  // bus → matrix = source. Creating needs the right to configure; switching an existing one off is live.
+  const SYN = { sel: null, only: false, arm: null };
+  const SYN_ROW = 60, SYN_PAD = 40;
+  let SYN_W = 200, SYN_X = [0, 300, 600];
+  // columns sized to the room actually there (iPad: the side panel takes ~19rem)
+  function synFit(side) {
+    const avail = Math.max(380, (ELV && ELV.clientWidth || 1100) - (side ? 330 : 0) - 70);   // scroll box padding + border + scrollbar
+    const gap = Math.max(44, Math.round(avail * 0.12));
+    SYN_W = Math.max(104, Math.min(220, Math.floor((avail - 2 * gap - 20) / 3)));
+    SYN_X = [0, SYN_W + gap, 2 * (SYN_W + gap)];
+  }
+  function synEdges() {
+    const E = [], bk = {}; (DOC.buses || []).forEach((b) => { bk[b.id] = b; });
+    (DOC.strips || []).forEach((st) => {
+      (st.sends || []).forEach((x) => {
+        const b = bk[x.bus]; if (!b) return;
+        if (x.on === false && ASSIGN_KINDS.indexOf(b.kind) >= 0) return;          // an assignment switched off: no cable
+        if (x.mirror) return;                                                       // mirrors: drawn as « follows »
+        E.push({ from: st.id, to: b.id, kind: b.kind, send: x, strip: st });
+      });
+      if (st.mixminus_out && bk[st.mixminus_out.bus]) E.push({ from: st.mixminus_out.bus, to: st.id, kind: "mixminus", ret: true });
+    });
+    (DOC.buses || []).forEach((b) => {
+      if (b.kind === "group") (b.route_to || []).forEach((m) => { if (bk[m]) E.push({ from: b.id, to: m, kind: "master", route: true }); });
+      if (b.kind === "matrix") (b.sources || []).forEach((q) => { if (bk[q.bus] && q.on !== false) E.push({ from: q.bus, to: b.id, kind: "matrix", source: q }); });
+      if (b.kind === "mixminus" && b.follow && bk[b.follow]) E.push({ from: b.follow, to: b.id, kind: "mixminus", follow: true });
+    });
+    return E;
+  }
+  // edges relevant to the selection: a strip -> its cables; a bus -> what reaches it (through groups too) and what it feeds
+  function synKeep(E) {
+    const sel = SYN.sel; if (!sel) return E;
+    const into = (id) => E.filter((e) => e.to === id);
+    const keep = new Set();
+    E.forEach((e, i) => { if (e.from === sel || e.to === sel) keep.add(i); });
+    into(sel).forEach((e) => { if ((DOC.buses || []).some((b) => b.id === e.from && b.kind === "group")) into(e.from).forEach((g) => keep.add(E.indexOf(g))); });
+    return E.filter((e, i) => keep.has(i));
+  }
+  function synCol(b) { return b.kind === "master" || b.kind === "matrix" ? 2 : 1; }
+  function renderSynoptic() {
+    const wrap = div("ac-syn", ELV);
+    const bar = div("ac-syn-bar", wrap);
+    const selNode = SYN.sel && ((DOC.strips || []).concat(DOC.buses || []).find((x) => x.id === SYN.sel));
+    if (!selNode) SYN.sel = null;
+    div("ac-syn-hint", bar, esc(SYN.sel ? fmt(T("syn.sel", "{n} sélectionné : seuls ses câbles sont affichés"), { n: selNode.label || selNode.id })
+      : T("syn.hint", "Touchez une tranche ou un bus pour ne voir que ses câbles ; tirez depuis une pastille pour créer un routage")));
+    if (SYN.sel) {
+      const o = mk("toggle", div("", bar), { label: T("syn.only", "Seulement ce qui y va"), size: "small", value: SYN.only });
+      o.on("change", (v) => { SYN.only = !!v; render(); });
+      const a = mk("toggle", div("", bar), { label: T("syn.all", "Tout réafficher"), mode: "momentary", size: "small" });
+      a.on("change", (on) => { if (on) { SYN.sel = null; SYN.only = false; render(); } });
+    }
+    synFit(!!(selNode && !(DOC.strips || []).some((x) => x.id === SYN.sel)));
+    const E = synEdges(), shown = synKeep(E);
+    const touched = new Set(); shown.forEach((e) => { touched.add(e.from); touched.add(e.to); });
+    if (SYN.sel) touched.add(SYN.sel);
+    const vis = (id) => !SYN.only || !SYN.sel || touched.has(id);
+    const strips = (DOC.strips || []).filter((x) => vis(x.id));
+    const mid = (DOC.buses || []).filter((b) => ["group", "aux", "mixminus"].indexOf(b.kind) >= 0 && vis(b.id));
+    const right = (DOC.buses || []).filter((b) => ["master", "matrix"].indexOf(b.kind) >= 0 && vis(b.id));
+    const H = SYN_PAD + SYN_ROW * Math.max(strips.length, mid.length, right.length, 1);
+    const pos = {};
+    strips.forEach((x, i) => { pos[x.id] = { x: SYN_X[0], y: SYN_PAD + i * SYN_ROW }; });
+    mid.forEach((x, i) => { pos[x.id] = { x: SYN_X[1], y: SYN_PAD + i * SYN_ROW }; });
+    right.forEach((x, i) => { pos[x.id] = { x: SYN_X[2], y: SYN_PAD + i * SYN_ROW }; });
+    const body = div("ac-syn-body", wrap);
+    const sc = div("ac-syn-scroll", body);
+    const cv = div("ac-syn-canvas", sc);
+    cv.style.width = (SYN_X[2] + SYN_W + 20) + "px"; cv.style.height = (H + 10) + "px";
+    ["syn.c_strips", "syn.c_mid", "syn.c_right"].forEach((k, i) => { const h = div("ac-syn-ch", cv, esc(T(k, ["TRANCHES", "GROUPES · AUX · N-1", "MASTERS · MATRICES"][i])));
+      h.style.left = SYN_X[i] + "px"; });
+    // cables
+    const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "ac-syn-svg"); svg.setAttribute("width", cv.style.width); svg.setAttribute("height", cv.style.height); svg.setAttribute("aria-hidden", "true");
+    const pathOf = (a, b) => {          // left → right: S-curve ; right → left: mirrored ; same column: a loop on the right
+      const y1 = a.y + 22, y2 = b.y + 22;
+      if (b.x > a.x) { const x1 = a.x + SYN_W, x2 = b.x, m = (x1 + x2) / 2; return "M" + x1 + " " + y1 + " C" + m + " " + y1 + " " + m + " " + y2 + " " + x2 + " " + y2; }
+      if (b.x < a.x) { const x1 = a.x, x2 = b.x + SYN_W, m = (x1 + x2) / 2; return "M" + x1 + " " + y1 + " C" + m + " " + y1 + " " + m + " " + y2 + " " + x2 + " " + y2; }
+      const x = a.x + SYN_W, k = x + 40 + Math.min(60, Math.abs(y2 - y1) / 4);
+      return "M" + x + " " + y1 + " C" + k + " " + y1 + " " + k + " " + y2 + " " + x + " " + y2; };
+    shown.forEach((e) => {
+      const a = pos[e.from], b = pos[e.to]; if (!a || !b) return;
+      const p = document.createElementNS(NS, "path");
+      p.setAttribute("d", e.ret ? pathOf(b, a).replace(/^M/, "M") : pathOf(a, b));
+      p.setAttribute("class", "ac-syn-wire " + KIND_CLS[e.kind] + (e.ret || e.follow ? " ac-syn-wire--dash" : ""));
+      svg.appendChild(p);
+    });
+    const ghost = document.createElementNS(NS, "path"); ghost.setAttribute("class", "ac-syn-wire ac-syn-wire--ghost"); ghost.style.display = "none"; svg.appendChild(ghost);
+    cv.appendChild(svg);
+    // nodes
+    const targetsOf = (id) => {
+      const st = (DOC.strips || []).find((x) => x.id === id);
+      if (st) return (DOC.buses || []).filter((b) => ["group", "master", "aux"].indexOf(b.kind) >= 0).map((b) => b.id);
+      const b = (DOC.buses || []).find((x) => x.id === id) || {};
+      if (b.kind === "group") return (DOC.buses || []).filter((q) => q.kind === "master").map((q) => q.id);
+      if (["master", "group", "aux"].indexOf(b.kind) >= 0) return (DOC.buses || []).filter((q) => q.kind === "matrix").map((q) => q.id);
+      return [];
+    };
+    const armed = SYN.arm ? new Set(targetsOf(SYN.arm)) : null;
+    const node = (o, isStrip) => {
+      const p = pos[o.id]; if (!p) return;
+      const n = document.createElement("div");
+      n.className = "ac-syn-node" + (isStrip ? "" : " " + KIND_CLS[o.kind]) + (SYN.sel === o.id ? " sel" : "") + (SYN.sel && !touched.has(o.id) ? " dim" : "")
+        + (armed && armed.has(o.id) ? " target" : "") + (SYN.arm === o.id ? " armed" : "");
+      n.style.left = p.x + "px"; n.style.top = p.y + "px"; n.style.width = SYN_W + "px"; n.dataset.id = o.id;
+      const b = document.createElement("button"); b.type = "button"; b.className = "ac-syn-main";
+      b.innerHTML = (isStrip ? "" : '<span class="ac-syn-kind">' + esc(busKindLabel(o.kind).toUpperCase()) + "</span>") + '<span class="ac-syn-name">' + esc(SYN_W < 170 ? (shortOf(o) || o.label || o.id) : (o.label || o.id)) + "</span>";
+      b.title = o.label || o.id;
+      b.addEventListener("click", () => {
+        if (SYN.arm) { synConnect(SYN.arm, o.id); SYN.arm = null; render(); return; }
+        SYN.sel = SYN.sel === o.id ? null : o.id; if (!SYN.sel) SYN.only = false; render();
+      });
+      n.appendChild(b);
+      if (targetsOf(o.id).length && canBuild()) {
+        const port = document.createElement("button"); port.type = "button"; port.className = "ac-syn-port";
+        port.setAttribute("aria-label", fmt(T("syn.port", "Tirer un câble depuis {n}"), { n: o.label || o.id }));
+        synDrag(port, o.id, p, ghost, cv);
+        n.appendChild(port);
+      }
+      cv.appendChild(n);
+    };
+    strips.forEach((x) => node(x, true)); mid.forEach((x) => node(x, false)); right.forEach((x) => node(x, false));
+    if (SYN.arm) div("ac-syn-arm", bar, esc(T("syn.arm", "Touchez la destination (ou la même pastille pour annuler)")));
+    if (selNode && !(DOC.strips || []).some((x) => x.id === SYN.sel)) synPanel(div("ac-syn-side", body), selNode, E);
+  }
+  // pointer drag from a port: finger and mouse alike (no HTML5 drag: iPad)
+  function synDrag(port, from, p, ghost, cv) {
+    let drag = null;
+    port.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      drag = { id: ev.pointerId, moved: false }; port.setPointerCapture(ev.pointerId);
+    });
+    port.addEventListener("pointermove", (ev) => {
+      if (!drag || ev.pointerId !== drag.id) return;
+      const r = cv.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+      drag.moved = true;
+      const x1 = p.x + SYN_W, y1 = p.y + 22, m = (x1 + x) / 2;
+      ghost.setAttribute("d", "M" + x1 + " " + y1 + " C" + m + " " + y1 + " " + m + " " + y + " " + x + " " + y); ghost.style.display = "";
+    });
+    const end = (ev) => {
+      if (!drag || ev.pointerId !== drag.id) return;
+      const moved = drag.moved; drag = null; ghost.style.display = "none";
+      if (!moved) { SYN.arm = SYN.arm === from ? null : from; render(); return; }          // a tap: touch-touch mode
+      const el = document.elementFromPoint(ev.clientX, ev.clientY), n = el && el.closest(".ac-syn-node");
+      if (n && n.dataset.id !== from) synConnect(from, n.dataset.id);
+    };
+    port.addEventListener("pointerup", end); port.addEventListener("pointercancel", (ev) => { drag = null; ghost.style.display = "none"; });
+  }
+  function synConnect(from, to) {
+    const st = (DOC.strips || []).find((x) => x.id === from), src = (DOC.buses || []).find((x) => x.id === from), dst = (DOC.buses || []).find((x) => x.id === to);
+    if (!dst) return;
+    if (st) {
+      const it = { t: "strip", o: st };
+      if (dst.kind === "aux") { if (!sendTo(st, dst.id)) consAddSend(it, dst); return; }
+      if (ASSIGN_KINDS.indexOf(dst.kind) >= 0) { const t = assignTargets(it).find((q) => q.bus.id === dst.id); if (t && !t.on) assignSet(it, t, true); }
+      return;
+    }
+    if (!src) return;
+    const it = { t: "bus", o: src };
+    if (src.kind === "group" && dst.kind === "master") { const t = assignTargets(it).find((q) => q.bus.id === dst.id); if (t && !t.on) assignSet(it, t, true); return; }
+    if (dst.kind === "matrix" && ["master", "group", "aux"].indexOf(src.kind) >= 0) {
+      const mt = assignTargets({ t: "bus", o: dst }).find((q) => q.bus.id === src.id);
+      if (mt && !mt.on) assignSet({ t: "bus", o: dst }, mt, true);
+    }
+  }
+  // what reaches the selected bus (× = switch off / remove) and what it feeds
+  function synPanel(host, b, E) {
+    div("ac-syn-side-t " + KIND_CLS[b.kind], host, esc(fmt(T("syn.into", "CE QUI ARRIVE DANS {n}"), { n: (b.label || b.id).toUpperCase() })));
+    const ins = E.filter((e) => e.to === b.id && !e.ret);
+    if (!ins.length) div("ac-empty", host, esc(T("syn.nothing", "Rien n'y arrive.")));
+    ins.forEach((e) => {
+      const fromN = (DOC.strips || []).concat(DOC.buses || []).find((x) => x.id === e.from) || { id: e.from };
+      const r = div("ac-syn-row", host);
+      div("ac-syn-dot " + KIND_CLS[e.kind], r);
+      div("ac-syn-rn", r, esc(fromN.label || fromN.id) + '<span class="ac-out-sub">' + esc(e.follow ? T("syn.follows", "suivi") : e.route ? T("syn.via_group", "groupe")
+        : e.source ? T("syn.source", "source") : (e.send && isAssign(e.send)) ? T("syn.assigned", "affectée") : T("syn.send", "départ")) + "</span>");
+      const canOff = (e.send && isAssign(e.send)) || e.source || (e.route && canBuild());
+      if (canOff && !e.follow) {
+        const x = mk("toggle", div("", r), { label: "×", mode: "momentary", size: "small" });
+        x.el.setAttribute("aria-label", T("syn.remove", "Retirer"));
+        x.on("change", (on) => { if (!on) return;
+          if (e.send) { const pth = "strips." + e.from + ".sends." + e.send.id + ".on"; setAt(DOC, pth, false); sendSet(pth, false); render(); }
+          else if (e.source) { const pth = "buses." + b.id + ".sources." + e.from + ".on"; setAt(DOC, pth, false); sendSet(pth, false); render(); }
+          else if (e.route) editStructure((nd) => { const g = nd.buses.find((q) => q.id === e.from); g.route_to = (g.route_to || []).filter((q) => q !== b.id); });
+        });
+      }
+    });
+    const outs = E.filter((e) => e.from === b.id);
+    if (outs.length) {
+      div("ac-syn-side-t", host, esc(fmt(T("syn.feeds", "{n} ALIMENTE"), { n: (b.label || b.id).toUpperCase() })));
+      const r = div("ac-syn-feeds", host);
+      outs.forEach((e) => { const t = (DOC.strips || []).concat(DOC.buses || []).find((x) => x.id === e.to) || { id: e.to };
+        div("ac-syn-feed " + KIND_CLS[e.kind], r, esc((e.ret ? T("syn.return_of", "retour de ") : "") + (t.label || t.id))); });
     }
   }
 
@@ -4613,7 +4816,7 @@
     WIN = (ctx && ctx.window) || null;
     TOAST = (ctx && ctx.toast) || (() => {});
     DOC = null; STATE = null; SEL = null; CUR = null; alive = true; polling = false; docBusy = false;
-    try { const v = localStorage.getItem("ac_view2"); if (v === "console" || v === "detail" || v === "chain" || v === "config") VIEW = v; } catch (e) { /* ignored */ }
+    try { const v = localStorage.getItem("ac_view2"); if (v === "console" || v === "detail" || v === "chain" || v === "config" || v === "synoptic") VIEW = v; } catch (e) { /* ignored */ }
     el.classList.add("ac-mounted");
     ME = { restricted: false, zones: [] }; ZUI.open = false; ZUI.grants = null; LBL.names = null;
     shell();

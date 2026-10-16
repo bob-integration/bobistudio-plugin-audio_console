@@ -1,6 +1,11 @@
 {
-  "version": "0.4.33",
+  "version": "0.4.34",
   "changelog": [
+    {
+      "version": "0.4.34",
+      "date": "2026-10-16",
+      "notes": "Vue SYNOPTIQUE (maquette J) : tranches | groupes · aux · N-1 | masters · matrices, câbles colorés par type de destination. Toucher un nœud ne garde que SES câbles (pour un bus : ce qui y arrive, groupes compris, et ce qu'il alimente) ; « Seulement ce qui y va » masque aussi les nœuds étrangers ; panneau « Ce qui arrive dans … » avec retrait. Créer un routage en TIRANT un câble depuis la pastille d'un nœud (doigt ou souris, pas de glisser HTML5 : iPad) ou par toucher-toucher : tranche → groupe/master = affectation, tranche → aux = départ à −∞, groupe → master = route, bus → matrice = source. Colonnes ajustées à la largeur disponible."
+    },
     {
       "version": "0.4.33",
       "date": "2026-10-16",

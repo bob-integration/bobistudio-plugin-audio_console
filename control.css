@@ -201,6 +201,40 @@
 .ac-src-row { align-items: center; }
 .ac-src-name { min-width: 6rem; font-weight: 600; display: flex; align-items: center; gap: 6px; }
 .ac-src-name::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: var(--k, var(--border)); }
+/* synoptique (0.4.34) : câbles colorés par type de destination */
+.ac-syn-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); margin-bottom: var(--space-2, 0.5rem); }
+.ac-syn-hint, .ac-syn-arm { color: var(--text-muted); font-size: 0.88em; }
+.ac-syn-arm { color: var(--accent); font-weight: 600; }
+.ac-syn-body { display: flex; gap: var(--space-3, 0.75rem); align-items: flex-start; }
+.ac-syn-scroll { overflow: auto; flex: 1; min-width: 0; max-height: calc(100vh - 14rem); border: 1px solid var(--border-soft); border-radius: var(--radius-small); padding: var(--space-2, 0.5rem); }
+.ac-syn-canvas { position: relative; }
+.ac-syn-svg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.ac-syn-wire { fill: none; stroke: var(--k); stroke-width: 2.5; }
+.ac-syn-wire--dash { stroke-dasharray: 6 4; stroke-width: 2; }
+.ac-syn-wire--ghost { stroke: var(--accent); stroke-dasharray: 7 5; }
+.ac-syn-ch { position: absolute; top: 4px; font-size: 0.7em; font-weight: 600; letter-spacing: .08em; color: var(--text-muted); }
+.ac-syn-node { position: absolute; height: 44px; box-sizing: border-box; display: flex; align-items: stretch; border-radius: var(--radius-small);
+  background: var(--bg-elev); border: 1px solid var(--k, var(--border)); }
+.ac-syn-node.sel { border-width: 2px; box-shadow: 0 0 0 2px var(--accent); }
+.ac-syn-node.dim { opacity: .45; }
+.ac-syn-node.target { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.ac-syn-node.armed { box-shadow: 0 0 0 2px var(--accent); }
+.ac-syn-main { all: unset; box-sizing: border-box; cursor: pointer; flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 10px; }
+.ac-syn-main:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ac-syn-kind { align-self: flex-start; font-size: 0.62em; font-weight: 700; letter-spacing: .06em; padding: 0 5px; border-radius: 3px; color: #19191c; background: var(--k); }
+.ac-syn-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-syn-port { all: unset; box-sizing: border-box; cursor: crosshair; width: 44px; display: flex; align-items: center; justify-content: center; touch-action: none; }
+.ac-syn-port::after { content: ""; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--k, var(--text-muted)); background: var(--bg); }
+.ac-syn-port:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+.ac-syn-side { width: min(18rem, 100%); flex: none; display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding: var(--space-3, 0.75rem);
+  border: 1px solid var(--k, var(--border)); border-radius: var(--radius-small); background: var(--bg-elev); }
+.ac-syn-side-t { font-size: 0.72em; font-weight: 600; letter-spacing: .08em; color: var(--k, var(--text-muted)); }
+.ac-syn-row { display: flex; align-items: center; gap: var(--space-2, 0.5rem); min-height: 44px; border-bottom: 1px solid var(--border-soft); }
+.ac-syn-dot { width: 10px; height: 10px; border-radius: 2px; background: var(--k); flex: none; }
+.ac-syn-rn { flex: 1; display: flex; flex-direction: column; font-weight: 600; }
+.ac-syn-feeds { display: flex; flex-wrap: wrap; gap: 6px; }
+.ac-syn-feed { font-size: 0.85em; color: var(--k); }
+@media (max-width: 900px) { .ac-syn-body { flex-direction: column; } .ac-syn-side { width: 100%; } }
 /* mode Construction (0.4.33) : des « + » partout où l'on peut ajouter */
 .ac-cm--build { outline: 1px dashed var(--text-muted); outline-offset: 4px; border-radius: var(--radius-small); }
 .ac-plus { all: unset; box-sizing: border-box; cursor: pointer; min-height: 32px; min-width: 32px; width: 100%; display: flex; align-items: center; justify-content: center;
