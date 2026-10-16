@@ -1,6 +1,11 @@
 {
-  "version": "0.4.35",
+  "version": "0.4.36",
   "changelog": [
+    {
+      "version": "0.4.36",
+      "date": "2026-10-17",
+      "notes": "VCA — modèle et moteur (docs/chantiers/CONSOLE_VCA.md). `vcas[]` {id v_*, label, short, level_db −120..+10, mute, vca (parent)} ; membre = champ `vca` d'une tranche, d'un groupe, d'un aux ou d'un VCA (un seul). Moteur : gain du VCA plié dans le FADER des membres (dB additionnés avec les ancêtres, plafond +12, −∞ absorbant), mute plié dans leur MUTE (leur `on` n'est jamais écrit ; sans mute : dans le fader) ; tous les membres dans le même bloc ; ABI inchangée. Mute Safe (`mute_safe` d'une tranche). Macros : vcas.<id>.level_db | .mute (arbre) ; zones : chemins vcas.* rattachés au VCA. Codes : bad_vca, vca_unknown, vca_member_kind, vca_member_no_fader, vca_cycle, vca_too_deep. Interface : version suivante."
+    },
     {
       "version": "0.4.35",
       "date": "2026-10-16",

@@ -30,6 +30,10 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
                   (après fader et pan), "pre" = avant le premier mute/fader (comme le PFL : on voit le niveau d'une
                   tranche coupée). Le général se change À CHAUD (le moteur mesure aux deux points, cf. engine.py)
   mixminus_out  : {bus, chain[], compensation, talk}   (chaîne APRÈS la soustraction ; talk = ORDRE, momentané)
+  vcas     : [{id v_*, label, short, level_db, mute, vca}] (0.4.36) — groupes de COMMANDE, sans signal ; `vca` (tranche,
+             groupe, aux, VCA) = SON VCA (un seul) ; le gain se plie dans le fader du membre (dB additionnés, plafond
+             +12, −∞ absorbant), le mute dans son mute (jamais écrit) ; tranche `mute_safe` : le mute d'un VCA ne la
+             coupe pas. Imbrication ≤ 3, cycles refusés.
   mixminus (bus): `follow` = id d'un master | groupe | aux, ou null (0.4.32). Le N-1 SUIT ce bus : canonicalize lui
                   donne, dans chaque tranche qui y arrive (affectation directe, départ aux, ou affectation à un groupe
                   routé vers lui), un départ MIROIR {…, mirror: <id du départ suivi>} — même prise, même niveau ; le moteur
@@ -86,8 +90,13 @@ _ID_RE = re.compile(r"^[a-z0-9]+$")
 PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT = "s_", "b_", "e_"
 PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE = "m_", "x_", "z_"
 PREFIX_OUTPUT, PREFIX_INPUT, PREFIX_DIRECT, PREFIX_ALIGN = "o_", "i_", "d_", "g_"
+PREFIX_VCA = "v_"
 PREFIXES = (PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT, PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE, PREFIX_OUTPUT, PREFIX_INPUT,
-            PREFIX_DIRECT, PREFIX_ALIGN)
+            PREFIX_DIRECT, PREFIX_ALIGN, PREFIX_VCA)
+# VCA (0.4.36, docs/chantiers/CONSOLE_VCA.md) : groupes de COMMANDE, aucun signal. Membres : tranches, groupes, aux,
+# autres VCA (imbrication ≤ VCA_MAX_DEPTH). Un membre = un seul VCA (champ `vca` côté membre).
+VCA_MEMBER_KINDS = ("group", "aux")
+VCA_MAX_DEPTH = 3
 FREE = "free"                                              # tranche Libre : un groupe de calage à elle seule
 DEFAULT_ALIGN = "g_main"                                   # id du groupe de calage créé par défaut (déterministe)
 OUT_CHANNELS = 8                                           # tout flux de sortie : 8 canaux (2026-10-15)
@@ -386,7 +395,8 @@ def validate(doc, library):
     matrix_source_kind, mixminus_has_chain, mixminus_bus_output, mixminus_out_without_send,
     mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short, bad_label_levels,
     bad_output, output_channels, patch_channel, patch_duplicate, patch_source_unknown, expose_not_allowed,
-    bad_input_port, input_src_unknown, assign_shape, mixminus_follow_kind, send_mirror_unknown.
+    bad_input_port, input_src_unknown, assign_shape, mixminus_follow_kind, send_mirror_unknown,
+    bad_vca, vca_unknown, vca_member_kind, vca_member_no_fader, vca_cycle, vca_too_deep.
     (entrée B : mêmes codes que l'entrée A, chemin `.input_b` ; input_active : bad_enum)
     La topologie est acyclique par construction (étages fixes) : seules les règles de genre
     sont imposées, il n'y a pas de détection de cycle."""
@@ -659,10 +669,59 @@ def validate(doc, library):
     else:
         _check_outputs(doc, errs, seen)
 
+    vcas = doc.get("vcas", [])
+    vca_ids = set()
+    if not isinstance(vcas, list):
+        _err(errs, "bad_vca", "vcas", "liste attendue")
+        vcas = []
+    for n, v in enumerate(vcas):
+        p = "vcas.%d" % n
+        if not isinstance(v, dict):
+            _err(errs, "bad_vca", p, "objet attendu")
+            continue
+        _check_id(v.get("id"), PREFIX_VCA, p, errs, seen)
+        vca_ids.add(v.get("id"))
+        sub = []
+        _check_params({"level_db": library["fields"]["vca.level_db"], "mute": library["fields"]["vca.mute"]},
+                      {k: v[k] for k in ("level_db", "mute") if k in v}, p, sub)
+        if sub:
+            _err(errs, "bad_vca", p, "niveau ou mute invalide")
+    parent = {v.get("id"): v.get("vca") for v in vcas if isinstance(v, dict)}
+    for n, v in enumerate(vcas):
+        if not isinstance(v, dict):
+            continue
+        p = "vcas.%d" % n
+        if v.get("vca") not in (None, "") and v.get("vca") not in vca_ids:
+            _err(errs, "vca_unknown", p + ".vca", "VCA %r inconnu", v.get("vca"))
+            continue
+        cur, depth, walked = v.get("id"), 1, set()
+        while parent.get(cur):                       # remonte la chaîne des parents (bornée)
+            walked.add(cur)
+            cur = parent[cur]
+            depth += 1
+            if cur in walked or cur == v.get("id"):
+                _err(errs, "vca_cycle", p + ".vca", "la chaîne de VCA boucle")
+                break
+            if depth > VCA_MAX_DEPTH:
+                _err(errs, "vca_too_deep", p + ".vca", "imbrication > %d niveaux", VCA_MAX_DEPTH)
+                break
+    for coll, items in (("strips", strips), ("buses", buses)):
+        for n, o in enumerate(items):
+            vid = o.get("vca")
+            if vid in (None, ""):
+                continue
+            p = "%s.%d.vca" % (coll, n)
+            if coll == "buses" and o.get("kind") not in VCA_MEMBER_KINDS:
+                _err(errs, "vca_member_kind", p, "seuls tranches, groupes et aux vont dans un VCA")
+            elif vid not in vca_ids:
+                _err(errs, "vca_unknown", p, "VCA %r inconnu", vid)
+            elif not any(isinstance(e, dict) and e.get("kind") == "fader" for e in o.get("chain") or []):
+                _err(errs, "vca_member_no_fader", p, "membre sans fader")
+
     for n, z in enumerate(doc.get("zones", [])):
         p = "zones.%d" % n
         _check_id(z.get("id"), PREFIX_ZONE, p, errs, seen)
-        known = {s.get("id") for s in strips} | set(bus_kind)
+        known = {s.get("id") for s in strips} | set(bus_kind) | vca_ids
         for m, mem in enumerate(z.get("members", [])):
             if mem not in known:
                 _err(errs, "zone_member_unknown", "%s.members.%d" % (p, m), "membre %r inconnu", mem)
@@ -976,7 +1035,42 @@ def canonicalize(doc, library):
             outs.append(o)
         d["outputs"] = outs
     _canon_follow(d, taken)
+    if not isinstance(d.setdefault("vcas", []), list):
+        return d                                   # validate le dira (bad_vca)
+    for v in d["vcas"]:
+        if isinstance(v, dict):
+            v.setdefault("id", new_id(PREFIX_VCA, taken))
+            v.setdefault("label", "")
+            v.setdefault("short", "")
+            v.setdefault("level_db", library["fields"]["vca.level_db"]["default"])
+            v.setdefault("mute", library["fields"]["vca.mute"]["default"])
+            v.setdefault("vca", None)
+    for s in d.get("strips", []):
+        if isinstance(s, dict):
+            s.setdefault("vca", None)
+            s.setdefault("mute_safe", False)           # Mute Safe : le mute d'un VCA ne coupe jamais cette tranche
+    for b in d.get("buses", []):
+        if isinstance(b, dict) and b.get("kind") in VCA_MEMBER_KINDS:
+            b.setdefault("vca", None)
     return d
+
+
+def vca_effect(doc, vid):
+    """(somme des niveaux en dB de `vid` et de ses ancêtres, ou None si l'un est à −∞ ; muté ?) — UNE seule
+    fonction pour le moteur, l'interface (miroir JS) et les tests. Bornée (cycle/profondeur : validate)."""
+    vm = {v.get("id"): v for v in doc.get("vcas", []) if isinstance(v, dict)}
+    total, muted, seen = 0.0, False, set()
+    while vid and vid in vm and vid not in seen:
+        seen.add(vid)
+        v = vm[vid]
+        lv = float(v.get("level_db", 0.0))
+        if lv <= -120.0:
+            total = None
+        elif total is not None:
+            total += lv
+        muted = muted or bool(v.get("mute"))
+        vid = v.get("vca")
+    return total, muted
 
 
 def _canon_follow(d, taken):
@@ -1401,4 +1495,5 @@ def param_paths(doc):
     out.append("strip_meter")
     if isinstance(doc.get("talkback"), dict):
         out += ["talkback.level_db", "talkback.dim_db"]
+    out += ["vcas.%s.%s" % (v["id"], f) for v in doc.get("vcas", []) if isinstance(v, dict) and v.get("id") for f in ("level_db", "mute")]
     return out

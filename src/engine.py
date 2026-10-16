@@ -462,6 +462,23 @@ class Plan:
         return Op("gain", run, buf.nch, path,
                   lambda: [_row(OP_GAIN, (buf.nch,), (), (buf.p[0], _addr(gain.a)))])
 
+    def _vca_owner(self, path):
+        """La tranche / le bus dont `path` est la chaîne PROPRE, s'il est membre d'un VCA ; sinon None."""
+        parts = path.split(".")
+        if len(parts) != 2 or parts[0] not in ("strips", "buses"):
+            return None                          # chaîne d'une sortie directe / d'un N-1 : pas de VCA
+        o = next((x for x in self.doc.get(parts[0], []) if x.get("id") == parts[1]), None)
+        return o if o is not None and o.get("vca") else None
+
+    def _vca_muted(self, o):
+        return (not o.get("mute_safe")) and cm.vca_effect(self.doc, o.get("vca"))[1]
+
+    def _vca_fader(self, p, o, fold_mute):
+        tot, _ = cm.vca_effect(self.doc, o.get("vca"))
+        if tot is None or p["gain_db"] <= -120.0 or (fold_mute and self._vca_muted(o)):
+            return 0.0
+        return db_lin(min(12.0, p["gain_db"] + tot))
+
     def _chain(self, chain, cur, path, slot, tap_cb=None, lat=0):
         """Opérations d'une chaîne ; retourne (ops, tampon courant, latence cumulée).
         `tap_cb(eid, cur, lat, ops)` est appelé avant le 1er élément (eid = « input ») et après chaque."""
@@ -479,15 +496,24 @@ class Plan:
             key = "%s.chain.%s" % (path, eid)
             nch = cur.nch
             if kind in ("trim", "mute", "fader") or (kind == "module" and el["type"] == "gain"):
+                owner = self._vca_owner(path) if kind in ("mute", "fader") else None
                 if kind == "mute":
-                    tgt = lambda p=p: 0.0 if p["on"] else 1.0
+                    if owner is not None:                # VCA : son mute se plie ICI, `on` du membre jamais écrit
+                        tgt = lambda p=p, o=owner: 0.0 if p["on"] or self._vca_muted(o) else 1.0
+                    else:
+                        tgt = lambda p=p: 0.0 if p["on"] else 1.0
                 elif kind == "module":
                     tgt = lambda p=p: db_lin(p["gain_db"]) * (-1.0 if p["invert"] else 1.0)
+                elif owner is not None:                  # VCA : somme en dB fader + ancêtres, plafond +12, −∞ absorbant
+                    nomute = not any(e.get("kind") == "mute" for e in chain)
+                    tgt = lambda p=p, o=owner, nm=nomute: self._vca_fader(p, o, nm)
                 else:
                     tgt = lambda p=p: db_lin(p["gain_db"])
                 g = self._st(eid, ("gain",), lambda tgt=tgt: Gain(tgt()))
                 refresh = lambda g=g, tgt=tgt: setattr(g, "target", tgt())
                 refresh()
+                if owner is not None:
+                    self._vca_refresh.append(refresh)
                 spec = (self.lib["modules"]["gain"] if kind == "module" else self.lib["elements"][kind])
                 if kind == "module":                # module « gain » : bypassable comme les autres (sec = entrée)
                     wet = self._st(eid + "/bp", ("gain",), lambda: Gain(0.0 if p.get("bypass") else 1.0))
@@ -738,6 +764,7 @@ class Plan:
         self.slots = {}
         self._mod_slots = {}                     # id(slot parent) -> [(id du module, type, slot du module)]
         self._mirrors = []                       # (chemin du départ suivi, rafraîchissement du miroir) — N-1 qui suit
+        self._vca_refresh = []                   # rafraîchissements des faders / mutes des membres de VCA
         self._acc = acc
         self._listens = [b for b in d["buses"] if b["kind"] == cm.LISTEN]
         listen = self._listen = self._listens[0] if self._listens else None
@@ -800,6 +827,10 @@ class Plan:
                 ops, dcur, _ = self._chain(dr["chain"], cp, "%s.direct_outs.%s" % (sp, dr["id"]), dslot, None, tl)
                 direct_ops.append((oid, ops, dcur))
         self.ops += strip_ops
+        vref = list(self._vca_refresh)           # régler un VCA (niveau, mute) : tous les membres, dans le même bloc
+        for v in d.get("vcas", []):
+            self.ctl["vcas.%s" % v["id"]] = _Ctl(v, {"level_db": lib["fields"]["vca.level_db"], "mute": lib["fields"]["vca.mute"]},
+                                                 lambda vref=vref: [r() for r in vref], strip_params=False)
         for path, mref in self._mirrors:         # régler le départ suivi règle aussi son miroir (même bloc)
             c = self.ctl.get(path)
             if c is not None:

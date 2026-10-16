@@ -126,6 +126,22 @@
    "unit": "dB",
    "default": 0.0
   },
+  "vca.level_db": {
+   "type": "float",
+   "min": -120,
+   "max": 10,
+   "step": 0.1,
+   "unit": "dB",
+   "default": 0.0
+  },
+  "vca.mute": {
+   "type": "bool",
+   "default": false
+  },
+  "mute_safe": {
+   "type": "bool",
+   "default": false
+  },
   "matrix_source.on": {
    "type": "bool",
    "default": true
