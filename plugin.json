@@ -653,6 +653,9 @@
       "/solos",
       "/loudness"
     ],
+    "fader_start": {
+      "endpoint": "/doc?faders=1"
+    },
     "persist": {
       "param": "console",
       "snapshot": "/doc",

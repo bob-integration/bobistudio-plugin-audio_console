@@ -6,7 +6,8 @@ socket. `serve(...)` en fait des serveurs HTTP. Les chemins sont ceux que le man
 
     GET  /state                état complet (structure, vumètres, latences, charge, compteurs)
     GET  /doc                  document vivant (canonique, réglages à chaud compris) SANS les états
-                               momentanés pfl / talk ; /doc?live=1 les inclut
+                               momentanés pfl / talk ; /doc?live=1 les inclut ; /doc?faders=1 : vue
+                               faders seule (niveau, mute, VCA — déclencheurs « fader start »)
     GET  /mutables             liste vivante des tranches/bus coupables (options de macro)
     POST /set                  {path, value} ou {sets:[{path,value}]} -> valeur ACCEPTÉE
     POST /mute                 {id, on}
@@ -57,6 +58,35 @@ TALK_BODY_LIMIT = 65536                                   # lu au plus (le manif
 IDENT_BODY_LIMIT = 30 * 48000 * 4                         # identification vocale : 30 s de float32 mono 48 kHz au plus
 
 
+def fader_view(d):
+    """`GET /doc?faders=1` — what the orchestrator's FADER START triggers poll (~10 Hz): per strip/bus
+    carrying a `fader` element, its gain (dB, -120 = -inf), its `mute` element, its VCA and Mute Safe,
+    plus the VCA levels/mutes; `options` doubles as the live list for the trigger editor.
+    Why not /doc: polling the whole document (≈ 21 KB, deep copy + JSON) at 10 Hz was MEASURED to add
+    late audio blocks on the one-core bench (2026-10-16: 4 to 17 late blocks/min vs 0-1 idle); this view
+    is ≈ 3 KB and copies nothing. Reads the live plan's document like /solos (no copy)."""
+    opts, faders = [], {}
+    for kind, items in (("strip", d.get("strips") or []), ("bus", d.get("buses") or [])):
+        for it in items:
+            if not isinstance(it, dict) or not it.get("id"):
+                continue
+            gain = mute = None
+            for el in it.get("chain") or []:
+                k = el.get("kind")
+                if k == "fader" and gain is None:
+                    gain = float((el.get("params") or {}).get("gain_db", 0.0))
+                elif k == "mute" and mute is None:
+                    mute = bool((el.get("params") or {}).get("on"))
+            if gain is None:
+                continue
+            opts.append({"value": it["id"], "label": it.get("label") or it["id"], "kind": kind})
+            faders[it["id"]] = {"gain_db": gain, "mute": bool(mute), "vca": it.get("vca"),
+                                "mute_safe": bool(it.get("mute_safe"))}
+    vcas = {v["id"]: {"level_db": float(v.get("level_db", 0.0)), "mute": bool(v.get("mute")), "vca": v.get("vca")}
+            for v in d.get("vcas") or [] if isinstance(v, dict) and v.get("id")}
+    return {"version": d.get("version"), "options": opts, "faders": faders, "vcas": vcas}
+
+
 class Control:
     def __init__(self, console, plugin_version="", hostname="", extra_state=None):
         self.c, self.version, self.hostname = console, plugin_version, hostname
@@ -88,7 +118,12 @@ class Control:
             return 200, self.state()
         if path == "/doc":
             # sans paramètre : le document à PERSISTER (états momentanés pfl / talk ramenés à faux) ;
-            # ?live=1 : l'état vivant complet (PFL et ORDRE tels qu'ils sont à cet instant)
+            # ?live=1 : l'état vivant complet (PFL et ORDRE tels qu'ils sont à cet instant) ;
+            # ?faders=1 : la vue FADERS seule (fader start, cf. fader_view)
+            if "faders=1" in query.split("&"):
+                with self.c.cl:
+                    d = self.c._latest().doc
+                return 200, fader_view(d)
             return 200, self.c.doc(live="live=1" in query.split("&"))
         if path == "/mutables":
             return 200, {"options": [{"value": k, "label": v["label"], "kind": v["kind"]}
