@@ -665,3 +665,12 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
   color: var(--text-muted); background: transparent; border: 1px solid var(--border); }
 .ac-vca-pfl.on { color: #19191c; background: var(--warn, #e8a33d); border-color: var(--warn, #e8a33d); }
 .ac-vca-pfl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Mixage automatique (2026-10-16) : vert d'eau ; témoin = atténuation courante, d'autant plus marqué qu'elle est forte */
+.ac-root { --k-am: #8fd6a8; }
+.ac-am-chip { margin-top: 2px; font-size: 0.62em; font-weight: 700; padding: 0 4px; border-radius: 3px; white-space: nowrap;
+  color: var(--k-am); border: 1px solid color-mix(in srgb, var(--k-am) 60%, transparent);
+  background: color-mix(in srgb, var(--k-am) calc(var(--am-depth, 0) * 45%), transparent); font-variant-numeric: tabular-nums; }
+.ac-am-chip.off { opacity: 0.45; }
+.k-am-t { color: var(--k-am); }
+.ac-card--am { border-color: color-mix(in srgb, var(--k-am) 45%, transparent); }
+.ac-am-knobs { display: flex; flex-wrap: wrap; gap: 6px; }

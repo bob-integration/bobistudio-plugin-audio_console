@@ -20,6 +20,16 @@ ordered processing chains), applied live without cutting existing outputs.
 - Patch (Configuration → Patch): the PATCH, not the routing (sends stay on the console).
 - VCA: control groups (no signal); columns on the left of the Console view, « VCA n » spills its members;
   assignment in Configuration, multi-select or Build mode; Mute Safe in the strip's card.
+- Automatic mic mixing (Configuration → Buses → « + Automix »; membership and weight in each strip's card):
+  gain is shared between the group's mics according to who is speaking. One talker alone is at 0 dB, two
+  equal talkers at −3 dB each, idle mics lowered by at most the Range; the sum of the gains in power stays
+  constant, so background noise and spill do not build up when several mics are open. During silences (no
+  mic above the Threshold) the last sharing holds: the last talker stays open, no pumping between sentences.
+  Attack / Release: how fast a mic takes or gives back its share. Weight: a mic's priority (+6 dB = ×4 share
+  at equal level). The level is measured before the fader (the fader keeps the balance, it does not decide who
+  speaks); the gain applies right after it (pre-fader sends do not depend on it); a muted mic or a closed
+  fader leaves the sharing. « AUTO −n » under the strip name shows the current attenuation (also in
+  `/state`). Everything is live and available to macros (on / off, range, times, threshold, weight).
 - Listening: transport of your choice — uncompressed (~1.5 Mbit/s) or Opus over WebRTC (~100 kbit/s, ~60 ms more)
   for a weak link; WebRTC needs the WebRTC gateway with its listen relay.
 - Synoptic: cables coloured per kind; touching a node keeps only its cables; drawing a cable from a port (or

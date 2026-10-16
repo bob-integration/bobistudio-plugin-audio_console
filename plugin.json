@@ -1045,6 +1045,15 @@
                   }
                 }
               ]
+            },
+            {
+              "fields": {
+                "automix_weight": {
+                  "field": "automix_weight",
+                  "label": "Poids automix"
+                }
+              },
+              "label": "Mixage automatique"
             }
           ]
         },
@@ -1188,6 +1197,39 @@
                 "mute": {
                   "field": "vca.mute",
                   "label": "Mute"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "list": "automix_groups",
+          "kind": "automix",
+          "label": "Mixage automatique",
+          "label_field": "label",
+          "children": [
+            {
+              "fields": {
+                "on": {
+                  "field": "automix_group.on",
+                  "label": "En service",
+                  "live": "/doc?live=1"
+                },
+                "range_db": {
+                  "field": "automix_group.range_db",
+                  "label": "Plage"
+                },
+                "attack_ms": {
+                  "field": "automix_group.attack_ms",
+                  "label": "Attaque"
+                },
+                "release_ms": {
+                  "field": "automix_group.release_ms",
+                  "label": "Relâche"
+                },
+                "threshold_dbfs": {
+                  "field": "automix_group.threshold_dbfs",
+                  "label": "Seuil"
                 }
               }
             }
