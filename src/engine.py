@@ -37,6 +37,9 @@ Conventions
   × gain d'atténuation (dim_db si `talk`) + ordre × level_db, APRÈS la soustraction, la chaîne de sortie
   et le retard d'alignement (l'ordre n'est jamais retardé ni traité), juste avant le témoin « over ».
   Mono → stéréo : loi centrale −3 dB comme partout. Pas de source câblée : aucune opération (silence).
+- Audio suit la vidéo (`afv`, tranches / groupes / aux) : une position t ∈ [0, 1] par nœud, avancée d'un pas par
+  bloc avant l'exécuteur (Python et C entendent le même fondu), facteur console_model.afv_gain multiplié dans la
+  cible du FADER — comme un VCA, `gain_db` du fader n'est jamais écrit. Aucune opération C (cf. _afv_*).
 - Mesures par canal : slot de 16 doubles, cf. SLOT_N.
 - Verrou : `process` et `set` se sérialisent (le C relâche le GIL ; un coefficient modifié en
   cours d'appel serait lu déchiré).
@@ -341,6 +344,8 @@ class Plan:
         self._ab_tokens = {}                     # fondu A/B en cours, par poids (une bascule interrompt la précédente)
         self._fades = {}                         # id(poids) -> (Gain, valeur finale, pas par bloc) : cf. _block_fade
         self.voice_feeds = {}                    # flux fictif VOICE_PREFIX + id -> réglages `gen` du nœud (runtime)
+        self._afv = {}                           # id du nœud -> {o, coll, t: float64[1], refresh: [...]} (AFV)
+        self._afv_moving = {}                    # nœuds AFV en cours de fondu (avancés par _run_block)
         self._build()
         if executor == "c":
             self._build_table()
@@ -479,6 +484,88 @@ class Plan:
             return 0.0
         return db_lin(min(12.0, p["gain_db"] + tot))
 
+    # ------------------------------------------------------------------ audio suit la vidéo (AFV)
+    # Une POSITION t ∈ [0, 1] par nœud (0 fermé, 1 ouvert), état réutilisé d'un plan à l'autre (une édition de
+    # structure ne coupe pas un fondu). Le facteur cm.afv_gain(nœud, t) multiplie la cible du FADER (comme le
+    # VCA : `gain_db` du fader jamais écrit). t avance d'un pas PAR BLOC dans _run_block, AVANT l'exécuteur : le
+    # noyau fait la rampe intra-bloc cur → cible. Compté en blocs, pas en temps : Python et C, ou deux exécutions,
+    # entendent le même fondu au même bloc — aucune opération C nouvelle (ABI inchangée).
+    def _afv_owner(self, path):
+        """La tranche / le groupe / l'aux dont `path` est la chaîne PROPRE, s'il porte un objet `afv`."""
+        parts = path.split(".")
+        if len(parts) != 2 or parts[0] not in ("strips", "buses"):
+            return None
+        o = next((x for x in self.doc.get(parts[0], []) if x.get("id") == parts[1]), None)
+        if o is None or not isinstance(o.get("afv"), dict):
+            return None
+        return o if parts[0] == "strips" or o.get("kind") in cm.AFV_KINDS else None
+
+    def _afv_entry(self, o, coll):
+        st = self._afv.get(o["id"])
+        if st is None:
+            t = self._st("afv:" + o["id"], ("afv",), lambda: np.array([cm.afv_target(self.doc, o)], np.float64))
+            st = self._afv[o["id"]] = {"o": o, "coll": coll, "t": t, "refresh": []}
+        return st
+
+    def _afv_step(self, o):
+        a = o["afv"]
+        ms = float(a.get("ramp_ms") or 0.0) or float(a.get("fade_ms", 0.0))
+        return 1.0 / max(1, int(round(ms * self.fs / 1000.0 / self.B)))
+
+    def _afv_kick(self, oid):
+        """Après un réglage (`open`, `on`, niveau fermé, interrupteur général) : met le nœud en mouvement s'il
+        n'est pas à sa position visée, et applique tout de suite un niveau fermé changé (rampe d'un bloc)."""
+        st = self._afv[oid]
+        if st["t"][0] != cm.afv_target(self.doc, st["o"]):
+            self._afv_moving[oid] = st
+        for r in st["refresh"]:
+            r()
+
+    def _afv_advance(self):
+        """Un pas de fondu par nœud en mouvement ; appelé sous self.lock par _run_block, avant l'exécuteur."""
+        for oid, st in list(self._afv_moving.items()):
+            o, tv = st["o"], st["t"]
+            tgt, step, t = cm.afv_target(self.doc, o), self._afv_step(o), float(tv[0])
+            t = min(tgt, t + step) if tgt > t else max(tgt, t - step)
+            if abs(t - tgt) < 1e-9:              # 1 − 10 × 0,1 ≠ 0 en flottant : sans cela, un bloc de trop
+                t = tgt
+            tv[0] = t
+            for r in st["refresh"]:
+                r()
+            if t == tgt:
+                del self._afv_moving[oid]
+
+    def _afv_controls(self, d):
+        """Chemins à chaud : `<coll>.<id>.afv.<champ>` (nœuds à fader) et `afv.<champ>` (document)."""
+        lib = self.lib
+        specs = {k: lib["fields"]["afv." + k] for k in cm.AFV_LIVE}
+        for oid, st in self._afv.items():
+            self.ctl["%s.%s.afv" % (st["coll"], oid)] = _Ctl(st["o"]["afv"], specs,
+                                                             lambda oid=oid: self._afv_kick(oid), strip_params=False)
+            if st["t"][0] != cm.afv_target(d, st["o"]):   # état repris en plein fondu : le fondu continue
+                self._afv_moving[oid] = st
+        if isinstance(d.get("afv"), dict):
+            self.ctl["afv"] = _Ctl(d["afv"], {k: lib["fields"]["afv." + k] for k in cm.AFV_DOC_FIELDS},
+                                   lambda: [self._afv_kick(oid) for oid in self._afv], strip_params=False)
+
+    def afv_state(self):
+        """{enabled, mode, follow_transition, nodes: {id: {on, open, t, gain_db, moving, sources}}} — nœuds qui
+        suivent la vidéo ou ont des sources ; lu par l'orchestrateur et les conditions de macro."""
+        d = self.doc
+        a = d.get("afv") or {}
+        nodes = {}
+        for oid, st in self._afv.items():
+            o = st["o"]
+            n = o["afv"]
+            if not (n.get("on") or n.get("sources")):
+                continue
+            g = cm.afv_gain(o, float(st["t"][0]))
+            nodes[oid] = {"kind": st["coll"][:-1], "on": bool(n.get("on")), "open": bool(n.get("open")),
+                          "t": round(float(st["t"][0]), 4), "gain_db": _dbfs(g) if g < 1.0 else 0.0,
+                          "moving": oid in self._afv_moving, "sources": len(n.get("sources") or [])}
+        return {"enabled": bool(a.get("enabled", True)), "mode": a.get("mode", "pgm"),
+                "follow_transition": bool(a.get("follow_transition", True)), "nodes": nodes}
+
     def _chain(self, chain, cur, path, slot, tap_cb=None, lat=0):
         """Opérations d'une chaîne ; retourne (ops, tampon courant, latence cumulée).
         `tap_cb(eid, cur, lat, ops)` est appelé avant le 1er élément (eid = « input ») et après chaque."""
@@ -509,11 +596,17 @@ class Plan:
                     tgt = lambda p=p, o=owner, nm=nomute: self._vca_fader(p, o, nm)
                 else:
                     tgt = lambda p=p: db_lin(p["gain_db"])
+                afv = self._afv_owner(path) if kind == "fader" else None
+                if afv is not None:                      # AFV : couche de gain pliée ICI, fader du nœud jamais écrit
+                    st = self._afv_entry(afv, path.split(".", 1)[0])
+                    tgt = lambda base=tgt, o=afv, st=st: base() * cm.afv_gain(o, st["t"][0])
                 g = self._st(eid, ("gain",), lambda tgt=tgt: Gain(tgt()))
                 refresh = lambda g=g, tgt=tgt: setattr(g, "target", tgt())
                 refresh()
                 if owner is not None:
                     self._vca_refresh.append(refresh)
+                if afv is not None:
+                    st["refresh"].append(refresh)
                 spec = (self.lib["modules"]["gain"] if kind == "module" else self.lib["elements"][kind])
                 if kind == "module":                # module « gain » : bypassable comme les autres (sec = entrée)
                     wet = self._st(eid + "/bp", ("gain",), lambda: Gain(0.0 if p.get("bypass") else 1.0))
@@ -912,6 +1005,7 @@ class Plan:
         # strip_meter : rien à rafraîchir, meters() lit le document à chaque lecture
         self.ctl[""] = _Ctl(_Redirect(d, routes), root,
                             lambda: [fn() for fn in self._listen_refresh.values()], strip_params=False)
+        self._afv_controls(d)
         self._publish_flows(d)
         for pool in (self._pool, self._pool64):
             pool.finish()
@@ -1577,6 +1671,8 @@ class Plan:
             w.target = t
             if t == final:
                 del self._fades[k]
+        if self._afv_moving:                                # AFV : un pas de fondu par bloc (cf. _afv_advance)
+            self._afv_advance()
         for wet, p, flow, need in self._insert_gates:      # insert : retour si actif ET présent, sinon sec
             a = inputs.get(flow) if flow else None
             ok = a is not None and getattr(a, "ndim", 0) == 2 and a.shape[1] == B and a.shape[0] >= need
@@ -1748,7 +1844,8 @@ class Plan:
                             if e.get("kind") == "module" and e["params"].get("bypass")],
                "sends_off": [x["id"] for s in d["strips"] for x in s["sends"] if not x.get("on", True)],
                "listen": None, "talkback": None, "strip_meter": d.get("strip_meter", "post"),
-               "loudness": {b: r.integ_info() for b, r in self.loudness_meters().items()}}
+               "loudness": {b: r.integ_info() for b, r in self.loudness_meters().items()},
+               "afv": self.afv_state()}
         listens = {}
         for lb in self._listens:                 # chaque monitoring : SA sélection, son mode, ses contrôles
             sel = {k for k, v in lb["solo"].items() if v}

@@ -1045,6 +1045,33 @@
                   }
                 }
               ]
+            },
+            {
+              "object": "afv",
+              "label": "Audio suit la vidéo",
+              "children": [
+                {
+                  "fields": {
+                    "on": {
+                      "field": "afv.on",
+                      "label": "Suit la vidéo"
+                    },
+                    "open": {
+                      "field": "afv.open",
+                      "label": "Ouverte (pilotée par le mélangeur)",
+                      "live": "/doc?live=1"
+                    },
+                    "fade_ms": {
+                      "field": "afv.fade_ms",
+                      "label": "Fondu"
+                    },
+                    "closed_db": {
+                      "field": "afv.closed_db",
+                      "label": "Niveau fermé"
+                    }
+                  }
+                }
+              ]
             }
           ]
         },
@@ -1170,6 +1197,33 @@
                   }
                 }
               ]
+            },
+            {
+              "object": "afv",
+              "label": "Audio suit la vidéo",
+              "children": [
+                {
+                  "fields": {
+                    "on": {
+                      "field": "afv.on",
+                      "label": "Suit la vidéo"
+                    },
+                    "open": {
+                      "field": "afv.open",
+                      "label": "Ouverte (pilotée par le mélangeur)",
+                      "live": "/doc?live=1"
+                    },
+                    "fade_ms": {
+                      "field": "afv.fade_ms",
+                      "label": "Fondu"
+                    },
+                    "closed_db": {
+                      "field": "afv.closed_db",
+                      "label": "Niveau fermé"
+                    }
+                  }
+                }
+              ]
             }
           ]
         },
@@ -1188,6 +1242,29 @@
                 "mute": {
                   "field": "vca.mute",
                   "label": "Mute"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "object": "afv",
+          "kind": "afv",
+          "label": "Audio suit la vidéo (console)",
+          "children": [
+            {
+              "fields": {
+                "enabled": {
+                  "field": "afv.enabled",
+                  "label": "En service"
+                },
+                "mode": {
+                  "field": "afv.mode",
+                  "label": "Ouvrir au programme / et en préparation"
+                },
+                "follow_transition": {
+                  "field": "afv.follow_transition",
+                  "label": "Fondu calé sur la transition vidéo"
                 }
               }
             }

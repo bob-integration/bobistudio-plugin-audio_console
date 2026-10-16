@@ -20,6 +20,11 @@ ordered processing chains), applied live without cutting existing outputs.
 - Patch (Configuration → Patch): the PATCH, not the routing (sends stay on the console).
 - VCA: control groups (no signal); columns on the left of the Console view, « VCA n » spills its members;
   assignment in Configuration, multi-select or Build mode; Mute Safe in the strip's card.
+- Audio follow video (AFV): in a strip card (or a group's, an aux's), « Follows video » and its sources
+  (video mixer + input). The strip fades open when one of its sources goes to programme and closes when it
+  leaves; the fader never moves (the gain folds into it, like a VCA). Console settings: enabled (off reopens
+  everything), open from preview too, fade matched to the video transition. Macro-controllable (strip,
+  console); live state in /state (`afv`).
 - Listening: transport of your choice — uncompressed (~1.5 Mbit/s) or Opus over WebRTC (~100 kbit/s, ~60 ms more)
   for a weak link; WebRTC needs the WebRTC gateway with its listen relay.
 - Synoptic: cables coloured per kind; touching a node keeps only its cables; drawing a cable from a port (or

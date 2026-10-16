@@ -21,6 +21,11 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
 - Patch (Configuration → Patch) : le PATCH, pas le routage (les départs restent sur la console).
 - VCA : groupes de commande (sans signal) ; colonnes à gauche de la vue Console, « VCA n » déploie ses membres ;
   affectation en Configuration, sélection multiple ou mode Construction ; Mute Safe dans la carte de la tranche.
+- Audio suit la vidéo (AFV) : dans la carte d'une tranche (ou d'un groupe, d'un aux), « Suit la vidéo » et ses
+  sources (mélangeur vidéo + entrée). La tranche s'ouvre en fondu quand une de ses sources passe au programme et se
+  referme quand elle le quitte ; le fader ne bouge jamais (le gain se plie dedans, comme un VCA). Réglages de la
+  console : en service (hors service, tout se rouvre), ouvrir dès la préparation, fondu calé sur la transition
+  vidéo. Pilotable par les macros (tranche, console) ; l'état vivant est dans /state (`afv`).
 - Écoute : transport au choix — non compressé (~1,5 Mbit/s) ou Opus en WebRTC (~100 kbit/s, ~60 ms de plus) pour
   une liaison faible ; WebRTC demande la passerelle WebRTC avec son relais d'écoute.
 - Synoptique : câbles colorés par type ; toucher un nœud ne garde que ses câbles ; tirer un câble depuis une
