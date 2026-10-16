@@ -301,8 +301,12 @@
   }
 
   // Send: level knob; its integrated push = the REAL `on` parameter (level kept when off).
+  // To a group or a master a send is an ASSIGNMENT (0.4.29): end of chain, 0 dB, one per bus — on/off only.
+  const ASSIGN_KINDS = ["group", "master"];
+  const isAssign = (x) => { const b = (DOC.buses || []).find((q) => q.id === x.bus); return !!b && ASSIGN_KINDS.indexOf(b.kind) >= 0; };
   function bindSend(host, base, x, label) {
     const path = base + ".sends." + x.id + ".level_db", onp = base + ".sends." + x.id + ".on";
+    if (isAssign(x)) return bindParam("toggle", host, { label: label || busLabel(x.bus), size: "small", tone: "ok" }, onp, { k: "on", type: "bool" });
     const inst = mk("knob", host, knobOpts(SP_SEND, { label, push: { value: x.on !== false }, value: fromWire(x.level_db, SP_SEND) }));
     inst.on("input", (v) => sendSet(path, toWire(v, SP_SEND)));
     inst.on("push", (on) => sendSet(onp, !!on));
@@ -1570,11 +1574,12 @@
       (o.sends || []).filter((x) => x.after === after).forEach((x) => {
         const c = document.createElement("div");
         c.setAttribute("role", "button"); c.tabIndex = 0; c.className = "ac-tapchip" + (SEL && SEL.kind === "tap" && SEL.id === x.id ? " sel" : "");
-        c.draggable = !PUBLIC && !COARSE();
+        const asg = isAssign(x);                    // an assignment stays at the end of the chain: not movable
+        c.draggable = !PUBLIC && !COARSE() && !asg;
         c.dataset.tap = x.id;
-        if (!PUBLIC && COARSE()) pointerDraggable(c, "tap:" + x.id, busLabel(x.bus));
+        if (!PUBLIC && COARSE() && !asg) pointerDraggable(c, "tap:" + x.id, busLabel(x.bus));
         c.innerHTML = '<span class="ac-tapchip-bus">' + esc(busLabel(x.bus)) + '</span><span class="ac-tapchip-lvl">' +
-          esc(num(fromWire(x.level_db, SP_SEND), { unit: "dB", precision: 1 })) + "</span>";
+          esc(asg ? (x.on !== false ? T("assign.on", "affecté") : T("assign.off", "coupé")) : num(fromWire(x.level_db, SP_SEND), { unit: "dB", precision: 1 })) + "</span>";
         c.addEventListener("click", () => { SEL = { kind: "tap", id: x.id }; render(); });
         c.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); SEL = { kind: "tap", id: x.id }; render(); } });
         c.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/plain", "tap:" + x.id); ev.dataTransfer.effectAllowed = "move"; });
@@ -1756,13 +1761,14 @@
     } else if (SEL.kind === "tap") {
       const x = (o.sends || []).find((s) => s.id === SEL.id);
       if (!x) { if (!selHeld()) SEL = null; return; }
-      div("ac-panel-title", head, esc(T("send_to", "Départ vers") + " " + busLabel(x.bus)));
-      div("ac-panel-sub", head, esc(T("tap_after", "pris après") + " : " + tapLabel(o, x.after)));
+      const asg = isAssign(x);
+      div("ac-panel-title", head, esc((asg ? T("assign_to", "Affectation à") : T("send_to", "Départ vers")) + " " + busLabel(x.bus)));
+      div("ac-panel-sub", head, esc(asg ? T("assign.end", "en fin de chaîne, sans niveau") : T("tap_after", "pris après") + " : " + tapLabel(o, x.after)));
       if (!PUBLIC) {
         const b = BC().create("toggle", div("", acts), { label: T("remove", "Retirer"), mode: "momentary", size: "small", tone: "danger" });
         CTLS.push(b); b.on("change", (on) => { if (on) removeSend(x.id); });
       }
-      bindSend(div("ac-pctl", ctl), base, x, T("p.level_db", "Niveau"));
+      bindSend(div("ac-pctl", ctl), base, x, asg ? T("assign.state", "Affecté") : T("p.level_db", "Niveau"));
     } else if (SEL.kind === "dout") {
       const d = (o.direct_outs || []).find((x) => x.id === SEL.id);
       if (!d) { if (!selHeld()) SEL = null; return; }
@@ -1898,6 +1904,8 @@
   }
   function moveTap(id, after) {
     editStructure((nd) => {
+      const t = (curOf(nd).sends || []).find((s) => s.id === id), bk = t && ((nd.buses || []).find((b) => b.id === t.bus) || {}).kind;
+      if (ASSIGN_KINDS.indexOf(bk) >= 0) return false;            // an assignment does not move
       const x = (curOf(nd).sends || []).find((s) => s.id === id);
       if (!x || x.after === after) return false;
       x.after = after;
@@ -1905,8 +1913,17 @@
   }
   function addSend(bus) {
     editStructure((nd) => {
-      const it = curOf(nd), c = it.chain || [];
-      const s = SEL && SEL.kind === "block" ? SEL.id : (c.length ? c[c.length - 1].id : "input");
+      const it = curOf(nd), c = it.chain || [], end = c.length ? c[c.length - 1].id : "input";
+      const bk = ((nd.buses || []).find((b) => b.id === bus) || {}).kind;
+      if (ASSIGN_KINDS.indexOf(bk) >= 0) {        // assignment: one per bus, at the end — an existing one is turned on
+        const had = (it.sends || []).find((x) => x.bus === bus);
+        if (had) { had.on = true; SEL = { kind: "tap", id: had.id }; return; }
+        const y = { id: rid("x"), bus, after: end, level_db: 0 };
+        (it.sends = it.sends || []).push(y);
+        SEL = { kind: "tap", id: y.id };
+        return;
+      }
+      const s = SEL && SEL.kind === "block" ? SEL.id : end;
       const x = { id: rid("x"), bus, after: s, level_db: 0 };
       (it.sends = it.sends || []).push(x);
       SEL = { kind: "tap", id: x.id };

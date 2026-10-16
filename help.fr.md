@@ -19,6 +19,8 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   réglage général ; plein : placé à la main) ; placé à la main, il ne suit plus le réglage
   général (« Suivre le réglage général » pour l'y ramener).
 - Patch (Configuration → Patch) : le PATCH, pas le routage (les départs restent sur la console).
+- Départs et affectations : vers un aux ou un N-1, un départ a un point de prélèvement et un niveau ; vers un
+  GROUPE ou un MASTER, c'est une AFFECTATION — en fin de chaîne, à 0 dB, une seule par bus, marche / arrêt.
   Entrées : les sources en lignes — générateurs internes, puis une ligne par flux d'entrée de 8 canaux
   (repliée, la case montre le canal patché ; dépliée, un toucher patche ou dépatche) — et les destinations
   en colonnes : chaque tranche (A, B, retours de ses inserts) et l'ordre. Sorties : les signaux de la

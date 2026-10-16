@@ -1125,9 +1125,10 @@ class Plan:
         g = self._st(x["id"], ("gain",), lambda: Gain(tgt()))
         refresh = lambda: setattr(g, "target", tgt())
         refresh()
-        self.ctl["strips.%s.sends.%s" % (s["id"], x["id"])] = _Ctl(
-            x, {"level_db": self.lib["fields"]["send.level_db"], "on": self.lib["fields"]["send.on"]},
-            refresh, strip_params=False)
+        spec = {"on": self.lib["fields"]["send.on"]}        # affectation (groupe, master) : on seulement
+        if bus["kind"] not in cm.ASSIGN_KINDS:
+            spec["level_db"] = self.lib["fields"]["send.level_db"]
+        self.ctl["strips.%s.sends.%s" % (s["id"], x["id"])] = _Ctl(x, spec, refresh, strip_params=False)
         return self._feed("send", "strips.%s.sends.%s" % (s["id"], x["id"]), x["id"] + "/align", g, cur, lat,
                           bus, acc, contrib.get((s["id"], bus["id"])), self._lp["group_of"][s["id"]])
 

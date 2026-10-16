@@ -90,6 +90,9 @@ EXPOSE_KINDS = ("master", "listen")                       # bus qui peuvent avoi
 
 BUS_KINDS = ("group", "master", "aux", "matrix", "mixminus", "listen")
 SEND_TARGETS = ("group", "master", "aux", "mixminus")      # jamais une matrice
+# Vers un groupe ou un master, un départ est une AFFECTATION (décision 2026-10-16) : en fin de chaîne,
+# 0 dB, un seul par bus — seul `on` se règle. Aux et N-1 gardent prise et niveau.
+ASSIGN_KINDS = ("group", "master")
 MATRIX_SOURCES = ("master", "group", "aux")
 SLOT_ELEMENTS = ("trim", "mute", "fader", "pan")           # éléments uniques
 COMPENSATIONS = ("aligned", "minimal")
@@ -377,7 +380,7 @@ def validate(doc, library):
     matrix_source_kind, mixminus_has_chain, mixminus_bus_output, mixminus_out_without_send,
     mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short, bad_label_levels,
     bad_output, output_channels, patch_channel, patch_duplicate, patch_source_unknown, expose_not_allowed,
-    bad_input_port, input_src_unknown.
+    bad_input_port, input_src_unknown, assign_shape.
     (entrée B : mêmes codes que l'entrée A, chemin `.input_b` ; input_active : bad_enum)
     La topologie est acyclique par construction (étages fixes) : seules les règles de genre
     sont imposées, il n'y a pas de détection de cycle."""
@@ -552,6 +555,10 @@ def validate(doc, library):
             elif bus_kind[tgt] not in SEND_TARGETS:
                 _err(errs, "send_target_kind", xp + ".bus", "une tranche n'envoie pas vers %s", bus_kind[tgt])
             else:
+                if bus_kind[tgt] in ASSIGN_KINDS and (tgt in sent_to or x.get("after") != strip_end(s)
+                                                       or x.get("level_db", 0.0) != 0.0):
+                    _err(errs, "assign_shape", xp, "vers %s : une affectation par bus, en fin de chaîne, à 0 dB",
+                         bus_kind[tgt])
                 sent_to.add(tgt)
             _check_params({"level_db": library["fields"]["send.level_db"], "on": library["fields"]["send.on"]},
                           {k: v for k, v in x.items() if k in ("level_db", "on")}, xp, errs)
@@ -707,6 +714,30 @@ def _canon_gen(node, library):
             g.setdefault(k, library["fields"]["gen." + k]["default"])
 
 
+def strip_end(s):
+    """Prise « fin de chaîne » d'une tranche : son dernier élément (après fader et pan), sinon l'entrée."""
+    ch = [e for e in (s.get("chain") or []) if isinstance(e, dict) and e.get("id")]
+    return ch[-1]["id"] if ch else INPUT
+
+
+def _canon_assigns(s, bus_kinds):
+    """Affectations (départs vers un groupe / master) : fin de chaîne, 0 dB, une par bus (la première
+    garde son id ; elle est en marche si l'une des doublons l'était). Les autres départs passent tels quels."""
+    end, out, seen = strip_end(s), [], {}
+    for x in s["sends"]:
+        if not isinstance(x, dict) or bus_kinds.get(x.get("bus")) not in ASSIGN_KINDS:
+            out.append(x)
+            continue
+        prev = seen.get(x["bus"])
+        if prev is not None:
+            prev["on"] = bool(prev.get("on", True)) or bool(x.get("on", True))
+            continue
+        y = dict(x, after=end, level_db=0.0)
+        seen[x["bus"]] = y
+        out.append(y)
+    return out
+
+
 def canonicalize(doc, library):
     """Nouveau document : défauts de la bibliothèque, ids manquants attribués, ordre conservé.
     Idempotent : canonicalize(canonicalize(d)) == canonicalize(d). Les champs inconnus passent."""
@@ -764,6 +795,7 @@ def canonicalize(doc, library):
             b.setdefault("route_to", [])
         if k == "matrix":
             b["sources"] = [dict(s, level_db=s.get("level_db", 0.0)) for s in b.get("sources", [])]
+    bus_kinds = {b.get("id"): b.get("kind") for b in d["buses"] if isinstance(b, dict)}
     gen = library["inputs"]["generator"]["fields"]
     renamed = {}                                 # ancien id de signal -> nouveau (patch des sorties)
     for s in d.setdefault("strips", []):
@@ -808,6 +840,7 @@ def canonicalize(doc, library):
                            level_db=x.get("level_db", library["fields"]["send.level_db"]["default"]),
                            on=x.get("on", library["fields"]["send.on"]["default"]))
                       for x in s.get("sends", [])]
+        s["sends"] = _canon_assigns(s, bus_kinds)
         if "direct_outs" not in s:              # document d'avant (2026-10-15) : une sortie au plus
             old = s.get("direct_out")
             s["direct_outs"] = [dict(old, id=old.get("id") or new_id(PREFIX_DIRECT, taken))] if old else []
@@ -1286,7 +1319,9 @@ def param_paths(doc):
         out += ["%s.input.gain_db" % sp, "%s.input_b.gain_db" % sp, "%s.input_active" % sp]
         out += ["%s.gen.%s" % (sp, k) for k in GEN_FIELDS]
         out += _chain_paths(sp, s.get("chain"))
-        out += ["%s.sends.%s.%s" % (sp, x["id"], f) for x in s.get("sends", []) for f in ("level_db", "on")]
+        kinds = {b.get("id"): b.get("kind") for b in doc.get("buses", [])}
+        out += ["%s.sends.%s.%s" % (sp, x["id"], f) for x in s.get("sends", [])
+                for f in (("on",) if kinds.get(x.get("bus")) in ASSIGN_KINDS else ("level_db", "on"))]
         for do in s.get("direct_outs") or []:
             out += _chain_paths("%s.direct_outs.%s" % (sp, do["id"]), do.get("chain"))
         if s.get("mixminus_out"):

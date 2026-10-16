@@ -1,6 +1,11 @@
 {
-  "version": "0.4.28",
+  "version": "0.4.29",
   "changelog": [
+    {
+      "version": "0.4.29",
+      "date": "2026-10-16",
+      "notes": "Vers un GROUPE ou un MASTER, un départ devient une AFFECTATION (décision de l'exploitant) : en fin de chaîne, à 0 dB, une seule par bus ; seul `on` se règle (le chemin `sends.<id>.level_db` n'existe plus pour elle, macros comprises). Aux et N-1 gardent prise et niveau. Les documents existants sont remis en forme au chargement (prise en fin de chaîne, 0 dB, doublons fusionnés — la première garde son id, en marche si l'une l'était) ; un document brut non conforme est refusé (`assign_shape`). Interface : une affectation s'affiche en marche / arrêt, ne se déplace pas dans l'Ordre du signal ; en ajouter une vers un bus déjà affecté la remet en marche."
+    },
     {
       "version": "0.4.28",
       "date": "2026-10-16",
