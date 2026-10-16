@@ -19,6 +19,8 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   réglage général ; plein : placé à la main) ; placé à la main, il ne suit plus le réglage
   général (« Suivre le réglage général » pour l'y ramener).
 - Patch (Configuration → Patch) : le PATCH, pas le routage (les départs restent sur la console).
+- Fiche décrochée : « Décrocher ↗ » ouvre la fiche dans une autre fenêtre (2e écran) ; elle suit la sélection
+  ou reste verrouillée sur sa tranche ; « Rattacher » la remet dans la console.
 - Sélection multiple (vue Console) : un mode ; les numéros cochent les tranches, le panneau du bas agit sur
   toutes (mute, PFL, entrée A/B, générateur, niveau et départs en relatif). Sélections nommées : pour soi ou
   pour la console.

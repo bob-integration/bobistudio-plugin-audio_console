@@ -1,6 +1,11 @@
 {
-  "version": "0.4.30",
+  "version": "0.4.31",
   "changelog": [
+    {
+      "version": "0.4.31",
+      "date": "2026-10-16",
+      "notes": "Fiche DÉCROCHÉE (maquettes E, G) : « Décrocher ↗ » ouvre la fiche de tranche dans une fenêtre à part, servie par l'orchestrateur (/plugin-window/<vmid>?view=fiche ; le manifeste déclare `ui.windows`). Elle suit la sélection de la console (BroadcastChannel par console) ou reste VERROUILLÉE sur sa tranche ; ses ◀ ▶ sélectionnent aussi dans la console ; « Rattacher » la remet dans le panneau latéral (fenêtre fermée ou perdue : le panneau revient seul). Sections côte à côte sur grand écran. Placement sur le 2e écran par l'API Window Management quand le navigateur l'offre (Chrome, Edge ; pas sur iPad)."
+    },
     {
       "version": "0.4.30",
       "date": "2026-10-16",

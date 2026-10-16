@@ -18,6 +18,8 @@ ordered processing chains), applied live without cutting existing outputs.
   on the line right after the block it measures, to drag onto any other (hollow: follows the general setting; filled: placed by hand); once
   placed by hand it no longer follows the general setting (« Follow the general setting » brings it back).
 - Patch (Configuration → Patch): the PATCH, not the routing (sends stay on the console).
+- Detached panel: « Detach ↗ » opens the strip panel in another window (2nd screen); it follows the selection
+  or stays locked on its strip; « Attach » puts it back in the console.
 - Multi-select (Console view): a mode; the numbers tick the strips, the bottom panel acts on all of them
   (mute, PFL, input A/B, generator, relative level and sends). Named selections: for yourself or the console.
 - Sends and assignments: to an aux or a mix-minus, a send has a tap point and a level; to a GROUP or a

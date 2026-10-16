@@ -39,6 +39,7 @@
     cablesPage: "/cables",
   };
   let EL = null, VMID = null, BASE = null, PUBLIC = false, TOAST = () => {};
+  let WIN = null;                        // "fiche": mounted alone in a detached window (orchestrator /plugin-window)
   let DOC = null, STATE = null;          // live document, last /state
   let RENDERED_SM;                       // strip_meter the views were last drawn with (cf. fetchDoc)
   let VIEW = "console";                  // "console" (compact, default) | "detail" | "chain" | "config"
@@ -453,6 +454,8 @@
     ELV = div("ac-view", root);
     ELV.id = "ac-view";
     // The view switch, outside the per-render registry (it survives a re-render).
+    if (WIN) { root.classList.add("ac-root--win"); shell.sw = null; shell.zb = null; ZEL = div("ac-zhost", root); ZEL.hidden = true; MEL = div("ac-zhost", root); MEL.hidden = true;
+      root.insertBefore(ZEL, ELV); root.insertBefore(MEL, ELV); shellStat(); return; }
     const sw = BC().create("buttons", div("ac-vsw", views), { options: [
       { value: "console", label: T("view.console", "Console") },
       { value: "detail", label: T("view.detail", "Vue détaillée") },
@@ -473,6 +476,9 @@
     root.insertBefore(ZEL, ELV);
     MEL = div("ac-zhost", root); MEL.hidden = true;
     root.insertBefore(MEL, ELV);
+    shellStat();
+  }
+  function shellStat() {
     shell.stat = {
       cpu: BC().create("readout", EL.querySelector("#ac-r-cpu"), { label: T("st.cpu", "CPU"), unit: "%", precision: 1 }),
       late: BC().create("readout", EL.querySelector("#ac-r-late"), { label: T("st.late", "Blocs en retard"), precision: 0 }),
@@ -496,8 +502,10 @@
     ELV.innerHTML = "";
     CURDIS = false;
     if (VIEW === "config" && PUBLIC) VIEW = "console";
-    if (VIEW === "chain") renderChain(ELV); else if (VIEW === "detail") renderDetail();
+    if (WIN) renderFicheWin();
+    else if (VIEW === "chain") renderChain(ELV); else if (VIEW === "detail") renderDetail();
     else if (VIEW === "config") renderConfig(); else renderCompact();
+    if (FW.ch) { if (WIN) { if (FW.sent !== CUR && !FW.locked) { FW.sent = CUR; fwPost({ t: "sel", id: CUR }); } } else fwSendSel(false); }
     renderZones();
     renderMonitor();
     syncAll();
@@ -753,6 +761,11 @@
       const eb = mk("toggle", div("", bar), { label: T("lay.edit", "Dispositions…"), mode: "momentary", size: "small" });
       eb.on("change", (on) => { if (on) openLayoutEditor(); });
       multiBar(bar);
+      if (FW.detached) {
+        const fb = mk("toggle", div("ac-fw-chip", bar), { label: T("fw.away", "Fiche dans l'autre fenêtre") + " · " + T("fw.attach", "Rattacher"), mode: "momentary", size: "small" });
+        fb.on("change", (on) => { if (!on) return; fwPost({ t: "attach_req" }); try { if (FW.ref && !FW.ref.closed) FW.ref.close(); } catch (e) { /* not ours */ }
+          FW.detached = false; DOCK_OPEN = true; render(); });
+      }
     }
     if (LAY.edit) { renderLayoutEditor(ELV); return; }
     const wrap = div("ac-cw", ELV);
@@ -778,7 +791,7 @@
     CURDIS = false;
     if (!list.length) div("ac-empty", scroll, esc(T("empty", "La console est vide.")));
     if (MULTI.on) multiPanel(ELV);
-    else if (CUR && findItem(CUR) && DOCK_OPEN) renderFiche(div("ac-cw-side", wrap));
+    else if (CUR && findItem(CUR) && DOCK_OPEN && !FW.detached) renderFiche(div("ac-cw-side", wrap));
   }
   const CELL_CLS = { name: "ac-cell--label", eq: "ac-cell--chip", dyn: "ac-cell--chip", fader: "ac-cell--fader", num: "ac-cell--num" };
   // Selecting = touching the strip's NUMBER (at the bottom, under the thumb) or its name.
@@ -971,6 +984,61 @@
     return true;
   }
 
+
+  // ═══ Detached panel (0.4.31) ══════════════════════════════════════════════════════════════
+  // The strip panel in a window of its own (2nd screen), served by the orchestrator (/plugin-window,
+  // ui.windows). Both windows talk over a BroadcastChannel per console: the main one tells which strip
+  // is selected, the detached one follows it unless LOCKED, and says when it attaches back or closes.
+  const FW = { ch: null, detached: false, locked: false, ref: null, sent: undefined, watch: null };
+  function fwPost(m) { try { if (FW.ch) FW.ch.postMessage(m); } catch (e) { /* channel gone */ } }
+  function fwOpen() {
+    if (FW.ch || typeof BroadcastChannel === "undefined" || PUBLIC) return;
+    FW.ch = new BroadcastChannel("ac-fiche-" + VMID);
+    FW.ch.onmessage = (ev) => {
+      const m = ev.data || {};
+      if (WIN) {
+        if (m.t === "sel" && !FW.locked && m.id && m.id !== CUR) { CUR = m.id; render(); }
+        else if (m.t === "attach_req") window.close();
+        else if (m.t === "hello") fwPost({ t: "ready" });      // a main window (re)opened: it learns we are here
+        return;
+      }
+      if (m.t === "ready") { FW.detached = true; FW.sent = undefined; fwSendSel(true); render(); }
+      else if (m.t === "attach" || m.t === "closed") { FW.detached = false; DOCK_OPEN = true; render(); }
+      else if (m.t === "sel" && m.id && m.id !== CUR) { CUR = m.id; render(); }     // ◀ ▶ in the detached panel
+    };
+    if (!WIN) fwPost({ t: "hello" });                         // a detached panel already open answers « ready »
+    if (WIN) {
+      fwPost({ t: "ready" });
+      window.addEventListener("pagehide", () => fwPost({ t: "closed" }));
+    }
+  }
+  function fwClose() { try { if (FW.ch) FW.ch.close(); } catch (e) { /* ignored */ } FW.ch = null; clearInterval(FW.watch); FW.watch = null; }
+  function fwSendSel(force) { if (FW.ch && (force || FW.sent !== CUR)) { FW.sent = CUR; fwPost({ t: "sel", id: CUR }); } }
+  async function openFicheWindow() {
+    const url = "/plugin-window/" + VMID + "?view=fiche";
+    const w = window.open(url, "ac-fiche-" + VMID, "popup,width=1180,height=820");
+    if (!w) { toastErr(T("fw.blocked", "Fenêtre bloquée par le navigateur : autorisez les fenêtres de cette page")); return; }
+    FW.ref = w; FW.detached = true; render();
+    clearInterval(FW.watch);       // closed without saying so (crash, killed tab): the panel comes back
+    FW.watch = setInterval(() => { if (FW.ref && FW.ref.closed) { clearInterval(FW.watch); FW.watch = null; FW.ref = null; if (FW.detached) { FW.detached = false; DOCK_OPEN = true; render(); } } }, 1000);
+    // 2nd screen: Window Management API (Chrome, Edge) — best effort, never on iPad
+    try {
+      if ("getScreenDetails" in window) {
+        const sd = await window.getScreenDetails();
+        const other = sd.screens.find((x) => x !== sd.currentScreen);
+        if (other && !w.closed) { w.moveTo(other.availLeft, other.availTop); w.resizeTo(other.availWidth, other.availHeight); }
+      }
+    } catch (e) { /* permission refused: the window stays where the browser put it */ }
+  }
+  function renderFicheWin() {
+    const host = div("ac-fwin", ELV);
+    if (!CUR || !findItem(CUR)) {
+      const it0 = itemsOf()[0];
+      if (it0) CUR = it0.o.id;
+    }
+    if (!CUR) { div("ac-empty", host, esc(T("fw.empty", "Sélectionnez une tranche dans la console."))); return; }
+    renderFiche(host);
+  }
 
   // ═══ Multi-select (0.4.30) ═════════════════════════════════════════════════════════════════
   // A MODE: while on, touching a strip's number adds it to / removes it from the selection instead of
@@ -1322,8 +1390,16 @@
       b.textContent = txt; b.setAttribute("aria-label", aria); b.addEventListener("click", fn); nav.appendChild(b); return b; };
     navBtn("◀", T("fiche.prev", "Tranche précédente"), () => { if (idx > 0) pickItem(list[idx - 1].o.id); }).disabled = idx <= 0;
     navBtn("▶", T("fiche.next", "Tranche suivante"), () => { if (idx < list.length - 1) pickItem(list[idx + 1].o.id); }).disabled = idx >= list.length - 1;
-    navBtn(T("fiche.chain", "Ordre du signal") + " ▸", T("open_chain", "Ouvrir l'ordre du signal"), () => setView("chain", o.id), "ac-fiche-btn--wide");
-    navBtn("⟩", T("fiche.fold", "Replier la fiche"), () => { DOCK_OPEN = false; render(); });
+    if (WIN) {
+      const lk = navBtn(FW.locked ? "🔒 " + T("fw.locked", "Verrouillée") : T("fw.follow", "Suit la sélection"),
+        T("fw.lock_aria", "Suivre la sélection de la console, ou rester sur cette tranche"), () => { FW.locked = !FW.locked; render(); }, "ac-fiche-btn--wide");
+      lk.setAttribute("aria-pressed", FW.locked ? "true" : "false");
+      navBtn(T("fw.attach", "Rattacher") + " ↙", T("fw.attach_aria", "Remettre la fiche dans la console"), () => { fwPost({ t: "attach" }); window.close(); }, "ac-fiche-btn--wide");
+    } else {
+      navBtn(T("fiche.chain", "Ordre du signal") + " ▸", T("open_chain", "Ouvrir l'ordre du signal"), () => setView("chain", o.id), "ac-fiche-btn--wide");
+      if (!PUBLIC) navBtn(T("fw.detach", "Décrocher") + " ↗", T("fw.detach_aria", "Ouvrir la fiche dans une autre fenêtre (2e écran)"), openFicheWindow, "ac-fiche-btn--wide");
+      navBtn("⟩", T("fiche.fold", "Replier la fiche"), () => { DOCK_OPEN = false; render(); });
+    }
     const title = div("ac-fiche-title", f);
     title.innerHTML = '<span class="ac-fiche-name">' + esc((it.t === "strip" ? (idx + 1) + " · " : "") + (o.label || o.id)) + "</span>"
       + '<span class="ac-fiche-sub">' + esc(it.t === "strip" ? ((o.width === 2 ? T("stereo", "stéréo") : T("mono", "mono"))) : busKindLabel(o.kind)) + "</span>";
@@ -4217,6 +4293,7 @@
 
   function mount(el, vmid, ctx) {
     EL = el; VMID = vmid; BASE = (ctx && ctx.base) || null; PUBLIC = !!BASE;
+    WIN = (ctx && ctx.window) || null;
     TOAST = (ctx && ctx.toast) || (() => {});
     DOC = null; STATE = null; SEL = null; CUR = null; alive = true; polling = false; docBusy = false;
     try { const v = localStorage.getItem("ac_view2"); if (v === "console" || v === "detail" || v === "chain" || v === "config") VIEW = v; } catch (e) { /* ignored */ }
@@ -4228,6 +4305,7 @@
     loadLayouts().then(() => { if (alive) render(); });
     loadSelections().then(() => { if (alive && MULTI.on) render(); });
     window.addEventListener("resize", onResize);
+    fwOpen();
     poll();
   }
   // « auto » layout: a new screen width can pick another layout (debounced, never during a drag)
@@ -4240,6 +4318,7 @@
   function unmount() {
     alive = false;
     window.removeEventListener("resize", onResize);
+    fwClose();
     listenStop(); micDisarm();
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
     resetRegistries();
