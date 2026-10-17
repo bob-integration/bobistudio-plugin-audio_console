@@ -195,6 +195,27 @@ static int fatal_lib_status(int st)
     return st == MXL_RT_LIB_FLOW_NOT_FOUND || st == MXL_RT_LIB_INVALID_READER || st == MXL_RT_LIB_FLOW_INVALID;
 }
 
+/* Appels libmxl GARDÉS (rt_guarded_call) : au banc contre la vraie libmxl 1.1.0, un flux tronqué sous le lecteur
+ * fait fauter DANS mxlFlowReaderGetSamplesNonBlocking (tête d'anneau lue dans la mémoire mappée) — le processus
+ * mourait. Lecture, ouverture et validation d'écriture de libmxl 1.1.0 ne tiennent ni verrou ni allocation
+ * (vérifié dans PosixContinuousFlowReader::getSamplesImpl et PosixContinuousFlowWriter::openSamples / commit :
+ * écritures en mémoire mappée et réveil futex seulement) : en sortir par saut n'en bloque aucune suite. Après une
+ * faute, le lecteur ou l'écrivain est ABANDONNÉ (flux en faute) : le C ne l'appelle plus jamais. */
+typedef struct { mxl_rt_t *t; void *h; uint64_t idx; size_t n; mxl_rt_multi_t *slc; } lib_call_t;
+
+static int call_get(void *c) { lib_call_t *x = c; return x->t->abi.get_samples_nb(x->h, x->idx, x->n, x->slc); }
+static int call_open(void *c) { lib_call_t *x = c; return x->t->abi.open_samples(x->h, x->idx, x->n, x->slc); }
+static int call_commit(void *c) { lib_call_t *x = c; return x->t->abi.commit_samples(x->h); }
+
+/* Statut libmxl, ou MXL_RT_GUARDED_FAULT si l'appel a fauté (-1 de rt_guarded_call) / MXL_RT_GUARDED_NOGUARD. */
+#define MXL_RT_GUARDED_FAULT  (-1000001)
+#define MXL_RT_GUARDED_NOGUARD (-1000002)
+static int guarded(int (*fn)(void *), lib_call_t *x)
+{
+    int st = 0, rc = rt_guarded_call(fn, x, &st);
+    return rc == 0 ? st : (rc == -1 ? MXL_RT_GUARDED_FAULT : MXL_RT_GUARDED_NOGUARD);
+}
+
 static int in_fault(in_slot_t *s, int err, int lib_status, int mem)
 {
     INC(s->st.errors, 1);
@@ -221,7 +242,10 @@ static int read_core(mxl_rt_t *t, in_slot_t *s, uint64_t start, size_t n, uint64
     mxl_rt_multi_t slc;
     memset(&slc, 0, sizeof slc);
     /* ONE-PAST-THE-END : l'API rend [index - n, index) ; pour [start, start + n) on passe start + n. */
-    int st = t->abi.get_samples_nb(s->reader, start + n, n, &slc);
+    lib_call_t lc = { t, s->reader, start + n, n, &slc };
+    int st = guarded(call_get, &lc);
+    if (st == MXL_RT_GUARDED_FAULT) return in_fault(s, MXL_RT_E_FAULT, 0, 1);
+    if (st == MXL_RT_GUARDED_NOGUARD) return in_fault(s, MXL_RT_E_GUARD, 0, 0);
     if (st != MXL_RT_LIB_OK) {
         ST(s->st.last_status, st);
         if (fatal_lib_status(st)) return in_fault(s, MXL_RT_E_LIB, st, 0);
@@ -301,7 +325,10 @@ static int out_write(mxl_rt_t *t, out_slot_t *s, const float *data, size_t ld, s
     memset(&slc, 0, sizeof slc);
     uint64_t idx = LD(s->st.next_idx);
     /* ONE-PAST-THE-END : OpenSamples(index = tête) écrit [index - k, index) ; pour [idx, idx + k) : idx + k. */
-    int st = t->abi.open_samples(s->writer, idx + k, k, &slc);
+    lib_call_t lc = { t, s->writer, idx + k, k, &slc };
+    int st = guarded(call_open, &lc);
+    if (st == MXL_RT_GUARDED_FAULT) return out_fault(s, MXL_RT_E_FAULT, 0, 1, k);
+    if (st == MXL_RT_GUARDED_NOGUARD) return out_fault(s, MXL_RT_E_GUARD, 0, 0, k);
     if (st != MXL_RT_LIB_OK) return out_fault(s, MXL_RT_E_LIB, st, 0, k);
     int bad = slc.count != ch || slc.base.fragments[0].size % 4 || slc.base.fragments[1].size % 4 ||
               slc.base.fragments[0].size + slc.base.fragments[1].size != k * 4 ||
@@ -325,7 +352,9 @@ static int out_write(mxl_rt_t *t, out_slot_t *s, const float *data, size_t ld, s
             pos += bytes / 4;
         }
     }
-    st = t->abi.commit_samples(s->writer);
+    st = guarded(call_commit, &lc);
+    if (st == MXL_RT_GUARDED_FAULT) return out_fault(s, MXL_RT_E_FAULT, 0, 1, k);
+    if (st == MXL_RT_GUARDED_NOGUARD) return out_fault(s, MXL_RT_E_GUARD, 0, 0, k);
     if (st != MXL_RT_LIB_OK) return out_fault(s, MXL_RT_E_LIB, st, 0, k);
     ST(s->st.next_idx, idx + k);
     INC(s->st.written, k);

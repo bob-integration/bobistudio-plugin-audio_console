@@ -40,8 +40,17 @@
  * une vraie faute matérielle hors garde l'instruction se rejoue sans fin — comportement antérieur
  * inchangé, nous n'y touchons pas.
  *
- * LIMITES. (1) Ne protège que NOS copies : une faute dans libmxl (ses propres lectures) n'est pas
- * gardée. (2) Une faute pendant la copie laisse `dst` partiel. (3) Pas de protection contre un
+ * APPEL GARDÉ (2026-10-17). `rt_guarded_call(fn, ctx, &ret)` exécute `fn(ctx)` sous la même garde. Mesuré
+ * au banc contre la vraie libmxl 1.1.0 : quand le fichier d'un flux est tronqué sous le lecteur, la faute arrive
+ * DANS mxlFlowReaderGetSamplesNonBlocking (lecture de la tête d'anneau dans la mémoire mappée), pas dans notre
+ * copie — le processus mourait. On ne sort par saut QUE d'une fonction qui ne tient ni verrou ni ressource dont
+ * l'abandon bloquerait la suite : vérifié pour la lecture non bloquante de libmxl 1.1.0
+ * (PosixContinuousFlowReader::getSamplesImpl : aucun verrou, aucune allocation ; seul le cas « trop tôt »
+ * construit un chemin pour comparer l'inode — au pire une petite fuite, jamais un verrou tenu). Après une faute,
+ * l'objet touché (le lecteur) est ABANDONNÉ : ne plus jamais l'appeler.
+ *
+ * LIMITES. (1) Ne protège que nos copies et les appels passés par rt_guarded_call ; toute autre lecture de la
+ * mémoire mappée n'est pas gardée. (2) Une faute pendant la copie laisse `dst` partiel. (3) Pas de protection contre un
  * débordement de pile (pas d'alt-stack posée ici ; SA_ONSTACK la prend si le fil en a une).
  * (4) Le fil doit rester dans le MÊME fil entre armement et saut (garanti : variable de fil).
  *
@@ -57,6 +66,8 @@
 int rt_guard_install(void);
 /* 0 = copiée ; -1 = faute (dst partiel) ; -2 = garde non installée. */
 int rt_guarded_copy(void *dst, const void *src, size_t n);
+/* 0 = fn exécutée, son code dans *ret ; -1 = faute pendant fn (son état est abandonné) ; -2 = garde non installée. */
+int rt_guarded_call(int (*fn)(void *), void *ctx, int *ret);
 /* Fautes interceptées par CE fil depuis sa première copie. */
 unsigned long rt_guard_thread_faults(void);
 
@@ -153,6 +164,25 @@ int rt_guarded_copy(void *dst, const void *src, size_t n)
     memcpy(dst, src, n);
     __asm__ __volatile__("" ::: "memory");
     rt_guard_armed = NULL;
+    return 0;
+}
+
+int rt_guarded_call(int (*fn)(void *), void *ctx, int *ret)
+{
+    if (!rt_guard_ready) return -2;
+    sigjmp_buf jb;
+    rt_guard_faults += 0;
+    if (sigsetjmp(jb, 0) != 0) {
+        rt_guard_armed = NULL;
+        rt_guard_faults++;
+        return -1;
+    }
+    rt_guard_armed = &jb;
+    __asm__ __volatile__("" ::: "memory");
+    int r = fn(ctx);
+    __asm__ __volatile__("" ::: "memory");
+    rt_guard_armed = NULL;
+    if (ret) *ret = r;
     return 0;
 }
 
