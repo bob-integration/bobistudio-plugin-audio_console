@@ -6885,7 +6885,7 @@
         ARE.arm = null; ARE.confirm = false; ARE.renaming = false; render(); });
     }
     areBtn(top, "+ " + T("are.new", "Nouvelle"), areCreate);
-    if (C && (C.which === "mine" || arrOffered(C.a))) areBtn(top, T("are.show", "Afficher à l'écran"), () => setScreen("mine", C.a.id), { cls: "ac-are-primary" });
+    // pas de « Afficher à l'écran » ici (2026-10-17) : le menu de la barre de la vue Console fait ce choix
     if (C) areBtn(top, "⋯", () => { ARE.more = !ARE.more; render(); }, { on: !!ARE.more, aria: T("are.more", "Autres actions sur cette répartition") });
     const acts = div("ac-are-acts", host);
     acts.hidden = !(C && ARE.more);
