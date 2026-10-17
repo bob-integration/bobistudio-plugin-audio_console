@@ -16,6 +16,7 @@
 #include <signal.h>
 #include <time.h>
 #include <unistd.h>
+#include <sched.h>
 #include <sys/syscall.h>
 #include <linux/futex.h>
 #include "audio_dsp.h"
@@ -235,13 +236,26 @@ int dsp_plugin_run(uint8_t *seg, int64_t *pst, float *ch0, float *ch1, int nch, 
  * Aucune constante de format : fréquence d'échantillonnage, taille de bloc, case, gate absolu, décalage
  * (−0,691) et gate relatif arrivent de Python à l'initialisation (dsp.py). Seules les durées de la NORME sont ici :
  * momentané 400 ms, court terme 3 s.
- * Verrou : drapeau tournant, tenu UNIQUEMENT dans ces fonctions C (une commande ou une lecture dure quelques
- * dizaines de µs, jamais une section Python que le GIL pourrait suspendre pendant que le fil audio tourne).
+ * AUCUN VERROU (0.4.55, dette du plan §6 : le drapeau tournant de la 0.4.53 faisait attendre le fil audio si un fil
+ * de contrôle était préempté en le tenant). UN SEUL écrivain de l'état : le fil qui exécute les blocs.
+ *   - COMMANDES (départ / arrêt / remise à zéro) : boîte aux lettres à un emplacement. Python (un seul déposant à la
+ *     fois, verrou Python) attend que la commande précédente soit accusée (cmd_ack == cmd_seq), écrit cmd_code, puis
+ *     publie cmd_seq + 1 (release). Le fil audio la lit en tête de dsp_r128_add (acquire), l'applique, accuse.
+ *     Sans fil audio (tests pas à pas, console arrêtée), dsp_r128_cmd applique directement : l'appelant garantit
+ *     alors qu'aucun bloc ne tourne (dsp.R128 : `Dsp.r128_async` faux).
+ *   - LECTURES : verrou de SÉQUENCE (seq impair pendant une écriture). Le lecteur calcule sur l'état vivant puis
+ *     vérifie que seq n'a pas bougé, sinon recommence ; il n'arrête jamais l'écrivain. Les indices lus (head, len)
+ *     sont des mots alignés, ramenés dans leurs bornes : un calcul sur un état en cours d'écriture est faux mais
+ *     sans danger, et il est jeté.
  * Choix de l'exécuteur Python (référence) : il appelle CES MÊMES fonctions (comme dsp_plugin_run, dsp_automix) ;
  * une seconde implémentation Python ne prouverait qu'un accord entre deux codes qu'il faudrait tenir à
  * l'identique à jamais. La référence ABSOLUE est la norme (tests/verif_console_plan_c.py, sinus 1 kHz). */
 typedef struct {
-    int64_t block, nb100, n400, cap, nbins, len, head, count, state, isteps, lock, _pad;
+    int64_t block, nb100, n400, cap, nbins, len, head, count, state, isteps;
+    int64_t seq;            /* verrou de séquence : impair pendant une écriture (écrivain unique) */
+    int64_t cmd_seq;        /* boîte aux lettres : numéro de la dernière commande déposée (Python) */
+    int64_t cmd_ack;        /* numéro de la dernière commande appliquée (écrivain) */
+    int64_t cmd_code;       /* commande déposée : 1 départ, 2 arrêt, 3 remise à zéro */
     double abs_gate, step, offset, rel_gate;
 } R128Hdr;
 
@@ -249,10 +263,11 @@ typedef struct {
 #define R128_ICOUNT(h) ((int64_t *)(R128_HIST(h) + (h)->cap))
 #define R128_IPOWER(h) ((double *)(R128_ICOUNT(h) + (h)->nbins))
 
-static inline void r128_lock(R128Hdr *h) {
-    while (__atomic_exchange_n(&h->lock, 1, __ATOMIC_ACQUIRE)) { }
+static inline void r128_wbegin(R128Hdr *h) {
+    __atomic_store_n(&h->seq, h->seq + 1, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
 }
-static inline void r128_unlock(R128Hdr *h) { __atomic_store_n(&h->lock, 0, __ATOMIC_RELEASE); }
+static inline void r128_wend(R128Hdr *h) { __atomic_store_n(&h->seq, h->seq + 1, __ATOMIC_RELEASE); }
 
 int64_t dsp_r128_words(int block, int fs, int nbins) {
     int64_t cap = 3LL * fs / block;
@@ -280,10 +295,10 @@ int dsp_r128_init(void *mem, int block, int fs, int nbins, double abs_gate, doub
 static double r128_lufs(const R128Hdr *h, double p) { return p > 0.0 ? h->offset + 10.0 * log10(p) : -INFINITY; }
 
 /* Moyenne des k derniers blocs, du plus ancien au plus récent (même ordre de sommation que la référence). */
-static double r128_mean_last(const R128Hdr *h, int64_t k) {
+static double r128_mean_last(const R128Hdr *h, int64_t head, int64_t k) {
     const double *hist = R128_HIST(h);
     double t = 0.0;
-    int64_t i = h->head - k;
+    int64_t i = head - k;
     if (i < 0) i += h->cap;
     for (int64_t j = 0; j < k; j++) {
         t += hist[i];
@@ -292,18 +307,41 @@ static double r128_mean_last(const R128Hdr *h, int64_t k) {
     return t / (double)k;
 }
 
-/* Un bloc : en[0..nch) = Σx² K-pondérée par canal (écrite par OP_METER). */
+/* Applique une commande (écrivain seulement, entre r128_wbegin et r128_wend). */
+static void r128_apply(R128Hdr *h, int cmd) {
+    if (cmd == 1 || cmd == 3) {
+        memset(R128_ICOUNT(h), 0, (size_t)h->nbins * 8);
+        memset(R128_IPOWER(h), 0, (size_t)h->nbins * 8);
+        h->isteps = 0;
+        h->state = cmd == 1 ? 1 : 0;
+    } else if (cmd == 2 && h->state == 1) {
+        h->state = 2;
+    }
+}
+
+/* Boîte aux lettres : commande déposée et non accusée ? (écrivain seulement, entre wbegin et wend) */
+static void r128_poll_mailbox(R128Hdr *h) {
+    int64_t s = __atomic_load_n(&h->cmd_seq, __ATOMIC_ACQUIRE);
+    if (s == h->cmd_ack) return;
+    r128_apply(h, (int)__atomic_load_n(&h->cmd_code, __ATOMIC_RELAXED));
+    __atomic_store_n(&h->cmd_ack, s, __ATOMIC_RELEASE);
+}
+
+/* Un bloc : en[0..nch) = Σx² K-pondérée par canal (écrite par OP_METER). La commande déposée est appliquée AVANT
+ * l'accumulation du bloc (« lue en début de bloc ») : même place que l'ancienne commande sous verrou, prise entre
+ * deux blocs. */
 void dsp_r128_add(void *mem, const double *en, int nch) {
     R128Hdr *h = (R128Hdr *)mem;
     double e = 0.0;
     for (int c = 0; c < nch; c++) e += en[c];
-    r128_lock(h);
+    r128_wbegin(h);
+    r128_poll_mailbox(h);
     R128_HIST(h)[h->head] = e / (double)h->block;
     if (++h->head == h->cap) h->head = 0;
     if (h->len < h->cap) h->len++;
     h->count++;
     if (h->state == 1 && h->count % h->nb100 == 0 && h->len >= h->n400) {
-        double p = r128_mean_last(h, h->n400);
+        double p = r128_mean_last(h, h->head, h->n400);
         double lu = r128_lufs(h, p);
         h->isteps++;
         if (lu > h->abs_gate) {
@@ -313,31 +351,41 @@ void dsp_r128_add(void *mem, const double *en, int nch) {
             R128_IPOWER(h)[k] += p;
         }
     }
-    r128_unlock(h);
+    r128_wend(h);
 }
 
-/* cmd : 1 départ (remise à zéro puis accumulation), 2 arrêt (valeur figée), 3 remise à zéro (au repos). */
+/* Dépose une commande dans la boîte aux lettres (Python, un seul déposant). Rend son numéro (> 0), ou 0 si la
+ * précédente n'est pas encore accusée (réessayer : jamais bloquant). Le fil audio l'applique au bloc suivant. */
+int64_t dsp_r128_post(void *mem, int cmd) {
+    R128Hdr *h = (R128Hdr *)mem;
+    int64_t s = __atomic_load_n(&h->cmd_seq, __ATOMIC_RELAXED);
+    if (__atomic_load_n(&h->cmd_ack, __ATOMIC_ACQUIRE) != s) return 0;
+    __atomic_store_n(&h->cmd_code, (int64_t)cmd, __ATOMIC_RELAXED);
+    __atomic_store_n(&h->cmd_seq, s + 1, __ATOMIC_RELEASE);
+    return s + 1;
+}
+
+int64_t dsp_r128_acked(void *mem) { return __atomic_load_n(&((R128Hdr *)mem)->cmd_ack, __ATOMIC_ACQUIRE); }
+
+/* cmd : 1 départ (remise à zéro puis accumulation), 2 arrêt (valeur figée), 3 remise à zéro (au repos).
+ * Application DIRECTE : réservée au cas où aucun bloc ne tourne (l'appelant devient l'écrivain). Une commande
+ * restée dans la boîte aux lettres est appliquée d'abord (l'ordre des commandes est conservé). */
 void dsp_r128_cmd(void *mem, int cmd) {
     R128Hdr *h = (R128Hdr *)mem;
-    r128_lock(h);
-    if (cmd == 1 || cmd == 3) {
-        memset(R128_ICOUNT(h), 0, (size_t)h->nbins * 8);
-        memset(R128_IPOWER(h), 0, (size_t)h->nbins * 8);
-        h->isteps = 0;
-        h->state = cmd == 1 ? 1 : 0;
-    } else if (cmd == 2 && h->state == 1) {
-        h->state = 2;
-    }
-    r128_unlock(h);
+    r128_wbegin(h);
+    r128_poll_mailbox(h);
+    r128_apply(h, cmd);
+    r128_wend(h);
 }
 
 /* out[6] = momentané, court terme, intégré (−inf sans mesure), état (0 repos, 1 en cours, 2 figé), pas de 100 ms
  * écoulés en mesure, blocs comptés. Le double gating de l'intégré (absolu puis relatif) est ici, une seule fois. */
-void dsp_r128_read(void *mem, double *out) {
-    R128Hdr *h = (R128Hdr *)mem;
-    r128_lock(h);
-    out[0] = h->len ? r128_lufs(h, r128_mean_last(h, h->len < h->n400 ? h->len : h->n400)) : -INFINITY;
-    out[1] = h->len ? r128_lufs(h, r128_mean_last(h, h->len)) : -INFINITY;
+static void r128_compute(const R128Hdr *h, double *out) {
+    int64_t len = __atomic_load_n(&h->len, __ATOMIC_RELAXED), head = __atomic_load_n(&h->head, __ATOMIC_RELAXED);
+    if (len > h->cap) len = h->cap;
+    if (head < 0 || head >= h->cap) head = 0;
+    out[0] = len ? r128_lufs(h, r128_mean_last(h, head, len < h->n400 ? len : h->n400)) : -INFINITY;
+    out[1] = len ? r128_lufs(h, r128_mean_last(h, head, len)) : -INFINITY;
     const int64_t *cn = R128_ICOUNT(h);
     const double *pw = R128_IPOWER(h);
     int64_t n = 0;
@@ -357,8 +405,25 @@ void dsp_r128_read(void *mem, double *out) {
     out[3] = (double)h->state;
     out[4] = (double)h->isteps;
     out[5] = (double)h->count;
-    r128_unlock(h);
 }
+
+/* Lecture depuis N'IMPORTE QUEL fil, sans verrou (seqlock, nouvelle tentative). Rend le nombre de tentatives
+ * (>= 1) ; au-delà de 256 (écrivain en continu : jamais vu), la dernière lecture est rendue telle quelle. */
+int dsp_r128_read(void *mem, double *out) {
+    const R128Hdr *h = (const R128Hdr *)mem;
+    int tries = 0;
+    for (;;) {
+        tries++;
+        int64_t s1 = __atomic_load_n(&h->seq, __ATOMIC_ACQUIRE);
+        if ((s1 & 1) && tries < 256) { sched_yield(); continue; }
+        r128_compute(h, out);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&h->seq, __ATOMIC_RELAXED) == s1 || tries >= 256) return tries;
+    }
+}
+
+/* Lecture par l'ÉCRIVAIN lui-même (le fil audio, pour l'instantané des vu-mètres) : aucune course possible. */
+void dsp_r128_read_owner(void *mem, double *out) { r128_compute((const R128Hdr *)mem, out); }
 
 /* PROTOCOLE DES COMMANDES À CHAUD (ABI 11). Python écrit une commande dans un petit tableau double[] dont le mot 0
  * est une SÉQUENCE (verrou de séquence, UN seul écrivain, sous le verrou du plan) : séquence +1 (impaire), champs,

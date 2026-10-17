@@ -154,7 +154,9 @@ def main(block=True):
     try:
         import bobimxl
         io = mxl_io.Io(bobimxl, os.environ.get("MXL_DOMAIN") or "/dev/shm/mxl", log=log)
-        cons = runtime.Console(io, dsp_obj, lib, doc, HOSTNAME, kernel=info, log=log)
+        # fil audio : "python" (défaut) ou "c" (tools/audio_rt.c) — réglage caché, refus du C = repli dit
+        cons = runtime.Console(io, dsp_obj, lib, doc, HOSTNAME, kernel=info, log=log,
+                               audio_thread=str(CONFIG.get("audio_thread") or "python"))
         cons.set_rt_priority(int(CONFIG.get("rt_priority", 0) or 0))      # fil audio temps réel (0 = normal)
         # Intervalle de bascule du verrou global de Python (5 ms par défaut) : plus court, le fil audio récupère
         # le verrou plus vite quand un fil de requête le tient (mesure 2026-10-17)
@@ -171,6 +173,9 @@ def main(block=True):
         signal.signal(signal.SIGBUS, _sigbus)
     except ValueError:                     # hors thread principal (tests)
         pass
+    # fil audio C : sa garde SIGBUS doit être installée APRÈS signal.signal ci-dessus (sinon « déplacée » : repli dit)
+    cons.dsp.r128_async = True
+    cons.select_audio_thread()
     ctl = control.Control(cons, PLUGIN_VERSION, HOSTNAME)
     if set(ENDPOINTS) != set(control.SERVED):
         log("WARNING: script and control.py endpoints differ: %s" % sorted(set(ENDPOINTS) ^ set(control.SERVED)))

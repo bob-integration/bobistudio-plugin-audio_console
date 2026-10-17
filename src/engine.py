@@ -2232,25 +2232,34 @@ class Plan:
         return value
 
     # ------------------------------------------------------------------ mesures
-    def meters(self, reset=True):
+    def meters(self, reset=True, snap=None):
+        """Vu-mètres. `snap` (fil audio en C, 0.4.55) : instantané publié par le fil {id(tableau): copie, "r128:<id>":
+        6 valeurs} — la MÊME mise en forme lit les copies ; la remise à zéro a déjà été faite par le fil audio, entre
+        deux blocs (`reset` ignoré). Sans `snap` : lecture des tableaux vivants, comme toujours."""
+        if snap is not None:
+            V, reset = (lambda a: snap[id(a)]), False
+        else:
+            V = lambda a: a
         out = {"strips": {}, "buses": {}, "outputs": {}}
         with self.lock:
-            for (kind, eid), sl in self.slots.items():
+            for (kind, eid), sl0 in self.slots.items():
                 if kind not in ("strip", "bus", "talkback"):
                     continue
+                sl = V(sl0)
                 # par canal ; peak_db / rms_db = MAX des canaux (compatibles avec l'ancien champ unique)
                 nch = max(1, min(2, self._slot_nch.get((kind, eid), 1)))
                 lv, lnch = sl, nch                        # niveaux : slot du point de mesure affiché
                 pre = kind == "strip" and eid in self._meter_pre
                 if pre and self.doc.get("strip_meter") == "pre":
-                    lv = self.slots[("strip_pre", eid)]
+                    lv = V(self.slots[("strip_pre", eid)])
                     lnch = max(1, min(2, self._slot_nch.get(("strip_pre", eid), 1)))
                 n = lv[2] / lnch                          # échantillons par canal
                 pk = [_dbfs(lv[5 + c]) for c in range(lnch)]
                 rm = [_dbfs(math.sqrt(lv[7 + c] / n) if n else 0.0) for c in range(lnch)]
                 chs = range(nch)                          # réduction de gain : toujours le slot de la tranche
                 mods = {}
-                for mid, mt, ms in self._mod_slots.get(id(sl), ()):
+                for mid, mt, ms0 in self._mod_slots.get(id(sl0), ()):
+                    ms = V(ms0)
                     i0, ic = GR_IDX[mt]
                     for i in (i0, ic, ic + 1):
                         sl[i] = max(sl[i], ms[i])
@@ -2266,10 +2275,10 @@ class Plan:
                 if mods:
                     m["modules"] = mods                   # réduction PAR module (id d'élément de chaîne)
                 if kind == "talkback":
-                    out["talkback"] = dict(m, missing_blocks=int(self.states["missing:talkback"][1][0]))
+                    out["talkback"] = dict(m, missing_blocks=int(V(self.states["missing:talkback"][1])[0]))
                 elif kind == "strip":
-                    m["missing_blocks"] = int(self.states["missing:" + eid][1][0])
-                    ins = {k.split("/", 1)[1]: {"missing_blocks": int(a[0]), "return_live": w.target == 1.0}
+                    m["missing_blocks"] = int(V(self.states["missing:" + eid][1])[0])
+                    ins = {k.split("/", 1)[1]: {"missing_blocks": int(V(a)[0]), "return_live": float(V(w.a)[1]) == 1.0}
                            for k, a in self._insert_miss.items() if k.split("/", 1)[0] == eid
                            for w in [self._insert_wet[k]]}
                     if ins:
@@ -2278,13 +2287,18 @@ class Plan:
                 else:
                     cs = self.states.get("corr:" + eid)
                     if cs is not None:
-                        m["correlation"] = self.dsp_mod.correlation(cs[1])
+                        m["correlation"] = self.dsp_mod.correlation(V(cs[1]))
                     rs = self.states.get("r128:" + eid)
                     if rs is not None:
-                        r = rs[1][0]
                         f = lambda v: None if v == -math.inf else v
-                        m["lufs_m"], m["lufs_s"] = f(r.momentary()), f(r.short_term())
-                        ii = r.integ_info()               # intégré : seulement entre départ et arrêt manuels
+                        if snap is not None:              # valeurs relevées par le fil audio au même bloc
+                            rv = snap["r128:" + eid]
+                            m["lufs_m"], m["lufs_s"] = f(float(rv[0])), f(float(rv[1]))
+                            ii = self.dsp_mod.R128.info_of(rv)
+                        else:
+                            r = rs[1][0]
+                            m["lufs_m"], m["lufs_s"] = f(r.momentary()), f(r.short_term())
+                            ii = r.integ_info()           # intégré : seulement entre départ et arrêt manuels
                         m["lufs_i"], m["lufs_i_state"], m["lufs_i_s"] = ii["lufs_i"], ii["state"], ii["seconds"]
                     out["buses"][eid] = m
                 if reset:
@@ -2296,16 +2310,62 @@ class Plan:
             for sid, (gid, g) in self._am_strip.items():       # mixage automatique : atténuation courante
                 m = out["strips"].get(sid)
                 if m is not None:
-                    m["automix_db"] = _dbfs(g.cur)
+                    m["automix_db"] = _dbfs(float(V(g.a)[0]))
             # témoin de dépassement 0 dBFS : compte et surcrête depuis la dernière lecture ;
             # le drapeau « over » est VERROUILLÉ jusqu'à reset_over()
-            for oid, sl in self.over.items():
+            for oid, sl0 in self.over.items():
+                sl = V(sl0)
                 out["outputs"][oid] = {"over": bool(sl[1]), "over_count": int(sl[0]),
                                        "over_db": 20.0 * math.log10(sl[2]) if sl[2] > 1.0 else 0.0,
                                        "over_block_max": int(sl[3])}
                 if reset:
                     sl[0] = sl[2] = sl[3] = 0.0
         return out
+
+    def meter_layout(self):
+        """Ce que le fil audio C relève à chaque relève (0.4.55) : [(tableau, masque)] — mots de 8 octets copiés dans
+        l'instantané, bit w du masque = mot remis à zéro après la relève (ce que meters(reset=True) remet à zéro) —
+        et les ids des bus dont la sonie R128 est ajoutée (6 valeurs). MIROIR de meters() : tout tableau que meters()
+        lit y figure, sinon la mise en forme de l'instantané lève (KeyError), jamais une valeur vivante en douce."""
+        segs, seen = [], set()
+
+        def add(a, mask):
+            if id(a) in seen:
+                return
+            if a.dtype.itemsize != 8 or a.ndim != 1 or a.size > 64 or not a.flags["C_CONTIGUOUS"]:
+                raise RuntimeError("zone de mesure inattendue : %s %s" % (a.dtype, a.shape))
+            seen.add(id(a))
+            segs.append((a, mask))
+        full = lambda a: (1 << a.size) - 1
+        r128 = []
+        for (kind, eid), sl in self.slots.items():
+            if kind not in ("strip", "bus", "talkback"):
+                continue
+            add(sl, full(sl))
+            for _mid, _mt, ms in self._mod_slots.get(id(sl), ()):
+                add(ms, full(ms))
+            if kind == "strip" and eid in self._meter_pre:
+                pre = self.slots[("strip_pre", eid)]
+                add(pre, full(pre))
+            if kind == "talkback":
+                add(self.states["missing:talkback"][1], 0)
+            elif kind == "strip":
+                add(self.states["missing:" + eid][1], 0)
+                for k, a in self._insert_miss.items():
+                    if k.split("/", 1)[0] == eid:
+                        add(a, 0)
+                        add(self._insert_wet[k].a, 0)
+            else:
+                cs = self.states.get("corr:" + eid)
+                if cs is not None:
+                    add(cs[1], full(cs[1]))
+                if self.states.get("r128:" + eid) is not None:
+                    r128.append(eid)
+        for _sid, (_gid, g) in self._am_strip.items():
+            add(g.a, 0)
+        for _oid, sl in self.over.items():
+            add(sl, 0b1101)                               # compte, crête, max par appel ; le verrou (mot 1) reste
+        return segs, r128
 
     def loudness_meters(self):
         """{id de bus master: R128} — les seuls bus qui portent une mesure de loudness."""

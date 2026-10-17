@@ -20,11 +20,13 @@
 #define M_PI 3.14159265358979323846
 #endif
 #define DSP_FS 48000.0
-#define DSP_ABI 6   /* 2 : + dsp_plan_run ; 3 : + accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ;
+#define DSP_ABI 7   /* 2 : + dsp_plan_run ; 3 : + accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ;
                        4 : + dsp_xfade (bypass de module), mesures par canal, PFL/écoute, ordre (talkback) ;
                        5 : + dsp_mono_xfade (contrôle MONO du moniteur d'écoute) ;
                        6 : + détecteurs séparés dsp_comp_det / dsp_gate_det, dsp_absmax2, dsp_mulg, dsp_ms_decode
-                           (lien stéréo des dynamiques, key / sidechain, mode d'entrée M/S — 0.4.42) */
+                           (lien stéréo des dynamiques, key / sidechain, mode d'entrée M/S — 0.4.42) ;
+                       7 : + fil audio en C dans la même bibliothèque (audio_rt_*, mxl_rt_*, talk_jitter_*, rt_*),
+                           R128 sans verrou (boîte aux lettres dsp_r128_post / dsp_r128_acked, lecture seqlock) — 0.4.55 */
 #define LOG2_10_OVER_20 0.16609640474436813 /* 10^(x/20) = 2^(x * ce facteur) */
 #define DB_PER_LOG2 6.020599913279624       /* 20*log10(v) = 6.0206 * log2(v) */
 

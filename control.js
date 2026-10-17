@@ -5518,7 +5518,9 @@
     const set = (id, txt) => { const e = EL && EL.querySelector(id); if (e) e.textContent = txt; };
     set("#ac-conn", s.running ? T("running", "En marche") : s.error_code ? T("start.refused", "Démarrage refusé") : T("stopped", "Arrêtée"));
     const ce = EL && EL.querySelector("#ac-conn");
-    const rt = s.last_error_code ? T("rterr." + s.last_error_code, s.last_error_code) + " : " + (s.last_error || "") : (s.last_error || "");
+    let rt = s.last_error_code ? T("rterr." + s.last_error_code, s.last_error_code) + " : " + (s.last_error || "") : (s.last_error || "");
+    const at = s.audio_thread;                    // fil audio C refusé : la console le DIT (repli sur la boucle Python)
+    if (at && at.fallback) rt = (rt ? rt + " · " : "") + T("athread." + at.error_code, at.error_code);
     if (ce) { ce.classList.toggle("ok", !!s.running); ce.classList.toggle("bad", !s.running); ce.title = rt; }
     if (s.error_code && !startShown) {           // the console refused to start: say why, in the reader's language
       startShown = true;

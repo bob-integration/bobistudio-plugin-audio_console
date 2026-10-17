@@ -19,6 +19,13 @@ chaque sortie est libérée par tranches de 1 ms à l'instant de sa fin — cf. 
 Reconfiguration : `apply` compile le nouveau plan À CÔTÉ (hors de la boucle, `previous=` reprend
 l'état des éléments dont l'id existe) puis le dépose ; `step` le met en service au début du bloc
 suivant. Un réglage (`set`) vise toujours le plan le plus récent.
+
+FIL AUDIO (réglage caché `audio_thread`, 0.4.55) : "python" (défaut, comportement INCHANGÉ) = la boucle par blocs
+ci-dessous (`run_forever` + `run_pacer`) ; "c" = le fil POSIX du noyau (tools/audio_rt.c, contrôle dans audio_rt.py)
+fait le bloc ET la libération des sorties sans jamais prendre le GIL, et `run_forever` devient le fil de CONTRÔLE
+(accusés de bascule, ouverture des flux, clips). Refus du C (noyau sans audio_rt, ABI de libmxl, garde SIGBUS
+déplacée…) : la console repasse en "python" en le DISANT (journal + /state.audio_thread), jamais en silence.
+`select_audio_thread(sync=True)` (tests) : aucun fil, `step()` exécute UN tour du fil C (audio_rt_step_once).
 """
 import copy
 import gc
@@ -30,10 +37,12 @@ import time
 import traceback
 
 try:
+    from . import audio_rt
     from . import console_model as cm
     from . import engine
     from . import mxl_io
 except ImportError:                                  # modules de tête (tests)
+    import audio_rt
     import console_model as cm
     import engine
     import mxl_io
@@ -48,6 +57,7 @@ SCHED_RING = 12000
 SCHED_SUMMARY_S = 5.0
 HISTORY = 16
 RETIRE_AFTER_S = 2.0            # un plan sorti du service est démonté après ce délai (requête en vol)
+C_KEEP_EVERY_S = 0.002          # fil de contrôle du fil audio C : accusés de bascule, flux, clips
 FULL_GC_EVERY_S = 3600.0        # collecte COMPLÈTE au plus une fois par heure (elle bloque le fil audio)
 MID_GC_EVERY_S = 30.0           # génération intermédiaire : jusqu'à 9 ms mesurés, donc rare
 
@@ -111,8 +121,20 @@ def diff_docs(old, new):
 
 
 class Console:
-    def __init__(self, io, dsp, lib, doc, hostname, kernel=None, fast=None, log=print, executor="c"):
+    def __init__(self, io, dsp, lib, doc, hostname, kernel=None, fast=None, log=print, executor="c",
+                 audio_thread="python"):
         self.io, self.dsp, self.lib, self.hostname = io, dsp, lib, hostname
+        # fil audio : "python" (boucle ci-dessous) ou "c" (tools/audio_rt.c) ; choisi par select_audio_thread()
+        self.athread = {"requested": "c" if audio_thread == "c" else "python", "active": "python",
+                        "error_code": None, "error": None, "fallback": False, "plan_gen": None, "swaps": 0,
+                        "pacer_dropped": 0}
+        self._athread_selected = False
+        self._crt = None                            # audio_rt.CRuntime quand le fil C est actif
+        self._c_sync = False
+        self._c_desc = None                         # Desc du plan EN SERVICE (accusé par le C)
+        self._c_wait = None                         # Desc publié, pas encore accusé
+        self._c_retired = set()                     # générations déjà rangées dans _retired
+        self.retire_hook = None                     # tests : appelé avec le plan juste avant son démontage
         self.kernel, self.fast, self.log = kernel or {}, fast, log
         self.executor = executor                    # "c" : un appel C par bloc (lève si indisponible)
         self.cl = threading.RLock()                 # dépôt / lecture du plan le plus récent
@@ -167,8 +189,9 @@ class Console:
             self.history[plan.doc["version"]] = copy.deepcopy(plan.doc)
             self._trim_history()
             report = cm.latency_report(plan.doc, self.lib, plan.fs, plan.B, self.margin)
-        self.io.sync_outputs({oid: (out_flow_name(self.hostname, oid), b.nch)
-                              for oid, b in plan.flows_out.items()})
+        if self._crt is None:                                # fil C : ses sorties sont tenues par audio_rt.CRuntime
+            self.io.sync_outputs({oid: (out_flow_name(self.hostname, oid), b.nch)
+                                  for oid, b in plan.flows_out.items()})
         self.report = report
 
     def _trim_history(self):
@@ -195,9 +218,13 @@ class Console:
         with self.voice_lock:
             if pcm is None or not len(pcm):
                 self.voices.pop(nid, None)
+                if self._crt is not None:
+                    self._crt.set_voice(nid, key, None)
                 return
             clip = np.concatenate([np.asarray(pcm, np.float32), np.zeros(FS, np.float32)])
             self.voices[nid] = {"key": key, "clip": clip, "pos": 0}
+            if self._crt is not None:                        # fil C : le clip est déposé au C (rt_voice, accusé)
+                self._crt.set_voice(nid, key, clip)
 
     def voices_state(self):
         with self.voice_lock:
@@ -225,11 +252,128 @@ class Console:
         with self.hubs_lock:
             hub = self.listen_hubs.get(lid)
             if hub is None:
-                hub = self.listen_hubs[lid] = mxl_io.ListenHub()
+                hub = self.listen_hubs[lid] = (self._crt.listen_hub(lid) if self._crt is not None
+                                               else mxl_io.ListenHub())
             return hub
+
+    # ------------------------------------------------------------------ fil audio C
+    def select_audio_thread(self, sync=False):
+        """Met en place le fil audio demandé (une fois). À appeler APRÈS faulthandler / signal.signal(SIGBUS) : la
+        garde SIGBUS du fil C doit être installée en dernier (sinon elle est « déplacée » et le C refuse). "c" refusé :
+        repli "python" DIT (journal anglais + /state.audio_thread.error_code), jamais en silence. Rend le mode actif."""
+        if self._athread_selected:
+            return self.athread["active"]
+        self._athread_selected = True
+        if self.athread["requested"] != "c":
+            return "python"
+        crt = None
+        try:
+            crt = audio_rt.CRuntime(self.dsp.lib, self.io, self.hostname, self.margin, METERS_EVERY_S, sync=sync,
+                                    log=self.log)
+            with self.cl:
+                plan, pend = self.plan, self._pending
+            d = crt.make_desc(plan)
+            crt.publish(d)
+            if not sync:
+                crt.start(getattr(self, "_rt_prio", 0))
+        except audio_rt.Refused as e:
+            if crt is not None:
+                crt.stop()
+            self.athread.update(active="python", error_code=e.code, error=str(e), fallback=True)
+            self.log("audio_console: C audio thread refused (%s); falling back to the Python audio loop" % e)
+            return "python"
+        with self.cl:
+            self._crt, self._c_sync, self._c_wait = crt, sync, d
+            self.talk_jb = crt.talk
+        with self.hubs_lock:
+            self.listen_hubs = {}
+        with self.voice_lock:
+            for nid, v in self.voices.items():
+                crt.set_voice(nid, v["key"], v["clip"])
+        if pend:
+            self._c_publish(pend[0])
+        self.athread.update(active="c", error_code=None, error=None, fallback=False)
+        self.log("audio_console: C audio thread active%s" % (" (synchronous test mode)" if sync else ""))
+        return "c"
+
+    def _c_publish(self, plan):
+        """Publie `plan` au fil C (appelé par apply, sous apply_lock). Un plan en attente jamais pris est rendu par
+        le C : il est démonté comme un plan sorti du service (après l'accusé du suivant)."""
+        crt = self._crt
+        d = crt.make_desc(plan)
+        with self.cl:
+            self._c_wait = d
+        crt.publish(d)          # un plan en attente jamais pris (rendu ici) part avec les autres à l'accusé suivant
+
+    def _c_keep(self):
+        """Contrôle du fil C (fil de contrôle, ou autour de chaque tour en mode synchrone) : flux, clips, et fin de
+        bascule — le plan publié n'est « en service » côté Python qu'une fois ACCUSÉ par le C ; l'ancien part alors
+        dans `_retired`, démonté plus tard (housekeeping : délai ET can_free)."""
+        crt = self._crt
+        with crt.io_lock:
+            crt.keep_io()
+        crt.voice_sync()
+        ack = crt.acked()
+        with self.cl:
+            d = crt.descs.get(ack)
+            if d is not None and d is not self._c_desc:
+                self._c_desc = d
+                # tout plan publié AVANT celui-ci (en service jusque-là, ou jamais pris) sort : démonté plus tard
+                for g, x in sorted(crt.descs.items()):
+                    if g < ack and g not in self._c_retired:
+                        self._c_retired.add(g)
+                        self._retired.append((time.monotonic(), x.plan, x))
+                if self._c_wait is not None and self._c_wait.gen <= ack:
+                    self._c_wait = None
+                if self._pending and self._pending[0] is d.plan:
+                    pend = self._pending
+                    self.plan = d.plan
+                    self._pending = None
+                    self._installed(self.plan, pend[2] if len(pend) > 2 else None)
+                    self._swapped.set()
+        st = crt.stats
+        self.r0 = int(st.r0) if st.r0 >= 0 else None
+        self.blocks, self.late_blocks, self.reanchors = int(st.blocks), int(st.late_blocks), int(st.reanchors)
+        self.athread.update(plan_gen=int(st.ack_gen), swaps=int(st.swaps), pacer_dropped=int(st.pacer_dropped))
+
+    def _run_c(self):
+        """Fil de CONTRÔLE du fil audio C : il ne calcule rien, il tient les accusés, les flux et les clips."""
+        self.running = True
+        try:
+            while not self._stop.wait(C_KEEP_EVERY_S):
+                try:
+                    self._c_keep()
+                except Exception as e:
+                    self.errors += 1
+                    self.last_error, self.last_error_code = "%s: %s" % (type(e).__name__, e), "housekeeping"
+                    key = traceback.format_exc().splitlines()[-1]
+                    if key not in self._err_seen and len(self._err_seen) < 20:
+                        self._err_seen.add(key)
+                        self.log("audio_console: C audio thread control error\n" + traceback.format_exc())
+                    self._stop.wait(0.2)
+        finally:
+            self._crt.stop()
+            self.running = False
+
+    def meters_now(self):
+        """Vu-mètres publiés (dernière relève) : ceux de la boucle Python, ou l'instantané du fil C mis en forme."""
+        if self._crt is not None:
+            m = self._crt.meters(self._c_desc)
+            if m is not None:
+                self.meters = m
+        return self.meters
 
     # ------------------------------------------------------------------ une itération
     def step(self):
+        if self._crt is not None:                    # fil C, mode SYNCHRONE (tests) : un tour d'audio_rt_step_once
+            if not self._c_sync:
+                raise RuntimeError("step(): the C audio thread is running (synchronous test mode only)")
+            self._c_keep()
+            rc = self._crt.step_once(self.io.now_ns())
+            self._c_keep()
+            if rc:
+                raise RuntimeError("audio_rt_step_once -> %d" % rc)
+            return
         io = self.io
         io.check_bus_error()
         with self.cl:
@@ -318,6 +462,10 @@ class Console:
             self.log("audio_console: real-time scheduling refused (%s)" % e)
 
     def run_forever(self):
+        self.dsp.r128_async = True                  # un fil exécute les blocs : commandes R128 par boîte aux lettres
+        if self.select_audio_thread() == "c":
+            self._run_c()
+            return
         self._apply_rt()
         self.running = True
         while not self._stop.is_set():
@@ -335,6 +483,9 @@ class Console:
 
     def run_pacer(self):
         while not self._stop.is_set():
+            if self._crt is not None:                # fil C : le pacer est dans le fil audio lui-même
+                self._stop.wait(0.05)
+                continue
             try:
                 d = self.pacer.next_due_ns()
                 if d is None:
@@ -363,11 +514,19 @@ class Console:
         if now - self._sched_at >= SCHED_SUMMARY_S:
             self._sched_at = now
             self.sched = self.sched_summary()
+        crt = self._crt
         with self.cl:
-            due = [p for t, p in self._retired if now - t >= RETIRE_AFTER_S]
-            self._retired = [(t, p) for t, p in self._retired if now - t < RETIRE_AFTER_S]
-        for p in due:
-            p.retire()
+            # fil C : un plan n'est démonté qu'après l'accusé d'un plus récent ET quand le pacer n'en retient plus rien
+            ripe = lambda e: now - e[0] >= RETIRE_AFTER_S and (len(e) < 3 or crt.can_free(e[2].gen))
+            due = [e for e in self._retired if ripe(e)]
+            self._retired = [e for e in self._retired if not ripe(e)]
+        for e in due:
+            if self.retire_hook is not None:
+                self.retire_hook(e[1])
+            if len(e) > 2:
+                crt.free(e[2])
+                self._c_retired.discard(e[2].gen)
+            e[1].retire()
         self.gc_stats["retired"] += len(due)
         # Un plan NEUF en service : ses ≈ 30 000 objets seraient parcourus à chaque collecte (29,6 ms
         # mesurés pour une génération intermédiaire juste après une modification). On les GÈLE : plus
@@ -403,11 +562,14 @@ class Console:
         retard au début du calcul, `done` = fin du bloc. Le compteur late_blocks ne voit que les retards au-delà
         d'un demi-bloc ; ceci montre la queue de distribution qui y mène."""
         import numpy as np
-        n = min(self._sched_n, SCHED_RING)
+        n, wake, done = min(self._sched_n, SCHED_RING), self._sched_wake, self._sched_done
+        if self._crt is not None:                    # fil C : mêmes anneaux, publiés par le C (mêmes définitions)
+            n, wake, done = self._crt.sched_rings()
+            n = min(n, SCHED_RING)
         if not n:
             return {}
         out = {"blocks": int(n)}
-        for name, arr in (("wake_us", self._sched_wake), ("done_us", self._sched_done)):
+        for name, arr in (("wake_us", wake), ("done_us", done)):
             a = np.sort(arr[:n].copy())
             out[name] = {"p50": round(float(a[n // 2]), 1), "p99": round(float(a[min(n - 1, n * 99 // 100)]), 1),
                          "p999": round(float(a[min(n - 1, n * 999 // 1000)]), 1), "max": round(float(a[-1]), 1)}
@@ -436,7 +598,15 @@ class Console:
         """Valeur ACCEPTÉE (bornée/typée par le plan). ValueError ou engine.StructureChange sinon."""
         with self.cl:
             plan = self._latest()
-        return plan.set(path, value)
+        crt = self._crt
+        if crt is None:
+            return plan.set(path, value)
+        crt.quiet()                                  # fil C : pas pendant un bloc (jeu de coefficients lu entier)
+        v = plan.set(path, value)
+        for d in list(crt.descs.values()):           # niveau / signal des clips vocaux, lus par le C à chaque bloc
+            if d.plan is plan:
+                crt.refresh_voice(d)
+        return v
 
     def mutable(self):
         """{id: {label, kind, path, on}} des tranches et bus qui portent un élément `mute`."""
@@ -558,6 +728,8 @@ class Console:
                 self.history[plan.doc["version"]] = snap
                 self._trim_history()
                 self._pending = (plan, plan.doc, report)
+            if self._crt is not None:
+                self._c_publish(plan)                    # le C le prend au début d'un bloc, puis accuse
             applied = True
             if wait_s and self.running:
                 applied = self._swapped.wait(wait_s)
@@ -577,18 +749,50 @@ class Console:
             ls["talkback"].update({"source_active": tj.pop("active")}, **tj)
         return ls
 
+    def _io_state(self, plan):
+        """Ce que /state lisait dans les objets Python de la boucle ; en fil C, la MÊME forme, lue dans la zone publiée
+        par le C (aucun verrou) — /state ne devient aveugle sur rien."""
+        crt = self._crt
+        if crt is None:
+            return {"outputs": {oid: p.info() for oid, p in self.io.ports.items()},
+                    "inputs": {f: fi.info() for f, fi in self.io.flows.items()},
+                    "blocks": self.blocks, "late_blocks": self.late_blocks, "reanchors": self.reanchors,
+                    "cpu": self.cpu, "pacer_pending_samples": self.pacer.pending(), "pacer_chunks": self.pacer.chunks,
+                    "sigbus": self.io.sigbus, "meters": self.meters, "errors": self.errors,
+                    "last_error": self.last_error, "last_error_code": self.last_error_code, "running": self.running,
+                    "rt": getattr(self, "rt", {"requested": 0, "ok": False, "error": None})}
+        st = crt.stats
+        oids = {oid: (out_flow_name(self.hostname, oid), b.nch) for oid, b in plan.flows_out.items()}
+        errors, last, code = self.errors, self.last_error, self.last_error_code
+        if st.errors:
+            errors += int(st.errors)
+            last, code = "dsp_plan_run: unknown operation %d" % (-int(st.last_rc) - 1), "loop"
+        prio = getattr(self, "_rt_prio", 0)
+        rt = {"requested": int(prio), "ok": bool(st.rt_ok), "error": None}
+        if prio and crt.threaded and st.running and not st.rt_ok:
+            rt["error"] = "rt_not_permitted" if int(st.rt_err) == 1 else "rt_failed"
+        return {"outputs": crt.outputs_info(oids), "inputs": crt.inputs_info(),
+                "blocks": int(st.blocks), "late_blocks": int(st.late_blocks), "reanchors": int(st.reanchors),
+                "cpu": {"load": float(st.cpu_load), "load_max": float(st.cpu_load_max),
+                        "compute_ms": float(st.compute_ms)},
+                "pacer_pending_samples": int(st.pacer_pending), "pacer_chunks": int(st.pacer_chunks),
+                "sigbus": self.io.sigbus + crt.faults(), "meters": self.meters_now(), "errors": errors,
+                "last_error": last, "last_error_code": code,
+                "running": bool(self.running and (st.running or not crt.threaded)), "rt": rt}
+
     def state(self):
         with self.cl:
             plan, pend = self.plan, self._pending
             d = plan.doc
-        outs_io = {oid: p.info() for oid, p in self.io.ports.items()}
+        io_st = self._io_state(plan)
+        outs_io = io_st["outputs"]
         latency = {}
         for oid, r in self.report.items():
             latency[oid] = dict(r, flow=out_flow_name(self.hostname, oid))
             latency[oid].update({k: v for k, v in outs_io.get(oid, {}).items()
                                  if k in ("written", "filled", "dropped", "jumps", "errors", "last_error")})
         aligned = [r["latency_ms"] for r in self.report.values() if r["mode"] == "aligned"]
-        meters = self.meters
+        meters = io_st["meters"]
         return {
             "structure": {"applied_version": d["version"],
                           "pending_version": pend[0].doc["version"] if pend else None,
@@ -597,18 +801,18 @@ class Console:
                           "strips": len(d["strips"]), "buses": len(d["buses"])},
             "d_ms": max(aligned) if aligned else None,
             "latency": latency,
-            "cpu": dict(self.cpu, block_ms=1000.0 * plan.B / FS),
-            "blocks": self.blocks, "late_blocks": self.late_blocks, "reanchors": self.reanchors,
+            "cpu": dict(io_st["cpu"], block_ms=1000.0 * plan.B / FS),
+            "blocks": io_st["blocks"], "late_blocks": io_st["late_blocks"], "reanchors": io_st["reanchors"],
             "sched": self.sched,
             "gc": dict(self.gc_stats, retired_pending=len(self._retired), rss_mb=_rss_mb()),
-            "pacer_pending_samples": self.pacer.pending(), "pacer_chunks": self.pacer.chunks,
-            "errors": self.errors, "last_error": self.last_error, "last_error_code": self.last_error_code,
+            "pacer_pending_samples": io_st["pacer_pending_samples"], "pacer_chunks": io_st["pacer_chunks"],
+            "errors": io_st["errors"], "last_error": io_st["last_error"], "last_error_code": io_st["last_error_code"],
             "voices": self.voices_state(),
             "meters": meters,
             "missing": {sid: m.get("missing_blocks", 0) for sid, m in meters["strips"].items()},
-            "inputs": {f: fi.info() for f, fi in self.io.flows.items()},
+            "inputs": io_st["inputs"],
             "outputs": outs_io,
-            "sigbus": self.io.sigbus,
+            "sigbus": io_st["sigbus"],
             "mutes": {k: {"label": v["label"], "kind": v["kind"], "on": v["on"]}
                       for k, v in self.mutable().items()},
             "executor": plan.executor,
@@ -617,6 +821,8 @@ class Console:
             # (câblé ?, sorties N-1 qui reçoivent l'ordre) ; None si le document n'en porte pas
             **self._live(plan),
             "kernel": self.kernel,
-            "running": self.running,
-            "rt": getattr(self, "rt", {"requested": 0, "ok": False, "error": None}),
+            "running": io_st["running"],
+            "rt": io_st["rt"],
+            # fil audio demandé / actif, et pourquoi le C a été refusé (code stable : plugin.audio_console.athread.<code>)
+            "audio_thread": dict(self.athread),
         }

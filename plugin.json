@@ -4,7 +4,7 @@
   "label": "Console audio",
   "runtime": "docker",
   "lv2_volume": true,
-  "version": "0.4.54",
+  "version": "0.4.55",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -58,6 +58,10 @@
     {
       "src": "src/plugin_host.py",
       "dest": "audio_console/plugin_host.py"
+    },
+    {
+      "src": "src/audio_rt.py",
+      "dest": "audio_console/audio_rt.py"
     },
     {
       "src": "build/bobi_plugin_host",
@@ -632,6 +636,24 @@
       "min": 0.5,
       "max": 5,
       "hidden": true
+    },
+    {
+      "key": "audio_thread",
+      "type": "select",
+      "label": "Fil audio (python | c)",
+      "default": "python",
+      "options": [
+        {
+          "value": "python",
+          "label": "python"
+        },
+        {
+          "value": "c",
+          "label": "c"
+        }
+      ],
+      "hidden": true,
+      "help": "Fil audio : boucle Python (défaut) ou fil C du noyau (sans GIL). Refus du C : repli Python publié dans /state.audio_thread."
     }
   ],
   "wiring": {

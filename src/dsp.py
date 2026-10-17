@@ -13,7 +13,7 @@ import math
 import numpy as np
 
 FS = 48000
-ABI = 6          # 6 : détecteurs séparés, absmax2, mulg, ms_decode (0.4.42) ; 3 : accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ; 4 : dsp_xfade (bypass), mesures par canal, PFL, ordre ; 5 : dsp_mono_xfade (moniteur d'écoute)
+ABI = 7          # 7 : fil audio en C dans le noyau (audio_rt), R128 sans verrou (boîte aux lettres + seqlock, 0.4.55) ; 6 : détecteurs séparés, absmax2, mulg, ms_decode (0.4.42) ; 3 : accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ; 4 : dsp_xfade (bypass), mesures par canal, PFL, ordre ; 5 : dsp_mono_xfade (moniteur d'écoute)
 _VP = ctypes.c_void_p
 _I = ctypes.c_int
 _F = ctypes.c_float
@@ -44,6 +44,7 @@ class Dsp:
 
     def __init__(self, lib):
         self.lib = lib
+        self.r128_async = False         # vrai dès qu'un fil exécute les blocs (runtime) : commandes R128 par boîte aux lettres
         L = lib
         L.dsp_peak.restype = _F
         L.dsp_sumsq.restype = ctypes.c_double
@@ -55,7 +56,7 @@ class Dsp:
 
     def r128(self, block):
         """Mesure de sonie R128 dont l'état vit dans ce noyau (cf. R128)."""
-        return R128(block, self.lib)
+        return R128(block, self.lib, owner=self)
 
     @staticmethod
     def _out(x, out):
@@ -374,8 +375,11 @@ class R128:
     Depuis le plan C n°10 (0.4.53) TOUT le calcul vit dans le noyau (audio_plan.c, dsp_r128_*) : l'état est un
     tableau int64 possédé ici (alloué UNE fois, au constructeur — jamais dans le fil audio) ; le plan C
     l'alimente par OP_R128 à chaque bloc, l'exécuteur Python appelle la même fonction, et cette classe ne fait
-    plus que COMMANDER (départ / arrêt / remise à zéro) et LIRE (momentané, court terme, intégré). Les
-    commandes et les lectures passent par des appels C qui prennent le verrou de l'état : aucune section
+    plus que COMMANDER (départ / arrêt / remise à zéro) et LIRE (momentané, court terme, intégré). Depuis la
+    0.4.55, AUCUN verrou (dette du plan §6) : une commande est DÉPOSÉE dans une boîte aux lettres que le fil qui
+    exécute les blocs applique en tête du bloc suivant (on attend son accusé, borné) — ou appliquée directement
+    quand aucun bloc ne tourne (`Dsp.r128_async` faux : tests pas à pas) ; une lecture est un verrou de SÉQUENCE
+    (le lecteur recommence si l'écrivain est passé, l'écrivain n'attend jamais). Aucune section
     critique en Python. `add_block` ne reste que pour les tests unitaires du noyau ; `py_blocks` compte ses
     appels (le chemin de production ne doit jamais l'appeler).
 
@@ -388,7 +392,12 @@ class R128:
     que 37 % du temps réel). Erreur ≤ 0,01 LU sur le seuil relatif seulement (somme des puissances exacte).
     """
 
-    def __init__(self, block=240, lib=None):
+    CMD_WAIT_S = 0.25           # attente de l'accusé d'une commande déposée (un bloc vaut 5 ms) ; au-delà, elle reste
+                                # déposée et sera appliquée au bloc suivant — jamais perdue, jamais appliquée deux fois
+
+    def __init__(self, block=240, lib=None, owner=None):
+        self._owner = owner                       # Dsp : `r128_async` dit si un fil exécute les blocs
+        self._cmd_lock = __import__("threading").Lock()   # un seul déposant à la fois (jamais pris par le fil audio)
         if lib is None:
             raise ValueError("R128 : le noyau (lib) est requis — Dsp.r128(block)")
         if (FS // 10) % block:
@@ -396,12 +405,18 @@ class R128:
         try:
             lib.dsp_r128_words.restype = ctypes.c_int64
             self._init, self._add, self._cmd, self._read = lib.dsp_r128_init, lib.dsp_r128_add, lib.dsp_r128_cmd, lib.dsp_r128_read
+            self._post, self._acked = lib.dsp_r128_post, lib.dsp_r128_acked
         except AttributeError:
             raise RuntimeError("noyau sans sonie R128 (dsp_r128_*) : rebuild de tools/build_dsp.sh")
         self._init.argtypes = [_VP, _I, _I, _I, ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double]
         self._add.argtypes = [_VP, _VP, _I]
         self._cmd.argtypes = [_VP, _I]
         self._read.argtypes = [_VP, _VP]
+        self._read.restype = _I
+        self._post.argtypes = [_VP, _I]
+        self._post.restype = ctypes.c_int64
+        self._acked.argtypes = [_VP]
+        self._acked.restype = ctypes.c_int64
         self.block = block
         self.mem = np.zeros(int(lib.dsp_r128_words(block, FS, _I_BINS)), np.int64)
         if self._init(_p(self.mem), block, FS, _I_BINS, _I_ABS_GATE, _I_STEP, _LUFS_OFFSET, _I_REL_GATE):
@@ -441,20 +456,45 @@ class R128:
     def integ_state(self):
         return _R128_STATES[int(self._values()[3])]
 
+    def _command(self, cmd):
+        """Commande : directe sans fil de blocs, sinon déposée puis accusée par le fil audio (borné). Rend True si
+        elle est appliquée au retour."""
+        import time
+        with self._cmd_lock:
+            if not getattr(self._owner, "r128_async", False):
+                self._cmd(_p(self.mem), cmd)
+                return True
+            end = time.monotonic() + self.CMD_WAIT_S
+            seq = self._post(_p(self.mem), cmd)
+            while not seq:                                  # la précédente n'est pas encore accusée
+                if time.monotonic() > end:
+                    return False
+                time.sleep(0.0005)
+                seq = self._post(_p(self.mem), cmd)
+            while self._acked(_p(self.mem)) < seq:
+                if time.monotonic() > end:
+                    return False
+                time.sleep(0.0005)
+            return True
+
     def integ_start(self):
         """Nouvelle mesure : remise à zéro puis accumulation."""
-        self._cmd(_p(self.mem), 1)
+        return self._command(1)
 
     def integ_stop(self):
         """Fin de mesure : la valeur reste affichée, figée."""
-        self._cmd(_p(self.mem), 2)
+        return self._command(2)
 
     def integ_reset(self):
-        self._cmd(_p(self.mem), 3)
+        return self._command(3)
 
     def integ_info(self):
         """{state, lufs_i (None sans mesure ou sous le gate), seconds}."""
-        v = self._values()
+        return self.info_of(self._values())
+
+    @staticmethod
+    def info_of(v):
+        """integ_info depuis les 6 valeurs de dsp_r128_read (aussi : l'instantané publié par le fil audio C)."""
         st = int(v[3])
         lu = -math.inf if st == 0 else float(v[2])
         return {"state": _R128_STATES[st], "lufs_i": None if lu == -math.inf else round(lu, 2),
