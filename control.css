@@ -179,8 +179,12 @@
 .ac-st--first-bus { margin-left: 0.6rem; }
 .ac-st.sel { background: var(--bg-selected); border-color: var(--accent); }
 .ac-cell { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; min-width: 0; min-height: 1.4rem; padding: 2px; }
-.ac-lg { align-items: flex-start; font-size: 0.66em; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted);
-  overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-height: 1.15; justify-content: center; }
+/* libellé de rangée CENTRÉ verticalement sur sa zone (2026-10-17 ; le -webkit-box du découpage à 3 lignes empêchait le
+   centrage) ; un trait fin sépare les rangées d'un bout à l'autre de la console, colonne des libellés comprise */
+.ac-lg { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; font-size: 0.66em; font-weight: 600;
+  letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); overflow: hidden; line-height: 1.15; overflow-wrap: anywhere; }
+.ac-cm .ac-st > .ac-cell + .ac-cell { border-top: 1px solid var(--border-soft); }
+.ac-cm--nolegend { grid-template-columns: none; }
 .ac-cell--label { align-items: stretch; gap: 0; justify-content: flex-start; padding-top: 4px; }
 .ac-st-label { all: unset; box-sizing: border-box; cursor: pointer; font-weight: 600; font-size: 0.85em; color: var(--text-strong); text-align: center;
   overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.15; overflow-wrap: normal; word-break: normal; hyphens: auto; border-radius: var(--radius-small); }

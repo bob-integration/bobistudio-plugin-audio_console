@@ -1140,9 +1140,12 @@
     const wrap = div("ac-cw", ELV);
     const scroll = div("ac-cm-scroll", wrap);
     consPending(ELV);
-    const grid = div("ac-cm ac-cm--" + (L.width || "normal") + (CONS.on ? " ac-cm--build" : "") + " ctl-dense ctl-tight", scroll);
+    // colonne des libellés de rangées : masquable (Réglages › Affichage, par navigateur) — elle n'apprend plus rien une fois
+    // la console connue ; toujours là en mode construction (le « + Aux » y vit)
+    const showLegend = CONS.on || legendShown();
+    const grid = div("ac-cm ac-cm--" + (L.width || "normal") + (CONS.on ? " ac-cm--build" : "") + (showLegend ? "" : " ac-cm--nolegend") + " ctl-dense ctl-tight", scroll);
     grid.style.setProperty("--ac-rows", rows.length);
-    const lg = div("ac-st ac-st--legend", grid);
+    const lg = showLegend ? div("ac-st ac-st--legend", grid) : document.createElement("div");
     const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau"), pfl: "PFL",
       talk: T("legend.talk", "Ordre"), gen: T("legend.gen", "Générateur"), input: T("legend.input", "Entrée"), eq: T("legend.eq", "EQ"), dyn: T("legend.dyn", "Dynamique"),
       assign: T("legend.assign", "Affect."), src: T("legend.src", "Source"), ins: T("legend.ins", "Inserts"), auxbars: T("legend.auxbars", "Aux"), dout: T("legend.dout", "Direct out"), lvlhist: T("legend.hist", "Historique") };
@@ -6463,6 +6466,7 @@
     else if (CFGP.tab === "cart") { renderCartSettings(SETHOST); SETHOST = null; }   // CART PANEL
   }
   // Onglet Affichage : préférences de l'opérateur, retenues par navigateur.
+  const legendShown = () => { try { return localStorage.getItem("ac.legend") !== "0"; } catch (e) { return true; } };
   function renderDisplaySettings(host) {
     renderScreenSettings(host);              // vue à l'écran (ARRANGEMENTS)
     // dispositions des rangées et réglage au toucher : ici depuis le plan des Réglages (2026-10-17) ; le CHOIX de la
@@ -6473,6 +6477,9 @@
     const tm = mk("buttons", div("", ur), { label: T("tool.mode", "Réglage au toucher"), value: toolMode(), options: [
       { value: "popup", label: T("tool.popup", "Popup sur l'outil") }, { value: "fiche", label: T("tool.fiche", "Fiche latérale") }] });
     tm.on("change", (v) => setToolMode(v === "fiche" ? "fiche" : "popup"));
+    const lgw = mk("buttons", div("", ur), { label: T("legend.set", "Noms des rangées (vue Console)"), value: legendShown() ? "1" : "0", options: [
+      { value: "1", label: T("legend.show", "Affichés") }, { value: "0", label: T("legend.hide", "Masqués") }] });
+    lgw.on("change", (v) => { try { localStorage.setItem("ac.legend", v === "0" ? "0" : "1"); } catch (e) { /* private window */ } });
     if (!PUBLIC) cfgBtn(ur, T("lay.edit", "Dispositions…"), () => openLayoutEditor());
     const sec = div("ac-mon-sec", host);
     div("ac-zones-title", sec, esc(T("clip.set_title", "Témoin de saturation")));
