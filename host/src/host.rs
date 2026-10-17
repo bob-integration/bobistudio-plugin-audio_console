@@ -8,7 +8,7 @@
 // correct, not to defend the engine.
 use crate::plugin::{Mapped, Plugin};
 use crate::shm::*;
-use crate::{builtin, sandbox, sys};
+use crate::{builtin, lv2, sandbox, sys};
 use std::os::raw::c_void;
 
 /// Blocks run at load to qualify the plugin (timings) — silence, then an impulse for the latency.
@@ -27,14 +27,14 @@ fn fail(shm: &Shm, status: u32, msg: &str) -> i32 {
     status as i32
 }
 
-fn make_plugin(uri: &str) -> Result<Box<dyn Plugin>, (u32, String)> {
+fn make_plugin(uri: &str, rate: f64, block: usize) -> Result<Box<dyn Plugin>, (u32, String)> {
     if let Some(b) = builtin::make(uri) {
         return Ok(Box::new(b));
     }
     if uri.starts_with(builtin::PREFIX) {
         return Err((ST_ERR_NOT_FOUND, format!("unknown built-in plugin {}", uri)));
     }
-    Err((ST_ERR_LILV, "LV2 loader not built yet".into()))
+    Ok(Box::new(lv2::make(uri, rate, block)?))
 }
 
 fn apply_values(shm: &Shm, m: &mut Mapped) {
@@ -157,9 +157,10 @@ pub fn run(fd: i32, uri: &str, env_clean: bool) -> i32 {
     let gen = shm.get32(O_GEN);
     let b = shm.get32(O_BLOCK) as usize;
     let nch = shm.get32(O_NCH) as usize;
+    let rate = shm.get32(O_RATE) as f64;
     if shm.get32(O_MAGIC) != MAGIC || shm.get32(O_PROTO) != PROTO || shm.get32(O_SIZE) as usize != SHM_SIZE
-        || b == 0 || b > MAXB || !(1..=MAXCH).contains(&nch) {
-        return fail(&shm, ST_ERR_SHM, "segment header invalid (magic, protocol, size, block or channels)");
+        || b == 0 || b > MAXB || !(1..=MAXCH).contains(&nch) || !(8000.0..=384000.0).contains(&rate) {
+        return fail(&shm, ST_ERR_SHM, "segment header invalid (magic, protocol, size, block, channels or rate)");
     }
     // Sandbox BEFORE any third-party code. Plugin directories come from LV2_PATH (read-only).
     let dirs: Vec<String> = std::env::var("LV2_PATH").unwrap_or_default()
@@ -170,7 +171,7 @@ pub fn run(fd: i32, uri: &str, env_clean: bool) -> i32 {
         return fail(&shm, ST_ERR_SANDBOX, &format!("sandbox incomplete (missing layers {:#x}): {}", rep.missing(),
                                                      rep.errors.join("; ")));
     }
-    let mut m = match Mapped::new(&mut || make_plugin(uri), nch, MAXB) {
+    let mut m = match Mapped::new(&mut || make_plugin(uri, rate, b), nch, MAXB) {
         Ok(m) => m,
         Err((st, msg)) => return fail(&shm, st, &msg),
     };

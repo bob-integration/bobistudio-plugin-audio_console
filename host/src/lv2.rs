@@ -1,0 +1,562 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BOBI SAS, France
+//
+// LV2 plugins through liblilv (ISC), dlopen()ed at run time: no LV2 headers at build time, and a node
+// without lilv still runs the built-in plugins. Loaded AFTER the sandbox, like the plugin code itself.
+//
+// Host features PROVIDED: urid:map, urid:unmap, options:options (min / max / nominal block length, sample
+// rate), buf-size:boundedBlockLength, buf-size:fixedBlockLength. A plugin REQUIRING anything else is refused
+// with PLUG_ST_ERR_FEATURE and the missing URIs — never instantiated with a feature it would dereference.
+// Ports: control in / out, audio in / out (<= MAX_AUDIO each), CV (silence in, scratch out), atom (empty
+// sequence in, reset chunk out). State: control values only for now (the console keeps them in its document);
+// the LV2 state interface (plugins with internal data: samples, impulse responses) is a later step.
+#![allow(non_camel_case_types)]
+
+use crate::plugin::{ParamInfo, Plugin, MAX_AUDIO};
+use crate::shm::*;
+use crate::sys;
+use std::ffi::{CStr, CString};
+use std::os::raw::{c_char, c_void};
+use std::sync::Mutex;
+
+type P = *mut c_void;
+
+const LV2_CORE: &str = "http://lv2plug.in/ns/lv2core#";
+const URID_MAP: &str = "http://lv2plug.in/ns/ext/urid#map";
+const URID_UNMAP: &str = "http://lv2plug.in/ns/ext/urid#unmap";
+const OPTIONS: &str = "http://lv2plug.in/ns/ext/options#options";
+const BOUNDED: &str = "http://lv2plug.in/ns/ext/buf-size#boundedBlockLength";
+const FIXED: &str = "http://lv2plug.in/ns/ext/buf-size#fixedBlockLength";
+const ATOM_PORT: &str = "http://lv2plug.in/ns/ext/atom#AtomPort";
+const ATOM_SEQUENCE: &str = "http://lv2plug.in/ns/ext/atom#Sequence";
+const ATOM_CHUNK: &str = "http://lv2plug.in/ns/ext/atom#Chunk";
+const ATOM_INT: &str = "http://lv2plug.in/ns/ext/atom#Int";
+const ATOM_FLOAT: &str = "http://lv2plug.in/ns/ext/atom#Float";
+const BS_MIN: &str = "http://lv2plug.in/ns/ext/buf-size#minBlockLength";
+const BS_MAX: &str = "http://lv2plug.in/ns/ext/buf-size#maxBlockLength";
+const BS_NOMINAL: &str = "http://lv2plug.in/ns/ext/buf-size#nominalBlockLength";
+const PARAM_RATE: &str = "http://lv2plug.in/ns/ext/parameters#sampleRate";
+const PP_LOG: &str = "http://lv2plug.in/ns/ext/port-props#logarithmic";
+const ATOM_BUF: usize = 8192;
+const PROVIDED: &[&str] = &[URID_MAP, URID_UNMAP, OPTIONS, BOUNDED, FIXED];
+
+// --- liblilv entry points (resolved by dlsym) ---
+struct Lilv {
+    world_new: unsafe extern "C" fn() -> P,
+    world_load_all: unsafe extern "C" fn(P),
+    new_uri: unsafe extern "C" fn(P, *const c_char) -> P,
+    node_free: unsafe extern "C" fn(P),
+    node_as_string: unsafe extern "C" fn(P) -> *const c_char,
+    get_all_plugins: unsafe extern "C" fn(P) -> P,
+    plugins_get_by_uri: unsafe extern "C" fn(P, P) -> P,
+    num_ports: unsafe extern "C" fn(P) -> u32,
+    port_by_index: unsafe extern "C" fn(P, u32) -> P,
+    port_is_a: unsafe extern "C" fn(P, P, P) -> bool,
+    port_has_property: unsafe extern "C" fn(P, P, P) -> bool,
+    port_get_symbol: unsafe extern "C" fn(P, P) -> P,
+    port_get_name: unsafe extern "C" fn(P, P) -> P,
+    port_ranges_float: unsafe extern "C" fn(P, *mut f32, *mut f32, *mut f32),
+    required_features: unsafe extern "C" fn(P) -> P,
+    nodes_begin: unsafe extern "C" fn(P) -> P,
+    nodes_is_end: unsafe extern "C" fn(P, P) -> bool,
+    nodes_get: unsafe extern "C" fn(P, P) -> P,
+    nodes_next: unsafe extern "C" fn(P, P) -> P,
+    nodes_free: unsafe extern "C" fn(P),
+    has_latency: unsafe extern "C" fn(P) -> bool,
+    latency_port_index: unsafe extern "C" fn(P) -> u32,
+    instantiate: unsafe extern "C" fn(P, f64, *const *const Feature) -> *mut Instance,
+    instance_free: unsafe extern "C" fn(*mut Instance),
+}
+
+#[repr(C)]
+pub struct Feature {
+    uri: *const c_char,
+    data: P,
+}
+
+/// struct LilvInstanceImpl (lilv.h: the lilv_instance_* accessors are static inline over it).
+#[repr(C)]
+struct Instance {
+    desc: *const Descriptor,
+    handle: P,
+    pimpl: P,
+}
+
+#[repr(C)]
+struct Descriptor {
+    uri: *const c_char,
+    instantiate: P,
+    connect_port: unsafe extern "C" fn(P, u32, P),
+    activate: Option<unsafe extern "C" fn(P)>,
+    run: unsafe extern "C" fn(P, u32),
+    deactivate: Option<unsafe extern "C" fn(P)>,
+    cleanup: P,
+    extension_data: P,
+}
+
+#[repr(C)]
+struct UridMap {
+    handle: P,
+    map: unsafe extern "C" fn(P, *const c_char) -> u32,
+}
+
+#[repr(C)]
+struct UridUnmap {
+    handle: P,
+    unmap: unsafe extern "C" fn(P, u32) -> *const c_char,
+}
+
+#[repr(C)]
+struct OptionEntry {
+    context: u32,
+    subject: u32,
+    key: u32,
+    size: u32,
+    ty: u32,
+    value: *const c_void,
+}
+
+// --- URID table: one per host process (one plugin per host), never shrinks (unmap pointers stay valid) ---
+static URIDS: Mutex<Vec<CString>> = Mutex::new(Vec::new());
+
+fn urid_of(uri: &str) -> u32 {
+    let mut t = URIDS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = t.iter().position(|c| c.to_bytes() == uri.as_bytes()) {
+        return i as u32 + 1;
+    }
+    t.push(sys::cstr(uri));
+    t.len() as u32
+}
+
+unsafe extern "C" fn urid_map(_h: P, uri: *const c_char) -> u32 {
+    if uri.is_null() {
+        return 0;
+    }
+    urid_of(&CStr::from_ptr(uri).to_string_lossy())
+}
+
+unsafe extern "C" fn urid_unmap(_h: P, id: u32) -> *const c_char {
+    let t = URIDS.lock().unwrap_or_else(|e| e.into_inner());
+    match t.get((id as usize).wrapping_sub(1)) {
+        Some(c) => c.as_ptr(),
+        None => std::ptr::null(),
+    }
+}
+
+// --- the world: loaded once per process ---
+struct World {
+    l: Lilv,
+    world: P,
+}
+
+// The world is only touched by the host's single control thread (load, instantiate); lilv itself is not
+// thread-safe and is never called from two threads.
+unsafe impl Send for World {}
+unsafe impl Sync for World {}
+
+static WORLD: Mutex<Option<&'static World>> = Mutex::new(None);
+
+fn sym<T>(h: P, name: &str) -> Result<T, String> {
+    let c = sys::cstr(name);
+    let p = unsafe { sys::dlsym(h, c.as_ptr()) };
+    if p.is_null() {
+        return Err(format!("liblilv: symbol {} missing", name));
+    }
+    Ok(unsafe { std::mem::transmute_copy(&p) })
+}
+
+fn world() -> Result<&'static World, (u32, String)> {
+    let mut g = WORLD.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(w) = *g {
+        return Ok(w);
+    }
+    let h = unsafe { sys::dlopen(sys::cstr("liblilv-0.so.0").as_ptr(), sys::RTLD_NOW | sys::RTLD_LOCAL) };
+    if h.is_null() {
+        let e = unsafe { sys::dlerror() };
+        let msg = if e.is_null() { "unknown".into() } else { unsafe { CStr::from_ptr(e) }.to_string_lossy().into_owned() };
+        return Err((ST_ERR_LILV, format!("liblilv-0.so.0 not loadable: {}", msg)));
+    }
+    let l = (|| -> Result<Lilv, String> {
+        Ok(Lilv {
+            world_new: sym(h, "lilv_world_new")?,
+            world_load_all: sym(h, "lilv_world_load_all")?,
+            new_uri: sym(h, "lilv_new_uri")?,
+            node_free: sym(h, "lilv_node_free")?,
+            node_as_string: sym(h, "lilv_node_as_string")?,
+            get_all_plugins: sym(h, "lilv_world_get_all_plugins")?,
+            plugins_get_by_uri: sym(h, "lilv_plugins_get_by_uri")?,
+            num_ports: sym(h, "lilv_plugin_get_num_ports")?,
+            port_by_index: sym(h, "lilv_plugin_get_port_by_index")?,
+            port_is_a: sym(h, "lilv_port_is_a")?,
+            port_has_property: sym(h, "lilv_port_has_property")?,
+            port_get_symbol: sym(h, "lilv_port_get_symbol")?,
+            port_get_name: sym(h, "lilv_port_get_name")?,
+            port_ranges_float: sym(h, "lilv_plugin_get_port_ranges_float")?,
+            required_features: sym(h, "lilv_plugin_get_required_features")?,
+            nodes_begin: sym(h, "lilv_nodes_begin")?,
+            nodes_is_end: sym(h, "lilv_nodes_is_end")?,
+            nodes_get: sym(h, "lilv_nodes_get")?,
+            nodes_next: sym(h, "lilv_nodes_next")?,
+            nodes_free: sym(h, "lilv_nodes_free")?,
+            has_latency: sym(h, "lilv_plugin_has_latency")?,
+            latency_port_index: sym(h, "lilv_plugin_get_latency_port_index")?,
+            instantiate: sym(h, "lilv_plugin_instantiate")?,
+            instance_free: sym(h, "lilv_instance_free")?,
+        })
+    })().map_err(|e| (ST_ERR_LILV, e))?;
+    let world = unsafe { (l.world_new)() };
+    if world.is_null() {
+        return Err((ST_ERR_LILV, "lilv_world_new failed".into()));
+    }
+    unsafe { (l.world_load_all)(world) }; // bundles under LV2_PATH (read-only to us, see the sandbox)
+    let w: &'static World = Box::leak(Box::new(World { l, world }));
+    *g = Some(w);
+    Ok(w)
+}
+
+impl World {
+    fn uri(&self, s: &str) -> Node<'_> {
+        Node(unsafe { (self.l.new_uri)(self.world, sys::cstr(s).as_ptr()) }, self)
+    }
+    fn s(&self, n: P) -> String {
+        if n.is_null() {
+            return String::new();
+        }
+        let p = unsafe { (self.l.node_as_string)(n) };
+        if p.is_null() { String::new() } else { unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned() }
+    }
+}
+
+/// Owned lilv node, freed on drop.
+struct Node<'a>(P, &'a World);
+
+impl Drop for Node<'_> {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { (self.1.l.node_free)(self.0) };
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    ControlIn,
+    ControlOut,
+    AudioIn,
+    AudioOut,
+    CvIn,
+    CvOut,
+    AtomIn,
+    AtomOut,
+}
+
+pub struct Lv2 {
+    w: &'static World,
+    inst: *mut Instance,
+    kinds: Vec<Kind>,
+    params: Vec<ParamInfo>,
+    param_port: Vec<u32>,
+    ctl: Box<[f32]>,                 // one float per port, control ports are connected here for good
+    audio_in: Vec<u32>,
+    audio_out: Vec<u32>,
+    latency_port: Option<u32>,
+    zero: Box<[f32]>,
+    scratch: Vec<Box<[f32]>>,
+    atoms: Vec<(u32, Box<[u64]>, bool)>, // (port, buffer, is_output)
+    seq_urid: u32,
+    chunk_urid: u32,
+    active: bool,
+    // keep the features and what they point to alive as long as the instance
+    _features: Vec<Box<Feature>>,
+    _feature_ptrs: Vec<*const Feature>,
+    _map: Box<UridMap>,
+    _unmap: Box<UridUnmap>,
+    _options: Vec<OptionEntry>,
+    _option_vals: Box<[i32; 3]>,
+    _rate: Box<f32>,
+}
+
+impl Drop for Lv2 {
+    fn drop(&mut self) {
+        if self.active {
+            self.deactivate();
+        }
+        if !self.inst.is_null() {
+            unsafe { (self.w.l.instance_free)(self.inst) };
+        }
+    }
+}
+
+pub fn make(uri: &str, rate: f64, block: usize) -> Result<Lv2, (u32, String)> {
+    let w = world()?;
+    let l = &w.l;
+    let un = w.uri(uri);
+    let plugin = unsafe { (l.plugins_get_by_uri)((l.get_all_plugins)(w.world), un.0) };
+    if plugin.is_null() {
+        // Name the LV2_PATH directories the host user cannot read: "not installed" would be a lie there.
+        let unreadable: Vec<String> = std::env::var("LV2_PATH").unwrap_or_default().split(':')
+            .filter(|d| !d.is_empty() && unsafe { sys::access(sys::cstr(d).as_ptr(), 5) } != 0) // R_OK | X_OK
+            .map(|d| d.to_string()).collect();
+        if !unreadable.is_empty() {
+            return Err((ST_ERR_NOT_FOUND, format!("LV2 plugin not found: {} (directories not readable by the host user: {})",
+                                                  uri, unreadable.join(" "))));
+        }
+        return Err((ST_ERR_NOT_FOUND, format!("LV2 plugin not installed: {}", uri)));
+    }
+    // Required features: refuse BEFORE instantiate, naming what is missing.
+    let req = unsafe { (l.required_features)(plugin) };
+    let mut missing: Vec<String> = Vec::new();
+    if !req.is_null() {
+        let mut it = unsafe { (l.nodes_begin)(req) };
+        while !unsafe { (l.nodes_is_end)(req, it) } {
+            let f = w.s(unsafe { (l.nodes_get)(req, it) });
+            if !PROVIDED.contains(&f.as_str()) {
+                missing.push(f);
+            }
+            it = unsafe { (l.nodes_next)(req, it) };
+        }
+        unsafe { (l.nodes_free)(req) };
+    }
+    if !missing.is_empty() {
+        return Err((ST_ERR_FEATURE, format!("plugin requires unsupported host feature(s): {}", missing.join(" "))));
+    }
+    // Ports.
+    let n = unsafe { (l.num_ports)(plugin) } as usize;
+    let mut mins = vec![f32::NAN; n];
+    let mut maxs = vec![f32::NAN; n];
+    let mut defs = vec![f32::NAN; n];
+    unsafe { (l.port_ranges_float)(plugin, mins.as_mut_ptr(), maxs.as_mut_ptr(), defs.as_mut_ptr()) };
+    let c = |s: &str| w.uri(&format!("{}{}", LV2_CORE, s));
+    let (c_in, c_out, c_ctl, c_audio, c_cv) = (c("InputPort"), c("OutputPort"), c("ControlPort"), c("AudioPort"), c("CVPort"));
+    let (p_opt, p_tog, p_int, p_enum) = (c("connectionOptional"), c("toggled"), c("integer"), c("enumeration"));
+    let c_atom = w.uri(ATOM_PORT);
+    let p_log = w.uri(PP_LOG);
+    let latency_port = if unsafe { (l.has_latency)(plugin) } { Some(unsafe { (l.latency_port_index)(plugin) }) } else { None };
+    let mut kinds = Vec::with_capacity(n);
+    let mut params = Vec::new();
+    let mut param_port = Vec::new();
+    let mut ctl = vec![0.0f32; n].into_boxed_slice();
+    let (mut audio_in, mut audio_out) = (Vec::new(), Vec::new());
+    let mut atoms = Vec::new();
+    for i in 0..n {
+        let port = unsafe { (l.port_by_index)(plugin, i as u32) };
+        let is = |cls: &Node| unsafe { (l.port_is_a)(plugin, port, cls.0) };
+        let has = |pr: &Node| unsafe { (l.port_has_property)(plugin, port, pr.0) };
+        let input = is(&c_in);
+        let kind = if is(&c_ctl) {
+            if input { Kind::ControlIn } else { Kind::ControlOut }
+        } else if is(&c_audio) {
+            if input { Kind::AudioIn } else { Kind::AudioOut }
+        } else if is(&c_cv) {
+            if input { Kind::CvIn } else { Kind::CvOut }
+        } else if is(&c_atom) {
+            if input { Kind::AtomIn } else { Kind::AtomOut }
+        } else if has(&p_opt) {
+            Kind::CvIn // unknown but optional: connected to silence, never read back
+        } else {
+            return Err((ST_ERR_PORTS, format!("port {} has an unsupported type", i)));
+        };
+        if !input && !is(&c_out) && kind != Kind::CvIn {
+            return Err((ST_ERR_PORTS, format!("port {} is neither input nor output", i)));
+        }
+        match kind {
+            Kind::ControlIn | Kind::ControlOut => {
+                let symbol = w.s(unsafe { (l.port_get_symbol)(plugin, port) });
+                let name_node = Node(unsafe { (l.port_get_name)(plugin, port) }, w);
+                let name = w.s(name_node.0);
+                let (lo, hi) = (if mins[i].is_finite() { mins[i] } else { 0.0 }, if maxs[i].is_finite() { maxs[i] } else { 1.0 });
+                let def = if defs[i].is_finite() { defs[i] } else { lo };
+                let mut flags = 0;
+                if kind == Kind::ControlOut { flags |= PF_OUTPUT; }
+                if has(&p_tog) { flags |= PF_TOGGLED; }
+                if has(&p_int) { flags |= PF_INTEGER; }
+                if has(&p_enum) { flags |= PF_ENUM; }
+                if has(&p_log) { flags |= PF_LOG; }
+                ctl[i] = def;
+                params.push(ParamInfo { symbol, name, min: lo, max: hi, def, flags, index: i as u32 });
+                param_port.push(i as u32);
+            }
+            Kind::AudioIn => audio_in.push(i as u32),
+            Kind::AudioOut => audio_out.push(i as u32),
+            Kind::AtomIn | Kind::AtomOut => atoms.push((i as u32, vec![0u64; ATOM_BUF / 8].into_boxed_slice(), kind == Kind::AtomOut)),
+            _ => {}
+        }
+        kinds.push(kind);
+    }
+    if audio_in.len() > MAX_AUDIO || audio_out.len() > MAX_AUDIO {
+        return Err((ST_ERR_PORTS, format!("{} audio inputs / {} outputs, at most {} each", audio_in.len(), audio_out.len(), MAX_AUDIO)));
+    }
+    // Features.
+    let mut map = Box::new(UridMap { handle: std::ptr::null_mut(), map: urid_map });
+    let mut unmap = Box::new(UridUnmap { handle: std::ptr::null_mut(), unmap: urid_unmap });
+    let ov = Box::new([block as i32, block as i32, block as i32]);
+    let rate_f = Box::new(rate as f32);
+    let (t_int, t_float) = (urid_of(ATOM_INT), urid_of(ATOM_FLOAT));
+    let opt = |key: &str, ty: u32, size: u32, value: *const c_void| OptionEntry { context: 0, subject: 0, key: urid_of(key), size, ty, value };
+    let options = vec![
+        opt(BS_MIN, t_int, 4, &ov[0] as *const i32 as *const c_void),
+        opt(BS_MAX, t_int, 4, &ov[1] as *const i32 as *const c_void),
+        opt(BS_NOMINAL, t_int, 4, &ov[2] as *const i32 as *const c_void),
+        opt(PARAM_RATE, t_float, 4, &*rate_f as *const f32 as *const c_void),
+        OptionEntry { context: 0, subject: 0, key: 0, size: 0, ty: 0, value: std::ptr::null() },
+    ];
+    let names: Vec<&'static str> = vec![URID_MAP, URID_UNMAP, OPTIONS, BOUNDED, FIXED];
+    let datas: Vec<P> = vec![&mut *map as *mut UridMap as P, &mut *unmap as *mut UridUnmap as P,
+                             options.as_ptr() as P, std::ptr::null_mut(), std::ptr::null_mut()];
+    let features: Vec<Box<Feature>> = names.iter().zip(datas)
+        .map(|(u, d)| Box::new(Feature { uri: Box::leak(sys::cstr(u).into_boxed_c_str()).as_ptr(), data: d }))
+        .collect();
+    let mut fptrs: Vec<*const Feature> = features.iter().map(|f| &**f as *const Feature).collect();
+    fptrs.push(std::ptr::null());
+    let inst = unsafe { (l.instantiate)(plugin, rate, fptrs.as_ptr()) };
+    if inst.is_null() {
+        return Err((ST_ERR_INSTANTIATE, format!("instantiate failed: {}", uri)));
+    }
+    let mut me = Lv2 {
+        w, inst, kinds, params, param_port, ctl, audio_in, audio_out, latency_port,
+        zero: vec![0.0f32; MAXB].into_boxed_slice(),
+        scratch: (0..n).map(|_| vec![0.0f32; MAXB].into_boxed_slice()).collect(),
+        atoms, seq_urid: urid_of(ATOM_SEQUENCE), chunk_urid: urid_of(ATOM_CHUNK), active: false,
+        _features: features, _feature_ptrs: fptrs, _map: map, _unmap: unmap, _options: options,
+        _option_vals: ov, _rate: rate_f,
+    };
+    // Control and atom ports are connected once (their buffers never move); audio and CV at every run().
+    for i in 0..n {
+        match me.kinds[i] {
+            Kind::ControlIn | Kind::ControlOut => {
+                let p = &mut me.ctl[i] as *mut f32 as P;
+                me.connect(i as u32, p);
+            }
+            Kind::CvIn => {
+                let p = me.zero.as_ptr() as P;
+                me.connect(i as u32, p);
+            }
+            Kind::CvOut => {
+                let p = me.scratch[i].as_mut_ptr() as P;
+                me.connect(i as u32, p);
+            }
+            _ => {}
+        }
+    }
+    for k in 0..me.atoms.len() {
+        let (port, p) = (me.atoms[k].0, me.atoms[k].1.as_mut_ptr() as P);
+        me.connect(port, p);
+    }
+    me.reset_atoms();
+    Ok(me)
+}
+
+impl Lv2 {
+    fn desc(&self) -> &Descriptor {
+        unsafe { &*(*self.inst).desc }
+    }
+    fn connect(&mut self, port: u32, data: P) {
+        unsafe { (self.desc().connect_port)((*self.inst).handle, port, data) };
+    }
+    /// Atom inputs: an empty sequence. Atom outputs: a chunk of the whole capacity (the plugin writes into it).
+    fn reset_atoms(&mut self) {
+        let (seq, chunk) = (self.seq_urid, self.chunk_urid);
+        for (_, buf, out) in self.atoms.iter_mut() {
+            let hdr = buf.as_mut_ptr() as *mut u32;
+            unsafe {
+                if *out {
+                    *hdr = (ATOM_BUF - 8) as u32;
+                    *hdr.add(1) = chunk;
+                } else {
+                    *hdr = 8; // sequence body: unit + pad
+                    *hdr.add(1) = seq;
+                    *hdr.add(2) = 0;
+                    *hdr.add(3) = 0;
+                }
+            }
+        }
+    }
+}
+
+impl Plugin for Lv2 {
+    fn params(&self) -> &[ParamInfo] {
+        &self.params
+    }
+    fn set_param(&mut self, k: usize, v: f32) {
+        if let Some(&port) = self.param_port.get(k) {
+            if self.kinds[port as usize] == Kind::ControlIn {
+                self.ctl[port as usize] = v;
+            }
+        }
+    }
+    fn get_param(&self, k: usize) -> f32 {
+        self.param_port.get(k).map(|&p| self.ctl[p as usize]).unwrap_or(0.0)
+    }
+    fn latency(&self) -> i32 {
+        match self.latency_port {
+            Some(p) if (p as usize) < self.ctl.len() => {
+                let v = self.ctl[p as usize];
+                if v.is_finite() && v >= 0.0 && v < 1.0e7 { v as i32 } else { -1 }
+            }
+            _ => 0,
+        }
+    }
+    fn audio_io(&self) -> (usize, usize) {
+        (self.audio_in.len(), self.audio_out.len())
+    }
+    fn activate(&mut self) {
+        if !self.active {
+            if let Some(f) = self.desc().activate {
+                unsafe { f((*self.inst).handle) };
+            }
+            self.active = true;
+        }
+    }
+    fn deactivate(&mut self) {
+        if self.active {
+            if let Some(f) = self.desc().deactivate {
+                unsafe { f((*self.inst).handle) };
+            }
+            self.active = false;
+        }
+    }
+    fn run(&mut self, ins: &[*const f32], outs: &[*mut f32], n: usize) {
+        // No allocation here: indices, not iterators over a cloned list.
+        for k in 0..self.audio_in.len() {
+            let port = self.audio_in[k];
+            let p = ins.get(k).copied().unwrap_or(self.zero.as_ptr()) as P;
+            self.connect(port, p);
+        }
+        for k in 0..self.audio_out.len() {
+            let port = self.audio_out[k];
+            let p = match outs.get(k) {
+                Some(&o) if !o.is_null() => o as P,
+                _ => self.scratch[port as usize].as_mut_ptr() as P,
+            };
+            self.connect(port, p);
+        }
+        self.reset_atoms();
+        unsafe { (self.desc().run)((*self.inst).handle, n as u32) };
+    }
+    fn save_state(&mut self) -> Result<Vec<u8>, String> {
+        let mut s = String::from("bobistudio-lv2-controls-1\n");
+        for (k, p) in self.params.iter().enumerate() {
+            if !p.is_output() {
+                s.push_str(&format!("{}={}\n", p.symbol, self.get_param(k)));
+            }
+        }
+        Ok(s.into_bytes())
+    }
+    fn restore_state(&mut self, s: &[u8]) -> Result<(), String> {
+        let t = std::str::from_utf8(s).map_err(|_| "state is not UTF-8".to_string())?;
+        let mut lines = t.lines();
+        if lines.next() != Some("bobistudio-lv2-controls-1") {
+            return Err("unknown state format".into());
+        }
+        for line in lines {
+            if let Some((k, v)) = line.split_once('=') {
+                let v: f32 = v.parse().map_err(|_| format!("bad value for {}", k))?;
+                if let Some(i) = self.params.iter().position(|x| x.symbol == k && !x.is_output()) {
+                    let v = self.params[i].clamp(v);
+                    self.set_param(i, v);
+                }
+            }
+        }
+        Ok(())
+    }
+}

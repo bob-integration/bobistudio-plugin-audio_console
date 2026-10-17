@@ -49,6 +49,7 @@ extern "C" {
     pub fn kill(pid: pid_t, sig: c_int) -> c_int;
     pub fn raise(sig: c_int) -> c_int;
     pub fn fork() -> pid_t;
+    pub fn access(path: *const c_char, mode: c_int) -> c_int;
     pub fn waitpid(pid: pid_t, status: *mut c_int, opts: c_int) -> pid_t;
     pub fn execve(path: *const c_char, argv: *const *const c_char, envp: *const *const c_char) -> c_int;
     pub fn fstat(fd: c_int, st: *mut c_void) -> c_int;

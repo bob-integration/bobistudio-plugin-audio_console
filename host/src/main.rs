@@ -8,6 +8,7 @@
 //                                    apply the sandbox, then try what a hostile plugin would try (JSON verdict)
 mod builtin;
 mod host;
+mod lv2;
 mod plugin;
 mod sandbox;
 mod shm;
