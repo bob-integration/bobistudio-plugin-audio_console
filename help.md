@@ -190,14 +190,28 @@ The console hosts audio plugins in the LV2 format, installed on the orchestrator
 right to manage audio plugins).
 
 - **Add**: **+ Plugin** in the Inserts · plugins row, or **Plugin…** in Construction mode and in Signal order.
-  The choice goes by **family**: **All**, **Dynamics**, **EQ & filters**, **Reverb**, **Delay**, **Modulation**,
-  **Saturation**, **Spatial**, **Channel strip**, **Metering**, **Utilities**, **Generators**, with the number of
-  plugins in each. Search is still there; the last family chosen is remembered. A plugin with a missing
-  library is not offered.
-- **Adjust**: **PLUGINS** tab of the panel, or the pop-up. The controls are generated from what the plugin
-  declares (sliders, switches, lists). There is **no graphical interface of the plugin's own**: those
-  interfaces open in a desktop window, out of reach of a browser and a tablet. A plugin whose value is mostly
-  visual loses a lot there.
+  At the top of the list, a row of **families** with the number of plugins in each: **All**, **Dynamics**,
+  **EQ & filters**, **Reverb**, **Delay**, **Modulation**, **Saturation**, **Spatial**, **Channel strip**,
+  **Metering**, **Utilities**, **Generators** (an empty family is not shown). The list is grouped under these
+  headings, search is still there, and the last family chosen is remembered. A plugin with a missing library
+  is not offered. The same family filter exists in Settings → Audio plugins.
+- **Adjust**: **PLUGINS** tab of the panel, or the pop-up. Every plugin has a **generic interface**, built from
+  what it declares: an **Essentials** section, then the groups the plugin declares (for example **Band 1**,
+  **Band 2**…), then **Advanced**, folded. Choice lists show their names, on / off controls are switches,
+  values carry their unit and a suitable precision. A **Measures** section shows live what the plugin
+  publishes (levels, gain reduction…). A setting marked "Costly setting" may let blocks pass untreated when
+  you change it.
+- **Dedicated views**: a few plugins have a view of their own, with **All parameters** to switch to the
+  generic interface (and **Dedicated view** to come back):
+    - equalisers: x42 fil4 (EQ curve with handles); LSP Parametric Equalizer, 8 or 16 bands (**approximate**
+      curve: the plugin's own filter modes are not reproduced, and the view says so);
+    - dynamics: x42 dpl, x42 darc, LSP Compressor and ZamComp (transfer curve and gain reduction; a plugin
+      that does not publish its gain reduction shows the curve only);
+    - x42 meters: BBC PPM, BBC M6, EBU, DIN, Nordic, VU, correlation, K-meter (K-12, K-14, K-20), true peak,
+      and the third-octave spectrum.
+- **No native interface**: the graphical interface supplied by the plugin itself opens in a desktop window,
+  out of reach of a browser and a tablet. It is never shown; the generic interface and the dedicated views
+  stand in for it.
 - **Save the plugin state** also keeps its internal state (what its controls do not say), restored at the
   next load.
 - **Latency**: if the plugin has a latency the console does not compensate yet, the panel says so with
@@ -205,7 +219,8 @@ right to manage audio plugins).
   A plugin that does not answer the test impulse is shown as "latency not verified".
 - **Plugin too heavy or failing**: every plugin runs isolated. If it is late, stops or returns an aberrant
   value, the signal **passes dry** (unprocessed) for that block; latency and alignment do not move. The panel
-  shows the processing time per block and the number of blocks passed dry.
+  compares its processing time per block with the available budget: "Close to the limit", then "**Too heavy
+  for this core**", with the number of blocks passed untreated.
 
 ## Routing
 

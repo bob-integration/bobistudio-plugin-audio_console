@@ -197,14 +197,29 @@ La console accueille des plugins audio au format LV2, installés sur l'orchestra
 audio, droit de gérer les plugins audio).
 
 - **Ajouter** : **+ Plugin** dans la rangée Inserts · plugins, ou **Plugin…** dans le mode Construction et
-  dans l'Ordre du signal. Le choix se fait par **famille** : **Toutes**, **Dynamique**, **EQ et filtres**,
-  **Réverbe**, **Délai**, **Modulation**, **Saturation**, **Spatial**, **Channel strip**, **Mesure**,
-  **Utilitaires**, **Générateurs**, avec le nombre de plugins de chacune. La recherche reste disponible ;
-  la dernière famille choisie est retenue. Un plugin dont une bibliothèque manque n'est pas proposé.
-- **Régler** : onglet **PLUGINS** de la fiche ou popup. Les réglages sont générés à partir de ce que le plugin
-  déclare (curseurs, interrupteurs, listes). Il n'y a **pas d'interface graphique propre au plugin** : ces
-  interfaces s'affichent dans une fenêtre du système, hors d'atteinte d'un navigateur et d'une tablette.
-  Un plugin dont l'intérêt est surtout visuel y perd donc beaucoup.
+  dans l'Ordre du signal. En tête de la liste, une rangée de **familles** avec le nombre de plugins de
+  chacune : **Toutes**, **Dynamique**, **EQ et filtres**, **Réverbe**, **Délai**, **Modulation**,
+  **Saturation**, **Spatial**, **Channel strip**, **Mesure**, **Utilitaires**, **Générateurs** (une famille
+  vide n'apparaît pas). La liste est groupée sous ces titres, la recherche reste disponible, et la dernière
+  famille choisie est retenue. Un plugin dont une bibliothèque manque n'est pas proposé. Le même filtre par
+  famille existe dans Réglages → Plugins audio.
+- **Régler** : onglet **PLUGINS** de la fiche ou popup. Tout plugin a une **interface générique**, construite
+  à partir de ce qu'il déclare : une section **Essentiels**, puis les groupes déclarés par le plugin (par
+  exemple **Bande 1**, **Bande 2**…), puis **Avancé**, replié. Les listes de choix portent leurs noms, les
+  marche / arrêt sont des interrupteurs, les valeurs ont leur unité et une précision adaptée. Une section
+  **Mesures** montre en direct ce que le plugin publie (niveaux, réduction de gain…). Un réglage marqué
+  « Réglage coûteux » peut faire passer des blocs sans traitement quand on le change.
+- **Vues dédiées** : quelques plugins ont une vue propre, avec **Tous les paramètres** pour passer à
+  l'interface générique (et **Vue dédiée** pour revenir) :
+    - égaliseurs : x42 fil4 (courbe d'EQ à poignées) ; LSP Parametric Equalizer, 8 ou 16 bandes (courbe
+      **approchée** : les modes de filtre propres au plugin ne sont pas reproduits, et la vue le dit) ;
+    - dynamique : x42 dpl, x42 darc, LSP Compressor et ZamComp (courbe de transfert et réduction de gain ;
+      un plugin qui ne publie pas sa réduction de gain n'affiche que la courbe) ;
+    - mesureurs x42 : BBC PPM, BBC M6, EBU, DIN, nordique, VU, corrélation, K-meter (K-12, K-14, K-20),
+      true peak, et le spectre en tiers d'octave.
+- **Pas d'interface native** : l'interface graphique fournie par le plugin lui-même s'affiche dans une
+  fenêtre du système, hors d'atteinte d'un navigateur et d'une tablette. Elle n'est jamais montrée ; ce sont
+  l'interface générique et les vues dédiées qui en tiennent lieu.
 - **Enregistrer l'état du plugin** garde aussi son état interne (ce que ses réglages ne disent pas),
   restauré au chargement suivant.
 - **Latence** : si le plugin a une latence que la console ne compense pas encore, la fiche le signale avec
@@ -213,7 +228,8 @@ audio, droit de gérer les plugins audio).
   vérifiée ».
 - **Plugin trop lourd ou défaillant** : chaque plugin tourne isolé. S'il est en retard, s'arrête ou rend une
   valeur aberrante, le signal **passe sec** (non traité) pendant ce bloc ; la latence et le calage ne
-  bougent pas. La fiche indique le temps de calcul par bloc et le nombre de blocs passés sec.
+  bougent pas. La fiche compare son temps de calcul par bloc au budget disponible : « Proche de la limite »,
+  puis « **Trop lourd pour ce cœur** », avec le nombre de blocs passés sans traitement.
 
 ## Routage
 
