@@ -53,7 +53,7 @@ except ImportError:
     import plugin_host
 
 APPLY_WAIT_S = 2.0
-SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state")
+SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/meters")
 # flux binaires : déclarés dans `control.streams` du manifeste (pas dans `control.endpoints`, qui sont du JSON)
 STREAMS = ("/listen.pcm", "/talk.pcm")
 LISTEN_CONTENT_TYPE = "audio/L16;rate=48000;channels=2"
@@ -96,6 +96,37 @@ def plugin_catalog(refresh=False):
     data = {"plugins": out, "error": err, "lv2_path": engine.PLUGIN_LV2_PATH}
     _CATALOG.update(at=now, data=data)
     return data
+
+
+def meters_compact(console, query=""):
+    """`GET /meters[?ids=a,b,…][&step=0.5]` — vu-mètres compacts pour les SURFACES DE CONTRÔLE (2026-10-17) :
+    quelques centaines d'octets pour une page de 8 tranches, là où /state pèse ~15 Ko. Une ligne par tranche (« s »)
+    ou bus (« b ») : [id, genre, nb canaux, crête c1…cn, rms c1…cn], en dBFS arrondis au pas `step` (0,5 par
+    défaut), plancher -120 (= silence / -∞). `seq` change à chaque relève (10 par seconde, `every_ms`) : un client
+    qui interroge plus vite n'envoie à sa surface que les relèves nouvelles. Les crêtes sont celles de la relève
+    (remise à zéro à chaque relève) ; la retombée des LED est faite par la surface."""
+    q = dict(kv.split("=", 1) for kv in (query or "").split("&") if "=" in kv)
+    ids = set(x for x in q.get("ids", "").split(",") if x) or None
+    try:
+        step = max(0.01, min(10.0, float(q.get("step", "0.5"))))
+    except ValueError:
+        step = 0.5
+
+    def qz(v):
+        if not isinstance(v, (int, float)) or v != v or v < -120:
+            return -120
+        r = round(v / step) * step
+        return int(r) if float(r).is_integer() else round(r, 2)
+    m = console.meters_now()
+    rows = []
+    for kind, key in (("s", "strips"), ("b", "buses")):
+        for mid, g in (m.get(key) or {}).items():
+            if ids is not None and mid not in ids:
+                continue
+            pk = g.get("peak_db_ch") or [g.get("peak_db")]
+            rm = g.get("rms_db_ch") or [g.get("rms_db")]
+            rows.append([mid, kind, len(pk)] + [qz(v) for v in pk] + [qz(v) for v in rm])
+    return {"seq": console.meter_seq(), "every_ms": getattr(console, "meters_every_ms", 100), "m": rows}
 
 
 def fader_view(d):
@@ -202,6 +233,8 @@ class Control:
             if h is None:
                 return 404, {"error": "no_plugin_host", "id": eid}
             return 200, {"id": eid, "ready": h.ready(), "params": h.params, "values": h.values()}
+        if path == "/meters":                         # vu-mètres COMPACTS (surfaces de contrôle, 2026-10-17)
+            return 200, meters_compact(self.c, query)
         if path == "/plugins/catalog":                # plugins LV2 installés, listés DANS le bac à sable de l'hôte
             return 200, plugin_catalog(refresh="refresh=1" in query.split("&"))
         return 404, {"error": "inconnu"}

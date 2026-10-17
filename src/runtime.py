@@ -156,6 +156,8 @@ class Console:
         self.r0 = None
         self.history = {}
         self.meters = {"strips": {}, "buses": {}, "outputs": {}}
+        self._meter_seq = 0                         # numéro de la relève des vu-mètres (boucle Python) — GET /meters
+        self.meters_every_ms = int(round(METERS_EVERY_S * 1000))
         self._meters_at = 0
         self.blocks = self.late_blocks = self.reanchors = self.errors = 0
         self.last_error = None
@@ -355,6 +357,12 @@ class Console:
             self._crt.stop()
             self.running = False
 
+    def meter_seq(self):
+        """Numéro de la dernière relève publiée : la publication du fil C, ou le compte de la boucle Python."""
+        if self._crt is not None and getattr(self, "_c_desc", None) is not None:
+            return int(getattr(self._c_desc, "pub_seen", 0) or 0)
+        return self._meter_seq
+
     def meters_now(self):
         """Vu-mètres publiés (dernière relève) : ceux de la boucle Python, ou l'instantané du fil C mis en forme."""
         if self._crt is not None:
@@ -443,6 +451,7 @@ class Console:
         if self.blocks - self._meters_at >= max(1, round(METERS_EVERY_S * FS / B)):
             self._meters_at = self.blocks
             self.meters = plan.meters(reset=True)
+            self._meter_seq += 1
 
     def set_rt_priority(self, prio):
         """Fil audio en ordonnancement TEMPS RÉEL (SCHED_FIFO, priorité `prio`, 0 = normal) — décidé 2026-10-17, à
