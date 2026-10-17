@@ -1,6 +1,16 @@
 {
-  "version": "0.4.45",
+  "version": "0.4.47",
   "changelog": [
+    {
+      "version": "0.4.47",
+      "date": "2026-10-17",
+      "notes": "Réglage de mesure `gil_switch_ms` (intervalle de bascule du verrou global de Python, 0,5 à 5 ms, défaut 5). Mesuré sous charge (lectures /doc, /state à 10 Hz, 3 × 60 s) : 5 ms → 15, 5, 9 blocs en retard ; 1 ms → 7, 10, 8 : pas de gain net, laissé à 5."
+    },
+    {
+      "version": "0.4.46",
+      "date": "2026-10-17",
+      "notes": "Fil audio en TEMPS RÉEL (option `rt_priority`, 0 = normal ; SCHED_FIFO) : le manifeste demande la capacité SYS_NICE et une limite rtprio 20 (accordées par docker_compute sur LISTE BLANCHE) ; refus → `/state.rt.error` (rt_not_permitted), jamais d'arrêt. À mesurer avant de l'activer par défaut."
+    },
     {
       "version": "0.4.45",
       "date": "2026-10-17",

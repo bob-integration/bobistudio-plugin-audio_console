@@ -131,6 +131,11 @@ def main(block=True):
         import bobimxl
         io = mxl_io.Io(bobimxl, os.environ.get("MXL_DOMAIN") or "/dev/shm/mxl", log=log)
         cons = runtime.Console(io, dsp_obj, lib, doc, HOSTNAME, kernel=info, log=log)
+        cons.set_rt_priority(int(CONFIG.get("rt_priority", 0) or 0))      # fil audio temps réel (0 = normal)
+        # Intervalle de bascule du verrou global de Python (5 ms par défaut) : plus court, le fil audio récupère
+        # le verrou plus vite quand un fil de requête le tient (mesure 2026-10-17)
+        sw_ms = float(CONFIG.get("gil_switch_ms", 5) or 5)
+        sys.setswitchinterval(max(0.0005, min(0.005, sw_ms / 1000.0)))
     except Exception as e:
         errs = getattr(e, "errors", None)
         return serve_failure("document_refused" if errs else "start_failed", "%s: %s" % (type(e).__name__, e),
