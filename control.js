@@ -1447,9 +1447,12 @@
     const o = it.o, base = baseOf(it);
     if (it.t === "strip") return busesOf(["group", "master"]).map((b) => { const x = sendTo(o, b.id);
       return { bus: b, on: !!x && x.on !== false, path: x ? base + ".sends." + x.id + ".on" : null }; });
-    if (o.kind === "group") return busesOf(["master"]).map((b) => ({ bus: b, on: (o.route_to || []).indexOf(b.id) >= 0, path: null, route: true }));
-    if (o.kind === "matrix") return busesOf(["master", "group", "aux"]).map((b) => { const x = (o.sources || []).find((q) => q.bus === b.id);
-      return { bus: b, on: !!x && x.on !== false, path: x ? base + ".sources." + b.id + ".on" : null, source: true, present: !!x }; });
+    // un bus (master, groupe, aux) choisit, DEPUIS SA COLONNE, les matrices dans lesquelles il entre (2026-10-17 : la
+    // cellule Affect. d'une matrice est réservée à ce qu'on fait de la matrice elle-même, pas à ses sources)
+    const intoMatrices = () => busesOf(["matrix"]).filter((m) => m.id !== o.id).map((m) => { const x = (m.sources || []).find((q) => q.bus === o.id);
+      return { bus: m, on: !!x && x.on !== false, path: x ? "buses." + m.id + ".sources." + o.id + ".on" : null, mtx: true, present: !!x }; });
+    if (o.kind === "group") return busesOf(["master"]).map((b) => ({ bus: b, on: (o.route_to || []).indexOf(b.id) >= 0, path: null, route: true })).concat(intoMatrices());
+    if (o.kind === "master" || o.kind === "aux") return intoMatrices();
     return [];
   }
   function assignSet(it, t, on) {
@@ -1468,6 +1471,11 @@
       } else if (t.source) {
         if (!on) return false;
         (n.sources = n.sources || []).push({ bus: t.bus.id, level_db: 0, on: true });
+      } else if (t.mtx) {                          // ce bus entre dans la matrice t.bus : c'est la MATRICE qui reçoit la source
+        if (!on) return false;
+        const m = (nd.buses || []).find((x) => x.id === t.bus.id); if (!m) return false;
+        if ((m.sources || []).some((q) => q.bus === n.id)) return false;
+        (m.sources = m.sources || []).push({ bus: n.id, level_db: 0, on: true });
       }
     });
   }
@@ -1510,7 +1518,7 @@
   function assignControls(host, it, after) {
     const ts = assignTargets(it), byKind = {};
     ts.forEach((t) => (byKind[t.bus.kind] = byKind[t.bus.kind] || []).push(t));
-    const KT = { group: T("asg.groups", "GROUPES"), master: T("asg.masters", "MASTERS"), aux: T("asg.auxes", "AUX") };
+    const KT = { group: T("asg.groups", "GROUPES"), master: T("asg.masters", "MASTERS"), aux: T("asg.auxes", "AUX"), matrix: T("asg.matrices", "MATRICES") };
     Object.keys(byKind).forEach((k) => {
       div("ac-asg-k " + KIND_CLS[k], host, esc(KT[k] || busKindLabel(k).toUpperCase()));
       const g = div("ac-asg-grid", host);
@@ -3082,7 +3090,7 @@
     if (tools.some((x) => x.k === "eq")) secs.push(["eq", T("fiche.tab.eq", "EQ")]);
     if (dyns.length) secs.push(["dyn", T("fiche.tab.dyn", "DYN")]);
     if (plugs.length) secs.push(["plug", T("fiche.tab.plug", "PLUGINS")]);
-    const hasAsg = assignTargets(it).length > 0;
+    const hasAsg = assignTargets(it).length > 0 || o.kind === "matrix";   // une matrice garde son onglet SOURCES (niveaux)
     if (hasAsg) secs.push(["assign", o.kind === "matrix" ? T("fiche.tab.sources", "SOURCES") : T("fiche.tab.assign", "AFFECT.")]);
     if (it.t === "strip") secs.push(["outs", T("fiche.tab.outs", "SORTIES")]);
     if ((o.sends || []).length) secs.push(["sends", T("fiche.tab.sends", "DÉPARTS")]);

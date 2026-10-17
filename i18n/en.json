@@ -746,6 +746,7 @@
   "plugin.audio_console.asg.groups": "GROUPS",
   "plugin.audio_console.asg.masters": "MASTERS",
   "plugin.audio_console.asg.auxes": "AUX",
+  "plugin.audio_console.asg.matrices": "MATRICES",
   "plugin.audio_console.asg.none": "No bus to assign.",
   "plugin.audio_console.asg.direct": "DIRECT OUT",
   "plugin.audio_console.asg.tap": "Tap point",
