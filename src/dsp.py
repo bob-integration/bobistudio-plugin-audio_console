@@ -9,8 +9,6 @@ Signal : float32 contigu. États et coefficients : float64 contigus, POSSÉDÉS 
 """
 import ctypes
 import math
-import threading
-from collections import deque
 
 import numpy as np
 
@@ -54,6 +52,10 @@ class Dsp:
         L.dsp_limiter_latency.restype = _I
         L.dsp_ftz_enter.restype = ctypes.c_uint32
         L.dsp_ftz_leave.argtypes = [ctypes.c_uint32]
+
+    def r128(self, block):
+        """Mesure de sonie R128 dont l'état vit dans ce noyau (cf. R128)."""
+        return R128(block, self.lib)
 
     @staticmethod
     def _out(x, out):
@@ -359,104 +361,101 @@ def highshelf(fc, gain_db, q=0.7071067811865476, fs=FS):
 
 # ---------------------------------------------------------------- R128 (EBU Tech 3341 / BS.1770-4)
 _I_ABS_GATE = -70.0             # LUFS, gate absolu
+_I_REL_GATE = -10.0             # LU, gate relatif
 _I_STEP = 0.01                  # LU par case de l'histogramme de l'intégré
+_LUFS_OFFSET = -0.691           # BS.1770 : LUFS = −0,691 + 10·log10(puissance K-pondérée)
 _I_BINS = int(round((10.0 - _I_ABS_GATE) / _I_STEP))   # au-delà de +10 LUFS : dernière case (puissance exacte)
+_R128_STATES = ("idle", "running", "stopped")
 
 
 class R128:
     """Loudness sur les énergies K-pondérées par bloc fournies par le noyau.
 
-    `add_block(energies)` : une somme de carrés K-pondérés PAR CANAL (poids 1 : stéréo L,R) pour
-    un bloc de `block` échantillons. `block` doit diviser 4800 (pas de 100 ms du gating).
-    Momentané = 400 ms, court terme = 3 s, intégré = double gating (−70 LUFS absolu, −10 LU relatif).
+    Depuis le plan C n°10 (0.4.53) TOUT le calcul vit dans le noyau (audio_plan.c, dsp_r128_*) : l'état est un
+    tableau int64 possédé ici (alloué UNE fois, au constructeur — jamais dans le fil audio) ; le plan C
+    l'alimente par OP_R128 à chaque bloc, l'exécuteur Python appelle la même fonction, et cette classe ne fait
+    plus que COMMANDER (départ / arrêt / remise à zéro) et LIRE (momentané, court terme, intégré). Les
+    commandes et les lectures passent par des appels C qui prennent le verrou de l'état : aucune section
+    critique en Python. `add_block` ne reste que pour les tests unitaires du noyau ; `py_blocks` compte ses
+    appels (le chemin de production ne doit jamais l'appeler).
+
+    `block` doit diviser 4800 (pas de 100 ms du gating). Momentané = 400 ms, court terme = 3 s,
+    intégré = double gating (−70 LUFS absolu, −10 LU relatif).
+    L'intégré ne tourne QUE sur demande (début → fin d'un enregistrement, d'une émission) :
+    « idle » (rien), « running » (accumule), « stopped » (valeur figée jusqu'au prochain départ).
+    Histogramme (et non liste des blocs) : coût constant — la liste grossissait de 10 entrées par seconde et
+    fut reparcourue à chaque lecture des vumètres (mesuré 2026-10-14 : après 33 h le moteur ne tenait plus
+    que 37 % du temps réel). Erreur ≤ 0,01 LU sur le seuil relatif seulement (somme des puissances exacte).
     """
 
-    def __init__(self, block=240):
-        if 4800 % block:
+    def __init__(self, block=240, lib=None):
+        if lib is None:
+            raise ValueError("R128 : le noyau (lib) est requis — Dsp.r128(block)")
+        if (FS // 10) % block:
             raise ValueError("block doit diviser 4800 (100 ms)")
+        try:
+            lib.dsp_r128_words.restype = ctypes.c_int64
+            self._init, self._add, self._cmd, self._read = lib.dsp_r128_init, lib.dsp_r128_add, lib.dsp_r128_cmd, lib.dsp_r128_read
+        except AttributeError:
+            raise RuntimeError("noyau sans sonie R128 (dsp_r128_*) : rebuild de tools/build_dsp.sh")
+        self._init.argtypes = [_VP, _I, _I, _I, ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double]
+        self._add.argtypes = [_VP, _VP, _I]
+        self._cmd.argtypes = [_VP, _I]
+        self._read.argtypes = [_VP, _VP]
         self.block = block
-        self._nb100 = 4800 // block
-        self._hist = deque(maxlen=3 * FS // block)   # puissance moyenne (Σ canaux) par bloc
-        # Intégré : HISTOGRAMME des blocs de 400 ms passés par le gate absolu (nombre + somme des
-        # puissances par case de 0,01 LU), pas la liste des blocs. La liste grossissait de 10 entrées
-        # par seconde et integrated() la reparcourait à chaque lecture des vumètres (10/s) : mesuré
-        # sur le banc le 2026-10-14, après 33 h (≈ 1,2 M blocs) le moteur prenait 89 % de son cœur et
-        # ne tenait plus que 37 % du temps réel — coupures sur toutes les sorties. Coût désormais
-        # constant ; erreur ≤ 0,01 LU sur le seuil relatif seulement (somme des puissances exacte).
-        # L'intégré ne tourne QUE sur demande (début → fin d'un enregistrement, d'une émission) :
-        # « idle » (rien), « running » (accumule), « stopped » (valeur figée jusqu'au prochain départ).
-        # Momentané et court terme, eux, tournent toujours.
-        self._icount = np.zeros(_I_BINS, np.int64)
-        self._ipower = np.zeros(_I_BINS, np.float64)
-        self._ilock = threading.Lock()           # commandes (fil HTTP) contre accumulation (moteur)
-        self.integ_state = "idle"
-        self._isteps = 0                         # pas de 100 ms écoulés en mesure (durée affichée)
-        self._count = 0
+        self.mem = np.zeros(int(lib.dsp_r128_words(block, FS, _I_BINS)), np.int64)
+        if self._init(_p(self.mem), block, FS, _I_BINS, _I_ABS_GATE, _I_STEP, _LUFS_OFFSET, _I_REL_GATE):
+            raise ValueError("block doit diviser 4800 (100 ms)")
+        self.py_blocks = 0
 
-    @staticmethod
-    def _lufs(power):
-        return -0.691 + 10 * math.log10(power) if power > 0 else -math.inf
+    @property
+    def addr(self):
+        """Adresse de l'état, pour l'enregistrement OP_R128 du plan."""
+        return int(self.mem.ctypes.data)
 
     def add_block(self, energies):
-        self._hist.append(float(np.sum(energies)) / self.block)
-        self._count += 1
-        n400 = 400 * FS // 1000 // self.block
-        if self.integ_state == "running" and self._count % self._nb100 == 0 and len(self._hist) >= n400:
-            p = self._mean_last(n400)
-            lu = self._lufs(p)
-            with self._ilock:
-                if self.integ_state != "running":
-                    return
-                self._isteps += 1
-                if lu > _I_ABS_GATE:
-                    k = min(_I_BINS - 1, int((lu - _I_ABS_GATE) / _I_STEP))
-                    self._icount[k] += 1
-                    self._ipower[k] += p
+        """Un bloc depuis Python (tests du noyau seulement) : même fonction C que le plan."""
+        e = np.ascontiguousarray(energies, np.float64)
+        self.py_blocks += 1
+        self._add(_p(self.mem), _p(e), _I(e.size))
 
-    def _mean_last(self, k):
-        h = list(self._hist)[-k:]
-        return sum(h) / len(h)
+    def blocks(self):
+        """Blocs comptés par le noyau depuis la création."""
+        return int(self._values()[5])
+
+    def _values(self):
+        out = np.zeros(6, np.float64)
+        self._read(_p(self.mem), _p(out))
+        return out
 
     def momentary(self):
-        return self._lufs(self._mean_last(min(len(self._hist), 400 * FS // 1000 // self.block))) \
-            if self._hist else -math.inf
+        return float(self._values()[0])
 
     def short_term(self):
-        return self._lufs(self._mean_last(len(self._hist))) if self._hist else -math.inf
+        return float(self._values()[1])
+
+    def integrated(self):
+        return float(self._values()[2])
+
+    @property
+    def integ_state(self):
+        return _R128_STATES[int(self._values()[3])]
 
     def integ_start(self):
         """Nouvelle mesure : remise à zéro puis accumulation."""
-        with self._ilock:
-            self._icount[:] = 0
-            self._ipower[:] = 0.0
-            self._isteps = 0
-            self.integ_state = "running"
+        self._cmd(_p(self.mem), 1)
 
     def integ_stop(self):
         """Fin de mesure : la valeur reste affichée, figée."""
-        with self._ilock:
-            if self.integ_state == "running":
-                self.integ_state = "stopped"
+        self._cmd(_p(self.mem), 2)
 
     def integ_reset(self):
-        with self._ilock:
-            self._icount[:] = 0
-            self._ipower[:] = 0.0
-            self._isteps = 0
-            self.integ_state = "idle"
+        self._cmd(_p(self.mem), 3)
 
     def integ_info(self):
         """{state, lufs_i (None sans mesure ou sous le gate), seconds}."""
-        with self._ilock:
-            v = self.integrated() if self.integ_state != "idle" else -math.inf
-            return {"state": self.integ_state, "lufs_i": None if v == -math.inf else round(v, 2),
-                    "seconds": round(self._isteps * 0.1, 1)}
-
-    def integrated(self):
-        n = int(self._icount.sum())
-        if not n:
-            return -math.inf
-        rel = self._lufs(float(self._ipower.sum()) / n) - 10.0
-        k = max(0, int(math.floor((rel - _I_ABS_GATE) / _I_STEP + 0.5)))   # 1re case dont le centre passe le gate relatif
-        n = int(self._icount[k:].sum())
-        return self._lufs(float(self._ipower[k:].sum()) / n) if n else -math.inf
+        v = self._values()
+        st = int(v[3])
+        lu = -math.inf if st == 0 else float(v[2])
+        return {"state": _R128_STATES[st], "lufs_i": None if lu == -math.inf else round(lu, 2),
+                "seconds": round(int(v[4]) * 0.1, 1)}

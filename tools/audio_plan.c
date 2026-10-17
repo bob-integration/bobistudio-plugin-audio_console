@@ -21,7 +21,7 @@
 #include "audio_dsp.h"
 #include "plugin_shm.h"
 
-#define PLAN_ABI 9   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
+#define PLAN_ABI 10   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
                         3 : slots de mesure à 13 doubles (par canal), OP_BP_SAVE/OP_BP_MIX (bypass),
                             OP_MIXF (ordre vers une sortie N-1), canal et drapeau bypass dans OP_COMP/GATE/LIMITER ;
                         4 : OP_MONO (moniteur d'écoute) ;
@@ -29,7 +29,8 @@
                         6 : slot à 16 doubles, réduction du limiteur séparée de celle du compresseur (0.4.25) ;
                         7 : OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS (lien stéréo, key, mode d'entrée M/S — 0.4.42) ;
                         8 : mixage automatique de micros, OP_AM_DETECT / OP_AUTOMIX + dsp_automix (codes à partir de 40) ;
-                        9 : plugins tiers, OP_PLUGIN + dsp_plugin_run (co-processus, tools/plugin_shm.h) */
+                        9 : plugins tiers, OP_PLUGIN + dsp_plugin_run (co-processus, tools/plugin_shm.h) ;
+                        10 : sonie R128 accumulée par le plan, OP_R128 + dsp_r128_* (état en mémoire partagée, 0.4.53) */
 /* Slot de mesure (double[16]) : 0 crête, 1 Σ², 2 n, 3 GR compresseur max, 4 gate max,
  * 5..6 crête par canal, 7..8 Σ² par canal, 9..10 GR compresseur par canal, 11..12 gate par canal,
  * 13 GR limiteur max, 14..15 GR limiteur par canal. */
@@ -38,7 +39,7 @@ enum {
     OP_INPUT = 1, OP_GEN_TONE, OP_GEN_PINK, OP_GAIN, OP_PAN, OP_BIQUAD, OP_EQ4, OP_COMP, OP_GATE,
     OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER,
     OP_BP_SAVE, OP_BP_MIX, OP_MIXF, OP_MONO,
-    OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS,
+    OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS, OP_R128,
     OP_AM_DETECT = 40, OP_AUTOMIX = 41,
     OP_PLUGIN = 60
 };
@@ -218,6 +219,141 @@ int dsp_plugin_run(uint8_t *seg, int64_t *pst, float *ch0, float *ch1, int nch, 
     pst[PST_OK]++;
     pst[PST_LAST] = PLUG_OK;
     return PLUG_OK;
+}
+
+/* ---------------------------------------------------------------- sonie R128 (EBU Tech 3341 / BS.1770-4)
+ * Accumulation PAR BLOC, dans le plan (ABI 10) : l'exécuteur C n'a plus besoin de Python entre deux blocs.
+ * L'état est UN tableau int64 possédé par Python (dsp.R128 l'alloue une fois, hors du fil audio) et adressé par
+ * l'enregistrement OP_R128 ; ce code n'alloue jamais. Disposition (mots de 8 octets) : entête R128Hdr, puis
+ * hist[cap] (double : puissance moyenne par bloc, anneau), icount[nbins] (int64) et ipower[nbins] (double) :
+ * l'HISTOGRAMME de l'intégré (nombre + somme des puissances par case de `step` LU), de coût constant quelle
+ * que soit la durée de mesure.
+ * Aucune constante de format : fréquence d'échantillonnage, taille de bloc, case, gate absolu, décalage
+ * (−0,691) et gate relatif arrivent de Python à l'initialisation (dsp.py). Seules les durées de la NORME sont ici :
+ * momentané 400 ms, court terme 3 s.
+ * Verrou : drapeau tournant, tenu UNIQUEMENT dans ces fonctions C (une commande ou une lecture dure quelques
+ * dizaines de µs, jamais une section Python que le GIL pourrait suspendre pendant que le fil audio tourne).
+ * Choix de l'exécuteur Python (référence) : il appelle CES MÊMES fonctions (comme dsp_plugin_run, dsp_automix) ;
+ * une seconde implémentation Python ne prouverait qu'un accord entre deux codes qu'il faudrait tenir à
+ * l'identique à jamais. La référence ABSOLUE est la norme (tests/verif_console_plan_c.py, sinus 1 kHz). */
+typedef struct {
+    int64_t block, nb100, n400, cap, nbins, len, head, count, state, isteps, lock, _pad;
+    double abs_gate, step, offset, rel_gate;
+} R128Hdr;
+
+#define R128_HIST(h) ((double *)((R128Hdr *)(h) + 1))
+#define R128_ICOUNT(h) ((int64_t *)(R128_HIST(h) + (h)->cap))
+#define R128_IPOWER(h) ((double *)(R128_ICOUNT(h) + (h)->nbins))
+
+static inline void r128_lock(R128Hdr *h) {
+    while (__atomic_exchange_n(&h->lock, 1, __ATOMIC_ACQUIRE)) { }
+}
+static inline void r128_unlock(R128Hdr *h) { __atomic_store_n(&h->lock, 0, __ATOMIC_RELEASE); }
+
+int64_t dsp_r128_words(int block, int fs, int nbins) {
+    int64_t cap = 3LL * fs / block;
+    return (int64_t)(sizeof(R128Hdr) / 8) + cap + 2LL * nbins;
+}
+
+/* Retourne 0, ou -1 si block ne divise pas le pas de 100 ms du gating (fs/10). */
+int dsp_r128_init(void *mem, int block, int fs, int nbins, double abs_gate, double step, double offset, double rel_gate) {
+    if (block < 1 || (fs / 10) % block) return -1;
+    R128Hdr *h = (R128Hdr *)mem;
+    memset(h, 0, sizeof *h);
+    h->block = block;
+    h->nb100 = fs / 10 / block;
+    h->n400 = 400LL * fs / 1000 / block;
+    h->cap = 3LL * fs / block;
+    h->nbins = nbins;
+    h->abs_gate = abs_gate;
+    h->step = step;
+    h->offset = offset;
+    h->rel_gate = rel_gate;
+    memset(R128_HIST(h), 0, (size_t)(h->cap) * 8 + (size_t)nbins * 16);
+    return 0;
+}
+
+static double r128_lufs(const R128Hdr *h, double p) { return p > 0.0 ? h->offset + 10.0 * log10(p) : -INFINITY; }
+
+/* Moyenne des k derniers blocs, du plus ancien au plus récent (même ordre de sommation que la référence). */
+static double r128_mean_last(const R128Hdr *h, int64_t k) {
+    const double *hist = R128_HIST(h);
+    double t = 0.0;
+    int64_t i = h->head - k;
+    if (i < 0) i += h->cap;
+    for (int64_t j = 0; j < k; j++) {
+        t += hist[i];
+        if (++i == h->cap) i = 0;
+    }
+    return t / (double)k;
+}
+
+/* Un bloc : en[0..nch) = Σx² K-pondérée par canal (écrite par OP_METER). */
+void dsp_r128_add(void *mem, const double *en, int nch) {
+    R128Hdr *h = (R128Hdr *)mem;
+    double e = 0.0;
+    for (int c = 0; c < nch; c++) e += en[c];
+    r128_lock(h);
+    R128_HIST(h)[h->head] = e / (double)h->block;
+    if (++h->head == h->cap) h->head = 0;
+    if (h->len < h->cap) h->len++;
+    h->count++;
+    if (h->state == 1 && h->count % h->nb100 == 0 && h->len >= h->n400) {
+        double p = r128_mean_last(h, h->n400);
+        double lu = r128_lufs(h, p);
+        h->isteps++;
+        if (lu > h->abs_gate) {
+            int64_t k = (int64_t)((lu - h->abs_gate) / h->step);
+            if (k > h->nbins - 1) k = h->nbins - 1;
+            R128_ICOUNT(h)[k]++;
+            R128_IPOWER(h)[k] += p;
+        }
+    }
+    r128_unlock(h);
+}
+
+/* cmd : 1 départ (remise à zéro puis accumulation), 2 arrêt (valeur figée), 3 remise à zéro (au repos). */
+void dsp_r128_cmd(void *mem, int cmd) {
+    R128Hdr *h = (R128Hdr *)mem;
+    r128_lock(h);
+    if (cmd == 1 || cmd == 3) {
+        memset(R128_ICOUNT(h), 0, (size_t)h->nbins * 8);
+        memset(R128_IPOWER(h), 0, (size_t)h->nbins * 8);
+        h->isteps = 0;
+        h->state = cmd == 1 ? 1 : 0;
+    } else if (cmd == 2 && h->state == 1) {
+        h->state = 2;
+    }
+    r128_unlock(h);
+}
+
+/* out[6] = momentané, court terme, intégré (−inf sans mesure), état (0 repos, 1 en cours, 2 figé), pas de 100 ms
+ * écoulés en mesure, blocs comptés. Le double gating de l'intégré (absolu puis relatif) est ici, une seule fois. */
+void dsp_r128_read(void *mem, double *out) {
+    R128Hdr *h = (R128Hdr *)mem;
+    r128_lock(h);
+    out[0] = h->len ? r128_lufs(h, r128_mean_last(h, h->len < h->n400 ? h->len : h->n400)) : -INFINITY;
+    out[1] = h->len ? r128_lufs(h, r128_mean_last(h, h->len)) : -INFINITY;
+    const int64_t *cn = R128_ICOUNT(h);
+    const double *pw = R128_IPOWER(h);
+    int64_t n = 0;
+    double sp = 0.0;
+    for (int64_t k = 0; k < h->nbins; k++) { n += cn[k]; sp += pw[k]; }
+    double v = -INFINITY;
+    if (n) {
+        double rel = r128_lufs(h, sp / (double)n) + h->rel_gate;
+        int64_t k0 = (int64_t)floor((rel - h->abs_gate) / h->step + 0.5);   /* 1re case dont le centre passe le gate relatif */
+        if (k0 < 0) k0 = 0;
+        int64_t n2 = 0;
+        double sp2 = 0.0;
+        for (int64_t k = k0; k < h->nbins; k++) { n2 += cn[k]; sp2 += pw[k]; }
+        if (n2) v = r128_lufs(h, sp2 / (double)n2);
+    }
+    out[2] = v;
+    out[3] = (double)h->state;
+    out[4] = (double)h->isteps;
+    out[5] = (double)h->count;
+    r128_unlock(h);
 }
 
 int dsp_plan_run(const void *ops_, int nops, float *pool, int64_t pool_floats,
@@ -439,6 +575,9 @@ static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr
             break;
         case OP_OVER:                          /* p0 rangée de sortie, p1 slot{compte,verrou,crête,max/appel} */
             dsp_over(PF(0), B, PD(1));
+            break;
+        case OP_R128:                          /* i1 nb canaux ; p0 état R128 (int64[]), p1 énergies K du bloc (écrites par OP_METER) */
+            dsp_r128_add((void *)(uintptr_t)o->p[0], PD(1), o->i[1]);
             break;
         case OP_AM_DETECT: {                   /* i1 nb canaux ; p0 tampon, p1 énergie du membre (double) */
             double e = 0.0;

@@ -83,7 +83,7 @@ WEB_FLOW = "@web_talkback"                      # flux d'entrée fictif de l'ord
 VOICE_PREFIX = "@voice:"                        # flux fictif de l'identification vocale d'un nœud (runtime : clip en boucle)
 GEN_SEL = {"tone": 0.0, "pink": 1.0, "voice": 2.0}
 MONO_K = float(np.float32(2.0 ** -0.5))         # moniteur MONO : (L+R)·k, loi −3 dB du moteur
-PLAN_ABI = 9                                    # doit égaler dsp_plan_abi_version() du .so
+PLAN_ABI = 10                                    # doit égaler dsp_plan_abi_version() du .so
 SLOT_N = 16        # slot de mesure : 0 crête, 1 Σ², 2 n, 3 GR comp, 4 gate, 5-6 crête/canal, 7-8 Σ²/canal, 9-10 GR comp/canal,
                    # 11-12 gate/canal, 13 GR limiteur, 14-15 GR limiteur/canal (séparé du compresseur depuis l'ABI 6)
 # Réduction de gain : chaque module de dynamique écrit dans SON slot (mêmes indices) ; meters() les replie
@@ -93,7 +93,7 @@ OP_DTYPE = np.dtype([("i", np.int32, 8), ("d", np.float64, 2), ("p", np.uint64, 
 (OP_INPUT, OP_GEN_TONE, OP_GEN_PINK, OP_GAIN, OP_PAN, OP_BIQUAD, OP_EQ4, OP_COMP, OP_GATE,
  OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER,
  OP_BP_SAVE, OP_BP_MIX, OP_MIXF, OP_MONO,
- OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS) = range(1, 26)
+ OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS, OP_R128) = range(1, 27)
 OP_AM_DETECT, OP_AUTOMIX = 40, 41               # mixage automatique de micros (ABI 8), cf. Plan._automix_ops
 OP_PLUGIN = 60                                  # plugin tiers en co-processus (ABI 9), cf. Plan._plugin_ops
 # Échéance COMMUNE des inserts plugins d'un bloc (début du bloc + ce budget) : deux plugins ne cumulent pas leurs
@@ -363,7 +363,6 @@ class Plan:
         self._insert_miss, self._insert_wet = {}, {}
         self._inputs = {}
         self._keep = []                          # tableaux auxiliaires pointés par la table
-        self._r128_post = []
         self._ab_tokens = {}                     # fondu A/B en cours, par poids (une bascule interrompt la précédente)
         self._fades = {}                         # id(poids) -> (Gain, valeur finale, pas par bloc) : cf. _block_fade
         self.voice_feeds = {}                    # flux fictif VOICE_PREFIX + id -> réglages `gen` du nœud (runtime)
@@ -1772,16 +1771,19 @@ class Plan:
             r128 = None
             if b["kind"] == "master":
                 r128 = self._r128(bid, buf.nch)
-            self.ops.append(self._meter_op(buf, slot, extra, r128))
+            en = np.zeros(buf.nch, np.float64) if r128 else None     # énergies K du bloc, écrites par OP_METER
+            self.ops.append(self._meter_op(buf, slot, extra, r128, en))
+            if r128:
+                self.ops.append(self._r128_op(r128[0], en))
 
     def _r128(self, bid, nch):
         dm = self.dsp_mod
         if 4800 % self.B:
             return None
         return self._st("r128:" + bid, ("r128", nch, self.B),
-                        lambda: (dm.R128(self.B), [dm.kweight_state() for _ in range(nch)]))
+                        lambda: (self.dsp.r128(self.B), [dm.kweight_state() for _ in range(nch)]))
 
-    def _meter_op(self, buf, slot, corr, r128):
+    def _meter_op(self, buf, slot, corr, r128, en=None):
         F, B = self.F, self.B
         if buf.nch > 2:
             raise PlanError([{"code": "bad_width", "path": "", "message": "mesure : 2 canaux au plus"}])
@@ -1790,12 +1792,9 @@ class Plan:
             r, kst = r128
             kp = [int(k.ctypes.data) for k in kst]
         cp = int(corr.ctypes.data) if corr is not None else None
-        en = None
         if r128:
-            en = np.zeros(buf.nch, np.float64)           # énergies K du bloc, écrites par le C
             kpa = np.array(kp, np.uint64)
             self._keep += [en, kpa]
-            self._r128_post.append((r, en))
 
         def run():
             m = slot[0]
@@ -1815,10 +1814,21 @@ class Plan:
             if cp is not None:
                 ca(buf.p[0], buf.p[1], B, cp)
             if r128:
-                r.add_block([ke(buf.p[c], B, kp[c]) for c in range(buf.nch)])
+                for c in range(buf.nch):
+                    en[c] = ke(buf.p[c], B, kp[c])
         return Op("meter", run, 2 * buf.nch + (1 if cp else 0) + (buf.nch if r128 else 0), "",
                   lambda: [_row(OP_METER, (buf.nch,), (),
                                 (buf.p[0], _addr(slot), cp or 0, _addr(kpa) if r128 else 0, _addr(en) if r128 else 0))])
+
+    def _r128_op(self, r, en):
+        """Accumulation de la sonie R128 : UNE opération du plan (ABI 10), après la mesure qui écrit `en`.
+        L'exécuteur C la fait lui-même, sans repasser par Python. L'exécuteur Python (référence des tests)
+        appelle la MÊME fonction C et non une copie en Python : deux codes à tenir identiques pour toujours
+        ne prouveraient qu'un accord entre eux ; la référence absolue est la norme (tests/verif_console_plan_c.py).
+        L'état (`r.mem`) est possédé par Python, alloué une fois ; le fil audio ne fait que l'écrire."""
+        add, mem, enp, nch = r._add, r.addr, _addr(en), len(en)
+        return Op("r128", lambda: add(mem, enp, nch), 1, "",
+                  lambda: [_row(OP_R128, (nch,), (), (mem, enp))])
 
     def _nminus_ops(self, s, mo, total, cb):
         """Sortie N-1 : somme propre − contribution propre, puis la chaîne de la sortie."""
@@ -2053,8 +2063,6 @@ class Plan:
                           self._fp_p, self._fr_p, len(self._flow_names))
         if rc:
             raise RuntimeError("dsp_plan_run : opération %d inconnue" % (-rc - 1))
-        for r, en in self._r128_post:
-            r.add_block(en)
 
     # ------------------------------------------------------------------ exécution
     def process(self, inputs):
