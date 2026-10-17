@@ -2184,6 +2184,15 @@
       pts.push(fx(fr, W).toFixed(1) + " " + gy(Math.max(-GMAX, Math.min(GMAX, g)), H).toFixed(1));
     }
     const path = "M" + pts.join(" L");
+    // A DISABLED band keeps showing its own response, greyed and dashed (2026-10-17): switching a band off
+    // must not hide what it was set to — switching it back on gives exactly that.
+    let ghosts = "";
+    if (!opt.mini) eqFilters(m, f).filter((x) => !x.on).forEach((x) => {
+      const gp = [];
+      for (let i = 0; i <= N; i++) { const fr = FMIN * Math.pow(FMAX / FMIN, i / N);
+        gp.push(fx(fr, W).toFixed(1) + " " + gy(Math.max(-GMAX, Math.min(GMAX, magDb(x.coef, fr))), H).toFixed(1)); }
+      ghosts += '<path class="ac-eq-ghost" d="M' + gp.join(" L") + '"/>';
+    });
     let grid = "";
     if (!opt.mini) {
       [100, 1000, 10000].forEach((fr) => { grid += '<line class="ac-g-major" x1="' + fx(fr, W) + '" y1="0" x2="' + fx(fr, W) + '" y2="' + H + '"/>'
@@ -2194,7 +2203,7 @@
     }
     grid += '<line class="ac-g-zero" x1="0" y1="' + gy(0, H) + '" x2="' + W + '" y2="' + gy(0, H) + '"/>';
     return '<svg viewBox="0 0 ' + W + " " + H + '" class="ac-eq-svg" aria-hidden="true">' + grid
-      + '<path class="ac-eq-fill" d="' + path + " L" + W + " " + gy(0, H) + " L0 " + gy(0, H) + ' Z"/><path class="ac-eq-line" d="' + path + '"/>'
+      + ghosts + '<path class="ac-eq-fill" d="' + path + " L" + W + " " + gy(0, H) + " L0 " + gy(0, H) + ' Z"/><path class="ac-eq-line" d="' + path + '"/>'
       + (opt.handles || "") + "</svg>";
   }
   // Static transfer curve of a dynamics module (input dB → output dB), the engine's own law.
@@ -2353,7 +2362,9 @@
       bands.forEach((b) => {
         const p = b === "hpf" ? (ff || {}).params || {} : ((mm || {}).params || {})[b] || {};
         const on = b === "hpf" ? !(ff.params || {}).bypass : !!p.enabled && !((mm || {}).params || {}).bypass;
-        const fr = p.freq || 1000, y = b === "hpf" ? gy(-3, H) : gy(Math.max(-GMAX, Math.min(GMAX, tot(fr))), H);
+        const own = fl.find((x) => x.id === b);
+        const fr = p.freq || 1000, y = b === "hpf" ? gy(-3, H)
+          : gy(Math.max(-GMAX, Math.min(GMAX, on ? tot(fr) : (own ? magDb(own.coef, fr) : 0))), H);   // off: on its grey curve
         h += '<g class="ac-eq-h' + (b === sel ? " sel" : "") + (on ? "" : " off") + '" data-b="' + b + '"><circle cx="' + fx(fr, W).toFixed(1) + '" cy="' + y.toFixed(1)
           + '" r="' + (b === sel ? 11 : 9) + '"/><text x="' + fx(fr, W).toFixed(1) + '" y="' + (y + 3.5).toFixed(1) + '">' + (b === "hpf" ? "H" : b.slice(1)) + "</text></g>";
       });
@@ -2363,14 +2374,35 @@
     draw(); SYNC.push(draw);
     // drag a handle: pointer events (finger and mouse alike), coalesced through sendSet
     if (!PUBLIC && !CURDIS) {
-      let drag = null;
+      let drag = null, pinch = null;
+      // PINCH (iPad, 2026-10-17): two fingers anywhere on the curve set the Q of the selected band — spread =
+      // wider band (lower Q), squeeze = narrower, like the curve under the fingers. Bounds of the Q setting.
+      const pts = new Map(), SPQ = MODS.eq4.params.find((x) => x.k === "q");
+      const dist = () => { const [a, c] = [...pts.values()]; return Math.hypot(a.x - c.x, a.y - c.y); };
       box.addEventListener("pointerdown", (ev) => {
+        pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+        if (pts.size === 2 && m && sel !== "hpf") {
+          const qp = base + ".chain." + m.id + ".params." + sel + ".q", q0 = getAt(DOC, qp);
+          if (typeof q0 === "number") {
+            ev.preventDefault(); drag = null;
+            pinch = { qp, q0, d0: Math.max(10, dist()) };
+            try { box.setPointerCapture(ev.pointerId); } catch (e) { /* pointer already gone */ }
+            box.classList.add("ctl-dragging");
+            return;
+          }
+        }
         const g = ev.target.closest(".ac-eq-h"); if (!g) return;
         const b = g.dataset.b; ev.preventDefault();
         if (b !== sel) { sel = b; FICHE.band[bk] = b; paintBand(); }
         drag = { b, id: ev.pointerId }; box.setPointerCapture(ev.pointerId); box.classList.add("ctl-dragging");
       });
       box.addEventListener("pointermove", (ev) => {
+        if (pts.has(ev.pointerId)) pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+        if (pinch && pts.size === 2) {
+          const q = Math.round(Math.max(SPQ.min, Math.min(SPQ.max, pinch.q0 * pinch.d0 / Math.max(10, dist()))) * 100) / 100;
+          if (q !== getAt(DOC, pinch.qp)) { setAt(DOC, pinch.qp, q); sendSet(pinch.qp, q); syncAll(); }
+          return;
+        }
         if (!drag || ev.pointerId !== drag.id) return;
         const svg = box.querySelector("svg"), rc = svg.getBoundingClientRect();
         const x = Math.max(0, Math.min(W, (ev.clientX - rc.left) / rc.width * W)), y = Math.max(0, Math.min(H, (ev.clientY - rc.top) / rc.height * H));
@@ -2385,7 +2417,11 @@
         }
         syncAll();
       });
-      const end = (ev) => { if (drag && ev.pointerId === drag.id) { drag = null; box.classList.remove("ctl-dragging"); } };
+      const end = (ev) => {
+        pts.delete(ev.pointerId);
+        if (pinch && pts.size < 2) { pinch = null; box.classList.remove("ctl-dragging"); }
+        if (drag && ev.pointerId === drag.id) { drag = null; box.classList.remove("ctl-dragging"); }
+      };
       box.addEventListener("pointerup", end); box.addEventListener("pointercancel", end);
     }
     const tabs = div("ac-eq-tabs", s), ctl = div("ac-fsub", s);

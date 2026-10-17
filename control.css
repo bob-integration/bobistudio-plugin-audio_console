@@ -319,6 +319,7 @@
 .ac-eq-h text { fill: var(--bg); font-size: 10px; font-weight: 700; text-anchor: middle; pointer-events: none; }
 .ac-eq-h.sel circle { fill: var(--status-warning-fg); }
 .ac-eq-h.off circle { fill: var(--text-muted); fill-opacity: 0.6; }
+.ac-eq-ghost { fill: none; stroke: var(--text-muted); stroke-width: 1.2; stroke-dasharray: 4 3; opacity: 0.7; }
 .ac-eq-tabs { display: flex; gap: 6px; }
 .ac-eq-tab { flex: 1; min-height: 40px; cursor: pointer; font: inherit; font-weight: 700; font-size: 0.8em; color: var(--text-muted); background: transparent;
   border: 1px solid var(--border); border-radius: var(--radius-small); }
