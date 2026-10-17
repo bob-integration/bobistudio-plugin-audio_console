@@ -130,6 +130,7 @@ class PluginHost:
         self._values = np.frombuffer(self.mm, np.float32, PLUG_MAXP, PO_VALUES)
         self._pout = np.frombuffer(self.mm, np.float32, PLUG_MAXP, PO_PARAM_OUT)
         self.params = []           # sanitised descriptions, filled by start()
+        self.save_error = ""       # why the last save_state() returned None
         self.state_in = b""
 
     # ------------------------------------------------------------------ segment access
@@ -336,16 +337,20 @@ class PluginHost:
 
     def save_state(self, timeout=2.0):
         """Asks the host for its opaque state. bytes, or None (host absent, refused, too slow)."""
+        self.save_error = "not_ready"
         if not self.ready():
             return None
+        self.save_error = "timeout"
         seq = (self._u32(PO_CMD_SEQ) + 1) & 0xFFFFFFFF
         self._put32(PO_CMD, PLUG_CMD_SAVE_STATE)
         self._put32(PO_CMD_SEQ, seq)
         t_end = time.monotonic() + timeout
         while time.monotonic() < t_end:
             if self._u32(PO_CMD_ACK) == seq:
-                if self._i32(PO_CMD_RC) != 0:
+                if self._i32(PO_CMD_RC) != 0:            # refused: the host wrote why (a plugin's words: sanitised)
+                    self.save_error = _cstr(bytes(self.mm[PO_ERRMSG:PO_ERRMSG + PLUG_ERR]), PLUG_ERR - 1)
                     return None
+                self.save_error = ""
                 n = min(self._u32(PO_STATE_LEN), PLUG_STATE_MAX)
                 return bytes(self.mm[PO_STATE:PO_STATE + n])
             time.sleep(0.002)

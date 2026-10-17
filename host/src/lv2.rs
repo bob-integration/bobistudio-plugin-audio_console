@@ -8,8 +8,10 @@
 // rate), buf-size:boundedBlockLength, buf-size:fixedBlockLength, lv2:isLive. A plugin REQUIRING anything else is refused
 // with PLUG_ST_ERR_FEATURE and the missing URIs — never instantiated with a feature it would dereference.
 // Ports: control in / out, audio in / out (<= MAX_AUDIO each), CV (silence in, scratch out), atom (empty
-// sequence in, reset chunk out). State: control values only for now (the console keeps them in its document);
-// the LV2 state interface (plugins with internal data: samples, impulse responses) is a later step.
+// sequence in, reset chunk out). State: control values, plus — when the plugin offers the LV2 state interface
+// (state:interface: plugins with internal data) — its PLAIN-DATA properties (LV2_STATE_IS_POD), kept by URI so
+// they survive another URID table. A property that is not plain data is refused at save (BAD_FLAGS): the state
+// must be storable in the console's document and restorable on another node.
 #![allow(non_camel_case_types)]
 
 use crate::plugin::{ParamInfo, Plugin, MAX_AUDIO};
@@ -39,6 +41,16 @@ const BS_MAX: &str = "http://lv2plug.in/ns/ext/buf-size#maxBlockLength";
 const BS_NOMINAL: &str = "http://lv2plug.in/ns/ext/buf-size#nominalBlockLength";
 const PARAM_RATE: &str = "http://lv2plug.in/ns/ext/parameters#sampleRate";
 const PP_LOG: &str = "http://lv2plug.in/ns/ext/port-props#logarithmic";
+const STATE_IFACE: &str = "http://lv2plug.in/ns/ext/state#interface";
+const STATE_MAGIC_V1: &str = "bobistudio-lv2-controls-1";
+const STATE_MAGIC_V2: &str = "bobistudio-lv2-state-2";
+const STATE_PROPS: &str = "--props";
+// LV2_State_Status / LV2_State_Flags (state.h)
+const LV2_STATE_SUCCESS: u32 = 0;
+const LV2_STATE_ERR_BAD_FLAGS: u32 = 3;
+const LV2_STATE_ERR_NO_SPACE: u32 = 6;
+const LV2_STATE_IS_POD: u32 = 1;
+const LV2_STATE_IS_PORTABLE: u32 = 2;
 const ATOM_BUF: usize = 8192;
 const PROVIDED: &[&str] = &[URID_MAP, URID_UNMAP, OPTIONS, BOUNDED, FIXED, IS_LIVE];
 
@@ -101,7 +113,102 @@ struct Descriptor {
     run: unsafe extern "C" fn(P, u32),
     deactivate: Option<unsafe extern "C" fn(P)>,
     cleanup: P,
-    extension_data: P,
+    extension_data: Option<unsafe extern "C" fn(*const c_char) -> *const c_void>,
+}
+
+type StoreFn = unsafe extern "C" fn(P, u32, *const c_void, usize, u32, u32) -> u32;
+type RetrieveFn = unsafe extern "C" fn(P, u32, *mut usize, *mut u32, *mut u32) -> *const c_void;
+
+/// LV2_State_Interface (state.h).
+#[repr(C)]
+struct StateInterface {
+    save: unsafe extern "C" fn(P, StoreFn, P, u32, *const *const Feature) -> u32,
+    restore: unsafe extern "C" fn(P, RetrieveFn, P, u32, *const *const Feature) -> u32,
+}
+
+/// A saved property: key and type by URI (a URID is only meaningful inside one host process).
+struct Prop {
+    key: String,
+    ty: String,
+    flags: u32,
+    value: Vec<u8>,
+}
+
+struct SaveCtx {
+    props: Vec<Prop>,
+    bytes: usize,
+    refused: Vec<String>,
+}
+
+fn unmap_str(id: u32) -> Option<String> {
+    let p = unsafe { urid_unmap(std::ptr::null_mut(), id) };
+    if p.is_null() { None } else { Some(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()) }
+}
+
+unsafe extern "C" fn state_store(h: P, key: u32, value: *const c_void, size: usize, ty: u32, flags: u32) -> u32 {
+    let ctx = &mut *(h as *mut SaveCtx);
+    let (k, t) = match (unmap_str(key), unmap_str(ty)) {
+        (Some(k), Some(t)) => (k, t),
+        _ => return LV2_STATE_ERR_BAD_FLAGS,
+    };
+    if flags & LV2_STATE_IS_POD == 0 {
+        ctx.refused.push(k);
+        return LV2_STATE_ERR_BAD_FLAGS;
+    }
+    if (value.is_null() && size > 0) || ctx.bytes + size > crate::shm::STATE_MAX {
+        return LV2_STATE_ERR_NO_SPACE;
+    }
+    let v = if size == 0 { Vec::new() } else { std::slice::from_raw_parts(value as *const u8, size).to_vec() };
+    ctx.bytes += size + k.len() + t.len();
+    ctx.props.retain(|p| p.key != k); // a key stored twice: the last value wins
+    ctx.props.push(Prop { key: k, ty: t, flags: flags & (LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE), value: v });
+    LV2_STATE_SUCCESS
+}
+
+struct RestoreCtx {
+    props: Vec<(u32, u32, u32, Vec<u8>)>, // (key urid, type urid, flags, value)
+}
+
+unsafe extern "C" fn state_retrieve(h: P, key: u32, size: *mut usize, ty: *mut u32, flags: *mut u32) -> *const c_void {
+    let ctx = &*(h as *const RestoreCtx);
+    match ctx.props.iter().find(|p| p.0 == key) {
+        Some(p) => {
+            if !size.is_null() { *size = p.3.len(); }
+            if !ty.is_null() { *ty = p.1; }
+            if !flags.is_null() { *flags = p.2; }
+            p.3.as_ptr() as *const c_void
+        }
+        None => std::ptr::null(),
+    }
+}
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn b64_encode(d: &[u8]) -> String {
+    let mut o = String::with_capacity((d.len() + 2) / 3 * 4);
+    for c in d.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            o.push(if i <= c.len() { B64[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    o
+}
+
+fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    let s = s.trim_end_matches('=').as_bytes();
+    let mut o = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for &ch in s {
+        let v = B64.iter().position(|&x| x == ch)? as u32;
+        acc = acc << 6 | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            o.push((acc >> bits & 0xff) as u8);
+        }
+    }
+    Some(o)
 }
 
 #[repr(C)]
@@ -284,6 +391,7 @@ pub struct Lv2 {
     seq_urid: u32,
     chunk_urid: u32,
     active: bool,
+    state: *const StateInterface,    // null: the plugin has no state interface (control values only)
     // keep the features and what they point to alive as long as the instance
     _features: Vec<Box<Feature>>,
     _feature_ptrs: Vec<*const Feature>,
@@ -435,9 +543,14 @@ pub fn make(uri: &str, rate: f64, block: usize) -> Result<Lv2, (u32, String)> {
         zero: vec![0.0f32; MAXB].into_boxed_slice(),
         scratch: (0..n).map(|_| vec![0.0f32; MAXB].into_boxed_slice()).collect(),
         atoms, seq_urid: urid_of(ATOM_SEQUENCE), chunk_urid: urid_of(ATOM_CHUNK), active: false,
+        state: std::ptr::null(),
         _features: features, _feature_ptrs: fptrs, _map: map, _unmap: unmap, _options: options,
         _option_vals: ov, _rate: rate_f,
     };
+    if let Some(ext) = me.desc().extension_data {
+        let c = sys::cstr(STATE_IFACE);
+        me.state = unsafe { ext(c.as_ptr()) } as *const StateInterface;
+    }
     // Control and atom ports are connected once (their buffers never move); audio and CV at every run().
     for i in 0..n {
         match me.kinds[i] {
@@ -552,10 +665,32 @@ impl Plugin for Lv2 {
         unsafe { (self.desc().run)((*self.inst).handle, n as u32) };
     }
     fn save_state(&mut self) -> Result<Vec<u8>, String> {
-        let mut s = String::from("bobistudio-lv2-controls-1\n");
+        let mut s = String::from(STATE_MAGIC_V2);
+        s.push('\n');
         for (k, p) in self.params.iter().enumerate() {
             if !p.is_output() {
                 s.push_str(&format!("{}={}\n", p.symbol, self.get_param(k)));
+            }
+        }
+        if !self.state.is_null() {
+            let mut ctx = SaveCtx { props: Vec::new(), bytes: 0, refused: Vec::new() };
+            let st = unsafe {
+                ((*self.state).save)((*self.inst).handle, state_store, &mut ctx as *mut SaveCtx as P,
+                                     LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE, self._feature_ptrs.as_ptr())
+            };
+            if st != LV2_STATE_SUCCESS {
+                return Err(match ctx.refused.first() {
+                    Some(k) => format!("plugin state property is not plain data: {}", k),
+                    None => format!("plugin state save failed (status {})", st),
+                });
+            }
+            s.push_str(STATE_PROPS);
+            s.push('\n');
+            for p in &ctx.props {
+                if p.key.contains(['\t', '\n']) || p.ty.contains(['\t', '\n']) {
+                    return Err("plugin state key or type URI with a tab or newline".into());
+                }
+                s.push_str(&format!("{}\t{}\t{}\t{}\n", p.key, p.ty, p.flags, b64_encode(&p.value)));
             }
         }
         Ok(s.into_bytes())
@@ -563,16 +698,43 @@ impl Plugin for Lv2 {
     fn restore_state(&mut self, s: &[u8]) -> Result<(), String> {
         let t = std::str::from_utf8(s).map_err(|_| "state is not UTF-8".to_string())?;
         let mut lines = t.lines();
-        if lines.next() != Some("bobistudio-lv2-controls-1") {
-            return Err("unknown state format".into());
+        match lines.next() {
+            Some(STATE_MAGIC_V1) | Some(STATE_MAGIC_V2) => {}
+            _ => return Err("unknown state format".into()),
         }
+        let mut props: Option<RestoreCtx> = None;
         for line in lines {
+            if line == STATE_PROPS {
+                props = Some(RestoreCtx { props: Vec::new() });
+                continue;
+            }
+            if let Some(ctx) = props.as_mut() {
+                let f: Vec<&str> = line.splitn(4, '\t').collect();
+                if f.len() != 4 {
+                    return Err("bad state property line".into());
+                }
+                let flags: u32 = f[2].parse().map_err(|_| "bad state property flags".to_string())?;
+                let v = b64_decode(f[3]).ok_or_else(|| "bad state property value".to_string())?;
+                ctx.props.push((urid_of(f[0]), urid_of(f[1]), flags & (LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE), v));
+                continue;
+            }
             if let Some((k, v)) = line.split_once('=') {
                 let v: f32 = v.parse().map_err(|_| format!("bad value for {}", k))?;
                 if let Some(i) = self.params.iter().position(|x| x.symbol == k && !x.is_output()) {
                     let v = self.params[i].clamp(v);
                     self.set_param(i, v);
                 }
+            }
+        }
+        // Properties saved from a plugin with a state interface. The same plugin without it any more (another
+        // version): its control values are restored, its internal data cannot be — not an error.
+        if let (Some(ctx), false) = (props.as_ref(), self.state.is_null()) {
+            let st = unsafe {
+                ((*self.state).restore)((*self.inst).handle, state_retrieve, ctx as *const RestoreCtx as P,
+                                        LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE, self._feature_ptrs.as_ptr())
+            };
+            if st != LV2_STATE_SUCCESS {
+                return Err(format!("plugin state restore failed (status {})", st));
             }
         }
         Ok(())

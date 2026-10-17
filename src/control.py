@@ -295,7 +295,7 @@ class Control:
                 return 404, {"error": "no_plugin_host", "id": body.get("id")}
             st = h.save_state()
             if st is None:
-                return 409, {"error": "state_unavailable", "id": body.get("id")}
+                return 409, {"error": "state_unavailable", "id": body.get("id"), "message": h.save_error}
             return 200, {"ok": True, "id": body.get("id"), "state": base64.b64encode(st).decode("ascii"),
                          "bytes": len(st)}
         if path == "/structure/validate":

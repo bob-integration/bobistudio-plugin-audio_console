@@ -2548,7 +2548,11 @@
       save.title = T("plug.save_state_hint", "Garde dans la console l'état interne du plugin (ce que ses réglages ne disent pas), restauré au prochain chargement.");
       save.addEventListener("click", async () => {
         const r = await post("/plugins/save_state", { id: m.id });
-        if (!r.ok) { toastErr(T("plug.save_failed", "État du plugin indisponible")); return; }
+        if (!r.ok) {                                   // le motif vient du plugin (en anglais) : donné en détail
+          const why = r.body && r.body.message;
+          toastErr(T("plug.save_failed", "État du plugin indisponible") + (why ? " — " + why : ""));
+          return;
+        }
         editStructure((nd) => { const e = getAt(nd, path); if (!e) return false; e.params.state = r.body.state; });
       });
       foot.appendChild(save);
