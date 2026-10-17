@@ -34,7 +34,7 @@ PLUGIN_VERSION = "{plugin_version}"
 
 # Chemins servis sur :8082 — LES MÊMES que control.endpoints du manifeste (src/control.py les
 # sert ; la liste est répétée ici pour que le démarrage puisse comparer et le dire).
-ENDPOINTS = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/meters", "/history", "/clips", "/scenes", "/scenes/store", "/scenes/recall", "/scenes/next", "/scenes/prev", "/scenes/edit", "/scenes/delete", "/scenes/defaults", "/safe", "/tools", "/tools/capture", "/tools/apply")
+ENDPOINTS = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/meters", "/history", "/clips", "/scenes", "/scenes/store", "/scenes/recall", "/scenes/next", "/scenes/prev", "/scenes/edit", "/scenes/delete", "/scenes/defaults", "/safe", "/tools", "/tools/capture", "/tools/apply", "/events")
 
 
 def log(msg):
@@ -183,6 +183,7 @@ def main(block=True):
     threading.Thread(target=cons.run_pacer, daemon=True).start()
     threading.Thread(target=cons.run_janitor, daemon=True).start()   # plans retirés, ramasse-miettes hors du fil audio
     threading.Thread(target=cons.run_history, daemon=True).start()   # historique de niveau (GET /history)
+    threading.Thread(target=cons.run_events, args=(PLUGIN_VERSION,), daemon=True).start()   # événements (GET /events)
     ok = lambda p: (200, {{"ok": True, "ignored": True}})
     s1 = control.serve(int(CONFIG.get("metrics_port", 8080)), lambda p: (200, ctl.metrics()),
                        lambda p, b: ok(p))

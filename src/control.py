@@ -17,6 +17,10 @@ socket. `serve(...)` en fait des serveurs HTTP. Les chemins sont ceux que le man
     POST /structure/apply      {doc, base_version, accept_latency_jump?, replace_scenes?}
     GET  /scenes               conduite : {current, current_number, defaults, safe, safe_tools, scenes[{id, number,
                                name, fade_ms, switch_at, scope, values, nodes}], fading, cost, options}
+    GET  /events?since=<ms>    événements internes pour le journal d'exploitation de l'orchestrateur (démarrage, temps
+                               réel refusé, blocs en retard, flux d'entrée perdu / retrouvé, saturation close) :
+                               {boot, rev, now, keep_s, events[{seq, ts, end?, code, level, subject?, label?, params?, n?}]}
+                               — src/events.py ; /state porte event_rev
     POST /scenes/store         {number?, name?, fade_ms?, switch_at?, scope?, id?, only?} -> {ok, scene, replaced}
     POST /scenes/recall        {id | number, extra_safe?: {id: [outils] | "all"}, only?} -> rapport (skipped_zone,
                                skipped_safe, missing_sends, missing, missing_count, unchanged, applied)
@@ -70,7 +74,7 @@ except ImportError:
     import tools as tls
 
 APPLY_WAIT_S = 2.0
-SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/meters", "/history", "/clips", "/scenes", "/scenes/store", "/scenes/recall", "/scenes/next", "/scenes/prev", "/scenes/edit", "/scenes/delete", "/scenes/defaults", "/safe", "/tools", "/tools/capture", "/tools/apply")   # une seule ligne : lue telle quelle par tests/verif_console_plugin.py
+SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/meters", "/history", "/clips", "/scenes", "/scenes/store", "/scenes/recall", "/scenes/next", "/scenes/prev", "/scenes/edit", "/scenes/delete", "/scenes/defaults", "/safe", "/tools", "/tools/capture", "/tools/apply", "/events")
 # flux binaires : déclarés dans `control.streams` du manifeste (pas dans `control.endpoints`, qui sont du JSON)
 STREAMS = ("/listen.pcm", "/talk.pcm")
 LISTEN_CONTENT_TYPE = "audio/L16;rate=48000;channels=2"
@@ -216,6 +220,7 @@ class Control:
         s["caps"] = {"plugin_ports": self._plugin_caps()}
         s["meter_seq"] = self.c.meter_seq()           # numéro de relève : l'interface n'ajoute à l'historique que du nouveau
         s["clip_rev"] = self.c.clips.rev              # journal des saturations : l'interface relit /clips quand il change
+        s["event_rev"] = self.c.events.rev            # événements internes : l'orchestrateur relit /events quand il change
         return s
 
     def _plugin_caps(self):
@@ -299,6 +304,13 @@ class Control:
                 return 200, self.c.tools_capture(unquote(q.get("path", "")))
             except tls.ToolError as e:
                 return e.status, dict(e.extra, error=e.code)
+        if path == "/events":                         # événements internes, 24 h (journal d'exploitation, 2026-10-17)
+            q = dict(kv.split("=", 1) for kv in query.split("&") if "=" in kv)
+            try:
+                since = int(float(q.get("since", "0")))
+            except ValueError:
+                since = 0
+            return 200, self.c.events.get(since)
         if path == "/scenes":                         # conduite des scènes (2026-10-17)
             return 200, self.c.scenes_view()
         if path == "/history":                        # historique de niveau gardé par la console (2026-10-17)

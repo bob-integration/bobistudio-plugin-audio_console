@@ -1297,5 +1297,12 @@
   "plugin.audio_console.tm.err.latency_jump": "Refused: would change a latency",
   "plugin.audio_console.tm.err.stale_version": "The console changed meanwhile: try again",
   "plugin.audio_console.tm.err.invalid": "Document refused by the console",
-  "plugin.audio_console.verr.bad_color": "unknown colour (palette: {0}, or none)"
+  "plugin.audio_console.verr.bad_color": "unknown colour (palette: {0}, or none)",
+  "plugin.audio_console.event.started": "Console started (version {version})",
+  "plugin.audio_console.event.rt_refused": "Real-time scheduling refused for the audio thread ({error})",
+  "plugin.audio_console.event.late_blocks": "Late audio blocks within {duration_s} s",
+  "plugin.audio_console.event.input_lost": "{label}: input flow lost ({flow})",
+  "plugin.audio_console.event.input_restored": "{label}: input flow restored after {lost_s} s",
+  "plugin.audio_console.event.clip": "{label}: clipping, peak {peak_db} dBFS for {duration_s} s",
+  "plugin.audio_console.rterr.events": "Error in the event watcher"
 }

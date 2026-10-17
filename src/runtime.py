@@ -42,6 +42,7 @@ try:
     from . import audio_rt
     from . import console_model as cm
     from . import engine
+    from . import events as evm
     from . import mxl_io
     from . import scenes as scn
     from . import tools as tls
@@ -49,6 +50,7 @@ except ImportError:                                  # modules de tête (tests)
     import audio_rt
     import console_model as cm
     import engine
+    import events as evm
     import mxl_io
     import scenes as scn
     import tools as tls
@@ -250,7 +252,7 @@ def diff_docs(old, new):
 
 class Console:
     def __init__(self, io, dsp, lib, doc, hostname, kernel=None, fast=None, log=print, executor="c",
-                 audio_thread="python", voice_dir=VOICE_DIR):
+                 audio_thread="python", voice_dir=VOICE_DIR, event_file=None):
         self.io, self.dsp, self.lib, self.hostname = io, dsp, lib, hostname
         # fil audio : "python" (boucle ci-dessous) ou "c" (tools/audio_rt.c) ; choisi par select_audio_thread()
         self.athread = {"requested": "c" if audio_thread == "c" else "python", "active": "python",
@@ -291,6 +293,9 @@ class Console:
         self.level_history = LevelHistory()            # (self.history = versions du document : autre chose)
         self.rev = 0                                  # compteur d'écritures (toute écriture acceptée, structure comprise)
         self.clips = ClipLog()                        # journal des saturations, 24 h
+        # internal events for the orchestrator's operations journal (GET /events, 2026-10-17): read by run_events
+        self.events = evm.EventLog(event_file or evm.EVENT_FILE)
+        self.event_watch = evm.EventWatch(self.events, self.clips)
         self._meters_at = 0
         self.blocks = self.late_blocks = self.reanchors = self.errors = 0
         self.last_error = None
@@ -1534,10 +1539,7 @@ class Console:
         if st.errors:
             errors += int(st.errors)
             last, code = "dsp_plan_run: unknown operation %d" % (-int(st.last_rc) - 1), "loop"
-        prio = getattr(self, "_rt_prio", 0)
-        rt = {"requested": int(prio), "ok": bool(st.rt_ok), "error": None}
-        if prio and crt.threaded and st.running and not st.rt_ok:
-            rt["error"] = "rt_not_permitted" if int(st.rt_err) == 1 else "rt_failed"
+        rt = self.rt_now()
         return {"outputs": crt.outputs_info(oids), "inputs": crt.inputs_info(),
                 "blocks": int(st.blocks), "late_blocks": int(st.late_blocks), "reanchors": int(st.reanchors),
                 "cpu": {"load": float(st.cpu_load), "load_max": float(st.cpu_load_max),
@@ -1546,6 +1548,57 @@ class Console:
                 "sigbus": self.io.sigbus + crt.faults(), "meters": self.meters_now(), "errors": errors,
                 "last_error": last, "last_error_code": code,
                 "running": bool(self.running and (st.running or not crt.threaded)), "rt": rt}
+
+    def rt_now(self):
+        """Real-time scheduling of the audio thread: {requested, ok, error} (same in /state and for run_events)."""
+        crt = self._crt
+        if crt is None:
+            return getattr(self, "rt", {"requested": 0, "ok": False, "error": None})
+        st = crt.stats
+        prio = getattr(self, "_rt_prio", 0)
+        rt = {"requested": int(prio), "ok": bool(st.rt_ok), "error": None}
+        if prio and crt.threaded and st.running and not st.rt_ok:
+            rt["error"] = "rt_not_permitted" if int(st.rt_err) == 1 else "rt_failed"
+        return rt
+
+    def events_snapshot(self):
+        """What EventWatch reads, taken from counters ALREADY published (nothing added to the audio path): late
+        blocks, states of the flows the plan in service reads (with the console input they come from), real time."""
+        with self.cl:
+            plan = self.plan
+            d = plan.doc
+        crt = self._crt
+        if crt is not None:
+            inputs = crt.inputs_info()
+        else:
+            inputs = {f: fi.info() for f, fi in list(self.io.flows.items())}
+        by_flow = {}
+        for i in d.get("inputs") or []:
+            if isinstance(i, dict) and i.get("flow") and i["flow"] not in by_flow:
+                by_flow[i["flow"]] = (i.get("id"), i.get("label") or i.get("short") or i["flow"])
+        flows = {f: by_flow.get(f, (f, f)) for f in plan.inputs_needed
+                 if f != engine.WEB_FLOW and not f.startswith(engine.VOICE_PREFIX)}
+        return {"late_blocks": int(self.late_blocks), "reanchors": int(self.reanchors), "inputs": inputs,
+                "flows": flows, "rt": self.rt_now()}
+
+    def run_events(self, plugin_version="", every_s=1.0):
+        """Event watcher (GET /events): low priority, once a second, never in the audio path. Publishes `started`
+        first, then whatever EventWatch.tick finds in the published counters."""
+        try:
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)
+        except (OSError, AttributeError):
+            pass
+        try:
+            self.event_watch.started(plugin_version, self.athread.get("active"))
+        except Exception as e:
+            self.log("audio_console: start event not recorded (%s)" % e)
+        while not self._stop.wait(every_s):
+            try:
+                if self.running:
+                    self.event_watch.tick(self.events_snapshot(), int(time.time() * 1000))
+            except Exception as e:
+                self.errors += 1
+                self.last_error, self.last_error_code = "%s: %s" % (type(e).__name__, e), "events"
 
     def state(self):
         with self.cl:

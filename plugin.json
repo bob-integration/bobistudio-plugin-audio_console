@@ -5,7 +5,7 @@
   "runtime": "docker",
   "lv2_volume": true,
   "state_volume": true,
-  "version": "0.4.78",
+  "version": "0.4.79",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -42,6 +42,10 @@
     {
       "src": "src/control.py",
       "dest": "audio_console/control.py"
+    },
+    {
+      "src": "src/events.py",
+      "dest": "audio_console/events.py"
     },
     {
       "src": "src/scenes.py",
@@ -716,6 +720,7 @@
       "/meters",
       "/history",
       "/clips",
+      "/events",
       "/scenes",
       "/scenes/store",
       "/scenes/recall",
@@ -742,8 +747,45 @@
       "/clips",
       "/scenes",
       "/tools",
-      "/tools/capture"
+      "/tools/capture",
+      "/events"
     ],
+    "journal": {
+      "names": {
+        "param": "console",
+        "ref_fields": ["bus"],
+        "quiet_keys": ["params", "on"],
+        "kind_names": {"mute": "Mute", "fader": "Fader", "trim": "Trim", "pan": "Pan", "insert": "Insert",
+                       "gain": "Gain", "filter": "Filtre", "comp": "Compresseur", "gate": "Gate", "duck": "Ducker",
+                       "eq4": "EQ", "limiter": "Limiteur", "plugin": "Plugin", "delay": "Retard"},
+        "key_names": {"sends": "Départ", "direct_outs": "Sortie directe", "afv": "AFV", "open": "ouverture",
+                      "bypass": "bypass", "invert": "inversion de phase", "mode": "mode", "slope": "pente",
+                      "link": "liaison stéréo", "type": "forme", "input": "entrée A", "input_b": "entrée B",
+                      "input_active": "entrée active", "input_mode": "mode d'entrée", "mixminus_out": "N-1",
+                      "gen": "générateur", "sig": "signal", "say": "annonce", "text": "texte", "lang": "langue",
+                      "listen_mode": "mode d'écoute", "strip_meter": "point de mesure", "mono": "mono",
+                      "mute_safe": "mute safe", "mute": "Mute", "vca": "VCA", "automix": "mixage automatique",
+                      "align": "calage", "sources": "Source", "follow_transition": "suivre les transitions",
+                      "color": "couleur", "enabled": "activé"}
+      },
+      "exclude": ["^buses\\.[^.]+\\.solo\\.", "(^|\\.)pfl$", "\\.talk$", "^buses\\.[^.]+\\.(dim|cut)$",
+                  "\\.params\\.state$", "^(scenes|safe|scene_current|scene_defaults)(\\.|$)"],
+      "endpoints": {
+        "/set": {"mode": "set", "batch": "sets", "category": "setting"},
+        "/mute": {"mode": "fields", "target": "id", "fields": {"on": "Mute"}, "category": "mute"},
+        "/loudness": {"mode": "fields", "target": "bus", "fields": {"action": "Loudness"}, "category": "command"},
+        "/structure/apply": {"mode": "structure", "category": "structure"},
+        "/structure/validate": false,
+        "/plugins/save_state": false,
+        "/scenes/recall": {"mode": "fields", "target": "id", "fields": {"id": "Rappel de scène"}, "category": "command"},
+        "/scenes/store": {"mode": "fields", "target": "id", "fields": {"name": "Scène enregistrée", "id": "Scène réenregistrée"}, "category": "command"},
+        "/scenes/edit": {"mode": "fields", "target": "id", "fields": {"name": "nouveau nom", "switch_at": "bascule"}, "category": "command"},
+        "/scenes/delete": {"mode": "fields", "target": "id", "fields": {"id": "Scène supprimée"}, "category": "command"},
+        "/scenes/defaults": {"mode": "fields", "fields": {"switch_at": "Scènes · bascule par défaut"}, "category": "setting"},
+        "/safe": {"mode": "fields", "target": "id", "fields": {"on": "Protection au rappel"}, "category": "setting"}
+      },
+      "events": {"endpoint": "/events", "rev_field": "event_rev"}
+    },
     "fader_start": {
       "endpoint": "/doc?faders=1"
     },

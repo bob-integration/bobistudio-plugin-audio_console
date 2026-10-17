@@ -1297,5 +1297,12 @@
   "plugin.audio_console.tm.err.latency_jump": "Refusé : changerait une latence",
   "plugin.audio_console.tm.err.stale_version": "La console a changé entre-temps : réessayez",
   "plugin.audio_console.tm.err.invalid": "Document refusé par la console",
-  "plugin.audio_console.verr.bad_color": "couleur inconnue (palette : {0}, ou aucune)"
+  "plugin.audio_console.verr.bad_color": "couleur inconnue (palette : {0}, ou aucune)",
+  "plugin.audio_console.event.started": "Console démarrée (version {version})",
+  "plugin.audio_console.event.rt_refused": "Temps réel refusé au fil audio ({error})",
+  "plugin.audio_console.event.late_blocks": "Blocs audio en retard en {duration_s} s",
+  "plugin.audio_console.event.input_lost": "{label} : flux d'entrée perdu ({flow})",
+  "plugin.audio_console.event.input_restored": "{label} : flux d'entrée retrouvé après {lost_s} s",
+  "plugin.audio_console.event.clip": "{label} : saturation, crête {peak_db} dBFS pendant {duration_s} s",
+  "plugin.audio_console.rterr.events": "Erreur dans le relevé des événements"
 }
