@@ -948,6 +948,9 @@ button.ac-hist { cursor: pointer; }
 [data-color="pink"] { --ac-ident: var(--ident-pink); }
 [data-color="gray"] { --ac-ident: var(--ident-gray); }
 .ac-st[data-color] .ac-st-label { border-top: 4px solid var(--ac-ident); padding-top: 2px; }
+/* la couleur aussi EN BAS, avec le numéro (2026-10-17) : on repère la tranche sous le pouce, pas seulement en haut */
+.ac-st[data-color] .ac-st-num { border-bottom: 4px solid var(--ac-ident); }
+.ac-st[data-color] .ac-st-num.sel { border-bottom-color: var(--ac-ident); }
 .ac-col[data-color] { border-top: 4px solid var(--ac-ident); }
 .ac-syn-node[data-color]::before { content: ""; flex: none; width: 5px; background: var(--ac-ident); border-radius: var(--radius-small) 0 0 var(--radius-small); }
 .ac-card[data-color] .ac-card-head { box-shadow: inset 0 -3px 0 var(--ac-ident); }
