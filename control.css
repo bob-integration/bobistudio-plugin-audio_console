@@ -319,8 +319,20 @@
 .ac-multi-gb { display: flex; flex-wrap: wrap; gap: var(--space-2, 0.5rem); }
 .ac-cw { display: flex; gap: var(--space-3, 0.75rem); align-items: flex-start; }
 .ac-cw > .ac-cm-scroll { flex: 1; min-width: 0; }
-.ac-cw-side { width: min(25rem, 100%); flex: none; position: sticky; top: env(safe-area-inset-top, 0px); }
-@media (max-width: 900px) { .ac-cw { flex-direction: column; } .ac-cw-side { width: 100%; position: static; } }
+/* fiche latérale redimensionnable (2026-10-17) : --ac-fiche-w posée par la poignée, bornée ici aussi (25rem … 60 % de
+   la vue) pour qu'un rétrécissement de la fenêtre ne la laisse pas déborder. La marge gauche loge la poignée (44 px)
+   sans recouvrir ni les tranches ni le contenu de la fiche. */
+.ac-cw-side { width: var(--ac-fiche-w, min(25rem, 100%)); min-width: min(25rem, 100%); max-width: max(min(25rem, 100%), 60%);
+  margin-left: 1.25rem; flex: none; position: sticky; top: env(safe-area-inset-top, 0px); }
+.ac-cw-grip { position: absolute; top: 0; bottom: 0; left: calc(-1.25rem - var(--space-3, 0.75rem)); width: 44px; z-index: 1;
+  display: flex; align-items: center; justify-content: center; cursor: col-resize; touch-action: none; border-radius: var(--radius-small); }
+.ac-cw-grip::before { content: ""; width: 4px; height: 3rem; border-radius: 2px; background: var(--border); transition: height .15s, background-color .15s; }
+.ac-cw-grip:hover::before, .ac-cw-grip:focus-visible::before { background: var(--accent); height: 6rem; }
+.ac-cw-grip:focus-visible { outline: none; }
+.ac-cw-grip--drag { background: var(--accent-soft); }
+.ac-cw-grip--drag::before { background: var(--accent); height: 100%; }
+@media (max-width: 900px) { .ac-cw { flex-direction: column; } .ac-cw-side { width: 100%; min-width: 0; max-width: none; margin-left: 0; position: static; }
+  .ac-cw-grip { display: none; } }
 
 /* fiche de tranche */
 .ac-fiche { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding: var(--space-3, 0.75rem); background: var(--bg-elev);
@@ -335,7 +347,7 @@
 .ac-fiche-title { display: flex; align-items: baseline; gap: var(--space-2, 0.5rem); flex-wrap: wrap; }
 .ac-fiche-name { font-size: 1.3em; font-weight: 700; color: var(--text-strong); }
 .ac-fiche-sub { font-size: 0.85em; color: var(--text-muted); }
-.ac-fiche-tabs { display: flex; gap: 6px; }
+.ac-fiche-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .ac-fiche-tab { flex: 1; min-height: 40px; cursor: pointer; font: inherit; font-size: 0.75em; font-weight: 700; letter-spacing: 0.04em; color: var(--text-muted);
   background: transparent; border: 1px solid var(--border); border-radius: var(--radius-small); }
 .ac-fiche-tab:hover, .ac-fiche-tab:focus-visible { color: var(--accent); border-color: var(--accent); }
@@ -343,8 +355,11 @@
 .ac-fwin .ac-fiche { min-height: calc(100vh - 9rem); max-height: none; }
 .ac-fwin .ac-fiche-body { display: grid; grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr)); align-items: start; gap: var(--space-3, 0.75rem); overflow: visible; }
 .ac-fw-chip { display: inline-flex; }
-.ac-fiche-body { overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); min-height: 0; flex: 1; padding-right: 2px; }
-.ac-fsec { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding: var(--space-2, 0.5rem); background: var(--bg); border: 1px solid var(--border-soft); border-radius: var(--radius-small); }
+/* sections en colonnes dès que la fiche est large (une seule à la largeur par défaut) : les courbes et vu-mètres
+   prennent la place, les champs gardent leur taille */
+.ac-fiche-body { overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(22rem, 100%), 1fr)); align-items: start;
+  align-content: start; gap: var(--space-2, 0.5rem); min-height: 0; flex: 1; padding-right: 2px; }
+.ac-fsec { min-width: 0; display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding: var(--space-2, 0.5rem); background: var(--bg); border: 1px solid var(--border-soft); border-radius: var(--radius-small); }
 .ac-fsec-title, .ac-fsec-k { font-size: 0.68em; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
 .ac-fsub { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); }
 .ac-frow { display: flex; align-items: center; gap: var(--space-2, 0.5rem); }
@@ -372,7 +387,7 @@
   border: 1px solid var(--border); border-radius: var(--radius-small); }
 .ac-eq-tab.sel { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .ac-dyn-row { display: flex; gap: var(--space-2, 0.5rem); align-items: stretch; }
-.ac-dyn-curve { width: 9.5rem; flex: none; }
+.ac-dyn-curve { width: clamp(9.5rem, 40%, 16rem); flex: none; }
 .ac-dyn-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .ac-dyn-hist { flex: 1; min-height: 3rem; background: var(--bg-input, var(--bg)); border-radius: 4px; overflow: hidden; }
 .ac-dyn-hist svg { width: 100%; height: 100%; display: block; }

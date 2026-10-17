@@ -1179,9 +1179,9 @@
     }
     if (!list.length) div("ac-empty", scroll, esc(T("empty", "La console est vide.")));
     if (MULTI.on) multiPanel(ELV);
-    else if (CUR && findItem(CUR) && DOCK_OPEN && !FW.detached) renderFiche(div("ac-cw-side", wrap));
+    else if (CUR && findItem(CUR) && DOCK_OPEN && !FW.detached) ficheSide(wrap);
   }
-  const CELL_CLS = { src: "ac-cell--src", c_do: "ac-cell--cons", c_nm: "ac-cell--cons", name: "ac-cell--label", eq: "ac-cell--chip", dyn: "ac-cell--chip", fader: "ac-cell--fader", num: "ac-cell--num",
+  const CELL_CLS = { hpf: "ac-cell--chip", src: "ac-cell--src", c_do: "ac-cell--cons", c_nm: "ac-cell--cons", name: "ac-cell--label", eq: "ac-cell--chip", dyn: "ac-cell--chip", fader: "ac-cell--fader", num: "ac-cell--num",
     ins: "ac-cell--chip", auxbars: "ac-cell--chip", dout: "ac-cell--cons", lvlhist: "ac-cell--chip" };
   // Selecting = touching the strip's NUMBER (at the bottom, under the thumb) or its name.
   function selectStrip(id) { CUR = id; DOCK_OPEN = true; SEL = null; render(); }
@@ -1217,9 +1217,7 @@
       case "trim": { const trim = elOf(o, "trim");
         if (trim) bindParam("knob", div("", c), knobOpts(SP_TRIM, { label: "" }), base + ".chain." + trim.id + ".params.gain_db", SP_TRIM);
         return; }
-      case "hpf": { const flt = modOf(o, "filter");
-        if (flt) bindModuleKnob(div("", c), base, flt, MODS.filter.params[1], "");
-        return; }
+      case "hpf": itemCell(c, it, base, r); return;        // own row, own chip: the filter is not the EQ (2026-10-17)
       case "eq": case "dyn": itemCell(c, it, base, r);
         if (CONS.on && r.k === "dyn" && (it.t === "strip" || ["group", "master", "aux", "matrix"].indexOf(o.kind) >= 0)) plusBtn(c, "", "", (ev, b) => consAddModule(b, it));
         return;
@@ -1347,14 +1345,14 @@
     { id: "std", builtin: true, width: "normal", auto_min: null, auto_max: null, rows: [
       // ORDRE DU SIGNAL, de haut en bas (2026-10-17) : source (générateur), trim, filtre, EQ, dynamique, départs aux,
       // ordre, pan, affectations, mute / PFL, puis le fader — la tranche se lit comme le signal la traverse
-      { k: "name" }, { k: "src" }, { k: "gen" }, { k: "trim" }, { k: "hpf" }, { k: "eq", items: [{ el: "on" }] },
+      { k: "name" }, { k: "src" }, { k: "gen" }, { k: "trim" }, { k: "hpf", items: [{ el: "hpf.on" }, { el: "hpf.freq" }] }, { k: "eq", items: [{ el: "on" }] },
       { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "gate.on" }, { el: "gate.gr" }] },
       { k: "auxes" }, { k: "talk" }, { k: "pan" }, { k: "assign" }, { k: "mute" }, { k: "pfl" }, { k: "fader" }, { k: "num" }] },
     // VUE D'ENSEMBLE (2026-10-17) : tout se VOIT (courbe d'EQ, historique de réduction de gain, inserts et plugins,
     // niveaux des départs aux, sorties directes, affectations), un toucher ouvre l'outil (mode popup). Même ordre
     // du signal que Standard ; les départs aux sont alignés bus par bus d'une tranche à l'autre.
     { id: "overview", builtin: true, width: "wide", auto_min: null, auto_max: null, rows: [
-      { k: "name" }, { k: "src" }, { k: "gen" }, { k: "trim" }, { k: "eq", items: [{ el: "curve" }] },
+      { k: "name" }, { k: "src" }, { k: "gen" }, { k: "trim" }, { k: "hpf", items: [{ el: "hpf.curve" }] }, { k: "eq", items: [{ el: "curve" }] },
       { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.hist" }, { el: "gate.on" }, { el: "gate.gr" }] },
       { k: "ins" }, { k: "auxbars" }, { k: "talk" }, { k: "dout" }, { k: "pan" }, { k: "assign" }, { k: "mute" }, { k: "pfl" }, { k: "lvlhist" }, { k: "fader" }, { k: "num" }] },
     { id: "stage", builtin: true, width: "normal", auto_min: null, auto_max: null, rows: [
@@ -1368,8 +1366,10 @@
   // [key, takes a form]. The vocabulary is the UI's: the server keeps unknown keys, an older UI skips them.
   const BANDS = ["b1", "b2", "b3", "b4"];
   const ROW_KINDS = {
-    name: { fixed: true }, input: {}, trim: {}, hpf: {},
-    eq: { items: [["on"], ["curve"], ["hpf.on"], ["hpf.freq", 1], ["hpf.slope"]].concat(
+    name: { fixed: true }, input: {}, trim: {},
+    // filter and EQ: two rows, two tools (2026-10-17). A saved layout whose EQ row still carries hpf.* keeps working.
+    hpf: { items: [["hpf.on"], ["hpf.curve"], ["hpf.freq", 1], ["hpf.slope"]], def: [{ el: "hpf.freq" }] },
+    eq: { items: [["on"], ["curve"]].concat(
       [].concat(...BANDS.map((b) => [[b + ".gain", 1], [b + ".freq", 1], [b + ".q", 1]]))), def: [{ el: "on" }] },
     dyn: { items: [["comp.on"], ["comp.gr"], ["comp.threshold", 1], ["comp.ratio", 1], ["comp.makeup_db", 1],
       ["gate.on"], ["gate.gr"], ["gate.threshold", 1], ["gate.range_db", 1], ["lim.on"], ["lim.gr"], ["lim.ceiling_db", 1],
@@ -2673,7 +2673,7 @@
     toolBuild();
   }
   function toolTitle(sec, o, m) {
-    if (sec === "eq") return T("fiche.eq", "Filtre · égaliseur");
+    if (sec === "eq" || sec === "flt") return toolLabel(sec);
     if (sec === "plug") return pluginName(((m || {}).params || {}).uri);
     if (sec === "sends") return T("fiche.sends", "Départs");
     if (sec === "outs") return T("fiche.outs", "Sorties");
@@ -2686,6 +2686,9 @@
     if (!it) { TOOL.cur = null; return; }
     const o = it.o, base = baseOf(it), m = c.mid ? (o.chain || []).find((e) => e.id === c.mid) : null;
     if (c.mid && !m) { TOOL.cur = null; return; }               // le module a disparu (structure changée)
+    // filtre / EQ 4 bandes : l'outil touché, et lui seul (deux outils distincts, 2026-10-17) ; aucun → pas de popup vide
+    const tsec = c.sec === "eq" || c.sec === "flt" ? toolSections(o).find((t) => t.k === c.sec && (!c.mid || t.m.id === c.mid)) : null;
+    if ((c.sec === "eq" || c.sec === "flt") && !tsec) { TOOL.cur = null; return; }
     POP = div("ac-pop ac-toolpop ctl-dense", document.body);
     POP.setAttribute("role", "dialog");
     const ttl = (o.label || o.id) + " · " + toolTitle(c.sec, o, m);
@@ -2704,11 +2707,9 @@
     const body = div("ac-toolpop-b", POP);
     TOOL.building = true; CURDIS = !canOperate(o.id);
     try {
-      if (c.sec === "eq") {
-        const eqs = (o.chain || []).filter((e) => e.kind === "module" && (e.type === "eq4" || e.type === "filter"));
-        const pair = eqPairs(eqs).find(([a, b]) => (a && a.id === c.mid) || (b && b.id === c.mid)) || eqPairs(eqs)[0];
-        if (pair) ficheEq(body, it, base, pair[0], pair[1]);
-      } else if (c.sec === "plug" && m) fichePlugin(body, it, base, m);
+      if (tsec && tsec.k === "flt") ficheFilter(body, it, base, tsec.m);
+      else if (tsec) ficheEq(body, it, base, tsec.m);
+      else if (c.sec === "plug" && m) fichePlugin(body, it, base, m);
       else if (c.sec === "outs") ficheOutputs(body, it, base);
       else if (c.sec === "hist") histPanel(body, o.id);
       else if (c.sec === "sends") {
@@ -2818,9 +2819,12 @@
     items.forEach((x) => {
       const el = x.el;
       if (el === "on") { const m = modOf(o, "eq4"); if (m) chipOf(host, it, base, m, "eq", true); return; }
-      if (el === "curve") { const m = modOf(o, "eq4"), f = modOf(o, "filter"); if (m || f) miniCurve(host, it, m, f); return; }
+      if (el === "curve") { const m = modOf(o, "eq4"); if (m) miniCurve(host, it, m, "eq"); return; }   // the EQ alone (2026-10-17)
       const [a, p] = el.split(".");
-      if (p === "on") { const m = modOf(o, MODKEY[a]); if (m) chipOf(host, it, base, m, a === "hpf" ? "eq" : "dyn", true); return; }
+      if (el === "hpf.curve") { const f = modOf(o, "filter"); if (f) miniCurve(host, it, f, "flt"); return; }
+      // the filter's frequency in ITS row: the knob as before, its push = bypass, no label (the row says « Filtre »)
+      if (el === "hpf.freq" && row.k === "hpf" && x.form !== "value") { const f = modOf(o, "filter"); if (f) bindModuleKnob(div("", host), base, f, MODS.filter.params[1], ""); return; }
+      if (p === "on") { const m = modOf(o, MODKEY[a]); if (m) chipOf(host, it, base, m, a === "hpf" ? "flt" : "dyn", true); return; }
       if (p === "gr") { const m = modOf(o, MODKEY[a]); if (m) grOf(host, it, m); return; }
       if (p === "hist") { const m = modOf(o, MODKEY[a]); if (m) histOf(host, it, m); return; }
       const q = elParam(o, base, el);
@@ -2847,15 +2851,15 @@
     host.appendChild(b); show();
     SYNC.push(() => { if (!writing(path)) show(); });
   }
-  // Mini response curve of a strip's EQ (and filter): a picture, a touch opens the panel on the EQ.
-  function miniCurve(host, it, m, f) {
+  // Mini response curve of ONE tool of a strip (the 4-band EQ, or the filter): a picture, a touch opens THAT tool.
+  function miniCurve(host, it, m, sec) {
     const b = document.createElement("button");
-    b.type = "button"; b.className = "ac-mini-curve"; b.setAttribute("aria-label", T("fiche.eq", "Filtre · égaliseur"));
-    b.addEventListener("click", () => toolOpen(b, it, "eq", m || f));
+    b.type = "button"; b.className = "ac-mini-curve"; b.setAttribute("aria-label", toolLabel(sec) + " · " + T("tool.open", "ouvrir les réglages"));
+    b.addEventListener("click", () => toolOpen(b, it, sec, m));
     host.appendChild(b);
     const base = baseOf(it), draw = () => {
-      const mm = m && getAt(DOC, base + ".chain." + m.id), ff = f && getAt(DOC, base + ".chain." + f.id);
-      b.innerHTML = eqSvg(mm, ff, 64, 22, { mini: true });
+      const cur = getAt(DOC, base + ".chain." + m.id);
+      b.innerHTML = sec === "flt" ? eqSvg(null, cur, 64, 22, { mini: true }) : eqSvg(cur, null, 64, 22, { mini: true });
     };
     draw(); SYNC.push(draw);
   }
@@ -2963,7 +2967,63 @@
   }
 
   // ─── Strip panel (« fiche ») : the side panel of the Console view ────────────────────────────
-  const FICHE = { jump: null, band: {}, hist: {} };
+  const FICHE = { jump: null, band: {}, hist: {}, w: null, tap: 0 };
+  // ─── Width of the side fiche (2026-10-17): dragged by a grip on its left edge (finger and mouse: pointer
+  // events, a 44 px target), from the default width up to ~60 % of the Console view; remembered per browser;
+  // a double click / double tap on the grip goes back to the default. The detached window follows its own width.
+  const FICHE_W_KEY = "ac.fiche_w";
+  try { const v = parseFloat(localStorage.getItem(FICHE_W_KEY)); if (v > 0) FICHE.w = v; } catch (e) { /* private window */ }
+  function ficheMinW() {
+    try { return 25 * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16); } catch (e) { return 400; }   // 25rem: the CSS default
+  }
+  function setFicheW(side, w, save) {
+    FICHE.w = w;
+    if (w) side.style.setProperty("--ac-fiche-w", w + "px"); else side.style.removeProperty("--ac-fiche-w");
+    if (!save) return;
+    try { if (w) localStorage.setItem(FICHE_W_KEY, String(w)); else localStorage.removeItem(FICHE_W_KEY); } catch (e) { /* private window */ }
+  }
+  function ficheSide(wrap) {
+    const side = div("ac-cw-side", wrap);
+    if (FICHE.w) setFicheW(side, ficheWidth(FICHE.w, wrap.clientWidth, ficheMinW()), false);
+    const grip = document.createElement("div");
+    grip.className = "ac-cw-grip"; grip.tabIndex = 0;
+    grip.setAttribute("role", "separator"); grip.setAttribute("aria-orientation", "vertical");
+    grip.setAttribute("aria-label", T("fiche.resize", "Largeur de la fiche : glisser ; double-toucher pour revenir à la largeur par défaut"));
+    grip.title = grip.getAttribute("aria-label");
+    side.appendChild(grip);
+    const reset = () => setFicheW(side, null, true);
+    let drag = null;
+    grip.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      try { grip.setPointerCapture(ev.pointerId); } catch (e) { /* pointer already gone */ }
+      drag = { id: ev.pointerId, x0: ev.clientX, w0: side.getBoundingClientRect().width, moved: false };
+      grip.classList.add("ac-cw-grip--drag");
+    });
+    grip.addEventListener("pointermove", (ev) => {
+      if (!drag || ev.pointerId !== drag.id) return;
+      const dx = drag.x0 - ev.clientX;                       // to the LEFT = wider
+      if (Math.abs(dx) > 3) drag.moved = true;
+      if (drag.moved) setFicheW(side, ficheWidth(drag.w0 + dx, wrap.clientWidth, ficheMinW()), false);
+    });
+    const end = (ev) => {
+      if (!drag || ev.pointerId !== drag.id) return;
+      const moved = drag.moved; drag = null;
+      grip.classList.remove("ac-cw-grip--drag");
+      if (moved) { setFicheW(side, FICHE.w, true); FICHE.tap = 0; return; }
+      const now = Date.now();                                // a double tap (iPad: no reliable dblclick)
+      if (ev.type === "pointerup" && now - FICHE.tap < 350) { FICHE.tap = 0; reset(); } else FICHE.tap = now;
+    };
+    grip.addEventListener("pointerup", end); grip.addEventListener("pointercancel", end);
+    grip.addEventListener("dblclick", reset);
+    grip.addEventListener("keydown", (ev) => {
+      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight" && ev.key !== "Home") return;
+      ev.preventDefault();
+      if (ev.key === "Home") { reset(); return; }
+      const w0 = side.getBoundingClientRect().width;
+      setFicheW(side, ficheWidth(w0 + (ev.key === "ArrowLeft" ? 32 : -32), wrap.clientWidth, ficheMinW()), true);
+    });
+    renderFiche(side);
+  }
   const HIST_N = 80;                       // gain-reduction history: last 80 polls (~8 s at 10 Hz)
   // Un point par RELÈVE d'état (`st`), quel que soit le nombre de vues qui l'affichent (fiche, tranche, popup) :
   // appelé deux fois pour la même relève, l'historique avançait deux fois trop vite.
@@ -3004,12 +3064,13 @@
     const hs = div("ac-fiche-hist", f);                 // historique de niveau (60 s), gardé par la console
     div("ac-fsec-k", hs, esc(T("hist.title60", "Niveau · 60 s (crête, rms)")));
     histCell(hs, o.id, (b) => toolOpen(b, it, "hist"));
-    const eqs = (o.chain || []).filter((e) => e.kind === "module" && (e.type === "eq4" || e.type === "filter"));
+    const tools = toolSections(o);                       // filter and 4-band EQ: two tools, two sections
     const dyns = (o.chain || []).filter((e) => e.kind === "module" && GR_FIELD[e.type]);
     const plugs = (o.chain || []).filter((e) => e.kind === "module" && e.type === "plugin");
     const secs = [];
     if (it.t === "strip" && o.input) secs.push(["in", T("fiche.tab.in", "ENTRÉE")]);
-    if (eqs.length) secs.push(["eq", T("fiche.tab.eq", "EQ")]);
+    if (tools.some((x) => x.k === "flt")) secs.push(["flt", T("fiche.tab.flt", "FILTRE")]);
+    if (tools.some((x) => x.k === "eq")) secs.push(["eq", T("fiche.tab.eq", "EQ")]);
     if (dyns.length) secs.push(["dyn", T("fiche.tab.dyn", "DYN")]);
     if (plugs.length) secs.push(["plug", T("fiche.tab.plug", "PLUGINS")]);
     const hasAsg = assignTargets(it).length > 0;
@@ -3034,8 +3095,8 @@
       tmBar(s, it, base, tr);                                // TOOL MEMORIES / CLIPBOARD
       if (o.gen) { const gs = div("ac-fsub", s); genControls(gs, base); }
     }
-    eqPairs(eqs).forEach(([m, fl], i, all) => ficheEq(section("eq", all.length > 1 ? fmt(T("fiche.eq_n", "Filtre · égaliseur {n}"), { n: i + 1 })
-      : T("fiche.eq", "Filtre · égaliseur")), it, base, m, fl));
+    tools.forEach((x) => { const sec = section(x.k, toolLabel(x.k) + (x.n ? " " + x.n : ""));
+      if (x.k === "flt") ficheFilter(sec, it, base, x.m); else ficheEq(sec, it, base, x.m); });
     dyns.forEach((m) => { const same = dyns.filter((x) => x.type === m.type);
       ficheDyn(section("dyn", MOD_LABEL(m.type) + (same.length > 1 ? " " + (same.indexOf(m) + 1) : "")), it, base, m); });
     plugs.forEach((m) => fichePlugin(section("plug", pluginName((m.params || {}).uri)), it, base, m));
@@ -3079,40 +3140,71 @@
     const r = div("ac-frow ac-frow--wrap", s);
     ins.forEach((e) => bindParam("toggle", div("", r), { label: insName(o, e), size: "small", tone: "ok" }, base + ".chain." + e.id + ".params.on", { k: "on", type: "bool" }));
   }
-  // EQ + filter: the curve with one handle per band (drag: frequency ↔, gain ↕), band tabs, type
-  // buttons and the knobs of the band in hand. The handle writes the same paths as the knobs.
-  // EQ sections of a strip: [eq4 | null, filter | null] pairs, the k-th filter with the k-th EQ (one
-  // section each when a strip has two EQs: two curves, two sets of handles that do not mix).
-  function eqPairs(eqs) {
-    const e = eqs.filter((x) => x.type === "eq4"), f = eqs.filter((x) => x.type === "filter");
-    return Array.from({ length: Math.max(e.length, f.length) }, (_, i) => [e[i] || null, f[i] || null]);
+  // ═══ FICHE: TOOL SECTIONS + WIDTH (pure — tests/verif_console_fiche.py evaluates this block) ═════════════
+  // Filter (HPF / LPF) and 4-band EQ are TWO tools (operator's decision, 2026-10-17: « soit séparés, soit regroupés ;
+  // séparés, c'est deux réglages différents »): one section each, its own chip, its own curve, its own
+  // memories / copy / paste. Chain order; `n` numbers a tool only when the strip carries two of the same kind.
+  function toolSections(o) {
+    const mods = (o.chain || []).filter((e) => e.kind === "module" && (e.type === "filter" || e.type === "eq4"));
+    return mods.map((m) => {
+      const same = mods.filter((x) => x.type === m.type);
+      return { k: m.type === "filter" ? "flt" : "eq", m, n: same.length > 1 ? same.indexOf(m) + 1 : 0 };
+    });
   }
-  function ficheEq(s, it, base, m, f) {
-    const o = it.o, bk = o.id + ":" + ((m || f).id);
+  // Width of the side fiche (dragged by its left edge): never under the default width, never over ~60 % of the
+  // Console view. null = the default (nothing stored).
+  const FICHE_W_MAX = 0.6;
+  function ficheWidth(w, viewW, minW) {
+    if (!(w > 0) || !(minW > 0)) return null;
+    const max = Math.max(minW, Math.floor((viewW || 0) * FICHE_W_MAX));
+    return Math.round(Math.max(minW, Math.min(max, w)));
+  }
+  // ═══ END FICHE PURE ═══
+  const toolLabel = (k) => (k === "flt" ? T("fiche.filter", "Filtre") : T("fiche.eq4", "EQ 4 bandes"));
+
+  // A curve takes the width it is given (a wide fiche, the detached window) and stays 150 px high: its viewBox
+  // follows the box, so the scale and the text do not grow with it. The observers of boxes gone are dropped.
+  const CURVE_RO = [];
+  function fitCurve(box, redraw) {
+    const st = { W: 360 };
+    for (let i = CURVE_RO.length - 1; i >= 0; i--) if (!CURVE_RO[i].box.isConnected) { CURVE_RO[i].ro.disconnect(); CURVE_RO.splice(i, 1); }
+    if (typeof ResizeObserver !== "function") return st;
+    const ro = new ResizeObserver(() => {
+      if (!box.isConnected) return;
+      const W = Math.max(240, Math.min(1600, Math.round(box.clientWidth) || 360));
+      if (Math.abs(W - st.W) >= 4) { st.W = W; redraw(); }
+    });
+    ro.observe(box); CURVE_RO.push({ box, ro });
+    return st;
+  }
+  // 4-band EQ: the curve with one handle per band (drag: frequency ↔, gain ↕; pinch: Q), band tabs, type
+  // buttons and the knobs of the band in hand. The handle writes the same paths as the knobs. The filter is
+  // NOT drawn here: it is another tool, with its own section (2026-10-17).
+  function ficheEq(s, it, base, m) {
+    const o = it.o, bk = o.id + ":" + m.id;
     const r0 = div("ac-frow", s);
-    if (f) chipOf(r0, it, base, f, "eq");
-    if (m) chipOf(r0, it, base, m, "eq");
-    tmBar(s, it, base, f); tmBar(s, it, base, m);           // TOOL MEMORIES / CLIPBOARD
-    const W = 360, H = 150;
+    chipOf(r0, it, base, m, "eq");
+    tmBar(s, it, base, m);                                   // TOOL MEMORIES / CLIPBOARD
+    const H = 150;
     const box = div("ac-eq-box", s);
-    const bands = (m ? BANDS : []).concat(f ? ["hpf"] : []);
-    let sel = FICHE.band[bk] && bands.indexOf(FICHE.band[bk]) >= 0 ? FICHE.band[bk] : (m ? "b1" : "hpf");
-    const handles = () => {
-      const mm = m && getAt(DOC, base + ".chain." + m.id), ff = f && getAt(DOC, base + ".chain." + f.id);
-      const fl = eqFilters(mm, ff), tot = (fr) => fl.filter((x) => x.on).reduce((a, x) => a + magDb(x.coef, fr), 0);
+    const bands = BANDS;
+    let sel = FICHE.band[bk] && bands.indexOf(FICHE.band[bk]) >= 0 ? FICHE.band[bk] : "b1";
+    const handles = (W) => {
+      const mm = getAt(DOC, base + ".chain." + m.id);
+      const fl = eqFilters(mm, null), tot = (fr) => fl.filter((x) => x.on).reduce((a, x) => a + magDb(x.coef, fr), 0);
       let h = "";
       bands.forEach((b) => {
-        const p = b === "hpf" ? (ff || {}).params || {} : ((mm || {}).params || {})[b] || {};
-        const on = b === "hpf" ? !(ff.params || {}).bypass : !!p.enabled && !((mm || {}).params || {}).bypass;
+        const p = ((mm || {}).params || {})[b] || {};
+        const on = !!p.enabled && !((mm || {}).params || {}).bypass;
         const own = fl.find((x) => x.id === b);
-        const fr = p.freq || 1000, y = b === "hpf" ? gy(-3, H)
-          : gy(Math.max(-GMAX, Math.min(GMAX, on ? tot(fr) : (own ? magDb(own.coef, fr) : 0))), H);   // off: on its grey curve
+        const fr = p.freq || 1000, y = gy(Math.max(-GMAX, Math.min(GMAX, on ? tot(fr) : (own ? magDb(own.coef, fr) : 0))), H);   // off: on its grey curve
         h += '<g class="ac-eq-h' + (b === sel ? " sel" : "") + (on ? "" : " off") + '" data-b="' + b + '"><circle cx="' + fx(fr, W).toFixed(1) + '" cy="' + y.toFixed(1)
-          + '" r="' + (b === sel ? 11 : 9) + '"/><text x="' + fx(fr, W).toFixed(1) + '" y="' + (y + 3.5).toFixed(1) + '">' + (b === "hpf" ? "H" : b.slice(1)) + "</text></g>";
+          + '" r="' + (b === sel ? 11 : 9) + '"/><text x="' + fx(fr, W).toFixed(1) + '" y="' + (y + 3.5).toFixed(1) + '">' + b.slice(1) + "</text></g>";
       });
-      return { h, mm, ff };
+      return { h, mm };
     };
-    const draw = () => { const q = handles(); box.innerHTML = eqSvg(q.mm, q.ff, W, H, { handles: q.h }); };
+    const draw = () => { const q = handles(fit.W); box.innerHTML = eqSvg(q.mm, null, fit.W, H, { handles: q.h }); };
+    const fit = fitCurve(box, draw);
     draw(); SYNC.push(draw);
     // drag a handle: pointer events (finger and mouse alike), coalesced through sendSet
     if (!PUBLIC && !CURDIS) {
@@ -3123,7 +3215,7 @@
       const dist = () => { const [a, c] = [...pts.values()]; return Math.hypot(a.x - c.x, a.y - c.y); };
       box.addEventListener("pointerdown", (ev) => {
         pts.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
-        if (pts.size === 2 && m && sel !== "hpf") {
+        if (pts.size === 2) {
           const qp = base + ".chain." + m.id + ".params." + sel + ".q", q0 = getAt(DOC, qp);
           if (typeof q0 === "number") {
             ev.preventDefault(); drag = null;
@@ -3146,17 +3238,14 @@
           return;
         }
         if (!drag || ev.pointerId !== drag.id) return;
-        const svg = box.querySelector("svg"), rc = svg.getBoundingClientRect();
+        const W = fit.W, svg = box.querySelector("svg"), rc = svg.getBoundingClientRect();
         const x = Math.max(0, Math.min(W, (ev.clientX - rc.left) / rc.width * W)), y = Math.max(0, Math.min(H, (ev.clientY - rc.top) / rc.height * H));
-        const fr = Math.round(Math.max(drag.b === "hpf" ? 10 : 20, Math.min(20000, xf(x, W))));
-        if (drag.b === "hpf") { const pth = base + ".chain." + f.id + ".params.freq"; setAt(DOC, pth, fr); sendSet(pth, fr); }
-        else {
-          const pb = base + ".chain." + m.id + ".params." + drag.b, gain = Math.round(Math.max(-GMAX, Math.min(GMAX, yg(y, H))) * 10) / 10;
-          setAt(DOC, pb + ".freq", fr); sendSet(pb + ".freq", fr);
-          const t = getAt(DOC, pb + ".type");
-          if (t !== undefined) { setAt(DOC, pb + ".gain", gain); sendSet(pb + ".gain", gain); }
-          if (!getAt(DOC, pb + ".enabled")) { setAt(DOC, pb + ".enabled", true); sendSet(pb + ".enabled", true); }
-        }
+        const fr = Math.round(Math.max(20, Math.min(20000, xf(x, W))));
+        const pb = base + ".chain." + m.id + ".params." + drag.b, gain = Math.round(Math.max(-GMAX, Math.min(GMAX, yg(y, H))) * 10) / 10;
+        setAt(DOC, pb + ".freq", fr); sendSet(pb + ".freq", fr);
+        const t = getAt(DOC, pb + ".type");
+        if (t !== undefined) { setAt(DOC, pb + ".gain", gain); sendSet(pb + ".gain", gain); }
+        if (!getAt(DOC, pb + ".enabled")) { setAt(DOC, pb + ".enabled", true); sendSet(pb + ".enabled", true); }
         syncAll();
       });
       const end = (ev) => {
@@ -3171,29 +3260,62 @@
       tabs.innerHTML = "";
       bands.forEach((b) => {
         const t = document.createElement("button"); t.type = "button"; t.className = "ac-eq-tab" + (b === sel ? " sel" : "");
-        t.textContent = b === "hpf" ? T("chip.filter", "HPF") : b.slice(1);
+        t.textContent = b.slice(1);
         t.setAttribute("aria-pressed", b === sel ? "true" : "false");
         t.addEventListener("click", () => { sel = b; FICHE.band[bk] = b; paintBand(); draw(); });
         tabs.appendChild(t);
       });
       // the band's own controls are rebuilt: their instances leave the registry with the old nodes
       ctl.innerHTML = "";
-      if (sel === "hpf") {
-        const fb = base + ".chain." + f.id + ".params.";
-        const r = div("ac-frow", ctl);
-        MODS.filter.params.forEach((sp) => paramControl(div("", r), fb + sp.k, sp));
-      } else {
-        const pb = base + ".chain." + m.id + ".params." + sel + ".";
-        const r1 = div("ac-frow", ctl);
-        const by = (k) => MODS.eq4.params.find((x) => x.k === k);
-        paramControl(div("", r1), pb + "enabled", by("enabled"));
-        bindParam("buttons", div("", r1), { label: "", options: by("type").options.map((v) => ({ value: v, label: T("opt." + v, v) })) }, pb + "type", by("type"));
-        const r2 = div("ac-frow", ctl);
-        ["freq", "gain", "q"].forEach((k) => paramControl(div("", r2), pb + k, by(k), k === "gain" ? { zero: 0 } : null));
-      }
+      const pb = base + ".chain." + m.id + ".params." + sel + ".";
+      const r1 = div("ac-frow", ctl);
+      const by = (k) => MODS.eq4.params.find((x) => x.k === k);
+      paramControl(div("", r1), pb + "enabled", by("enabled"));
+      bindParam("buttons", div("", r1), { label: "", options: by("type").options.map((v) => ({ value: v, label: T("opt." + v, v) })) }, pb + "type", by("type"));
+      const r2 = div("ac-frow", ctl);
+      ["freq", "gain", "q"].forEach((k) => paramControl(div("", r2), pb + k, by(k), k === "gain" ? { zero: 0 } : null));
       syncAll();
     };
     paintBand();
+  }
+  // Filter (HPF / LPF): its own response — and nothing else — with ONE handle at its cut-off (−3 dB), dragged
+  // along the frequency axis; then its controls: mode, frequency, slope (bypass = its chip).
+  // The EQ is not drawn under it: grey dashed already means « disabled » on these curves (a band off, a
+  // bypassed filter); a second meaning on the same line would be read wrong.
+  function ficheFilter(s, it, base, f) {
+    const path = base + ".chain." + f.id;
+    const r0 = div("ac-frow", s);
+    chipOf(r0, it, base, f, "flt");
+    tmBar(s, it, base, f);                                   // TOOL MEMORIES / CLIPBOARD
+    const H = 150;
+    const box = div("ac-eq-box", s);
+    const draw = () => {
+      const ff = getAt(DOC, path); if (!ff) return;
+      const p = ff.params || {}, W = fit.W, x = fx(Math.max(FMIN, p.freq || 80), W).toFixed(1), y = gy(-3, H);
+      const h = '<g class="ac-eq-h sel' + (p.bypass ? " off" : "") + '" data-b="f"><circle cx="' + x + '" cy="' + y.toFixed(1) + '" r="11"/><text x="' + x
+        + '" y="' + (y + 3.5).toFixed(1) + '">' + (p.mode === "lpf" ? "L" : "H") + "</text></g>";
+      box.innerHTML = eqSvg(null, ff, W, H, { handles: h });
+    };
+    const fit = fitCurve(box, draw);
+    draw(); SYNC.push(draw);
+    if (!PUBLIC && !CURDIS) {
+      let drag = null;
+      box.addEventListener("pointerdown", (ev) => {
+        if (!ev.target.closest(".ac-eq-h")) return;
+        ev.preventDefault(); drag = ev.pointerId; box.setPointerCapture(ev.pointerId); box.classList.add("ctl-dragging");
+      });
+      box.addEventListener("pointermove", (ev) => {
+        if (drag !== ev.pointerId) return;
+        const W = fit.W, rc = box.querySelector("svg").getBoundingClientRect();
+        const x = Math.max(0, Math.min(W, (ev.clientX - rc.left) / rc.width * W));
+        const fr = Math.round(Math.max(10, Math.min(20000, xf(x, W)))), pth = path + ".params.freq";
+        setAt(DOC, pth, fr); sendSet(pth, fr); syncAll();
+      });
+      const end = (ev) => { if (drag === ev.pointerId) { drag = null; box.classList.remove("ctl-dragging"); } };
+      box.addEventListener("pointerup", end); box.addEventListener("pointercancel", end);
+    }
+    const r = div("ac-frow ac-frow--wrap", div("ac-fsub", s));
+    MODS.filter.params.forEach((sp) => paramControl(div("", r), path + ".params." + sp.k, sp));
   }
   // Third-party plugin: state (ready, error, blocks that passed dry), the latency the plugin declares vs the one
   // the console compensates (Compensate = a structure change: the latency jump is confirmed), then ITS settings,
