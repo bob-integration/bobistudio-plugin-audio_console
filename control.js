@@ -363,10 +363,13 @@
   const monKey = () => "ac_mon_" + VMID;
   function listenBus() {
     const ls = listens();
+    const sv = monCurrentId(), sb = sv && ls.find((b) => b.id === sv);     // server side first (ARRANGEMENTS / MONITOR)
+    if (sb) return sb;
     if (MYMON == null) { try { MYMON = localStorage.getItem(monKey()) || ""; } catch (e) { MYMON = ""; } }
     return ls.find((b) => b.id === MYMON) || ls[0];
   }
   function pickMonitor(id) {
+    if (monPick(id)) return;                           // kept by the server (ARRANGEMENTS / MONITOR)
     MYMON = id;
     try { localStorage.setItem(monKey(), id); } catch (e) { /* private window */ }
     if (LST.on) { listenStop(); listenStart(); }       // the browser follows the chosen monitoring
@@ -1099,14 +1102,17 @@
       const c = div("ac-cell ac-lg" + (r.k === "send" ? " ac-lg--aux" : ""), lg, esc(t)); if (t) c.title = t;
     });
     if (SPILL.id && !vcaList().some((v) => v.id === SPILL.id)) SPILL.id = null;
-    vcaColumns(grid, rows);                  // VCA columns first (left), spilled or not
+    const AV = SPILL.id ? null : arrView();  // arrangement mode: the current page + the master (ARRANGEMENTS)
+    if (AV) arrPageBar(bar, AV);
+    else vcaColumns(grid, rows);             // VCA columns first (left), spilled or not
     const spilled = SPILL.id ? new Set(vcaMembers(SPILL.id).map((x) => x.o.id)) : null;
-    const list = itemsOf().filter((it) => !spilled || spilled.has(it.o.id));
+    const list = AV ? AV.list : itemsOf().filter((it) => !spilled || spilled.has(it.o.id));
     list.forEach((it, n) => {
+      if (it.t === "vca") { vcaColumns(grid, rows, it.o.id); return; }
       const o = it.o, base = baseOf(it);
       CURDIS = !canOperate(o.id);
       const msel = MULTI.on && MULTI.sel.indexOf(o.id) >= 0;
-      const col = div("ac-st ac-st--" + it.t + (!MULTI.on && o.id === CUR ? " sel" : "") + (msel ? " ac-st--msel" : "") + (CURDIS ? " ac-st--dim" : "") + (it.t === "bus" && list[n - 1] && list[n - 1].t === "strip" ? " ac-st--first-bus" : ""), grid);
+      const col = div("ac-st ac-st--" + it.t + (!MULTI.on && o.id === CUR ? " sel" : "") + (msel ? " ac-st--msel" : "") + (CURDIS ? " ac-st--dim" : "") + (it.m ? " ac-st--master" : "") + (it.t === "bus" && list[n - 1] && list[n - 1].t === "strip" ? " ac-st--first-bus" : ""), grid);
       col.dataset.id = o.id;
       rows.forEach((r) => compactCell(div("ac-cell" + (CELL_CLS[r.k] ? " " + CELL_CLS[r.k] : ""), col), r, it, n, list, lbus));
     });
@@ -1341,6 +1347,7 @@
   function setLayChoice(id) { try { localStorage.setItem(layKey(), id); } catch (e) { /* private window */ } render(); }
   // "auto": the first layout (mine, then shared, then built-in) whose bounds hold the screen width.
   function activeLayout() {
+    const ra = arrRowsLayout(); if (ra) return ra;     // the active arrangement carries its rows layout
     const c = layChoice(), all = layAll();
     if (c !== "auto") { const l = all.find((x) => x.id === c); if (l) return l; }
     const w = window.innerWidth || 1280;
@@ -1575,8 +1582,9 @@
     paint(); SYNC.push(paint);
   }
   // the VCA columns of the Console view, before the strips; their cells follow the layout's rows
-  function vcaColumns(grid, rows) {
+  function vcaColumns(grid, rows, only) {   // `only`: one VCA id (arrangement page), else all of them
     vcaList().forEach((v, k) => {
+      if (only && v.id !== only) return;
       const dis = !canOperate(v.id);
       const col = div("ac-st ac-st--vca" + (SPILL.id === v.id ? " sel" : "") + (dis ? " ac-st--dim" : ""), grid);
       CURDIS = dis;
@@ -5598,8 +5606,14 @@
       const r = await fetch(u, { cache: "no-store" });
       if (!r.ok) return;
       const j = await r.json();
-      const nm = { restricted: !!j.restricted, zones: (j.zones || []).slice().sort(), user: j.user || "" };
-      if (JSON.stringify(nm) !== JSON.stringify(ME)) { ME = nm; if (DOC && ELV) render(); }
+      const nm = { restricted: !!j.restricted, zones: (j.zones || []).slice().sort(), user: j.user || "",
+        user_id: j.user_id == null ? null : j.user_id, monitor: j.monitor || null, screen: j.screen || null, can_assign: !!j.can_assign };
+      if (JSON.stringify(nm) !== JSON.stringify(ME)) {
+        const was = ME.monitor && ME.monitor.current;          // chosen on another screen: the browser follows
+        ME = nm;
+        if (LST.on && !MONLOCAL && (nm.monitor || {}).current !== was && was !== undefined) { listenStop(); listenStart(); }
+        if (DOC && ELV) render();
+      }
     } catch (e) { /* stays open */ }
   }
   async function loadZoneData() {
@@ -6007,6 +6021,354 @@
       .then(() => { MIC.sent++; }).catch(() => { MIC.dropped++; }).finally(() => { MIC.inflight--; });
   }
 
+  // ═══ ARRANGEMENTS / MONITOR ASSIGNMENT ═══════════════════════════════════════════════════════════
+  // docs/chantiers/CONSOLE_MEMOIRES.md, « Répartitions par opérateur et monitoring » (2026-10-17).
+  // MONITORING, server side (app/console_operator.py): the admin assigns a monitoring to a user; the operator
+  // switches between that one and the console's default, nothing else. /me carries {monitor: {assigned, default,
+  // current, choice}}; the browser falls back to its own memory (localStorage) only when the server call fails.
+  // ARRANGEMENTS (app/console_layouts.py): ordered pages of strips / buses / VCAs at a page size, the rows layout
+  // they carry, a master (9th fader) fixed whatever the page, and a « Rest » page COMPUTED here (never stored).
+  let MONLOCAL = false;                                    // the server refused / failed: browser memory again
+  const monServer = () => (!PUBLIC && !MONLOCAL && ME.monitor && ME.monitor.default !== undefined) ? ME.monitor : null;
+  function monCurrentId() { const ms = monServer(); return ms ? ms.current : null; }
+  // the monitorings the operator may pick: the default one and the one assigned to them (all of them offline)
+  function monOptions(ls) {
+    const ms = monServer();
+    if (!ms) return ls;
+    return ls.filter((b) => b.id === ms.default || b.id === ms.assigned);
+  }
+  const monIsDefault = (b, k) => { const ms = monServer(); return ms ? b.id === ms.default : k === 0; };
+  function monPick(id) {                                   // true = handled by the server
+    const ms = monServer();
+    if (!ms || (id !== ms.default && id !== ms.assigned)) return false;
+    const choice = id === ms.assigned ? "assigned" : "default";
+    const u = orch("/monitor");
+    if (!u) return false;
+    fetch(u, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ choice }) })
+      .then((r) => r.json().then((j) => ({ r, j })))
+      .then(({ r, j }) => {
+        if (!r.ok) throw new Error(j.error_code || ("http_" + r.status));
+        ME.monitor = j.monitor;
+        if (LST.on) { listenStop(); listenStart(); }
+        render();
+      })
+      .catch(() => { MONLOCAL = true; toastErr(T("mon.err_server", "Choix du monitoring non retenu par le serveur : gardé par ce navigateur")); pickMonitor(id); });
+    return true;
+  }
+
+  // ── arrangements: storage ──
+  const ARR = { mine: [], shared: [], canShare: false, loaded: false, edit: null, page: 0, users: null, monAdmin: null, err: null };
+  const arrOffered = (a) => a.for_user == null || a.for_user === ME.user_id;
+  const arrAll = () => ARR.mine.concat(ARR.shared.filter(arrOffered));
+  async function loadArrangements() {
+    const u = orch("/arrangements");
+    if (!u) { ARR.loaded = true; return; }
+    try {
+      const r = await fetch(u, { cache: "no-store" });
+      if (r.ok) { const j = await r.json(); ARR.mine = j.mine || []; ARR.shared = j.shared || []; ARR.canShare = !!j.can_share; }
+    } catch (e) { /* the whole console stays usable */ }
+    ARR.loaded = true;
+  }
+  async function saveArrangements(which, list) {
+    const u = orch("/arrangements");
+    if (!u) return false;
+    try {
+      const r = await fetch(u, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ which, arrangements: list }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { toastErr(T("arr.err." + (j.error_code || "save"), T("arr.err.save", "Répartition non enregistrée"))); return false; }
+      ARR[which] = j.arrangements || [];
+      return true;
+    } catch (e) { toastErr(T("arr.err.save", "Répartition non enregistrée")); return false; }
+  }
+
+  // ── screen choice: « whole console » (default) / « my arrangement » / « my surface's » ──
+  const scrKey = () => "ac_screen_" + VMID;
+  function screenLocal() { try { const v = JSON.parse(localStorage.getItem(scrKey()) || "null"); return v && typeof v === "object" ? v : null; } catch (e) { return null; } }
+  const screenChoice = () => screenLocal() || ME.screen || { mode: "all", arrangement: null };
+  const surfaceArr = () => (ME.screen && ME.screen.surface) || null;
+  async function setScreen(mode, arrangement) {
+    const v = { mode, arrangement: arrangement || null };
+    ARR.page = 0;
+    const local = () => { try { localStorage.setItem(scrKey(), JSON.stringify(v)); } catch (e) { /* private window */ } };
+    if (screenLocal()) { local(); render(); return; }        // « propre à cet écran »
+    const u = orch("/screen");
+    if (!u) { local(); render(); return; }
+    try {
+      const r = await fetch(u, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(v) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok) ME.screen = j.screen;
+      else toastErr(T("arr.err." + (j.error_code || "save"), T("arr.err.screen", "Choix de l'écran non retenu")));
+    } catch (e) { local(); toastErr(T("arr.err.screen_local", "Serveur injoignable : choix gardé par cet écran")); }
+    render();
+  }
+  function activeArrangement() {
+    if (PUBLIC) return null;
+    const s = screenChoice(), all = arrAll();
+    if (s.mode === "surface") { const id = surfaceArr(); return (id && all.find((a) => a.id === id)) || null; }
+    if (s.mode !== "mine") return null;
+    return all.find((a) => a.id === s.arrangement) || all[0] || null;
+  }
+  // the rows layout the active arrangement carries (null = the operator's own layout choice)
+  function arrRowsLayout() {
+    const a = activeArrangement();
+    return a && a.rows_layout ? layAll().find((l) => l.id === a.rows_layout) || null : null;
+  }
+
+  // ── resolution (mirror of console_operator.resolve_arrangement) ──
+  function arrElems() {
+    return [].concat((DOC.strips || []).map((o) => ({ t: "strip", o })), (DOC.buses || []).map((o) => ({ t: "bus", o })),
+      (DOC.vcas || []).map((o) => ({ t: "vca", o })));
+  }
+  const arrKey = (k, id) => k + ":" + id;
+  function arrResolve(a) {
+    const els = arrElems(), by = {};
+    els.forEach((e) => { by[arrKey(e.t, e.o.id)] = e; });
+    const ps = a.page_size || 8;
+    let master = null;
+    if (a.master && a.master.kind === "monitor") { const lb = listenBus(); master = lb ? by[arrKey("bus", lb.id)] || null : null; }
+    else if (a.master) master = by[arrKey(a.master.kind, a.master.id)] || null;
+    const placed = new Set(), pages = [];
+    (a.pages || []).forEach((p, pi) => {
+      const items = (p.items || []).map((it) => by[arrKey(it.kind, it.id)]).filter(Boolean);
+      items.forEach((e) => placed.add(arrKey(e.t, e.o.id)));
+      const n = Math.ceil(items.length / ps);
+      for (let k = 0; k < n; k++) pages.push({ name: p.name || fmt(T("arr.page_n", "Page {n}"), { n: pi + 1 }), part: n > 1 ? k + 1 : null, items: items.slice(k * ps, (k + 1) * ps) });
+    });
+    const mk_ = master ? arrKey(master.t, master.o.id) : null;
+    const rest = els.filter((e) => !placed.has(arrKey(e.t, e.o.id)) && arrKey(e.t, e.o.id) !== mk_);
+    for (let k = 0; k < rest.length; k += ps)
+      pages.push({ name: T("arr.rest", "Reste"), rest: true, part: rest.length > ps ? k / ps + 1 : null, items: rest.slice(k, k + ps) });
+    return { pages, master, unplaced: rest.length };
+  }
+  // what the Console view draws in arrangement mode: the current page, then the master
+  function arrView() {
+    const a = activeArrangement();
+    if (!a || !DOC) return null;
+    const R = arrResolve(a);
+    if (ARR.page >= R.pages.length) ARR.page = Math.max(0, R.pages.length - 1);
+    const pg = R.pages[ARR.page];
+    const list = pg ? pg.items.slice() : [];
+    if (R.master) list.push({ t: R.master.t, o: R.master.o, m: true });
+    return { a, pages: R.pages, list };
+  }
+  const arrPageName = (p) => p.name + (p.part ? " · " + p.part : "");
+  function arrPageBar(bar, AV) {
+    const w = div("ac-arrbar", bar);
+    w.setAttribute("role", "group"); w.setAttribute("aria-label", T("arr.pages", "Pages") + " · " + AV.a.name);
+    const btn = (txt, aria, on, dis, fn) => { const b = document.createElement("button"); b.type = "button";
+      b.className = "ac-arr-pg" + (on ? " on" : ""); b.textContent = txt; b.disabled = !!dis; b.setAttribute("aria-label", aria);
+      if (on) b.setAttribute("aria-current", "page");
+      b.addEventListener("click", fn); w.appendChild(b); };
+    btn("◀", T("arr.prev", "Page précédente"), false, ARR.page <= 0, () => { ARR.page--; render(); });
+    AV.pages.forEach((p, k) => btn(arrPageName(p), arrPageName(p), k === ARR.page, false, () => { ARR.page = k; render(); }));
+    btn("▶", T("arr.next", "Page suivante"), false, ARR.page >= AV.pages.length - 1, () => { ARR.page++; render(); });
+  }
+
+  // ── Affichage tab: what this screen shows ──
+  function renderScreenSettings(host) {
+    const sec = div("ac-mon-sec", host);
+    div("ac-zones-title", sec, esc(T("arr.screen_title", "Vue à l'écran")));
+    const s = screenChoice(), surf = surfaceArr();
+    const row = div("ac-arr-opts", sec);
+    [["all", T("arr.mode_all", "Toute la console")], ["mine", T("arr.mode_mine", "Ma répartition")],
+      ["surface", T("arr.mode_surface", "Celle de ma surface")]].forEach(([k, lab]) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "ac-arr-opt" + (s.mode === k ? " on" : "");
+      b.textContent = lab; b.setAttribute("aria-pressed", s.mode === k ? "true" : "false");
+      b.disabled = PUBLIC || (k === "surface" && !surf) || (k === "mine" && !arrAll().length);
+      if (k === "surface" && !surf) b.title = T("arr.no_surface", "Aucune surface ne vous est rattachée");
+      if (k === "mine" && !arrAll().length) b.title = T("arr.none_yet", "Aucune répartition : créez-en une (onglet Répartitions)");
+      b.addEventListener("click", () => setScreen(k, k === "mine" ? (s.arrangement || (arrAll()[0] || {}).id) : null));
+      row.appendChild(b);
+    });
+    if (s.mode === "mine" && arrAll().length) {
+      const cur = activeArrangement();
+      const sel = mk("select", div("", sec), { label: T("arr.which", "Répartition"), value: cur ? cur.id : "",
+        options: arrAll().map((a) => ({ value: a.id, label: a.name + (ARR.mine.indexOf(a) < 0 ? " · " + T("arr.shared_short", "partagée") : "") })) });
+      sel.on("change", (v) => { if (v) setScreen("mine", v); });
+    }
+    const lr = div("ac-lay-el" + (screenLocal() ? " on" : ""), sec);
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.id = "ac-scr-local"; cb.checked = !!screenLocal();
+    cb.addEventListener("change", () => {
+      try { if (cb.checked) localStorage.setItem(scrKey(), JSON.stringify(screenChoice())); else localStorage.removeItem(scrKey()); } catch (e) { /* private window */ }
+      ARR.page = 0; render();
+    });
+    const lab = document.createElement("label"); lab.htmlFor = cb.id; lab.textContent = T("arr.this_screen", "Propre à cet écran (sinon : mon choix, retrouvé sur tout écran)");
+    lr.appendChild(cb); lr.appendChild(lab);
+  }
+
+  // ── Répartitions tab: mine, the shared ones, the editor ──
+  const ARR_SIZES = [8, 12, 16, 24];
+  function arrNew() { return { id: rid("r"), name: T("arr.new_name", "Ma répartition"), page_size: 8, pages: [{ name: null, items: [] }], rows_layout: null, master: null, for_user: null }; }
+  function arrElemLabel(it) {
+    const e = arrElems().find((x) => x.t === it.kind && x.o.id === it.id);
+    if (!e) return it.id + " · " + T("arr.gone", "absent");
+    return (e.o.label || e.o.id) + (e.t === "vca" ? " · VCA" : e.t === "bus" ? " · " + busKindLabel(e.o.kind) : "");
+  }
+  function renderArrangementsTab(host) {
+    if (ARR.edit) { renderArrEditor(host); return; }
+    const sec = div("ac-mon-sec", host);
+    div("ac-zones-title", sec, esc(T("arr.title", "Répartitions")));
+    div("ac-zones-note", sec, esc(T("arr.note", "Une répartition présente les tranches, bus et VCA dans l'ordre voulu, par pages. Ce qui n'est rangé nulle part tombe dans la page « Reste ». Le choix de la vue se fait dans l'onglet Affichage.")));
+    const cur = activeArrangement();
+    const group = (title, arr, which) => {
+      div("ac-sec", sec, esc(title));
+      if (!arr.length) { div("ac-zones-note", sec, esc(T("arr.empty", "Aucune."))); return; }
+      arr.forEach((a) => {
+        const line = div("ac-arr-line", sec);
+        const n = (a.pages || []).reduce((t, p) => t + (p.items || []).length, 0);
+        div("ac-lay-item" + (cur && cur.id === a.id ? " sel" : ""), line, '<span class="ac-lay-name">' + esc(a.name) + '</span><span class="ac-lay-desc">'
+          + esc(fmt(T("arr.desc", "{p} page(s) de {s} · {n} élément(s)"), { p: (a.pages || []).length, s: a.page_size, n })) + "</span>");
+        cfgBtn(line, T("arr.use", "Afficher"), () => setScreen("mine", a.id), "ok");
+        if (which === "mine" || ARR.canShare) cfgBtn(line, T("arr.edit", "Modifier"), () => { ARR.edit = { which, arr: clone(a), dirty: false }; render(); });
+        else cfgBtn(line, T("arr.copy_mine", "Copier dans les miennes"), () => { ARR.edit = { which: "mine", arr: Object.assign(clone(a), { id: rid("r"), for_user: null }), dirty: true }; render(); });
+      });
+    };
+    group(T("arr.mine", "Mes répartitions"), ARR.mine, "mine");
+    group(T("arr.shared", "Partagées"), ARR.canShare ? ARR.shared : ARR.shared.filter(arrOffered), "shared");
+    if (!PUBLIC) cfgBtn(div("ac-mon-row", sec), "+ " + T("arr.create", "Nouvelle répartition"), () => { ARR.edit = { which: "mine", arr: arrNew(), dirty: true }; render(); }, "ok");
+  }
+  function renderArrEditor(host) {
+    const E = ARR.edit, A = E.arr;
+    const box = div("ac-mon-sec ac-arr-ed", host);
+    const head = div("ac-frow ac-frow--wrap", box);
+    div("ac-zones-title", head, esc(T("arr.editor", "Répartition")) + (E.which === "shared" ? " · " + esc(T("arr.shared_short", "partagée")) : ""));
+    const dirty = () => { E.dirty = true; };
+    // name, page size, rows layout, master
+    const top = div("ac-frow ac-frow--wrap", box);
+    const nm = document.createElement("input"); nm.type = "text"; nm.maxLength = 60; nm.className = "ac-zinput"; nm.value = A.name || "";
+    nm.placeholder = T("arr.name", "Nom"); nm.setAttribute("aria-label", T("arr.name", "Nom"));
+    nm.addEventListener("input", () => { A.name = nm.value; dirty(); });
+    div("", top).appendChild(nm);
+    const sz = mk("buttons", div("", top), { label: T("arr.page_size", "Tranches par page"), value: String(A.page_size),
+      options: ARR_SIZES.concat(ARR_SIZES.indexOf(A.page_size) < 0 ? [A.page_size] : []).map((n) => ({ value: String(n), label: String(n) })) });
+    sz.on("change", (v) => { if (v) { A.page_size = parseInt(v, 10) || 8; dirty(); render(); } });
+    const rl = mk("select", div("", top), { label: T("arr.rows_layout", "Disposition des rangées"), value: A.rows_layout || "",
+      options: [{ value: "", label: T("arr.rows_mine", "— celle de l'opérateur") }].concat(layAll().map((l) => ({ value: l.id, label: layName(l) }))) });
+    rl.on("change", (v) => { A.rows_layout = v || null; dirty(); });
+    const elOpts = arrElems().map((e) => ({ value: arrKey(e.t, e.o.id), label: arrElemLabel({ kind: e.t, id: e.o.id }) }));
+    const mv = !A.master ? "" : A.master.kind === "monitor" ? "monitor" : arrKey(A.master.kind, A.master.id);
+    const ms = mk("select", div("", top), { label: T("arr.master", "Master (fader fixe)"), value: mv,
+      options: [{ value: "", label: T("arr.master_none", "— aucun") }, { value: "monitor", label: T("arr.master_monitor", "Mon monitoring") }].concat(elOpts) });
+    ms.on("change", (v) => { if (!v) A.master = null; else if (v === "monitor") A.master = { kind: "monitor", id: null };
+      else { const i = v.indexOf(":"); A.master = { kind: v.slice(0, i), id: v.slice(i + 1) }; } dirty(); });
+    // pages
+    const small = (host_, txt, aria, fn, dis) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-fiche-btn";
+      b.textContent = txt; b.setAttribute("aria-label", aria); b.title = aria; b.disabled = !!dis; b.addEventListener("click", fn); host_.appendChild(b); return b; };
+    const pagesBox = div("ac-arr-pages", box);
+    A.pages.forEach((p, pi) => {
+      const pg = div("ac-arr-page", pagesBox);
+      const ph = div("ac-frow ac-frow--wrap", pg);
+      const pn = document.createElement("input"); pn.type = "text"; pn.maxLength = 40; pn.className = "ac-zinput"; pn.value = p.name || "";
+      pn.placeholder = fmt(T("arr.page_n", "Page {n}"), { n: pi + 1 }); pn.setAttribute("aria-label", T("arr.page_name", "Nom de la page"));
+      pn.addEventListener("input", () => { p.name = pn.value.trim() || null; dirty(); });
+      ph.appendChild(pn);
+      if (p.items.length > A.page_size) div("ac-lay-warn", ph, esc(fmt(T("arr.overflow", "{n} éléments : la page sera coupée en {k}"), { n: p.items.length, k: Math.ceil(p.items.length / A.page_size) })));
+      small(ph, "▲", T("arr.page_up", "Monter la page"), () => { A.pages.splice(pi - 1, 0, A.pages.splice(pi, 1)[0]); dirty(); render(); }, pi === 0);
+      small(ph, "▼", T("arr.page_down", "Descendre la page"), () => { A.pages.splice(pi + 1, 0, A.pages.splice(pi, 1)[0]); dirty(); render(); }, pi === A.pages.length - 1);
+      small(ph, "✕", T("arr.page_remove", "Retirer la page (ses éléments vont dans « Reste »)"), () => { A.pages.splice(pi, 1); dirty(); render(); });
+      const chips = div("ac-arr-chips", pg);
+      p.items.forEach((it, k) => {
+        const c = div("ac-arr-chip" + (canOperate(it.id) ? "" : " ac-st--dim"), chips);
+        div("ac-arr-chip-n", c, esc(arrElemLabel(it)));
+        if (!canOperate(it.id)) c.title = T("arr.out_of_zone", "Hors de vos zones : visible, pas pilotable");
+        small(c, "◀", T("arr.left", "Avancer"), () => { p.items.splice(k - 1, 0, p.items.splice(k, 1)[0]); dirty(); render(); }, k === 0);
+        small(c, "▶", T("arr.right", "Reculer"), () => { p.items.splice(k + 1, 0, p.items.splice(k, 1)[0]); dirty(); render(); }, k === p.items.length - 1);
+        small(c, "✕", T("arr.remove", "Retirer"), () => { p.items.splice(k, 1); dirty(); render(); });
+      });
+      const have = new Set(p.items.map((it) => arrKey(it.kind, it.id)));
+      const avail = elOpts.filter((o) => !have.has(o.value));
+      if (avail.length) {
+        const ad = mk("select", div("ac-arr-add", pg), { label: T("arr.add", "Ajouter à la page"), value: "",
+          options: [{ value: "", label: "+ …" }].concat(avail) });
+        ad.on("change", (v) => { if (!v) return; const i = v.indexOf(":"); p.items.push({ kind: v.slice(0, i), id: v.slice(i + 1) }); dirty(); render(); });
+      }
+    });
+    cfgBtn(div("ac-mon-row", box), "+ " + T("arr.add_page", "Page"), () => { A.pages.push({ name: null, items: [] }); dirty(); render(); }, "ok");
+    const R = arrResolve(A);
+    div("ac-zones-note", box, esc(fmt(T("arr.rest_note", "Page « Reste » automatique : {n} élément(s) rangé(s) nulle part."), { n: R.unplaced })));
+    // actions
+    const acts = div("ac-lay-acts", box);
+    const canWrite = E.which === "mine" || ARR.canShare;
+    const inList = () => ARR[E.which].some((x) => x.id === A.id);
+    if (canWrite) cfgBtn(acts, T("arr.save", "Enregistrer"), async () => {
+      if (!(A.name || "").trim()) { toastErr(T("arr.err.no_name", "Donnez un nom à la répartition")); return; }
+      const list = clone(ARR[E.which]), i = list.findIndex((x) => x.id === A.id);
+      if (i >= 0) list[i] = A; else list.push(A);
+      if (await saveArrangements(E.which, list)) { E.dirty = false; render(); }
+    }, "ok");
+    if (E.which === "mine" && ARR.canShare) cfgBtn(acts, T("arr.share", "Partager à tous"), async () => {
+      const c = Object.assign(clone(A), { id: rid("r"), for_user: null });
+      if (await saveArrangements("shared", ARR.shared.concat([c]))) { toastOk(T("arr.shared_ok", "Répartition partagée")); render(); }
+    });
+    if (E.which === "shared") cfgBtn(acts, T("arr.copy_mine", "Copier dans les miennes"), async () => {
+      const c = Object.assign(clone(A), { id: rid("r"), for_user: null });
+      if (await saveArrangements("mine", ARR.mine.concat([c]))) { ARR.edit = { which: "mine", arr: c, dirty: false }; render(); }
+    });
+    if (canWrite && inList()) cfgBtn(acts, T("arr.delete", "Supprimer"), async () => {
+      if (await saveArrangements(E.which, ARR[E.which].filter((x) => x.id !== A.id))) { ARR.edit = null; render(); }
+    }, "danger");
+    cfgBtn(acts, E.dirty ? T("arr.close_discard", "Fermer sans enregistrer") : T("close", "Fermer"), () => { ARR.edit = null; render(); });
+  }
+  const toastOk = (m) => TOAST(m, "success");
+
+  // ── Opérateurs tab (admin, `settings.edit`; hidden for the others) ──
+  async function loadOperatorData() {
+    const u = orch("/monitors");
+    if (!u) return;
+    ARR.err = null;
+    try {
+      const r = await fetch(u, { cache: "no-store" });
+      if (r.status === 403) ARR.err = "forbidden"; else if (!r.ok) ARR.err = "http_" + r.status; else ARR.monAdmin = await r.json();
+      if (!ARR.users) { const g = await fetch("/api/user-groups", { cache: "no-store" }); if (g.ok) ARR.users = (await g.json()).users || []; }
+    } catch (e) { ARR.err = "network"; }
+  }
+  async function monAdminPut(body) {
+    const u = orch("/monitors");
+    if (!u) return;
+    try {
+      const r = await fetch(u, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) toastErr(T("arr.err." + (j.error_code || "save"), T("mon.err_assign", "Attribution refusée")));
+      else ARR.monAdmin = j;
+    } catch (e) { toastErr(T("mon.err_assign", "Attribution refusée")); }
+    await fetchMe(); render();
+  }
+  function renderOperatorsTab(host) {
+    if (!ARR.monAdmin && !ARR.err) { loadOperatorData().then(() => { if (alive && VIEW === "settings") render(); }); div("ac-zones-note", host, esc(T("loading", "Chargement…"))); return; }
+    const sec = div("ac-mon-sec", host);
+    div("ac-zones-title", sec, esc(T("ops.monitors", "Monitoring des opérateurs")));
+    div("ac-zones-note", sec, esc(T("ops.monitors_note", "Chaque opérateur bascule entre le monitoring qui lui est attribué et celui de la console, rien d'autre. Sa surface le suit.")));
+    if (ARR.err) { div("ac-zgrants-err", sec, esc(ARR.err === "forbidden" ? fmt(T("err.perm", "Droit manquant : {p}"), { p: "settings.edit" }) : T("err.grants", "Attributions indisponibles"))); return; }
+    const M = ARR.monAdmin, ls = M.listens || [];
+    if (!ls.length) { div("ac-zones-note", sec, esc(T("mon.no_listen", "Aucun bus d'écoute dans cette console (kind « listen »)."))); }
+    else {
+      const d = mk("select", div("ac-mon-row", sec), { label: T("ops.default", "Monitoring de la console (par défaut)"), value: M.default || "",
+        options: [{ value: "", label: T("ops.default_first", "— le premier") + " · " + (ls[0].label || ls[0].id) }].concat(ls.map((b) => ({ value: b.id, label: b.label || b.id }))) });
+      d.on("change", (v) => monAdminPut({ default: v || null }));
+      (ARR.users || []).forEach((usr) => {
+        const r = div("ac-arr-line", sec);
+        div("ac-arr-chip-n", r, esc(usr.label || ("#" + usr.id)));
+        const s = mk("select", div("", r), { label: T("ops.assigned", "Monitoring attribué"), value: (M.assigned || {})[String(usr.id)] || "",
+          options: [{ value: "", label: T("ops.none", "— aucun (celui de la console)") }].concat(ls.map((b) => ({ value: b.id, label: b.label || b.id }))) });
+        s.on("change", (v) => monAdminPut({ user_id: usr.id, bus: v || null }));
+      });
+      if (!ARR.users) div("ac-zones-note", sec, esc(T("ops.no_users", "Liste des utilisateurs indisponible")));
+    }
+    // shared arrangements, per operator
+    const sh = div("ac-mon-sec", host);
+    div("ac-zones-title", sh, esc(T("ops.arrangements", "Répartitions partagées")));
+    if (!ARR.canShare) { div("ac-zones-note", sh, esc(fmt(T("err.perm", "Droit manquant : {p}"), { p: "console.build" }))); return; }
+    if (!ARR.shared.length) div("ac-zones-note", sh, esc(T("ops.no_shared", "Aucune répartition partagée : partagez-en une depuis l'onglet Répartitions.")));
+    ARR.shared.forEach((a) => {
+      const r = div("ac-arr-line", sh);
+      div("ac-arr-chip-n", r, esc(a.name));
+      const s = mk("select", div("", r), { label: T("ops.for", "Proposée à"), value: a.for_user == null ? "" : String(a.for_user),
+        options: [{ value: "", label: T("ops.for_all", "Tous les opérateurs") }].concat((ARR.users || []).map((u) => ({ value: String(u.id), label: u.label || ("#" + u.id) }))) });
+      s.on("change", (v) => { const list = clone(ARR.shared); const x = list.find((y) => y.id === a.id); if (!x) return;
+        x.for_user = v === "" ? null : parseInt(v, 10); saveArrangements("shared", list).then(() => render()); });
+    });
+  }
+
   // ═══ Monitoring panel (button in the top bar) ═════════════════════════════════════════════════
   const PFL_KINDS = ["group", "master", "aux", "matrix"];
   // Page RÉGLAGES de la console : des onglets, Monitoring en premier ; les préférences de l'opérateur viendront s'y
@@ -6019,7 +6381,10 @@
     div("ac-cfgp-title", head, esc(T("cfgp.title", "Réglages de la console")));
     const tabs = div("ac-cfgp-tabs", page);
     tabs.setAttribute("role", "tablist");
-    [["monitor", T("cfgp.monitor", "Monitoring")], ["display", T("cfgp.display", "Affichage")]].forEach(([k, lab]) => {
+    // Répartitions: every operator; Opérateurs: admin only, HIDDEN for the others (plan validated 2026-10-17)
+    if (CFGP.tab === "operators" && !ME.can_assign) CFGP.tab = "monitor";
+    [["monitor", T("cfgp.monitor", "Monitoring")], ["display", T("cfgp.display", "Affichage")],
+      ["arrangements", T("cfgp.arrangements", "Répartitions")]].concat(ME.can_assign ? [["operators", T("cfgp.operators", "Opérateurs")]] : []).forEach(([k, lab]) => {
       const t = document.createElement("button");
       t.type = "button"; t.className = "ac-cfgp-tab" + (CFGP.tab === k ? " on" : ""); t.setAttribute("role", "tab");
       t.setAttribute("aria-selected", CFGP.tab === k ? "true" : "false"); t.textContent = lab;
@@ -6028,9 +6393,12 @@
     });
     SETHOST = div("ac-cfgp-body", page);
     if (CFGP.tab === "display") { renderDisplaySettings(SETHOST); SETHOST = null; }
+    else if (CFGP.tab === "arrangements") { renderArrangementsTab(SETHOST); SETHOST = null; }
+    else if (CFGP.tab === "operators") { renderOperatorsTab(SETHOST); SETHOST = null; }
   }
   // Onglet Affichage : préférences de l'opérateur, retenues par navigateur.
   function renderDisplaySettings(host) {
+    renderScreenSettings(host);              // vue à l'écran (ARRANGEMENTS)
     const sec = div("ac-mon-sec", host);
     div("ac-zones-title", sec, esc(T("clip.set_title", "Témoin de saturation")));
     div("ac-zones-note", sec, esc(T("clip.set_note", "Une crête à 0 dBFS ou plus allume l'alerte CLIP de la barre du haut et le témoin du vu-mètre concerné.")));
@@ -6056,12 +6424,13 @@
     div("ac-zones-title", L, esc(T("mon.listen", "Écoute")) + (lb ? " · " + esc(lb.label || lb.id) : ""));
     if (!lb) div("ac-zones-note", L, esc(T("mon.no_listen", "Aucun bus d'écoute dans cette console (kind « listen »).")));
     if (lb && !PUBLIC) {                       // which monitoring: the default one, or one of my own
-      const ls = listens(), g0 = div("ac-mon-row", L);
+      const ls = monOptions(listens()), g0 = div("ac-mon-row", L);
       const ps = mk("select", div("", g0), { label: T("mon.which", "Monitoring"), value: lb.id,
-        options: ls.map((b, k) => ({ value: b.id, label: (b.label || b.id) + (k === 0 ? " · " + T("mon.default", "par défaut") : "") })) });
+        options: ls.map((b, k) => ({ value: b.id, label: (b.label || b.id) + (monIsDefault(b, k) ? " · " + T("mon.default", "par défaut")
+          : monServer() ? " · " + T("mon.assigned", "attribué") : "") })) });
       ps.on("change", (v) => { if (v && v !== lb.id) pickMonitor(v); });
       cfgBtn(g0, "+ " + T("mon.create_mine", "Créer le mien"), addMonitor, "ok");
-      if (ls[0] && lb.id !== ls[0].id) cfgBtn(g0, T("mon.remove", "Supprimer ce monitoring"), () => { const id = lb.id;
+      if (listens()[0] && lb.id !== listens()[0].id) cfgBtn(g0, T("mon.remove", "Supprimer ce monitoring"), () => { const id = lb.id;
         editStructure((nd) => { nd.buses = nd.buses.filter((b) => b.id !== id); prunePatch(nd); MYMON = ""; }); }, "danger");
     }
     if (lb && !PUBLIC) {
@@ -6334,6 +6703,8 @@
     fetchMe();
     ttsCheck();
     loadLayouts().then(() => { if (alive) render(); });
+    ARR.edit = null; ARR.page = 0; ARR.monAdmin = null; ARR.users = null; MONLOCAL = false;
+    loadArrangements().then(() => { if (alive && activeArrangement()) render(); });
     loadSelections().then(() => { if (alive && MULTI.on) render(); });
     window.addEventListener("resize", onResize);
     fwOpen();
