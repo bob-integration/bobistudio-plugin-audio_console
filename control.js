@@ -2516,13 +2516,17 @@
         : (i.error ? T("plug.err." + i.error, PLUG_ERR[i.error] || i.error) + (i.errmsg ? " — " + i.errmsg : "")
                    : T("plug.loading_one", "Chargement du plugin…"));
       const L = i.latency_measured >= 0 ? i.latency_measured : i.latency_declared;
-      want = i.latency_mismatch ? L : null;
+      want = i.latency_mismatch && !i.latency_too_long ? L : null;
       lat.firstChild && lat.firstChild.nodeType === 3 && lat.removeChild(lat.firstChild);
-      lat.insertBefore(document.createTextNode(i.latency_mismatch
+      lat.insertBefore(document.createTextNode(i.latency_too_long
+        ? fmt(T("plug.lat_too_long", "Latence du plugin : {n} échantillons, au-delà de ce que la console compense ({max}). Ce plugin ne peut pas être calé : à éviter à l'antenne. "), { n: L, max: i.latency_max })
+        : i.latency_mismatch
         ? fmt(T("plug.lat_mismatch", "Latence du plugin : {n} échantillons, la console en compense {c}. "), { n: L, c: i.latency_doc })
+        : i.latency_unverified
+        ? T("plug.lat_unverified", "Latence non vérifiée : le plugin n'a pas répondu à l'impulsion de contrôle et n'en déclare aucune. ")
         : (i.latency_doc ? fmt(T("plug.lat_ok", "Latence compensée : {n} échantillons. "), { n: i.latency_doc }) : "")), comp);
-      lat.classList.toggle("warn", !!i.latency_mismatch);
-      comp.hidden = !i.latency_mismatch || !canBuild();
+      lat.classList.toggle("warn", !!(i.latency_mismatch || i.latency_too_long || i.latency_unverified));
+      comp.hidden = want == null || !canBuild();
     });
     const ctl = div("ac-frow ac-frow--wrap ac-plug-params", s);
     const loadParams = (tries) => getJSON("/plugins/params?id=" + encodeURIComponent(m.id)).then((r) => {

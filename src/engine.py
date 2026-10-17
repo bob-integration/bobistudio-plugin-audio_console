@@ -976,7 +976,8 @@ class Plan:
         eid, p, nch, B = el["id"], el["params"], cur.nch, self.B
         L = int(p.get("latency_samples") or 0)
         host = self._plugin_host(eid, p, nch)
-        self._plugin_meta[eid] = {"path": key, "uri": p.get("uri") or "", "latency_doc": L}
+        self._plugin_meta[eid] = {"path": key, "uri": p.get("uri") or "", "latency_doc": L,
+                                  "latency_max": int(self.lib["modules"]["plugin"]["params"]["latency_samples"]["max"])}
 
         def refresh():
             if host is not None:
@@ -1010,6 +1011,12 @@ class Plan:
             i.update(m)
             lat = i.get("latency_measured") if (i.get("latency_measured") or -1) >= 0 else i.get("latency_declared")
             i["latency_mismatch"] = bool(i.get("ready")) and lat is not None and lat >= 0 and lat != m["latency_doc"]
+            # au-delà de ce que le document compense (latency_samples.max, la fenêtre de mesure de l'hôte aussi) :
+            # « Compenser » échouerait à la validation — l'interface le dit au lieu de le proposer
+            i["latency_too_long"] = bool(i.get("ready")) and lat is not None and lat > m["latency_max"]
+            # l'impulsion de la qualification n'a rien rendu dans la fenêtre (porte, plugin muet, latence > max)
+            # et le plugin ne déclare rien : le calage n'est PAS vérifié — dit, jamais tu
+            i["latency_unverified"] = bool(i.get("ready")) and i.get("latency_measured") == -1 and not i.get("latency_declared")
             out[eid] = i
         return out
 
