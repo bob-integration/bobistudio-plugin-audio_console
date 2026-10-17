@@ -3017,6 +3017,7 @@
       if (o.input_b) bindParam("knob", div("", g), knobOpts(SP_IN_GAIN, { label: T("fiche.gain_b", "Gain B") }), base + ".input_b.gain_db", SP_IN_GAIN).el.title = srcText(o.input_b);
       const tr = elOf(o, "trim");
       if (tr) bindParam("knob", div("", g), knobOpts(SP_TRIM, { label: T("el.trim", "Trim") }), base + ".chain." + tr.id + ".params.gain_db", SP_TRIM);
+      tmBar(s, it, base, tr);                                // TOOL MEMORIES / CLIPBOARD
       if (o.gen) { const gs = div("ac-fsub", s); genControls(gs, base); }
     }
     eqPairs(eqs).forEach(([m, fl], i, all) => ficheEq(section("eq", all.length > 1 ? fmt(T("fiche.eq_n", "Filtre · égaliseur {n}"), { n: i + 1 })
@@ -3077,6 +3078,7 @@
     const r0 = div("ac-frow", s);
     if (f) chipOf(r0, it, base, f, "eq");
     if (m) chipOf(r0, it, base, m, "eq");
+    tmBar(s, it, base, f); tmBar(s, it, base, m);           // TOOL MEMORIES / CLIPBOARD
     const W = 360, H = 150;
     const box = div("ac-eq-box", s);
     const bands = (m ? BANDS : []).concat(f ? ["hpf"] : []);
@@ -3191,6 +3193,7 @@
     const path = base + ".chain." + m.id;
     const head = div("ac-frow ac-frow--wrap", s);
     chipOf(head, it, base, m, "plug");
+    tmBar(s, it, base, m);                                   // TOOL MEMORIES / CLIPBOARD
     const st = div("ac-plug-state", s), lat = div("ac-plug-lat", s);
     const comp = document.createElement("button"); comp.type = "button"; comp.className = "ac-fiche-btn"; comp.hidden = true;
     comp.textContent = T("plug.compensate", "Compenser");
@@ -3259,6 +3262,7 @@
     const o = it.o, path = base + ".chain." + m.id;
     const r0 = div("ac-frow", s);
     chipOf(r0, it, base, m, "dyn");
+    tmBar(s, it, base, m);                                   // TOOL MEMORIES / CLIPBOARD
     const row = div("ac-dyn-row", s);
     const cv = div("ac-dyn-curve", row);
     const draw = () => { const cur = getAt(DOC, path); if (cur) cv.innerHTML = dynSvg(m.type, cur.params || {}, 150); };
@@ -4846,6 +4850,7 @@
     div("ac-sec", sr, esc(T("cfg.short", "Court")));
     cfgText(sr, s.short, T("cfg.short_aria", "Nom court"), (v) => editItem("strips", s.id, (x) => { x.short = v; }),
       { empty: true, placeholder: shortOf(Object.assign({}, s, { short: "" })), max: 12, cls: "ac-cfg-short" });
+    tmColorRow(main, "strips", s);                           // COLOR
     const wd = mk("buttons", div("", main), { label: T("cfg.width", "Largeur"), options: WIDTH_OPTS(), value: s.width });
     wd.on("change", (v) => { v = Number(v); if (v && v !== s.width) editItem("strips", s.id, (x) => setWidth(x, v)); });
     const al = mk("select", div("", main), { label: T("align.label", "Calage"), options: alignOpts(), value: s.align || (alignGroups()[0] || {}).id });
@@ -5565,6 +5570,7 @@
   }
   function busCard(host, b, i, n) {
     const c = div("ac-card ac-card--bus", host);
+    c.dataset.id = b.id;                                     // COLOR (tmColorDecorate)
     const h = div("ac-card-head", c);
     div("ac-cfg-kind", h, esc(busKindLabel(b.kind)));
     div("ac-zid", h, esc(b.id));
@@ -5575,6 +5581,7 @@
     div("ac-sec", sr, esc(T("cfg.short", "Court")));
     cfgText(sr, b.short, T("cfg.short_aria", "Nom court"), (v) => editItem("buses", b.id, (x) => { x.short = v; }),
       { empty: true, placeholder: shortOf(Object.assign({}, b, { short: "" })), max: 12, cls: "ac-cfg-short" });
+    tmColorRow(main, "buses", b);                            // COLOR
     if (b.kind !== "mixminus") {
       const wd = mk("buttons", div("", main), { label: T("cfg.width", "Largeur"), options: WIDTH_OPTS(), value: b.width });
       wd.on("change", (v) => { v = Number(v); if (v && v !== b.width) editItem("buses", b.id, (x) => { x.width = v; }); });
@@ -6668,6 +6675,7 @@
   // ═══ Data flow: state poll + document sync ═══════════════════════════════════════════════════
   let startShown = false;
   function syncAll() {
+    tmColorDecorate();                               // TOOL MEMORIES / CLIPBOARD / COLOR
     SYNC.forEach((f) => { try { f(); } catch (e) { /* control gone */ } });
     TEXTS.forEach((f) => { try { f(); } catch (e) { /* node gone */ } });
   }
@@ -7239,6 +7247,316 @@
     });
   }
   // ═══ end SHOWS ════════════════════════════════════════════════════════════════════════════════
+  // ═══ TOOL MEMORIES / CLIPBOARD / COLOR (2026-10-17, docs/chantiers/CONSOLE_MEMOIRES.md, lot 2) ════════════════════
+  // From the tool itself (fiche or tool pop-up): « Mémoires… » (recall from the common library or mine, store, rename,
+  // delete), « Copier », « Coller » — onto this tool and, chosen with 44 px chips, onto the same tool of other strips.
+  // Libraries and clipboard live in the ORCHESTRATOR (/api/console-tools, app/console_tools.py: they follow the operator
+  // across consoles); the console applies hot (POST /tools/apply, zone-filtered like any setting). When source and target
+  // differ in shape, a dry run comes FIRST and the page says what will pass, stay and be dropped; the operator confirms in
+  // place. Strip / bus colour: a closed palette of names, drawn with the theme-invariant --ident-* tokens (base.css).
+  // Not on a public page: the orchestrator API is not behind the plugin proxy.
+  const TM = { open: null, mode: null, ctx: null, box: null, lists: {}, clip: undefined, form: null, edit: null,
+    targets: [], report: null, busy: false };
+  const TM_FAMILY = { filter: "filter", eq4: "eq", comp: "dyn", gate: "dyn", duck: "dyn", limiter: "dyn", delay: "delay",
+    gain: "gain", trim: "gain", plugin: "plugin" };
+  const TM_COLORS = ["red", "orange", "yellow", "green", "cyan", "blue", "violet", "pink", "gray"];
+  const TM_COLOR_LABEL = (c) => T("tm.color." + c, ({ none: "Aucune", red: "Rouge", orange: "Orange", yellow: "Jaune", green: "Vert",
+    cyan: "Cyan", blue: "Bleu", violet: "Violet", pink: "Rose", gray: "Gris" })[c] || c);
+  const tmApi = (p) => (BASE ? null : "/api/console-tools" + p);
+  function tmToolOf(e) {
+    if (!e) return null;
+    if (e.kind === "module" && TM_FAMILY[e.type]) return { type: e.type, uri: e.type === "plugin" ? ((e.params || {}).uri || "") : null };
+    if (e.kind === "trim") return { type: "trim", uri: null };
+    return null;
+  }
+  const tmKey = (t) => (t.type === "plugin" ? "plugin:" + t.uri : t.type);
+  const tmToolLabel = (t) => (!t ? "" : t.type === "plugin" ? pluginName(t.uri) : t.type === "trim" ? FIXED_LABEL("trim") : MOD_LABEL(t.type));
+  function tmParam(rel) {
+    const m = /^b(\d)\.(.+)$/.exec(rel);
+    if (m) return "B" + m[1] + " " + specLabel({ k: m[2] });
+    return rel === "state" ? T("tm.plugin_state", "état interne") : specLabel({ k: rel });
+  }
+  function tmTargetName(path) {
+    const parts = path.split("."), it = findItem(parts[1]);
+    const e = it && getAt(DOC, path);
+    return (it ? (it.o.label || it.o.id) : parts[1]) + (e ? " · " + tmToolLabel(tmToolOf(e)) : "");
+  }
+  async function tmFetch(p, method, body) {
+    const u = tmApi(p);
+    if (!u) return { ok: false, status: 0, body: { error: "public" } };
+    let r;
+    try {
+      r = await fetch(u, { method: method || "GET", headers: body ? { "Content-Type": "application/json" } : {},
+        body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
+    } catch (e) { return { ok: false, status: 0, body: { error: "unreachable" } }; }
+    let b = null;
+    try { b = await r.json(); } catch (e) { b = { error: "http_" + r.status }; }
+    return { ok: r.ok, status: r.status, body: b || {} };
+  }
+  function tmErrText(b) {
+    const c = (b && (b.error_code || b.error)) || "other", p = Object.assign({}, b || {}, (b && b.params) || {});
+    return fmt(T("tm.err." + c, T("tm.err.other", "Refusé ({c})")), { c, max: p.max || p.max_len, name: p.name, p: p.missing_permission });
+  }
+  // The bar under a tool's chip: three 44 px buttons, and the panel of THIS tool when it is the open one.
+  function tmBar(host, it, base, el) {
+    if (PUBLIC || WIN || !el || !tmToolOf(el)) return;
+    const path = base + ".chain." + el.id, dis = !canOperate(it.o.id);
+    const bar = div("ac-tm-bar", host);
+    const btn = (txt, fn, off, pressed) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-fiche-btn ac-fiche-btn--wide";
+      b.textContent = txt; b.disabled = !!off; if (pressed !== undefined) b.setAttribute("aria-pressed", pressed ? "true" : "false");
+      b.addEventListener("click", fn); bar.appendChild(b); return b; };
+    const open = TM.open === path;
+    btn(T("tm.memories", "Mémoires…"), () => tmToggle(path, "mem", it, base, el), false, open && TM.mode === "mem");
+    btn(T("tm.copy", "Copier"), () => tmCopy(path));
+    btn(T("tm.paste", "Coller"), () => tmToggle(path, "paste", it, base, el), dis, open && TM.mode === "paste");
+    const box = div("ac-tm-box", host);
+    box.hidden = true;
+    if (open) { TM.box = box; TM.ctx = { it, base, el, path }; tmDraw(); }
+  }
+  function tmToggle(path, mode, it, base, el) {
+    if (TM.open === path && TM.mode === mode) { TM.open = null; TM.report = null; render(); return; }
+    TM.open = path; TM.mode = mode; TM.report = null; TM.form = null; TM.edit = null; TM.targets = [path];
+    TM.ctx = { it, base, el, path };
+    if (mode === "mem") tmLoad(tmKey(tmToolOf(el)));
+    else tmLoadClip();
+    if (POP && TOOL.cur) toolBuild(); else render();
+  }
+  async function tmLoad(key) {
+    const r = await tmFetch("/" + VMID + "/memories?key=" + encodeURIComponent(key));
+    TM.lists[key] = r.ok ? r.body : { error: r.body, shared: [], mine: [] };
+    tmDraw();
+  }
+  async function tmLoadClip() {
+    const r = await tmFetch("/clipboard");
+    TM.clip = r.ok ? (r.body.clipboard || null) : null;
+    tmDraw();
+  }
+  async function tmCopy(path) {
+    const r = await tmFetch("/" + VMID + "/copy", "POST", { element: path });
+    if (!r.ok) { toastErr(tmErrText(r.body)); return; }
+    TM.clip = r.body.clipboard;
+    TOAST(fmt(T("tm.copied", "Copié : {what} (presse-papier personnel, toutes consoles)"), { what: tmTargetName(path) }));
+    tmDraw();
+  }
+  function tmDraw() {
+    const box = TM.box, c = TM.ctx;
+    if (!box || !box.isConnected || !c || TM.open !== c.path) return;
+    box.innerHTML = ""; box.hidden = false;
+    const tool = tmToolOf(c.el);
+    if (TM.report) tmReport(box);
+    else if (TM.mode === "mem") tmMemPanel(box, c, tool);
+    else tmPastePanel(box, c, tool);
+  }
+  // « Apply on »: this tool, and the same family of tool on the strips / buses this operator may touch.
+  function tmTargets(host, c, family) {
+    const opts = [];
+    itemsOf().forEach((x) => {
+      if (!canOperate(x.o.id)) return;
+      (x.o.chain || []).forEach((e) => {
+        const t = tmToolOf(e);
+        if (t && TM_FAMILY[t.type] === family) opts.push({ value: baseOf(x) + ".chain." + e.id, label: (x.o.short || x.o.label || x.o.id) + " · " + tmToolLabel(t) });
+      });
+    });
+    if (opts.length < 2) return;
+    TM.targets = TM.targets.filter((p) => opts.some((o) => o.value === p));
+    if (!TM.targets.length) TM.targets = [c.path];
+    const sel = mk("buttons", div("ac-tm-targets", host), { multiple: true, label: T("tm.targets", "Appliquer sur"), options: opts, value: TM.targets });
+    sel.on("change", (v) => { TM.targets = v.length ? v : [c.path]; });
+  }
+  function tmMemPanel(box, c, tool) {
+    const key = tmKey(tool), L = TM.lists[key];
+    div("ac-tm-title", box, esc(fmt(T("tm.mem_title", "Mémoires · {t}"), { t: tmToolLabel(tool) })));
+    if (!L) { div("ac-scn-note", box, esc(T("tm.loading", "Chargement…"))); return; }
+    if (L.error) div("ac-scn-rep-l", box, esc(tmErrText(L.error)));
+    [["shared", T("tm.shared", "Commune (toutes les consoles)")], ["mine", T("tm.mine", "Les miennes (me suivent sur toutes les consoles)")]].forEach(([w, lab]) => {
+      const sec = div("ac-tm-lib", box);
+      div("ac-fsec-k", sec, esc(lab));
+      const list = L[w] || [];
+      if (!list.length) div("ac-scn-note", sec, esc(T("tm.empty", "Aucune mémoire pour cet outil.")));
+      list.forEach((x) => tmMemRow(sec, c, x, w === "mine" || L.can_share));
+    });
+    if (tool.type === "plugin") div("ac-scn-note", box, esc(T("tm.factory_none", "Présélections d'usine du plugin : pas encore listées par l'hôte de plugins.")));
+    tmTargets(box, c, TM_FAMILY[tool.type]);
+    tmSaveForm(box, c, L);
+  }
+  function tmMemRow(host, c, x, canEdit) {
+    const row = div("ac-scn-row", host);
+    const go = document.createElement("button");
+    go.type = "button"; go.className = "ac-scn-go ac-tm-go";
+    const when = x.updated_at ? String(x.updated_at).replace("T", " ").slice(0, 16) : "";
+    go.innerHTML = '<span class="ac-scn-name">' + esc(x.name) + '</span><span class="ac-scn-meta">' + esc([(x.author || {}).name, when].filter(Boolean).join(" · ")) + "</span>";
+    go.title = fmt(T("tm.recall_t", "Rappeler « {n} »"), { n: x.name });
+    go.disabled = !canOperate(c.it.o.id);
+    go.addEventListener("click", () => tmRun({ memory: x.id, name: x.name }));
+    row.appendChild(go);
+    if (!canEdit) return;
+    const on = TM.edit && TM.edit.id === x.id;
+    iconBtn(row, "settings", T("tm.edit", "Renommer ou supprimer"), () => { TM.edit = on ? null : { id: x.id, name: x.name, del: false }; tmDraw(); }, on).classList.add("ac-scn-edb");
+    if (!on) return;
+    const e = TM.edit, f = div("ac-scn-form ac-scn-form--edit", host);
+    const l = div("ac-scn-field", f);
+    div("ac-scn-flab", l, esc(T("tm.name", "Nom")));
+    const i = document.createElement("input");
+    i.type = "text"; i.className = "ac-zinput"; i.value = e.name; i.maxLength = 60; i.setAttribute("aria-label", T("tm.name", "Nom"));
+    i.addEventListener("input", () => { e.name = i.value; });
+    l.appendChild(i);
+    const act = div("ac-scn-nav", f);
+    scnBtn(act, T("tm.rename", "Renommer"), () => tmEdit(x, "PATCH", { name: e.name.trim() }), "accent");
+    scnBtn(act, T("tm.delete", "Supprimer"), () => { e.del = true; tmDraw(); }, "danger");
+    if (e.del) {
+      const q = div("ac-scn-confirm", f);
+      q.setAttribute("role", "alert");
+      div("", q, esc(fmt(T("tm.delete_q", "Supprimer la mémoire « {n} » ?"), { n: x.name })));
+      scnBtn(q, T("tm.delete", "Supprimer"), () => tmEdit(x, "DELETE"), "danger");
+      scnBtn(q, T("tm.cancel", "Annuler"), () => { e.del = false; tmDraw(); });
+    }
+  }
+  async function tmEdit(x, method, body) {
+    const r = await tmFetch("/memories/" + x.id, method, body);
+    if (!r.ok) { toastErr(tmErrText(r.body)); return; }
+    TM.edit = null;
+    tmLoad(x.key);
+  }
+  function tmSaveForm(box, c, L) {
+    const f = TM.form;
+    if (!f) { const a = div("ac-scn-nav", box); scnBtn(a, T("tm.store", "Enregistrer l'outil…"), () => { TM.form = { name: "", which: "mine", replace: false }; tmDraw(); }); return; }
+    const fm = div("ac-scn-form", box);
+    const l = div("ac-scn-field", fm);
+    div("ac-scn-flab", l, esc(T("tm.name", "Nom")));
+    const i = document.createElement("input");
+    i.type = "text"; i.className = "ac-zinput"; i.value = f.name; i.maxLength = 60; i.setAttribute("aria-label", T("tm.name", "Nom"));
+    i.addEventListener("input", () => { f.name = i.value; f.replace = false; });
+    l.appendChild(i);
+    const w = mk("buttons", div("ac-scn-field", fm), { label: T("tm.library", "Bibliothèque"), value: f.which, options: [{ value: "mine", label: T("tm.lib_mine", "La mienne") }]
+      .concat(L.can_share ? [{ value: "shared", label: T("tm.lib_shared", "Commune") }] : []) });
+    w.on("change", (v) => { f.which = v || "mine"; f.replace = false; });
+    if (!L.can_share) div("ac-scn-note", fm, esc(T("tm.shared_admin", "Écrire dans la bibliothèque commune demande le droit de configurer la console.")));
+    const act = div("ac-scn-nav", fm);
+    scnBtn(act, T("tm.save", "Enregistrer"), () => tmSave(c), "accent");
+    scnBtn(act, T("tm.cancel", "Annuler"), () => { TM.form = null; tmDraw(); });
+    if (f.replace) {
+      const q = div("ac-scn-confirm", fm);
+      q.setAttribute("role", "alert");
+      div("", q, esc(fmt(T("tm.replace_q", "« {n} » existe déjà pour cet outil : la remplacer par les réglages actuels ?"), { n: f.name.trim() })));
+      scnBtn(q, T("tm.replace", "Remplacer"), () => tmSave(c, true), "danger");
+      scnBtn(q, T("tm.cancel", "Annuler"), () => { f.replace = false; tmDraw(); });
+    }
+    setTimeout(() => { try { if (!f.name) i.focus({ preventScroll: true }); } catch (e) { /* ignored */ } }, 0);
+  }
+  async function tmSave(c, replace) {
+    const f = TM.form;
+    if (!f || !f.name.trim()) { toastErr(tmErrText({ error: "bad_name", params: { max_len: 60 } })); return; }
+    const r = await tmFetch("/" + VMID + "/memories", "POST", { which: f.which, name: f.name.trim(), element: c.path, replace: !!replace });
+    if (r.status === 409 && (r.body.error === "name_taken")) { f.replace = true; tmDraw(); return; }
+    if (!r.ok) { toastErr(tmErrText(r.body)); return; }
+    TOAST(fmt(T("tm.stored", "Mémoire « {n} » enregistrée"), { n: f.name.trim() }));
+    TM.form = null;
+    tmLoad(tmKey(tmToolOf(c.el)));
+  }
+  function tmPastePanel(box, c, tool) {
+    div("ac-tm-title", box, esc(T("tm.paste_title", "Coller")));
+    const clip = TM.clip;
+    if (clip === undefined) { div("ac-scn-note", box, esc(T("tm.loading", "Chargement…"))); return; }
+    if (!clip) { div("ac-scn-note", box, esc(T("tm.clip_empty", "Presse-papier vide : « Copier » sur un outil, de n'importe quelle console."))); return; }
+    const ct = clip.tool || {}, src = clip.source || {};
+    div("ac-tm-clip", box, esc(fmt(T("tm.clip", "Presse-papier : {tool} · {from} ({console})"), { tool: tmToolLabel(ct), from: src.label || "", console: src.console || "" })));
+    if (TM_FAMILY[ct.type] !== TM_FAMILY[tool.type]) { div("ac-scn-rep-l", box, esc(tmErrText({ error: "incompatible_tools" }))); return; }
+    if (ct.type !== tool.type || (ct.type === "plugin" && ct.uri !== tool.uri))
+      div("ac-scn-rep-l", box, esc(T("tm.shape_note", "Outil d'une autre forme : vous verrez ce qui passe avant de confirmer.")));
+    tmTargets(box, c, TM_FAMILY[tool.type]);
+    const a = div("ac-scn-nav", box);
+    scnBtn(a, T("tm.paste_go", "Coller"), () => tmRun({ paste: true }), "accent");
+  }
+  // Dry run first; same shape everywhere → applied at once; otherwise the report and an in-page confirmation.
+  async function tmRun(src, confirmed, withState) {
+    const c = TM.ctx;
+    if (!c || TM.busy) return;
+    const targets = TM.targets.length ? TM.targets.slice() : [c.path];
+    const url = "/" + VMID + (src.memory != null ? "/recall" : "/paste");
+    const body = Object.assign({ targets }, src.memory != null ? { memory: src.memory } : {});
+    TM.busy = true;
+    try {
+      if (!confirmed) {
+        const d = await tmFetch(url, "POST", Object.assign({ dry_run: true }, body));
+        if (!d.ok) { toastErr(tmErrText(d.body)); return; }
+        if ((d.body.targets || []).some((t) => !t.same || t.error || (t.latency || []).length)) { TM.report = { dry: d.body, src }; tmDraw(); return; }
+      }
+      const r = await tmFetch(url, "POST", Object.assign({ with_state: !!withState }, body));
+      if (!r.ok) { toastErr(tmErrText(r.body)); return; }
+      const t = r.body.targets || [];
+      const quiet = t.every((x) => x.same && !x.error && !(x.clamped || []).length && !(x.refused || []).length) && !(r.body.state && !r.body.state.ok);
+      TOAST(fmt(T("tm.applied", "{n} réglage(s) appliqué(s)"), { n: r.body.applied || 0 }));
+      TM.report = quiet ? null : { done: r.body, src };
+      fetchDoc(true);
+      tmDraw();
+    } finally { TM.busy = false; }
+  }
+  function tmReport(box) {
+    const R = TM.report, rep = R.dry || R.done;
+    div("ac-tm-title", box, esc(R.dry ? T("tm.rep_dry", "Avant de coller : ce que cela va faire") : fmt(T("tm.rep_done", "Appliqué : {n} réglage(s)"), { n: rep.applied || 0 })));
+    const list = (a) => a.map(tmParam).join(", ");
+    (rep.targets || []).forEach((t) => {
+      const b = div("ac-scn-rep", box);
+      div("ac-scn-rep-t", b, esc(tmTargetName(t.target)));
+      if (t.error) { div("ac-scn-rep-l", b, esc(tmErrText(t))); return; }
+      const line = (txt, warn) => div(warn ? "ac-scn-rep-l" : "ac-tm-rep-l", b, esc(txt));
+      if (!t.same) line(fmt(T("tm.rep_shape", "Autre forme : {src} → {dst}"), { src: tmToolLabel(t.src), dst: tmToolLabel(t.dst) }), true);
+      line(fmt(T("tm.rep_passed", "Passe : {list}"), { list: list(t.passed || []) || "—" }));
+      if ((t.kept || []).length) line(fmt(T("tm.rep_kept", "Reste tel quel : {list}"), { list: list(t.kept) }));
+      if ((t.ignored || []).length) line(fmt(T("tm.rep_ignored", "Ignoré : {list}"), { list: list(t.ignored) }), true);
+      (t.clamped || []).forEach((x) => line(fmt(T("tm.rep_clamped", "Borné : {p} {from} → {to}"), { p: tmParam(x.param), from: x.from, to: x.to }), true));
+      (t.latency || []).forEach((x) => line(fmt(T("tm.rep_latency", "Non appliqué, changerait une latence : {p} {from} → {to} (Ordre du signal)"), { p: tmParam(x.param), from: x.from, to: x.to }), true));
+      if (t.state === "structure") line(T("tm.rep_state", "État interne du plugin : se charge par une modification de structure"), true);
+      if ((t.refused || []).length) line(fmt(T("tm.rep_refused", "Refusé par la console : {list}"), { list: list(t.refused) }), true);
+    });
+    const st = R.done && R.done.state;
+    if (st) div(st.ok ? "ac-tm-rep-l" : "ac-scn-rep-l", box, esc(st.ok ? T("tm.state_ok", "État interne du plugin chargé (structure appliquée).") : tmErrText(st)));
+    const a = div("ac-scn-nav", box);
+    if (R.dry) {
+      const any = (rep.targets || []).some((t) => !t.error && ((t.passed || []).length || t.state === "structure"));
+      if (any) scnBtn(a, T("tm.confirm", "Coller quand même"), () => { TM.report = null; tmRun(R.src, true); }, "accent");
+      scnBtn(a, T("tm.cancel", "Annuler"), () => { TM.report = null; tmDraw(); });
+    } else {
+      if (st && st.error === "state_not_requested" && canBuild())
+        scnBtn(a, T("tm.load_state", "Charger aussi l'état interne (recompile la console)"), () => { TM.report = null; tmRun(R.src, true, true); }, "accent");
+      scnBtn(a, T("tm.close", "Fermer"), () => { TM.report = null; tmDraw(); });
+    }
+  }
+  // Colour of a strip / bus: 44 px swatches (closed palette), a hot setting (/set <coll>.<id>.color, zone-filtered).
+  function tmColorRow(host, coll, o) {
+    const row = div("ac-tm-colors", host);
+    div("ac-sec", row, esc(T("tm.color", "Couleur")));
+    const sw = div("ac-tm-sws", row);
+    sw.setAttribute("role", "group");
+    sw.setAttribute("aria-label", T("tm.color", "Couleur"));
+    const dis = PUBLIC || !canOperate(o.id);
+    ["none"].concat(TM_COLORS).forEach((cn) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "ac-tm-sw" + (cn === "none" ? " ac-tm-sw--none" : "");
+      if (cn !== "none") b.dataset.color = cn;
+      b.textContent = cn === "none" ? "∅" : "";
+      b.title = TM_COLOR_LABEL(cn); b.setAttribute("aria-label", TM_COLOR_LABEL(cn));
+      b.setAttribute("aria-pressed", (o.color || "none") === cn ? "true" : "false");
+      b.disabled = dis;
+      b.addEventListener("click", () => {
+        sendSet(coll + "." + o.id + ".color", cn === "none" ? null : cn);
+        sw.querySelectorAll(".ac-tm-sw").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+        tmColorDecorate();
+      });
+      sw.appendChild(b);
+    });
+  }
+  // Every strip / bus node drawn (console columns, detailed view, synoptic, config cards and overview) carries
+  // data-color; the stylesheet draws the band. Called from syncAll: a colour set elsewhere shows up within a poll.
+  function tmColorDecorate() {
+    if (!ELV || !DOC) return;
+    const col = {};
+    (DOC.strips || []).concat(DOC.buses || []).forEach((o) => { if (o && o.id) col[o.id] = o.color || ""; });
+    ELV.querySelectorAll(".ac-st[data-id], .ac-col[data-id], .ac-syn-node[data-id], .ac-card[data-id], .ac-mini[data-id]").forEach((n) => {
+      const c = col[n.dataset.id];
+      if (c) { if (n.dataset.color !== c) n.dataset.color = c; } else if (n.dataset.color) delete n.dataset.color;
+    });
+  }
 
   function mount(el, vmid, ctx) {
     EL = el; VMID = vmid; BASE = (ctx && ctx.base) || null; PUBLIC = !!BASE;
@@ -7250,6 +7568,7 @@
     ME = { restricted: false, zones: [] }; ZUI.open = false; ZUI.grants = null; LBL.names = null;
     SCN.open = false; SCN.data = null; SCN.form = null; SCN.edit = null; SCN.report = null; SCN.sig = "";
     showsReset();                                   // SHOWS
+    TM.open = null; TM.report = null; TM.clip = undefined; TM.lists = {};       // TOOL MEMORIES / CLIPBOARD
     shell();
     fetchMe();
     ttsCheck();

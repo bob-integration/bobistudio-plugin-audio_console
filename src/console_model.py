@@ -105,6 +105,10 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
              safe = {id tranche|bus|VCA: ["all"] | [outils SAFE_TOOLS]} (protection COMMUNE au rappel). Rien de tout ça n'est
              structure : écrit en place par les endpoints /scenes/* et /safe, gardé tel quel par une édition de structure
              (carry_scenes) ; un document sans ces champs reçoit des valeurs vides (migration douce).
+  color    : tranche et bus (2026-10-17) : un nom de la PALETTE FERMÉE `COLORS` ou null (défaut, migration douce d'un
+             document sans couleur) — jamais un code hexadécimal : l'interface traduit le nom en jeton invariant par
+             thème (« la tranche rouge » doit désigner la même chose sur tous les écrans). Réglable À CHAUD par /set
+             (`strips.<id>.color`, écrit en place comme un libellé de scène, sans recompiler), rappelé par les scènes.
 """
 import copy
 import json
@@ -132,6 +136,7 @@ SCENE_MAX = 500
 SCENE_FADE_MAX_MS = 600000
 SCENE_NAME_MAX = 80
 SCENE_NUMBER_MAX = 100000
+COLORS = ("red", "orange", "yellow", "green", "cyan", "blue", "violet", "pink", "gray")   # palette FERMÉE (2026-10-17)
 SAFE_ALL = "all"
 SAFE_TOOLS = ("fader", "mute", "pan", "trim", "input", "eq", "dyn", "filter", "gain", "plugins", "inserts", "sends",
               "gen", "automix", "outs", "name")
@@ -446,6 +451,21 @@ def _check_outputs(doc, errs, seen):
                 _err(errs, "patch_channel", xp + ".c", "canal %r hors du signal %s (largeur %d)", c, src, sig[src])
 
 
+def _check_color(o, path, errs):
+    if o.get("color") is not None and o.get("color") not in COLORS:
+        _err(errs, "bad_color", path + ".color", "couleur : %s ou null", ", ".join(COLORS))
+
+
+def color_value(v):
+    """Couleur ACCEPTÉE d'un réglage (/set, scène) : un nom de COLORS, ou None pour "" / "none" / null.
+    ValueError sinon (jamais un code libre)."""
+    if v in (None, "", "none"):
+        return None
+    if v in COLORS:
+        return v
+    raise ValueError("bad_color")
+
+
 def _check_short(o, path, errs):
     if "short" in o and (not isinstance(o["short"], str) or len(o["short"]) > SHORT_MAX):
         _err(errs, "bad_short", path + ".short", "nom court : texte de %d caractères au plus", SHORT_MAX)
@@ -552,7 +572,7 @@ def validate(doc, library):
     pfl_without_listen_bus, bad_talkback, talkback_channels, unknown_bus_kind, send_bus_unknown, send_target_kind, send_tap_unknown, out_tap_unknown, meter_tap_unknown, bad_direct_out, bad_insert,
     route_target_unknown, route_target_kind, route_to_not_allowed, matrix_source_unknown,
     matrix_source_kind, mixminus_has_chain, mixminus_bus_output, mixminus_out_without_send,
-    mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short, bad_label_levels,
+    mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short, bad_color, bad_label_levels,
     bad_output, output_channels, patch_channel, patch_duplicate, patch_source_unknown, expose_not_allowed,
     bad_input_port, input_src_unknown, assign_shape, mixminus_follow_kind, send_mirror_unknown,
     bad_vca, vca_unknown, vca_member_kind, vca_member_no_fader, vca_cycle, vca_too_deep, bad_input_mode,
@@ -603,6 +623,7 @@ def validate(doc, library):
         p = "buses.%d" % n
         _check_id(b.get("id"), PREFIX_BUS, p, errs, seen)
         _check_short(b, p, errs)
+        _check_color(b, p, errs)
         kind = b.get("kind")
         if kind not in BUS_KINDS:
             _err(errs, "unknown_bus_kind", p + ".kind", "kind inconnu : %r", kind)
@@ -699,6 +720,7 @@ def validate(doc, library):
         p = "strips.%d" % n
         _check_id(s.get("id"), PREFIX_STRIP, p, errs, seen)
         _check_short(s, p, errs)
+        _check_color(s, p, errs)
         w = s.get("width", 1)
         if w not in (1, 2) or isinstance(w, bool):
             _err(errs, "bad_width", p + ".width", "1 ou 2 attendu")
@@ -1271,6 +1293,9 @@ def canonicalize(doc, library):
         b.setdefault("id", new_id(PREFIX_BUS, taken))
         b.setdefault("label", "")
         b.setdefault("short", "")
+        if b.get("color") == "":
+            b["color"] = None
+        b.setdefault("color", None)
         b.setdefault("width", 1)
         k = b.get("kind")
         if k != "mixminus":
@@ -1310,6 +1335,9 @@ def canonicalize(doc, library):
         s.setdefault("id", new_id(PREFIX_STRIP, taken))
         s.setdefault("label", "")
         s.setdefault("short", "")
+        if s.get("color") == "":
+            s["color"] = None
+        s.setdefault("color", None)
         s.setdefault("width", 1)
         g0 = library["fields"].get("input.gain_db", {}).get("default", 0.0)
 

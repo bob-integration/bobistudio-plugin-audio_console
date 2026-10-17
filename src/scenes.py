@@ -139,7 +139,7 @@ def capture(plan, doc, scope=None):
     for oid, (coll, o) in nodes.items():
         if coll == "automix_groups" or (keep is not None and oid not in keep):
             continue
-        labels[oid] = {"label": o.get("label") or "", "short": o.get("short") or "", "color": o.get("color") or ""}
+        labels[oid] = {"label": o.get("label") or "", "short": o.get("short") or "", "color": o.get("color")}
     return values, sends, labels
 
 
@@ -243,7 +243,20 @@ def plan_recall(plan, doc, scene, safe=None, extra_safe=None, only=None):
         if oid not in nodes or not isinstance(lab, dict) or not gate(oid, "name"):
             continue
         o = nodes[oid][1]
-        diff = {f: str(lab[f])[:200] for f in LABEL_FIELDS if f in lab and (o.get(f) or "") != (lab[f] or "")}
+        diff = {}
+        for f in LABEL_FIELDS:
+            if f not in lab:
+                continue
+            if f == "color":                 # closed palette: "" / null = none, an unknown name is never written
+                try:
+                    c = cm.color_value(lab[f])
+                except ValueError:
+                    miss.append("%s.%s.color" % (nodes[oid][0], oid))
+                    continue
+                if o.get("color") != c:
+                    diff[f] = c
+            elif (o.get(f) or "") != (lab[f] or ""):
+                diff[f] = str(lab[f])[:200]
         if diff:
             out["labels"].append((oid, diff))
     out["report"] = {"skipped_zone": sorted(zone), "skipped_safe": {k: sorted(v) for k, v in safed.items()},

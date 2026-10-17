@@ -930,3 +930,37 @@ button.ac-hist { cursor: pointer; }
 .ac-shw-opts { display: flex; flex-wrap: wrap; gap: var(--space-3, 0.75rem); }
 .ac-shw-opt { min-height: 44px; display: inline-flex; align-items: center; gap: var(--space-2, 0.5rem); cursor: pointer; }
 .ac-shw-opt input { width: 22px; height: 22px; }
+
+
+/* TOOL MEMORIES / CLIPBOARD / COLOR (2026-10-17) — mise en page seulement. Couleurs d'identification : les jetons
+   --ident-* de base.css, INVARIANTS par thème (« la tranche rouge » est rouge pour tout le monde). */
+[data-color="red"] { --ac-ident: var(--ident-red); }
+[data-color="orange"] { --ac-ident: var(--ident-orange); }
+[data-color="yellow"] { --ac-ident: var(--ident-yellow); }
+[data-color="green"] { --ac-ident: var(--ident-green); }
+[data-color="cyan"] { --ac-ident: var(--ident-cyan); }
+[data-color="blue"] { --ac-ident: var(--ident-blue); }
+[data-color="violet"] { --ac-ident: var(--ident-violet); }
+[data-color="pink"] { --ac-ident: var(--ident-pink); }
+[data-color="gray"] { --ac-ident: var(--ident-gray); }
+.ac-st[data-color] .ac-st-label { border-top: 4px solid var(--ac-ident); padding-top: 2px; }
+.ac-col[data-color] { border-top: 4px solid var(--ac-ident); }
+.ac-syn-node[data-color]::before { content: ""; flex: none; width: 5px; background: var(--ac-ident); border-radius: var(--radius-small) 0 0 var(--radius-small); }
+.ac-card[data-color] .ac-card-head { box-shadow: inset 0 -3px 0 var(--ac-ident); }
+.ac-mini[data-color] .ac-mini-name { box-shadow: inset 0 -3px 0 var(--ac-ident); }
+.ac-tm-colors { display: flex; flex-direction: column; gap: 0.2rem; }
+.ac-tm-sws { display: flex; flex-wrap: wrap; gap: var(--space-2, 0.5rem); }
+.ac-tm-sw { width: 44px; height: 44px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--border); cursor: pointer;
+  background: var(--ac-ident, var(--bg)); color: var(--text-muted); font: inherit; padding: 0; }
+.ac-tm-sw[aria-pressed="true"] { outline: 3px solid var(--accent); outline-offset: 2px; }
+.ac-tm-sw:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.ac-tm-sw:disabled { opacity: 0.4; cursor: default; }
+.ac-tm-bar { display: flex; flex-wrap: wrap; gap: var(--space-2, 0.5rem); margin: var(--space-2, 0.5rem) 0; }
+.ac-tm-box { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding: var(--space-2, 0.5rem); margin-bottom: var(--space-2, 0.5rem);
+  border: 1px solid var(--border-soft); border-radius: var(--radius-small); background: var(--bg); }
+.ac-tm-title { font-weight: 600; color: var(--text-strong); }
+.ac-tm-lib { display: flex; flex-direction: column; gap: 4px; }
+.ac-tm-go { grid-template-columns: 1fr auto; }
+.ac-tm-clip { color: var(--text); }
+.ac-tm-rep-l { font-size: 0.9em; color: var(--text); }
+.ac-tm-targets { max-width: 100%; }

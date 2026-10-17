@@ -27,6 +27,7 @@ fait le bloc ET la libération des sorties sans jamais prendre le GIL, et `run_f
 déplacée…) : la console repasse en "python" en le DISANT (journal + /state.audio_thread), jamais en silence.
 `select_audio_thread(sync=True)` (tests) : aucun fil, `step()` exécute UN tour du fil C (audio_rt_step_once).
 """
+import base64
 import copy
 import gc
 import json
@@ -43,12 +44,14 @@ try:
     from . import engine
     from . import mxl_io
     from . import scenes as scn
+    from . import tools as tls
 except ImportError:                                  # modules de tête (tests)
     import audio_rt
     import console_model as cm
     import engine
     import mxl_io
     import scenes as scn
+    import tools as tls
 
 FS = mxl_io.FS
 REANCHOR_S = 0.5                # retard au-delà duquel on saute au présent plutôt que rattraper
@@ -845,7 +848,11 @@ class Console:
         """Valeur ACCEPTÉE (bornée/typée par le plan). ValueError ou engine.StructureChange sinon. Chaque écriture
         acceptée fait avancer `rev` (publié par /doc?faders=1 : les surfaces de contrôle relisent /doc quand il change)."""
         self._loop_guard(path, value)
-        v = self._set(path, value)
+        parts = path.split(".")
+        if len(parts) == 3 and parts[0] in ("strips", "buses") and parts[2] == "color":
+            v = self._set_color(parts[0], parts[1], value)
+        else:
+            v = self._set(path, value)
         self.rev += 1
         return v
 
@@ -873,6 +880,22 @@ class Console:
         loops = cm.external_loops(d, cm.own_flows(d, self.hostname))
         if loops:
             raise engine.ParamError([dict(e, path=path) for e in loops])
+
+    def _set_color(self, coll, oid, value):
+        """Couleur d'une tranche / d'un bus (palette fermée, cm.COLORS) : écrite EN PLACE dans le document du plan,
+        comme un libellé rappelé par une scène — jamais une recompilation (2026-10-17)."""
+        try:
+            c = cm.color_value(value)
+        except ValueError:
+            e = ValueError("bad_color")
+            e.errors = [{"code": "bad_color", "path": "%s.%s.color" % (coll, oid), "message": "bad_color"}]
+            raise e
+        with self.cl:
+            node = next((x for x in self._latest().doc.get(coll) or [] if isinstance(x, dict) and x.get("id") == oid), None)
+            if node is None:
+                raise ValueError("unknown_path")
+            node["color"] = c
+        return c
 
     def _set(self, path, value):
         with self.cl:
@@ -1022,6 +1045,90 @@ class Console:
                 applied = self._swapped.wait(wait_s)
             return {"ok": True, "version": plan.doc["version"], "swapped": applied,
                     "latency_jump": jumps, "reused": sorted(plan.reused)}
+
+    # ------------------------------------------------------------------ outils : mémoires, copier / coller (2026-10-17)
+    # The libraries and the clipboard live in the ORCHESTRATOR (per operator, across consoles): the console only
+    # captures a tool and applies one, hot, in ONE pass (src/tools.py for the « best effort » rule).
+    def tools_list(self):
+        """GET /tools : every tool of the console (macro options: « rappeler une mémoire d'outil sur… »)."""
+        with self.cl:
+            d = self._latest().doc
+            items = tls.tool_elements(d)
+        return {"options": [{"value": p, "label": tls.label_of(o, e), "key": tls.tool_key(
+                    {"type": tls.tool_of(e)[0], "uri": tls.tool_of(e)[1]})} for p, o, e in items]}
+
+    def tools_capture(self, path):
+        """GET /tools/capture?path=<element> : {path, key, label, tool}. A plugin's values and state are read LIVE from
+        its host (state: the document's copy if the host cannot save it)."""
+        with self.cl:
+            plan = self._latest()
+            found = tls.element_at(plan.doc, path)
+        if found is None:
+            raise tls.ToolError("unknown_target", 404, target=path)
+        coll, oid, el = found
+        typ, _uri = tls.tool_of(el)
+        if typ is None:
+            raise tls.ToolError("not_a_tool", 400, target=path)
+        vals = st = None
+        if typ == "plugin":
+            h = plan.plugin_host(el["id"])
+            if h is not None:
+                try:
+                    vals = h.values() if h.ready() else None
+                    raw = h.save_state() if h.ready() else None
+                    st = base64.b64encode(raw).decode("ascii") if raw else None
+                except Exception:
+                    vals = st = None
+
+        def read(rel):
+            return plan.param_value("%s.params.%s" % (path, rel))
+        tool = tls.capture(el, self.lib, read=read, plugin_values=vals, plugin_state=st)
+        owner = next((x for x in plan.doc.get(coll) or [] if x.get("id") == oid), {})
+        return {"path": path, "key": tls.tool_key(tool), "label": tls.label_of(owner, el), "tool": tool}
+
+    def tools_apply(self, tool, targets, only=None, dry_run=False):
+        """POST /tools/apply : paste `tool` onto every target element, values only, hot, in ONE `set_many` pass (one
+        quiet of the C audio thread). Per target: the best-effort plan (tls.paste_plan) or an error code; a plugin state
+        to apply is listed in `state_targets` (a structure application, done by the orchestrator). `only` = the
+        operator's perimeter (zone filter of the proxy): a target outside it is skipped and SIGNALED."""
+        tool = tls.check_tool(tool)
+        if not isinstance(targets, list) or not targets or len(targets) > 256 or not all(isinstance(t, str) for t in targets):
+            raise tls.ToolError("bad_targets", 400)
+        keep = None if only is None else set(only)
+        with self.cl:
+            plan = self._latest()
+            doc = plan.doc
+        caps = plan.plugin_caps() if hasattr(plan, "plugin_caps") else {}
+        out, sets, owners, state_targets = [], [], [], []
+        for path in dict.fromkeys(targets):
+            found = tls.element_at(doc, path)
+            if found is None:
+                out.append({"target": path, "error": "unknown_target"})
+                continue
+            coll, oid, el = found
+            if keep is not None and oid not in keep:
+                out.append({"target": path, "error": "out_of_zone"})
+                continue
+            try:
+                rep = tls.paste_plan(tool, el, self.lib, caps.get(el["id"]))
+            except tls.ToolError as e:
+                out.append(dict(e.extra, target=path, error=e.code))
+                continue
+            for rel, v in rep["sets"]:
+                sets.append(("%s.params.%s" % (path, rel), v))
+                owners.append(len(out))
+            if rep["state"] == "structure":
+                state_targets.append(path)
+            out.append(dict(tls.public(rep), target=path))
+        applied = 0
+        if sets and not dry_run:
+            for (p, v), i in zip(self._set_many(sets), owners):
+                if v is None:
+                    out[i].setdefault("refused", []).append(p.rsplit(".params.", 1)[1])
+                else:
+                    applied += 1
+        return {"ok": True, "dry_run": bool(dry_run), "key": tls.tool_key(tool), "applied": applied,
+                "targets": out, "state_targets": state_targets}
 
     # ------------------------------------------------------------------ scènes (2026-10-17)
     # Scenes, protections and defaults live in the DOCUMENT but are not structure: they are written here, in place,

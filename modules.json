@@ -142,6 +142,23 @@
    "type": "bool",
    "default": false
   },
+  "color": {
+   "type": "enum",
+   "options": [
+    "none",
+    "red",
+    "orange",
+    "yellow",
+    "green",
+    "cyan",
+    "blue",
+    "violet",
+    "pink",
+    "gray"
+   ],
+   "default": "none",
+   "note": "couleur d'identification d'une tranche / d'un bus (2026-10-17) : palette FERMÉE, « none » = null dans le document ; réglable à chaud par /set"
+  },
   "matrix_source.on": {
    "type": "bool",
    "default": true

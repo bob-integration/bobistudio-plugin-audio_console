@@ -23,6 +23,11 @@ socket. `serve(...)` en fait des serveurs HTTP. Les chemins sont ceux que le man
     POST /scenes/next | /scenes/prev   {extra_safe?, only?} -> rapport du rappel
     POST /scenes/edit          {id, number?, name?, fade_ms?, switch_at?, only?}    POST /scenes/delete {id, only?}
     POST /scenes/defaults      {fade_ms?, switch_at?}
+    GET  /tools                liste vivante des OUTILS (modules de chaîne, trim) : {options[{value: chemin, label, key}]}
+    GET  /tools/capture?path=<chemin d'élément>   {path, key, label, tool} (src/tools.py : forme d'un outil capturé)
+    POST /tools/apply          {tool, targets[chemins], dry_run?, only?} -> {ok, dry_run, key, applied, targets[{target,
+                               same, family, src, dst, passed, kept, ignored, clamped, latency, state, refused?} |
+                               {target, error}], state_targets} — à chaud, un seul passage ; latence jamais changée
     POST /safe                 {id, on, tools?: [outils] | "all"} — protection COMMUNE au rappel
                                (`only` = ids que l'opérateur peut toucher, posé par le filtre de zones de l'orchestrateur)
     GET  /listen.pcm[?ch=1][&bus=<id>]    FLUX : sortie d'un bus d'écoute (le premier par défaut) (après contrôles de moniteur), int16 LE entrelacé
@@ -56,15 +61,16 @@ def lower_priority():
         pass
 
 try:
-    from . import console_model as cm, engine, plugin_host, scenes as scn
+    from . import console_model as cm, engine, plugin_host, scenes as scn, tools as tls
 except ImportError:
     import console_model as cm
     import engine
     import plugin_host
     import scenes as scn
+    import tools as tls
 
 APPLY_WAIT_S = 2.0
-SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/meters", "/history", "/clips", "/scenes", "/scenes/store", "/scenes/recall", "/scenes/next", "/scenes/prev", "/scenes/edit", "/scenes/delete", "/scenes/defaults", "/safe")   # une seule ligne : lue telle quelle par tests/verif_console_plugin.py
+SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/meters", "/history", "/clips", "/scenes", "/scenes/store", "/scenes/recall", "/scenes/next", "/scenes/prev", "/scenes/edit", "/scenes/delete", "/scenes/defaults", "/safe", "/tools", "/tools/capture", "/tools/apply")   # une seule ligne : lue telle quelle par tests/verif_console_plugin.py
 # flux binaires : déclarés dans `control.streams` du manifeste (pas dans `control.endpoints`, qui sont du JSON)
 STREAMS = ("/listen.pcm", "/talk.pcm")
 LISTEN_CONTENT_TYPE = "audio/L16;rate=48000;channels=2"
@@ -284,6 +290,15 @@ class Control:
                 since = 0.0
             rev, ev = self.c.clips.get(since)
             return 200, {"now": int(time.time() * 1000), "rev": rev, "keep_s": 86400, "events": ev}
+        if path in ("/tools", "/tools/capture"):      # outils : liste, capture (mémoires, copier, 2026-10-17)
+            try:
+                if path == "/tools":
+                    return 200, self.c.tools_list()
+                from urllib.parse import unquote
+                q = dict(kv.split("=", 1) for kv in query.split("&") if "=" in kv)
+                return 200, self.c.tools_capture(unquote(q.get("path", "")))
+            except tls.ToolError as e:
+                return e.status, dict(e.extra, error=e.code)
         if path == "/scenes":                         # conduite des scènes (2026-10-17)
             return 200, self.c.scenes_view()
         if path == "/history":                        # historique de niveau gardé par la console (2026-10-17)
@@ -386,6 +401,15 @@ class Control:
                 return 409, {"error": "state_unavailable", "id": body.get("id"), "message": h.save_error}
             return 200, {"ok": True, "id": body.get("id"), "state": base64.b64encode(st).decode("ascii"),
                          "bytes": len(st)}
+        if path == "/tools/apply":                    # coller / rappeler une mémoire d'outil (2026-10-17)
+            only = body.get("only")
+            if only is not None and not (isinstance(only, list) and all(isinstance(i, str) for i in only)):
+                return 400, {"error": "bad_scope"}
+            try:
+                return 200, self.c.tools_apply(body.get("tool"), body.get("targets"), only=only,
+                                               dry_run=bool(body.get("dry_run")))
+            except tls.ToolError as e:
+                return e.status, dict(e.extra, error=e.code)
         if path.startswith("/scenes/") or path == "/safe":
             return self._scenes(path, body)
         if path == "/structure/validate":
