@@ -809,3 +809,14 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .ac-syn-lbox-hist svg { display: block; width: 100%; height: 100%; }
 .ac-syn-lbox-grid { stroke: var(--border-soft); stroke-width: 0.5; fill: none; }
 .ac-syn-lbox-line { stroke: var(--status-running-fg); stroke-width: 1.2; fill: none; vector-effect: non-scaling-stroke; }
+/* Patch des sorties : lignes stéréo dépliables (L / R), survol sur DEUX cases marquées L et R (2026-10-17) */
+.ac-pl--fold { cursor: pointer; }
+.ac-pfold { display: inline-block; width: 1em; color: var(--text-muted); }
+.ac-pl--sub { padding-left: 2.2em; font-size: 0.9em; color: var(--text-muted); }
+.ac-psub { font-family: var(--font-mono); font-weight: 700; color: var(--accent); }
+.ac-pc--pre { background: var(--accent-soft); outline: 2px solid var(--accent); outline-offset: -2px; }
+.ac-pc--pre:not(.on):not(.taken), .ac-pc--sub:hover:not(.on):not(.taken):not(:disabled) { color: transparent; }   /* le « · » s'efface sous l'aperçu */
+.ac-pc--pre::after { content: attr(data-pre); font-weight: 700; color: var(--accent); }
+.ac-pc--pre.on::after, .ac-pc--pre.taken::after { content: none; }
+.ac-pc--sub:hover:not(:disabled)::after { content: attr(data-hover); font-weight: 700; color: var(--accent); }
+.ac-pc--sub.on:hover::after, .ac-pc--sub.taken:hover::after { content: none; }

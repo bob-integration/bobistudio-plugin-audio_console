@@ -375,10 +375,23 @@
   const listenState = () => { const lb = listenBus(); return lb && STATE && ((STATE.listens || {})[lb.id] || (STATE.listen && STATE.listen.bus === lb.id ? STATE.listen : null)); };
   const soloPath = (lb, id) => "buses." + lb.id + ".solo." + id;
   // PFL of `id` in the chosen monitoring; a deselected entry may vanish from the dict (= off).
+  // PFL UN PAR UN par défaut (2026-10-17 : « le PFL c'est un par un, pas cumulatif ») : en activer un éteint les
+  // autres du même monitoring. Le cumul est une préférence de l'opérateur (page Réglages, onglet Monitoring).
+  // Les gestes de GROUPE (sélection multiple, VCA) écoutent tout le groupe et éteignent ce qui est hors du groupe.
+  const soloCumul = () => { try { return localStorage.getItem("ac.pfl_cumul") === "1"; } catch (e) { return false; } };
+  function soloClearExcept(lb, keep) {
+    if (soloCumul()) return;
+    const so = (getAt(DOC, "buses." + lb.id + ".solo")) || {};
+    Object.keys(so).forEach((k) => { if (so[k] && !keep.has(k)) { const p = soloPath(lb, k); setAt(DOC, p, false); sendSet(p, false); } });
+  }
+  function soloApply(lb, id, on) {
+    if (on) soloClearExcept(lb, new Set([id]));
+    const p = soloPath(lb, id); setAt(DOC, p, on); sendSet(p, on);
+  }
   function bindSolo(host, lb, id, opts) {
     const path = soloPath(lb, id);
     const inst = mk("toggle", host, Object.assign({ value: !!getAt(DOC, path) }, opts));
-    inst.on("change", (v) => sendSet(path, !!v));
+    inst.on("change", (v) => { soloApply(lb, id, !!v); syncAll(); });
     SYNC.push(() => { if (!writing(path)) inst.set(!!getAt(DOC, path)); });
     return inst;
   }
@@ -1433,6 +1446,7 @@
     b.type = "button"; b.className = "ac-vca-pfl"; b.textContent = "PFL"; b.disabled = PUBLIC || CURDIS;
     const paint = () => { const on = allOn(); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); };
     b.addEventListener("click", () => { const want = !allOn();
+      if (want) soloClearExcept(lb, new Set(mem().map((it) => it.o.id)));
       mem().forEach((it) => { if (!canOperate(it.o.id)) return; const pth = soloPath(lb, it.o.id); setAt(DOC, pth, want); sendSet(pth, want); });
       paint(); syncAll(); });
     host.appendChild(b); paint(); SYNC.push(paint);
@@ -1812,7 +1826,7 @@
     const paint = () => { const on = !!getAt(DOC, path); b.setAttribute("aria-pressed", on ? "true" : "false");
       b.setAttribute("aria-label", tap + " · " + (o.label || o.id) + (on ? " · " + T("state.on", "actif") : "")); };
     paint();
-    b.addEventListener("click", (ev) => { ev.stopPropagation(); const on = !getAt(DOC, path); setAt(DOC, path, on); sendSet(path, on); paint(); if (SYN.lboxPaint) SYN.lboxPaint(); });
+    b.addEventListener("click", (ev) => { ev.stopPropagation(); const on = !getAt(DOC, path); soloApply(lb, o.id, on); SYN.lst.forEach((f) => f()); if (SYN.lboxPaint) SYN.lboxPaint(); });
     SYN.lst.push(paint);
     n.appendChild(b);
   }
@@ -2332,7 +2346,8 @@
     const lb = listenBus();
     if (lb) {
       g = group(T("multi.g.listen", "ÉCOUTE"));
-      const pfl = (on) => multiDo((it, base, o) => { if (it.t !== "strip" && ["group", "master", "aux", "matrix"].indexOf(o.kind) < 0) return false;
+      const pfl = (on) => { if (on) soloClearExcept(lb, new Set(MULTI.sel)); return pflDo(on); };
+      const pflDo = (on) => multiDo((it, base, o) => { if (it.t !== "strip" && ["group", "master", "aux", "matrix"].indexOf(o.kind) < 0) return false;
         const pth = soloPath(lb, o.id); setAt(DOC, pth, on); sendSet(pth, on); return true; });
       btn(g, "PFL", "warn", () => pfl(true));
       btn(g, T("multi.unpfl", "Retirer PFL"), null, () => pfl(false));
@@ -4810,7 +4825,7 @@
   // columns on two tiers (strip → A / B / its inserts' returns ; talkback) ; OUTPUTS (Q2) — the
   // console's signals in rows, the output flows × 8 channels in columns, exposed buses shown locked.
   // One touch = one structure edit (validate → apply), as everywhere in the Configuration view.
-  const PATCH = { side: "in", q: "", show: { a: true, b: true, ins: true, tb: true }, unp: false, open: new Set(), sort: "doc",
+  const PATCH = { side: "in", q: "", show: { a: true, b: true, ins: true, tb: true }, unp: false, open: new Set(), oopen: new Set(), sort: "doc",
     flows: null, flowsAt: 0,
     oshow: { bus: true, mon: true, nminus: true, direct: true, ins: true }, ounp: false };
   const GENS = () => [{ id: "tone", label: T("gen.tone", "1 kHz") }, { id: "pink", label: T("gen.pink", "Bruit rose") }];
@@ -5130,6 +5145,18 @@
       o.patch = o.patch.filter((x) => chs.indexOf(x.ch) < 0).concat(chs.map((c, k) => ({ ch: c, src: sig, c: k })));
     });
   }
+  // Un SEUL canal d'un signal (L : c = 0, R : c = 1) vers un canal de sortie — ligne dépliée (2026-10-17). Un toucher
+  // sur la case qui porte déjà ce canal du signal le retire.
+  function patchOutOne(oid, ch, sig, c) {
+    editStructure((nd) => {
+      const o = (nd.outputs || []).find((x) => x.id === oid);
+      if (!o) return false;
+      o.patch = o.patch || [];
+      const here = o.patch.find((x) => x.ch === ch);
+      if (here && here.src === sig && here.c === c) { o.patch = o.patch.filter((x) => x !== here); return; }
+      o.patch = o.patch.filter((x) => x.ch !== ch && !(x.src === sig && x.c === c)).concat([{ ch, src: sig, c }]);
+    });
+  }
   function renderPatchOut(box) {
     const bar = patchToolbar(box, [
       { label: T("patch.f_bus", "Bus"), on: () => PATCH.oshow.bus, set: (v) => { PATCH.oshow.bus = v; } },
@@ -5165,22 +5192,56 @@
     rows.forEach((r) => {
       if (r.cat !== cat) { cat = r.cat; const x = div("ac-psec", grid, esc(CATS[cat])); x.style.gridColumn = "span " + (groups.length * 8 + 1); }
       const L = STATE && STATE.latency && STATE.latency[r.id];
-      const lab = div("ac-pl", grid, '<span class="ac-pbadge">' + esc(r.badge) + "</span> " + esc(r.label) + (r.w > 1 ? ' <span class="ac-pst">ST</span>' : ""));
+      const st = r.w > 1, open = st && PATCH.oopen.has(r.id);
+      // un signal stéréo se DÉPLIE (▸ / ▾) en deux lignes L et R qui se patchent séparément (2026-10-17)
+      const lab = div("ac-pl" + (st ? " ac-pl--fold" : ""), grid, (st ? '<span class="ac-pfold">' + (open ? "▾" : "▸") + "</span> " : "")
+        + '<span class="ac-pbadge">' + esc(r.badge) + "</span> " + esc(r.label) + (st ? ' <span class="ac-pst">ST</span>' : ""));
       lab.title = r.label + (L ? " · " + compLabel(L.mode) + " " + num(L.latency_ms, { unit: "ms", precision: 1 }) : "");
+      if (st) {
+        lab.setAttribute("role", "button"); lab.tabIndex = 0; lab.setAttribute("aria-expanded", open ? "true" : "false");
+        const tog = () => { if (open) PATCH.oopen.delete(r.id); else PATCH.oopen.add(r.id); render(); };
+        lab.addEventListener("click", tog);
+        lab.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); tog(); } });
+      }
+      const LR = (c) => (st ? (c === 0 ? "L" : "R") : "●");
       groups.forEach((g) => {
+        const cells = [];
         for (let ch = 0; ch < 8; ch++) {
           const first = ch === 0 ? " ac-first" : "";
           if (g.locked) {
             const on = g.bus.id === r.id && ch < r.w;
-            div("ac-pc" + (on ? " on ac-pc--lock" : " ac-pc--na") + first, grid, on ? "■" : "");
+            div("ac-pc" + (on ? " on ac-pc--lock" : " ac-pc--na") + first, grid, on ? (st ? (ch === 0 ? "L" : "R") : "■") : "");
             continue;
           }
           const x = (g.o.patch || []).find((p) => p.ch === ch);
           const mine = x && x.src === r.id;
-          cellBtn(grid, mine ? (x.c === 0 ? "●" : "◦") : (x ? "" : "·"), (mine ? "on" : x ? "taken" : "") + first,
-            g.label + " · " + fmt(T("patch.ch", "canal {n}"), { n: ch + 1 }) + " ← " + r.label + (x && !mine ? " (" + T("patch.replaces", "remplace") + " " + sigName(x.src) + ")" : ""),
+          const b = cellBtn(grid, mine ? LR(x.c) : (x ? "" : "·"), (mine ? "on" : x ? "taken" : "") + first,
+            g.label + " · " + fmt(T("patch.ch", "canal {n}"), { n: ch + 1 }) + " ← " + r.label + (st ? " (L + R)" : "") + (x && !mine ? " (" + T("patch.replaces", "remplace") + " " + sigName(x.src) + ")" : ""),
             () => patchOut(g.id, ch, r.id, r.w));
+          cells[ch] = b;
+          // survol : un signal stéréo prend DEUX canaux — les deux cases se colorent, marquées L et R
+          if (st) {
+            b.addEventListener("pointerenter", () => { for (let k = 0; k < r.w && ch + k < 8; k++) { const c = cells[ch + k]; if (c) { c.classList.add("ac-pc--pre"); c.dataset.pre = k === 0 ? "L" : "R"; } } });
+            b.addEventListener("pointerleave", () => { for (let k = 0; k < r.w && ch + k < 8; k++) { const c = cells[ch + k]; if (c) { c.classList.remove("ac-pc--pre"); delete c.dataset.pre; } } });
+          }
         }
+      });
+      if (open) [0, 1].forEach((c) => {                   // lignes dépliées : L puis R, un canal chacune
+        const sl = div("ac-pl ac-pl--sub", grid, '<span class="ac-psub">' + (c === 0 ? "L" : "R") + "</span> " + esc(r.label));
+        sl.title = r.label + " · " + (c === 0 ? T("patch.left", "gauche") : T("patch.right", "droite"));
+        groups.forEach((g) => {
+          for (let ch = 0; ch < 8; ch++) {
+            const first = ch === 0 ? " ac-first" : "";
+            if (g.locked) { const on = g.bus.id === r.id && ch === c; div("ac-pc" + (on ? " on ac-pc--lock" : " ac-pc--na") + first, grid, on ? (c === 0 ? "L" : "R") : ""); continue; }
+            const x = (g.o.patch || []).find((p) => p.ch === ch);
+            const mine = x && x.src === r.id && x.c === c, other = x && !mine;
+            const b = cellBtn(grid, mine ? (c === 0 ? "L" : "R") : (other ? (x.src === r.id ? (x.c === 0 ? "L" : "R") : "") : "·"),
+              (mine ? "on" : other ? "taken" : "") + first + " ac-pc--sub",
+              g.label + " · " + fmt(T("patch.ch", "canal {n}"), { n: ch + 1 }) + " ← " + r.label + " " + (c === 0 ? "L" : "R") + (other ? " (" + T("patch.replaces", "remplace") + " " + sigName(x.src) + ")" : ""),
+              () => patchOutOne(g.id, ch, r.id, c));
+            b.dataset.hover = c === 0 ? "L" : "R";
+          }
+        });
       });
     });
     div("ac-cfg-hint", box, esc(T("patch.out_hint", "Un toucher patche le signal à partir de ce canal (deux canaux à la suite en stéréo) ; un toucher dessus le retire. Un signal peut aller dans plusieurs flux. Les bus exposés ont leur propre flux, fixe (■). Ce sont ces flux que l'on branche sur la page Câbles.")));
@@ -5830,6 +5891,9 @@
       bindParam("buttons", div("", g1), { label: T("mon.mode", "Mode"), value: "auto",
         options: [{ value: "auto", label: T("mon.mode_auto", "AUTO · PFL tranches, AFL bus") }, { value: "pfl", label: "PFL" }, { value: "afl", label: "AFL" }] },
         "buses." + lb.id + ".mode", { k: "mode", type: "enum" });
+      const cu = mk("toggle", div("", g1), { label: T("mon.pfl_cumul", "PFL cumulatifs"), size: "small", value: soloCumul() });
+      cu.el.title = T("mon.pfl_cumul_hint", "Désactivé (défaut) : activer un PFL éteint les autres. Activé : les PFL s'additionnent.");
+      cu.on("change", (v) => { try { localStorage.setItem("ac.pfl_cumul", v ? "1" : "0"); } catch (e) { /* private window */ } });
       const fbs = (DOC.buses || []).filter((b) => PFL_KINDS.indexOf(b.kind) >= 0);
       const fb = mk("select", div("", g1), { label: T("mon.fallback", "Repli (sans PFL)"),
         options: [{ value: "", label: "—" }].concat(fbs.map((b) => ({ value: b.id, label: b.label || b.id })),
