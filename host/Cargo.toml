@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BOBI SAS, France
+#
+# Host of third-party audio plugins (LV2) for the audio console — co-process, sandboxed.
+# NO crate dependency on purpose: the binary builds offline, from this directory only, and every
+# system call it makes is written here (sandbox, futex, mmap) where it can be read and audited.
+# liblilv (ISC) is NOT linked: it is dlopen()ed at run time (`src/lv2.rs`), so the build needs no
+# LV2 headers and a node without lilv still runs the built-in plugins (tests, diagnostics).
+[package]
+name = "bobi-plugin-host"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "bobi_plugin_host"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
