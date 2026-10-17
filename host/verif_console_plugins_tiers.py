@@ -24,6 +24,7 @@ ROOT = os.environ.get("AUDIO_CONSOLE_DIR") or os.path.join(os.path.dirname(os.pa
                                                             "plugins", "audio_console")
 sys.path.insert(0, ROOT)
 from src import plugin_host as ph  # noqa: E402
+import ctypes  # noqa: E402
 
 BIN = os.environ.get("BOBI_PLUGIN_HOST") or os.path.join(ROOT, "build", "bobi_plugin_host")
 U = "urn:bobistudio:test:"
@@ -63,9 +64,21 @@ def paced(h, x, n):
     return codes
 
 
+KERNEL = os.path.join(ROOT, "build", "audio_dsp.so")
+_Real = ph.PluginHost
+
+
+class Host(_Real):
+    """PluginHost bound to the DSP kernel: the exchange under test is dsp_plugin_run, the audio thread's own C."""
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.bind(ctypes.CDLL(KERNEL))
+
+
 # 1. layout ------------------------------------------------------------------------------------------
 hdr = header_constants()
 check("host binary present", os.access(BIN, os.X_OK), BIN)
+check("DSP kernel present", os.path.exists(KERNEL), KERNEL)
 if fails:
     print("FAILED: %s" % fails)
     sys.exit(1)
@@ -93,7 +106,7 @@ check("control run: at least 10 attempts succeed without the sandbox", len(disti
 # 3. exchange ----------------------------------------------------------------------------------------
 x = np.random.default_rng(7).standard_normal((2, B)).astype(np.float32)
 
-h = ph.PluginHost(U + "gain", host_bin=BIN)
+h = Host(U + "gain", host_bin=BIN)
 check("gain: starts", h.start(values={"gain": 0.25}), h.info())
 check("gain: sandbox layers reported", h.info()["sandbox"] & ph.PLUG_SB_MANDATORY == ph.PLUG_SB_MANDATORY)
 y, c = h.process(x)
@@ -108,37 +121,37 @@ st = h.save_state()
 check("gain: state saved", st is not None and b"gain=2" in st, st)
 h.close()
 
-h = ph.PluginHost(U + "gain", host_bin=BIN)
+h = Host(U + "gain", host_bin=BIN)
 h.start(state=st)
 y, c = h.process(x)
 check("gain: state restored", np.array_equal(y, x * np.float32(-2.0)))
 h.close()
 
-h = ph.PluginHost(U + "delay", host_bin=BIN)
+h = Host(U + "delay", host_bin=BIN)
 h.start(values={"samples": 100})
 i = h.info()
 check("delay: qualification ran with the engine's values (measured = declared = 100)",
       i["latency_measured"] == 100 and i["latency_declared"] == 100, i)
 h.close()
-h = ph.PluginHost(U + "delay", host_bin=BIN)
+h = Host(U + "delay", host_bin=BIN)
 h.start(values={"samples": 100, "declared_offset": -30})
 i = h.info()
 check("delay: a lying declaration is visible (declared 70, measured 100)",
       i["latency_declared"] == 70 and i["latency_measured"] == 100, i)
 h.close()
 
-h = ph.PluginHost(U + "gain-mono", host_bin=BIN)
+h = Host(U + "gain-mono", host_bin=BIN)
 h.start(values={"gain": 0.5})
 y, c = h.process(x)
 check("mono plugin on a stereo insert: dual mono", np.array_equal(y, x * np.float32(0.5)))
 h.close()
 
-h = ph.PluginHost(U + "nan", host_bin=BIN)
+h = Host(U + "nan", host_bin=BIN)
 h.start(values={"every": 3})
 check("nan: block with a NaN passes dry", paced(h, x, 6) == [0, 0, 4, 0, 0, 4])
 h.close()
 
-h = ph.PluginHost(U + "slow", host_bin=BIN, budget_ns=2_000_000)
+h = Host(U + "slow", host_bin=BIN, budget_ns=2_000_000)
 h.start(values={"us": 7000, "every": 4})
 codes = paced(h, x, 12)
 check("slow: late block dry, then busy until it returns, then served again",
@@ -146,20 +159,46 @@ check("slow: late block dry, then busy until it returns, then served again",
       codes)
 h.close()
 
-h = ph.PluginHost(U + "crash", host_bin=BIN)
+h = Host(U + "crash", host_bin=BIN)
 h.start(values={"at": 3})
 codes = paced(h, x, 6)
-check("crash: dry from the crashing block on, host gone", codes[:2] == [0, 0] and codes[2] == ph.PLUG_DRY_LATE
-      and codes[-1] in (ph.PLUG_DRY_NOHOST, ph.PLUG_DRY_BUSY) and not h.ready(), codes)
+check("crash: dry from the crashing block on, host process gone", codes[:2] == [0, 0] and codes[2] == ph.PLUG_DRY_LATE
+      and all(c in (ph.PLUG_DRY_BUSY, ph.PLUG_DRY_NOHOST) for c in codes[3:]) and h.proc.poll() is not None, codes)
 h.close()
 
-h = ph.PluginHost(U + "hang", host_bin=BIN, wd_blocks=4)
+h = Host(U + "hang", host_bin=BIN, wd_blocks=4)
 h.start(values={"at": 2})
 codes = paced(h, x, 8)
 check("hang: watchdog kills after 4 busy blocks", h.counts["kills"] == 1 and codes[-1] == ph.PLUG_DRY_NOHOST, codes)
 h.close()
 
-h = ph.PluginHost(U + "escape", host_bin=BIN)
+h = Host(U + "crash", host_bin=BIN, wd_blocks=3)
+h.supervise(values={"at": 3})
+t_end = time.monotonic() + 10
+while not h.ready() and time.monotonic() < t_end:
+    time.sleep(0.01)
+c1 = paced(h, x, 8)
+t_end = time.monotonic() + 10
+while not h.ready() and time.monotonic() < t_end:
+    time.sleep(0.01)
+c2 = paced(h, x, 2)
+check("supervisor: crash -> dry -> restarted (new generation) -> served again",
+      c1[:2] == [0, 0] and ph.PLUG_OK not in c1[2:] and c2 == [0, 0] and h.restarts >= 1 and h.gen >= 2,
+      (c1, c2, h.restarts, h.gen))
+h.close()
+h = Host(U + "not-a-plugin", host_bin=BIN)
+h.supervise()
+time.sleep(1.5)
+check("supervisor: a definitive error is not retried", h.error == "not_found" and h.restarts == 0 and h.gen == 1,
+      (h.error, h.restarts, h.gen))
+h.close()
+
+for kind in ("crash", "hang", "nan", "slow"):
+    h = Host(U + kind, host_bin=BIN)
+    check("fault plugins armed only once served (%s loads with its default values)" % kind, h.start(), h.info())
+    h.close()
+
+h = Host(U + "escape", host_bin=BIN)
 h.start()
 v = h.values()
 refused = {k: val for k, val in v.items() if k not in ("dummy", "uid", "env_count")}
@@ -167,7 +206,7 @@ check("escape: every attempt refused from inside a plugin", all(val == 1.0 for v
 check("escape: empty environment, dedicated uid", v["env_count"] == 0 and v["uid"] != 0, v)
 h.close()
 
-h = ph.PluginHost(U + "nope", host_bin=BIN)
+h = Host(U + "nope", host_bin=BIN)
 check("unknown plugin: coded error, full message", not h.start() and h.error == "not_found"
       and h.info()["errmsg"].endswith("test:nope"), h.info())
 h.close()

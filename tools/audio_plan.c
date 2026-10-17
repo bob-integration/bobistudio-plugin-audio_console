@@ -8,20 +8,28 @@
  * Chaque opération appelle EXACTEMENT les mêmes noyaux, avec les mêmes arguments (conversions
  * double -> float comprises), que l'exécuteur Python de référence : résultat identique au bit.
  */
+#define _GNU_SOURCE                    /* syscall(), kill(), clock_gettime() sous -std=c11 */
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+#include <signal.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/syscall.h>
+#include <linux/futex.h>
 #include "audio_dsp.h"
+#include "plugin_shm.h"
 
-#define PLAN_ABI 8   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
+#define PLAN_ABI 9   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
                         3 : slots de mesure à 13 doubles (par canal), OP_BP_SAVE/OP_BP_MIX (bypass),
                             OP_MIXF (ordre vers une sortie N-1), canal et drapeau bypass dans OP_COMP/GATE/LIMITER ;
                         4 : OP_MONO (moniteur d'écoute) ;
                         5 : porte et niveau vivants des générateurs (surimpression, 0.4.17) ;
                         6 : slot à 16 doubles, réduction du limiteur séparée de celle du compresseur (0.4.25) ;
                         7 : OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS (lien stéréo, key, mode d'entrée M/S — 0.4.42) ;
-                        8 : mixage automatique de micros, OP_AM_DETECT / OP_AUTOMIX + dsp_automix (codes à partir de 40) */
+                        8 : mixage automatique de micros, OP_AM_DETECT / OP_AUTOMIX + dsp_automix (codes à partir de 40) ;
+                        9 : plugins tiers, OP_PLUGIN + dsp_plugin_run (co-processus, tools/plugin_shm.h) */
 /* Slot de mesure (double[16]) : 0 crête, 1 Σ², 2 n, 3 GR compresseur max, 4 gate max,
  * 5..6 crête par canal, 7..8 Σ² par canal, 9..10 GR compresseur par canal, 11..12 gate par canal,
  * 13 GR limiteur max, 14..15 GR limiteur par canal. */
@@ -31,7 +39,8 @@ enum {
     OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER,
     OP_BP_SAVE, OP_BP_MIX, OP_MIXF, OP_MONO,
     OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS,
-    OP_AM_DETECT = 40, OP_AUTOMIX = 41
+    OP_AM_DETECT = 40, OP_AUTOMIX = 41,
+    OP_PLUGIN = 60
 };
 
 /* Enregistrement d'opération (96 octets, sans remplissage). i[0] = code. Les pointeurs sont des
@@ -130,6 +139,87 @@ void dsp_automix(int n, const double *energy, const double *count, const double 
  * (rangées, B) float32 contigu du flux f, 0 = absent/invalide ; flow_rows[f] : nombre de rangées.
  * pool : tampons float32 ; pool64 : accumulateurs de bus float64. Tous deux remis à zéro ici.
  * FTZ|DAZ est posé sur le fil appelant pour la durée de l'appel puis RESTAURÉ (rien ne fuit). */
+/* ---------------------------------------------------------------- plugin tiers (co-processus)
+ * UN bloc d'un insert plugin. seg = segment partagé (tools/plugin_shm.h), pst = état PRIVÉ int64[PST_N]
+ * (possédé par Python, jamais dans le segment), ch0 / ch1 = les canaux de l'insert, traités EN PLACE seulement
+ * si le bloc revient à temps et fini ; sinon ils restent tels quels : le bloc passe SEC. deadline_ns = échéance
+ * ABSOLUE (CLOCK_MONOTONIC) : la plus proche de « maintenant + budget de l'insert » et de l'échéance commune du
+ * bloc (`*plan_deadline`, posée par Python avant le bloc ; 0 = aucune). Exporté : l'exécuteur Python l'appelle
+ * aussi. Règle de confiance : rien de ce qui est lu dans le segment ne décide d'une taille, d'un pointeur ou d'un
+ * pid ; `done` / `out_seq` sont comparés par ÉGALITÉ avec pst[PST_SEQ] ; la sortie est copiée puis contrôlée sur
+ * la copie. Jamais deux blocs en vol ; après pst[PST_WD_BLOCKS] blocs occupés, SIGKILL (kill() ne bloque pas) —
+ * le superviseur Python récolte le processus et relance une génération. Retour : PLUG_OK | PLUG_DRY_*. */
+static inline uint32_t seg_ld(const uint8_t *seg, int off) {
+    return __atomic_load_n((const uint32_t *)(seg + off), __ATOMIC_ACQUIRE);
+}
+
+static inline int64_t mono_ns(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
+}
+
+static int plug_dry(int64_t *pst, int code, int idx) {
+    pst[idx]++;
+    pst[PST_LAST] = code;
+    return code;
+}
+
+int dsp_plugin_run(uint8_t *seg, int64_t *pst, float *ch0, float *ch1, int nch, int B, const int64_t *plan_deadline) {
+    if (nch < 1 || nch > PLUG_MAXCH || B < 1 || B > PLUG_MAXB)
+        return plug_dry(pst, PLUG_DRY_NOHOST, PST_DRY_NOHOST);
+    if (pst[PST_PID] <= 0 || seg_ld(seg, PO_HOST_READY) != (uint32_t)pst[PST_GEN])
+        return plug_dry(pst, PLUG_DRY_NOHOST, PST_DRY_NOHOST);
+    uint32_t seq = (uint32_t)pst[PST_SEQ];
+    if (pst[PST_PENDING]) {
+        if (seg_ld(seg, PO_DONE) != seq) {
+            if (++pst[PST_BUSY_RUN] >= pst[PST_WD_BLOCKS]) {
+                kill((pid_t)pst[PST_PID], SIGKILL);
+                pst[PST_KILLS]++;
+                pst[PST_PID] = 0;                       /* plus de bloc soumis : le superviseur relance */
+            }
+            return plug_dry(pst, PLUG_DRY_BUSY, PST_DRY_BUSY);
+        }
+        pst[PST_PENDING] = 0;
+    }
+    pst[PST_BUSY_RUN] = 0;
+    float *ch[2] = {ch0, nch > 1 ? ch1 : ch0};
+    for (int c = 0; c < nch; c++)
+        memcpy(seg + PO_IN + (size_t)c * PLUG_MAXB * 4, ch[c], (size_t)B * sizeof(float));
+    seq++;
+    pst[PST_SEQ] = seq;
+    pst[PST_SUBMITTED]++;
+    int64_t t0 = mono_ns();
+    int64_t dl = t0 + pst[PST_BUDGET_NS];
+    if (plan_deadline && *plan_deadline > 0 && *plan_deadline < dl) dl = *plan_deadline;
+    __atomic_store_n((uint32_t *)(seg + PO_REQ), seq, __ATOMIC_RELEASE);
+    syscall(SYS_futex, (uint32_t *)(seg + PO_REQ), FUTEX_WAKE, 1, NULL, NULL, 0);
+    for (;;) {
+        uint32_t d = seg_ld(seg, PO_DONE);
+        if (d == seq) break;
+        if (mono_ns() >= dl) break;
+        struct timespec ts = {dl / 1000000000LL, dl % 1000000000LL};
+        syscall(SYS_futex, (uint32_t *)(seg + PO_DONE), FUTEX_WAIT_BITSET, d, &ts, NULL, FUTEX_BITSET_MATCH_ANY);
+    }
+    int64_t rt = mono_ns() - t0;
+    pst[PST_RT_LAST] = rt;
+    if (rt > pst[PST_RT_MAX]) pst[PST_RT_MAX] = rt;
+    if (seg_ld(seg, PO_DONE) != seq || seg_ld(seg, PO_OUT_SEQ) != seq) {
+        pst[PST_PENDING] = 1;
+        return plug_dry(pst, PLUG_DRY_LATE, PST_DRY_LATE);
+    }
+    float tmp[PLUG_MAXCH][PLUG_MAXB];
+    for (int c = 0; c < nch; c++) {
+        memcpy(tmp[c], seg + PO_OUT + (size_t)c * PLUG_MAXB * 4, (size_t)B * sizeof(float));
+        for (int i = 0; i < B; i++)
+            if (!isfinite(tmp[c][i])) return plug_dry(pst, PLUG_DRY_NAN, PST_DRY_NAN);
+    }
+    for (int c = 0; c < nch; c++) memcpy(ch[c], tmp[c], (size_t)B * sizeof(float));
+    pst[PST_OK]++;
+    pst[PST_LAST] = PLUG_OK;
+    return PLUG_OK;
+}
+
 int dsp_plan_run(const void *ops_, int nops, float *pool, int64_t pool_floats,
                  double *pool64, int64_t pool64_doubles, int B,
                  const uint64_t *flow_ptr, const int32_t *flow_rows, int nflows) {
@@ -358,6 +448,10 @@ static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr
         }
         case OP_AUTOMIX:                       /* i1 n ; p0 énergies (2n), p1 comptes, p2 poids, p3 prm, p4 niveaux, p5 gains */
             dsp_automix(o->i[1], PD(0), PD(1), PD(2), PD(3), PD(4), (const uint64_t *)(uintptr_t)o->p[5]);
+            break;
+        case OP_PLUGIN:                        /* i1 nb canaux ; p0 tampon, p1 segment, p2 pst, p3 échéance commune */
+            dsp_plugin_run((uint8_t *)(uintptr_t)o->p[1], (int64_t *)(uintptr_t)o->p[2], PF(0), PF(0) + B,
+                           o->i[1], B, (const int64_t *)(uintptr_t)o->p[3]);
             break;
         default:
             return -(1 + k);

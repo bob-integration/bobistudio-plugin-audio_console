@@ -35,6 +35,7 @@ pub struct Builtin {
     ring: Vec<Vec<f32>>,
     pos: usize,
     escaped: bool,
+    activations: u32,
 }
 
 pub fn make(uri: &str) -> Option<Builtin> {
@@ -64,7 +65,7 @@ pub fn make(uri: &str) -> Option<Builtin> {
     };
     let vals = params.iter().map(|x| x.def).collect();
     Some(Builtin { kind, params, vals, ai, ao, block: 0, lp: [0.0; 2], ring: vec![vec![0.0; 4801]; 2], pos: 0,
-                   escaped: false })
+                   escaped: false, activations: 0 })
 }
 
 /// Output ports of `escape`: 1 = the attempt was REFUSED (what the test expects), 0 = it succeeded.
@@ -159,6 +160,7 @@ impl Plugin for Builtin {
     }
     fn activate(&mut self) {
         self.block = 0; // fault plugins count SERVED blocks (activation follows the qualification)
+        self.activations += 1;
         self.lp = [0.0; 2];
         for r in self.ring.iter_mut() {
             r.fill(0.0);
@@ -226,7 +228,11 @@ impl Plugin for Builtin {
                     let (i, o) = io(c);
                     o.copy_from_slice(i);
                 }
+                // Faults are armed from the 2nd activation on: the host activates, qualifies, then re-activates —
+                // a fault during the qualification would only test the load refusal, not the served path.
+                let armed = self.activations >= 2;
                 match self.kind.as_str() {
+                    _ if !armed => {}
                     "nan" => {
                         let every = self.v("every").max(1.0) as u64;
                         if self.block % every == 0 && n > 0 && nc > 0 {
@@ -250,7 +256,9 @@ impl Plugin for Builtin {
                     }
                     "crash" => {
                         if self.block == self.v("at") as u64 {
-                            unsafe { sys::raise(sys::SIGSEGV) };
+                            // A REAL fault, like a crashing plugin: raise(SIGSEGV) is swallowed once by the Rust
+                            // runtime's own SIGSEGV handler (stack-overflow detection), a null write is not.
+                            unsafe { std::ptr::write_volatile(std::ptr::null_mut::<u32>(), 1) };
                         }
                     }
                     "hang" => {

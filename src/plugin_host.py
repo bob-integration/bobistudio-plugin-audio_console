@@ -9,8 +9,10 @@ from it decides a size, a pointer, a pid or a counter here: sequence numbers, ge
 live in this object; `done` / `out_seq` are compared for EQUALITY with our own sequence number; the output is
 COPIED, then checked for finiteness on the copy; parameter descriptions and error text are sanitised.
 
-This module is the reference implementation of the exchange (Python executor, tests). The audio thread uses
-`dsp_plugin_run` (tools/audio_plan.c), which follows the same steps.
+The block exchange itself exists ONCE, in C: `dsp_plugin_run` (tools/audio_plan.c), called by both executors of
+the plan and by `process` here. This module owns the life cycle: segment, private state `pst`, spawn, description,
+values, state, supervision (restart after a crash or a watchdog kill, with back-off; a definitive error — plugin
+absent, feature missing, sandbox incomplete — is not retried).
 """
 import ctypes
 import math
@@ -54,9 +56,15 @@ PLUG_ST_READY = 1
 PLUG_ST_DESCRIBED = 2           # ports described, the host waits for the engine's values
 PLUG_ST_ERRORS = {100: "sandbox", 101: "lilv", 102: "not_found", 103: "feature", 104: "instantiate",
                   105: "ports", 106: "state", 107: "shm"}
+DEFINITIVE = {"sandbox", "lilv", "not_found", "feature", "ports", "state", "shm"}   # never retried
+RESTART_BACKOFF_S = (1, 2, 5, 10, 30)
 PLUG_CMD_SAVE_STATE = 1
 PLUG_OK, PLUG_DRY_LATE, PLUG_DRY_BUSY, PLUG_DRY_NOHOST, PLUG_DRY_NAN = 0, 1, 2, 3, 4
 PLUG_WD_BLOCKS = 10
+(PST_SEQ, PST_PENDING, PST_BUSY_RUN, PST_PID, PST_GEN, PST_SEEN_GEN, PST_BUDGET_NS, PST_OK, PST_DRY_LATE,
+ PST_DRY_BUSY, PST_DRY_NOHOST, PST_DRY_NAN, PST_KILLS, PST_RT_LAST, PST_RT_MAX, PST_LAST, PST_WD_BLOCKS,
+ PST_SUBMITTED) = range(18)
+PST_N = 24
 PLUG_SB_MANDATORY = 1 | 2 | 4 | 8 | 16 | 32 | 128      # env, fds, rlimit, uid, nnp, landlock fs, seccomp
 # -----------------------------------------------------------------------------------------------------
 
@@ -96,14 +104,19 @@ class PluginHost:
         self.lv2_path = lv2_path
         self.budget_ns = int(budget_ns)
         self.wd_blocks = int(wd_blocks)
-        # private state (never read back from the segment)
+        # private state (never read back from the segment): int64[PST_N], shared with dsp_plugin_run
+        self.pst = np.zeros(PST_N, np.int64)
+        self.pst[PST_BUDGET_NS] = self.budget_ns
+        self.pst[PST_WD_BLOCKS] = self.wd_blocks
         self.gen = 0
-        self.seq = 0
-        self.pending = False
-        self.busy_run = 0
         self.proc = None
-        self.counts = {"ok": 0, "dry_late": 0, "dry_busy": 0, "dry_nohost": 0, "dry_nan": 0, "kills": 0}
-        self.rt_max_ns = 0
+        self.error = None
+        self.restarts = 0
+        self._closed = False
+        self._sup = None
+        self._lib = None
+        self._x = np.zeros((PLUG_MAXCH, block), np.float32)
+        self._last_values = {}
         self._stderr = []
         fd = os.memfd_create("bobi-plugin", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
         os.ftruncate(fd, PLUG_SHM_SIZE)
@@ -145,16 +158,18 @@ class PluginHost:
     def start(self, values=None, state=b"", timeout=10.0):
         """Spawns a NEW host instance (new generation) and waits until it is qualified. Returns True when ready;
         on failure `self.error` holds a code (PLUG_ST_ERRORS value or 'timeout' / 'exited')."""
-        self.kill()
+        self.kill()                                   # pst[PID] = 0 first: the audio side stops submitting
         self.gen = (self.gen + 1) & 0xFFFFFFFF or 1
-        self.pending = False
-        self.busy_run = 0
         self.error = None
+        seq = int(self.pst[PST_SEQ]) & 0xFFFFFFFF
         self.mm[0:PO_IN] = bytes(PO_IN)
         for off, v in ((PO_MAGIC, PLUG_MAGIC), (PO_PROTO, PLUG_PROTO), (PO_SIZE, PLUG_SHM_SIZE), (PO_BLOCK, self.B),
-                       (PO_NCH, self.nch), (PO_RATE, self.rate), (PO_GEN, self.gen), (PO_REQ, self.seq),
-                       (PO_DONE, self.seq), (PO_OUT_SEQ, self.seq)):
+                       (PO_NCH, self.nch), (PO_RATE, self.rate), (PO_GEN, self.gen), (PO_REQ, seq),
+                       (PO_DONE, seq), (PO_OUT_SEQ, seq)):
             self._put32(off, v)
+        self.pst[PST_PENDING] = 0
+        self.pst[PST_BUSY_RUN] = 0
+        self.pst[PST_GEN] = self.gen
         state = bytes(state or b"")[:PLUG_STATE_MAX]
         self.mm[PO_STATE:PO_STATE + len(state)] = state
         self._put32(PO_STATE_LEN, len(state))
@@ -164,6 +179,7 @@ class PluginHost:
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                      close_fds=True)
         threading.Thread(target=self._drain, args=(self.proc,), daemon=True).start()
+        self.pst[PST_PID] = self.proc.pid             # last: from here on the audio side may submit
         t_end = time.monotonic() + timeout
         described = False
         while time.monotonic() < t_end:
@@ -229,21 +245,66 @@ class PluginHost:
                 "proc_max_us": self._u64(PO_PROC_MAX) / 1000.0, "sandbox": self._u32(PO_SANDBOX),
                 "audio_io": [min(self._u32(PO_PLUG_AIN), 64), min(self._u32(PO_PLUG_AOUT), 64)],
                 "errmsg": _cstr(bytes(self.mm[PO_ERRMSG:PO_ERRMSG + PLUG_ERR]), PLUG_ERR - 1) if self.error else "",
-                "counts": dict(self.counts), "rt_max_us": self.rt_max_ns / 1000.0, "log": list(self._stderr[-5:])}
+                "counts": self.counts, "rt_max_us": int(self.pst[PST_RT_MAX]) / 1000.0, "restarts": self.restarts, "log": list(self._stderr[-5:])}
 
     def ready(self):
-        return self.proc is not None and self.proc.poll() is None and self._u32(PO_HOST_READY) == self.gen
+        return self.pst[PST_PID] > 0 and self._u32(PO_HOST_READY) == self.gen
 
     def kill(self):
+        self.pst[PST_PID] = 0
         p, self.proc = self.proc, None
-        if p is not None and p.poll() is None:
-            p.kill()                                  # SIGKILL: never blocks, the plugin gets no say
-            self.counts["kills"] += 1
+        if p is not None:
+            if p.poll() is None:
+                p.kill()                              # SIGKILL: never blocks, the plugin gets no say
             p.wait(5)
 
+    @property
+    def counts(self):
+        q = self.pst
+        return {"ok": int(q[PST_OK]), "dry_late": int(q[PST_DRY_LATE]), "dry_busy": int(q[PST_DRY_BUSY]),
+                "dry_nohost": int(q[PST_DRY_NOHOST]), "dry_nan": int(q[PST_DRY_NAN]), "kills": int(q[PST_KILLS])}
+
+    # ------------------------------------------------------------------ supervision (engine use)
+    def supervise(self, values=None, state=b""):
+        """Starts the host in a background thread and keeps it alive: restart after an exit (crash, watchdog
+        kill) with back-off, never after a definitive error. Returns at once; blocks pass dry until ready."""
+        self._last_values = dict(values or {})
+        self.state_in = bytes(state or b"")
+        self._sup = threading.Thread(target=self._supervisor, name="plugin-host", daemon=True)
+        self._sup.start()
+
+    def _supervisor(self):
+        fails = 0
+        while not self._closed:
+            ok = self.start(values=self._last_values, state=self.state_in)
+            if self._closed:
+                break
+            if not ok and self.error in DEFINITIVE:
+                return                                 # stays dry, error published by info()
+            if ok:
+                proc = self.proc
+                if proc is not None:
+                    proc.wait()
+                if self._closed:
+                    break
+                fails = 0 if self._ran_long else fails
+            self.restarts += 1
+            delay = RESTART_BACKOFF_S[min(fails, len(RESTART_BACKOFF_S) - 1)]
+            fails += 1
+            t_end = time.monotonic() + delay
+            while not self._closed and time.monotonic() < t_end:
+                time.sleep(0.05)
+
+    @property
+    def _ran_long(self):
+        return int(self.pst[PST_OK]) > 0
+
     def close(self):
+        self._closed = True
         self.kill()
-        for a in ("_in", "_out", "_values", "_pout"):
+        if self._sup is not None and self._sup is not threading.current_thread():
+            self._sup.join(5)
+        for a in ("_in", "_out", "_values", "_pout", "_x"):
             setattr(self, a, None)
         try:
             self.mm.close()
@@ -254,6 +315,7 @@ class PluginHost:
     # ------------------------------------------------------------------ control
     def set_values(self, values):
         """{symbol: value} -> control inputs (clamped here to the SANITISED bounds), applied before the next block."""
+        self._last_values.update(values)
         by_sym = {p["symbol"]: p for p in self.params}
         for sym, v in values.items():
             p = by_sym.get(sym)
@@ -284,42 +346,21 @@ class PluginHost:
         return None
 
     # ------------------------------------------------------------------ audio
-    def process(self, x, deadline_ns=None):
-        """x: float32 (nch, B). Returns (y, code): y is a PRIVATE copy, or None when the block passes dry
-        (code PLUG_DRY_*). Never more than one block in flight; after `wd_blocks` busy blocks the host is killed."""
-        if self.proc is None or self._u32(PO_HOST_READY) != self.gen:
-            self.counts["dry_nohost"] += 1
-            return None, PLUG_DRY_NOHOST
-        if self.pending:
-            if self._u32(PO_DONE) != self.seq:
-                self.busy_run += 1
-                self.counts["dry_busy"] += 1
-                if self.busy_run >= self.wd_blocks:
-                    self.kill()
-                return None, PLUG_DRY_BUSY
-            self.pending = False
-        self.busy_run = 0
+    def bind(self, lib):
+        """The DSP kernel (ctypes CDLL of build/audio_dsp.so): `process` calls its dsp_plugin_run."""
+        lib.dsp_plugin_run.restype = ctypes.c_int
+        lib.dsp_plugin_run.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                       ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+        self._lib = lib
+        return self
+
+    def process(self, x, plan_deadline=None):
+        """x: float32 (nch, B). Returns (y, code): y = processed copy, or None when the block passed dry. Goes
+        through dsp_plugin_run (the same C as the audio thread). plan_deadline: int64[1] common deadline or None."""
         n = self.B
-        self._in[:self.nch, :n] = x[:self.nch, :n]
-        self.seq = (self.seq + 1) & 0xFFFFFFFF
-        t0 = time.monotonic_ns()
-        deadline = deadline_ns if deadline_ns is not None else t0 + self.budget_ns
-        self._put32(PO_REQ, self.seq)
-        self._wake(PO_REQ)
-        while True:
-            done = self._u32(PO_DONE)
-            if done == self.seq or time.monotonic_ns() >= deadline:
-                break
-            self._wait_until(PO_DONE, done, deadline)
-        rt = time.monotonic_ns() - t0
-        self.rt_max_ns = max(self.rt_max_ns, rt)
-        if self._u32(PO_DONE) != self.seq or self._u32(PO_OUT_SEQ) != self.seq:
-            self.pending = True
-            self.counts["dry_late"] += 1
-            return None, PLUG_DRY_LATE
-        y = np.array(self._out[:self.nch, :n], dtype=np.float32, copy=True)
-        if not np.isfinite(y).all():
-            self.counts["dry_nan"] += 1
-            return None, PLUG_DRY_NAN
-        self.counts["ok"] += 1
-        return y, PLUG_OK
+        self._x[:self.nch, :n] = x[:self.nch, :n]
+        a0 = self._x[0].ctypes.data
+        a1 = self._x[1].ctypes.data
+        dl = plan_deadline.ctypes.data if plan_deadline is not None else None
+        code = self._lib.dsp_plugin_run(self.base, self.pst.ctypes.data, a0, a1, self.nch, n, dl)
+        return (self._x[:self.nch].copy() if code == PLUG_OK else None), code
