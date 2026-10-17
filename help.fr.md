@@ -25,6 +25,17 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   stéréo (Configuration) : inverser G/D, une seule voie, somme mono, M/S.
 - VCA : groupes de commande (sans signal) ; colonnes à gauche de la vue Console, « VCA n » déploie ses membres ;
   affectation en Configuration, sélection multiple ou mode Construction ; Mute Safe dans la carte de la tranche.
+- Mixage automatique de micros (Configuration → Bus → « + Automix » ; appartenance et poids dans la carte de
+  chaque tranche) : le gain se partage entre les micros du groupe selon qui parle. Un seul qui parle est à
+  0 dB, deux à égalité à −3 dB chacun, les inactifs descendus au plus de la Plage ; la somme des gains en
+  puissance reste constante, le bruit de fond et la repisse ne montent donc pas quand plusieurs micros sont
+  ouverts. Pendant les silences (aucun micro au-dessus du Seuil), le dernier partage tient : le dernier qui a
+  parlé reste ouvert, pas de pompage entre deux phrases. Attaque / Relâche : vitesse à laquelle un micro prend
+  ou rend sa part. Poids : priorité d'un micro (+6 dB = part ×4 à niveau égal). Le niveau se mesure
+  avant le fader (le fader garde l'équilibre, il ne décide pas qui parle) ; le gain s'applique juste après
+  (les départs pré-fader n'en dépendent pas) ; un micro coupé ou fader fermé sort du partage. Témoin
+  « AUTO −n » sous le nom de la tranche (atténuation courante, aussi dans `/state`). Tout se règle à chaud
+  et par macro (marche / arrêt, plage, temps, seuil, poids).
 - Écoute : transport au choix — non compressé (~1,5 Mbit/s) ou Opus en WebRTC (~100 kbit/s, ~60 ms de plus) pour
   une liaison faible ; WebRTC demande la passerelle WebRTC avec son relais d'écoute.
 - Synoptique : câbles colorés par type ; toucher un nœud ne garde que ses câbles ; tirer un câble depuis une

@@ -1,6 +1,11 @@
 {
-  "version": "0.4.43",
+  "version": "0.4.44",
   "changelog": [
+    {
+      "version": "0.4.44",
+      "date": "2026-10-17",
+      "notes": "MIXAGE AUTOMATIQUE de micros (algorithme maison) : groupes `automix_groups` (marche, plage 15 dB, attaque 10 ms, relâche 300 ms, seuil −55 dBFS) ; tranches membres (`automix`, poids `automix_weight`). Niveau de chaque micro mesuré AVANT son fader ; un micro coupé / fermé sort du partage ; partage de puissance proportionnel au niveau pondéré avec plancher, normalisé (Σ g² = 1 : seul 0 dB, deux à égalité −3 dB) ; silences : dernier partage tenu. Gain dédié après le dernier fader / mute (indépendant des VCA). Noyau : dsp_automix, OP_AM_DETECT / OP_AUTOMIX ; PLAN_ABI 8. Interface : cartes Automix en Configuration → Bus, appartenance et poids dans la carte de tranche, témoin « AUTO −n » en vue Console ; macros. Codes : bad_automix_group, automix_unknown, automix_member_kind, automix_member_no_fader."
+    },
     {
       "version": "0.4.43",
       "date": "2026-10-17",

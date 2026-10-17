@@ -76,7 +76,7 @@ WEB_FLOW = "@web_talkback"                      # flux d'entrée fictif de l'ord
 VOICE_PREFIX = "@voice:"                        # flux fictif de l'identification vocale d'un nœud (runtime : clip en boucle)
 GEN_SEL = {"tone": 0.0, "pink": 1.0, "voice": 2.0}
 MONO_K = float(np.float32(2.0 ** -0.5))         # moniteur MONO : (L+R)·k, loi −3 dB du moteur
-PLAN_ABI = 7                                    # doit égaler dsp_plan_abi_version() du .so
+PLAN_ABI = 8                                    # doit égaler dsp_plan_abi_version() du .so
 SLOT_N = 16        # slot de mesure : 0 crête, 1 Σ², 2 n, 3 GR comp, 4 gate, 5-6 crête/canal, 7-8 Σ²/canal, 9-10 GR comp/canal,
                    # 11-12 gate/canal, 13 GR limiteur, 14-15 GR limiteur/canal (séparé du compresseur depuis l'ABI 6)
 # Réduction de gain : chaque module de dynamique écrit dans SON slot (mêmes indices) ; meters() les replie
@@ -87,6 +87,7 @@ OP_DTYPE = np.dtype([("i", np.int32, 8), ("d", np.float64, 2), ("p", np.uint64, 
  OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER,
  OP_BP_SAVE, OP_BP_MIX, OP_MIXF, OP_MONO,
  OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS) = range(1, 26)
+OP_AM_DETECT, OP_AUTOMIX = 40, 41               # mixage automatique de micros (ABI 8), cf. Plan._automix_ops
 _SIGS = {
     "gain_ramp": (None, [_VP, _VP, _I, _F, _F]),
     "xfade": (None, [_VP, _VP, _I, _F, _F]),
@@ -118,6 +119,7 @@ _SIGS = {
     "kweight_energy": (_D, [_VP, _I, _VP]),
     "sine": (None, [_VP, _I, _F, _F, _VP]),
     "pink": (None, [_VP, _I, _F, _VP]),
+    "automix": (None, [_I, _VP, _VP, _VP, _VP, _VP, _VP]),   # tools/audio_plan.c (partagé par les deux exécuteurs)
 }
 
 
@@ -485,6 +487,96 @@ class Plan:
             return 0.0
         return db_lin(min(12.0, p["gain_db"] + tot))
 
+    # ------------------------------------------------------------------ mixage automatique de micros
+    # Algorithme (le nôtre, sur des principes généraux) — calcul : dsp_automix dans tools/audio_plan.c.
+    #  · MESURE : carré moyen de chaque membre sur le bloc, AVANT son fader (point du PFL : après ses traitements,
+    #    avant le premier mute / fader) — le fader garde son rôle d'équilibre, il ne change pas qui « parle ».
+    #  · OUVERT / FERMÉ : un membre dont le bloc est NUL au point du mixage (après son fader, et son mute s'il le
+    #    suit) est fermé (coupé, fader à −∞, VCA) : il sort du partage, son niveau est oublié.
+    #  · NIVEAU ESTIMÉ : lissage exponentiel à deux constantes (attaque quand le signal monte, relâche quand il
+    #    descend), au rythme des blocs ; coefficients 1 − exp(−B / (fs·τ)).
+    #  · ACTIVITÉ : si AUCUN membre ne dépasse le seuil, les niveaux sont gelés — le dernier partage tient pendant
+    #    les silences (pas de pompage entre deux phrases ; le dernier micro qui a parlé reste ouvert).
+    #  · PARTAGE : g_i² = max(w_i·L_i / Σ w·L, plancher) / normalisation, soit Σ g² = 1 : le gain total en puissance
+    #    est CONSTANT, quel que soit le nombre de micros ouverts — un seul qui parle est à 0 dB, deux à égalité à
+    #    −3 dB chacun, les inactifs au plancher (≈ −range_db). Jamais de gain au-dessus de 0 dB.
+    #  · POIDS : w_i = 10^(poids/10), en puissance (priorité d'un micro, ex. l'animateur).
+    #  · Le calcul d'un bloc utilise les mesures du bloc PRÉCÉDENT (5 ms à 240 éch.) : l'ordre des tranches
+    #    n'importe pas, et la rampe d'un bloc de l'OP_GAIN du membre lisse chaque pas.
+    def _automix_setup(self, d):
+        """Groupes et membres du mixage automatique ; états repris par id (cf. _st)."""
+        self._am_groups, self._am_member, self._am_strip = {}, {}, {}
+        groups = {g["id"]: g for g in d.get("automix_groups", [])}
+        members = {}
+        for s in d["strips"]:
+            if s.get("automix") in groups:
+                members.setdefault(s["automix"], []).append(s)
+        for gid, mem in members.items():
+            n = len(mem)
+            # état : énergies AVANT le fader (n) puis AU POINT du mixage (n), contiguës ; puis les niveaux estimés
+            st = self._st("automix:" + gid, ("automix", tuple(s["id"] for s in mem)), lambda n=n: np.zeros(3 * n))
+            gains = [self._st("automix_gain:" + s["id"], ("gain",), lambda: Gain(1.0)) for s in mem]
+            grp = {"energy": st[:2 * n], "lev": st[2 * n:], "count": np.ones(n), "weight": np.ones(n), "prm": np.zeros(5),
+                   "gains": gains, "gp": np.array([_addr(g.a) for g in gains], np.uint64), "members": mem}
+            self._am_groups[gid] = grp
+            for i, s in enumerate(mem):
+                self._am_member["strips.%s" % s["id"]] = (grp, i, gains[i], cm.automix_tap(s["chain"]), cm.pfl_tap(s["chain"]))
+                self._am_strip[s["id"]] = (gid, gains[i])
+
+    def _automix_detect(self, am, cur, path, post):
+        """Énergie du bloc (Σx², tous canaux) → état du groupe : avant le fader (niveau) ou au point du mixage
+        (`post` : ouvert / fermé)."""
+        grp, i = am[0], am[1]
+        en, B, sumsq = grp["energy"], self.B, self.F.sumsq
+        k = i + len(grp["members"]) if post else i
+        if not post:
+            grp["count"][i] = float(cur.nch * B)
+        ep = _addr(en) + en.itemsize * k
+
+        def detect():
+            e = 0.0
+            for p in cur.p:
+                e += sumsq(p, B)
+            en[k] = e
+        return Op("am_detect", detect, cur.nch, path, lambda: [_row(OP_AM_DETECT, (cur.nch,), (), (cur.p[0], ep))])
+
+    def _automix_member_ops(self, am, cur, path):
+        """Au point du mixage : mesure « ouvert / fermé » puis gain automatique du membre (rampe d'un bloc)."""
+        return [self._automix_detect(am, cur, path, True), self._gain_op(am[2], cur, path + ".automix")]
+
+    def _automix_ops(self):
+        """Une opération par groupe (en tête de bloc) + réglages à chaud du groupe et des poids."""
+        ops, lib, F = [], self.lib, self.F
+        specs = {f: lib["fields"]["automix_group." + f] for f in cm.AUTOMIX_FIELDS}
+        for g in self.doc.get("automix_groups", []):
+            grp = self._am_groups.get(g["id"])
+
+            def refresh(g=g, grp=grp):
+                if grp is None:
+                    return
+                k = self.B / self.fs * 1000.0                    # durée d'un bloc (ms)
+                grp["prm"][:] = (1.0 if g["on"] else 0.0, 1.0 - math.exp(-k / g["attack_ms"]),
+                                 1.0 - math.exp(-k / g["release_ms"]), 10.0 ** (g["threshold_dbfs"] / 10.0),
+                                 10.0 ** (-g["range_db"] / 10.0))
+            refresh()
+            self.ctl["automix_groups.%s" % g["id"]] = _Ctl(g, specs, refresh, strip_params=False)
+            if grp is None:
+                continue
+            for i, s in enumerate(grp["members"]):
+                def wref(s=s, w=grp["weight"], i=i):
+                    w[i] = 10.0 ** (s.get("automix_weight", 0.0) / 10.0)
+                wref()
+                self._ctl_add("strips.%s" % s["id"], s, {"automix_weight": lib["fields"]["automix_weight"]}, wref)
+            n = len(grp["members"])
+            ptrs = tuple(_addr(grp[k]) for k in ("energy", "count", "weight", "prm", "lev", "gp"))
+            ops.append(Op("automix", lambda n=n, ptrs=ptrs: F.automix(n, *ptrs), 1, "automix_groups." + g["id"],
+                          lambda n=n, ptrs=ptrs: [_row(OP_AUTOMIX, (n,), (), ptrs)]))
+        return ops
+
+    def automix_gains(self):
+        """{id de tranche: gain automatique courant (linéaire)} — membres seulement."""
+        return {sid: g.cur for sid, (_, g) in self._am_strip.items()}
+
     def _chain(self, chain, cur, path, slot, tap_cb=None, lat=0):
         """Opérations d'une chaîne ; retourne (ops, tampon courant, latence cumulée).
         `tap_cb(eid, cur, lat, ops)` est appelé avant le 1er élément (eid = « input ») et après chaque."""
@@ -497,6 +589,9 @@ class Plan:
         F, B, fs = self.F, self.B, self.fs
         if tap_cb:
             tap_cb(cm.INPUT, cur, lat, ops)
+        am = self._am_member.get(path)
+        if am is not None and am[4] == cm.INPUT:         # mixage automatique : mesure avant le fader, en tête
+            ops.append(self._automix_detect(am, cur, path, False))
         for el in chain:
             eid, kind, p = el["id"], el["kind"], el["params"]
             key = "%s.chain.%s" % (path, eid)
@@ -553,6 +648,10 @@ class Plan:
                 ops += self._insert_ops(el, key, cur, path, lat)
             else:
                 ops += self._module(el, key, cur, slot)
+            if am is not None and eid == am[4]:          # mixage automatique : mesure avant le fader (point du PFL)
+                ops.append(self._automix_detect(am, cur, path, False))
+            if am is not None and eid == am[3]:          # puis gain juste après le fader / mute du membre
+                ops += self._automix_member_ops(am, cur, path)
             lat += cm.module_latency_samples(el, self.lib, fs, B, self.lib["console"]["read_margin_samples"])
             if tap_cb:
                 tap_cb(eid, cur, lat, ops)
@@ -814,6 +913,7 @@ class Plan:
         self._listens = [b for b in d["buses"] if b["kind"] == cm.LISTEN]
         listen = self._listen = self._listens[0] if self._listens else None
         strip_ops, direct_ops = [], []
+        self._automix_setup(d)
         self._build_talkback_input(strip_ops)
 
         for s in d["strips"]:
@@ -873,7 +973,7 @@ class Plan:
                 dslot = self.slots.setdefault(("direct", oid), np.zeros(SLOT_N))
                 ops, dcur, _ = self._chain(dr["chain"], cp, "%s.direct_outs.%s" % (sp, dr["id"]), dslot, None, tl)
                 direct_ops.append((oid, ops, dcur))
-        self.ops += strip_ops
+        self.ops += self._automix_ops() + strip_ops   # le partage est calculé AVANT les tranches (mesures du bloc d'avant)
         vref = list(self._vca_refresh)           # régler un VCA (niveau, mute) : tous les membres, dans le même bloc
         for v in d.get("vcas", []):
             self.ctl["vcas.%s" % v["id"]] = _Ctl(v, {"level_db": lib["fields"]["vca.level_db"], "mute": lib["fields"]["vca.mute"]},
@@ -1882,6 +1982,10 @@ class Plan:
                         self.slots[("strip_pre", eid)][:] = 0.0
                     if kind == "bus" and ("corr:" + eid) in self.states:
                         self.states["corr:" + eid][1][:] = 0.0
+            for sid, (gid, g) in self._am_strip.items():       # mixage automatique : atténuation courante
+                m = out["strips"].get(sid)
+                if m is not None:
+                    m["automix_db"] = _dbfs(g.cur)
             # témoin de dépassement 0 dBFS : compte et surcrête depuis la dernière lecture ;
             # le drapeau « over » est VERROUILLÉ jusqu'à reset_over()
             for oid, sl in self.over.items():
@@ -1937,6 +2041,8 @@ class Plan:
         if self._listen is not None:
             out["listen"] = listens[self._listen["id"]]          # le premier (forme d'avant)
             out["listens"] = listens
+        out["automix"] = {g["id"]: {"on": g["on"], "members": [s["id"] for s in d["strips"] if s.get("automix") == g["id"]]}
+                          for g in d.get("automix_groups", [])}
         tb = d.get("talkback")
         if isinstance(tb, dict):
             wired = self._tbbuf is not None

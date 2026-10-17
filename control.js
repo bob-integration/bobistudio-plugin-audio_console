@@ -840,6 +840,7 @@
         div("ac-st-sub", c, esc(sub)).title = sub;
         zoneMarker(c, o.id);
         vcaChip(c, o);
+        if (it.t === "strip") amChip(c, o);
         return;
       }
       case "input":
@@ -1321,6 +1322,78 @@
     plus.type = "button"; plus.className = "ac-card ac-card--add"; plus.disabled = PUBLIC || !canBuild();
     plus.textContent = "+ VCA";
     plus.addEventListener("click", () => editStructure((nd) => { addVca(nd); }));
+    cards.appendChild(plus);
+  }
+
+  // ═══ Automatic mic mixing (2026-10-16) ═══════════════════════════════════════════════════════
+  // A group of mic strips whose gain is shared according to who speaks, constant total gain (engine.py,
+  // _automix_* ; tools/audio_plan.c, dsp_automix). Group cards on the buses page of Configuration (live
+  // settings, macros: on, range, attack, release, threshold) ; membership (structure) and weight (live) in
+  // the strip card ; a discreet witness under the strip name = the current automatic attenuation (/state).
+  const amList = () => DOC.automix_groups || [];
+  // mirror of modules.json fields automix_group.* / automix_weight (the library is not served to the page)
+  const SP_AM = [
+    { k: "range_db", min: 3, max: 40, step: 0.5, unit: "dB", def: 15 },
+    { k: "attack_ms", min: 1, max: 200, step: 1, unit: "ms", def: 10 },
+    { k: "release_ms", min: 20, max: 3000, step: 10, unit: "ms", def: 300 },
+    { k: "threshold_dbfs", min: -90, max: -20, step: 1, unit: "dBFS", def: -55 }];
+  const SP_AMW = { k: "automix_weight", min: -12, max: 12, step: 0.5, unit: "dB", def: 0 };
+  const amName = (gid) => { const g = amList().find((x) => x.id === gid); return g ? (g.label || g.id) : gid; };
+  const amOpts = () => [{ value: "", label: T("vca.none", "— aucun") }].concat(amList().map((g) => ({ value: g.id, label: g.label || g.id })));
+  function amChip(host, o) {
+    if (!o.automix) return;
+    const ch = div("ac-am-chip", host);
+    const paint = () => {
+      const g = amList().find((x) => x.id === o.automix);
+      const m = ((STATE && STATE.meters && STATE.meters.strips) || {})[o.id];
+      const db = m && typeof m.automix_db === "number" ? m.automix_db : null, off = !g || !g.on;
+      const att = off || db === null ? null : Math.round(-db);
+      ch.textContent = T("automix.short", "AUTO") + (att ? " \u2212" + att : "");
+      ch.classList.toggle("off", off);
+      ch.style.setProperty("--am-depth", att ? Math.min(1, att / Math.max(3, g.range_db || 15)).toFixed(2) : "0");
+      ch.title = fmt(T("automix.chip", "Mixage automatique {g} : {v}"), { g: amName(o.automix),
+        v: off ? T("automix.off", "arrêté") : db === null ? "—" : db.toFixed(1) + " dB" });
+    };
+    paint(); TEXTS.push(paint); SYNC.push(paint);
+  }
+  function addAutomix(nd) {
+    const taken = idsOf(nd);
+    const label = seriesLabels(T("automix.series", "Automix {n}"), 1, nd.automix_groups || [])[0];
+    (nd.automix_groups = nd.automix_groups || []).push({ id: freshId("a", taken), label });
+  }
+  function removeAutomix(gid) {
+    editStructure((nd) => {
+      if (!(nd.automix_groups || []).some((x) => x.id === gid)) return false;
+      (nd.strips || []).forEach((st) => { if (st.automix === gid) { st.automix = null; delete st.automix_weight; } });
+      nd.automix_groups = nd.automix_groups.filter((x) => x.id !== gid);
+    });
+  }
+  // Configuration → buses page: the automatic mixing cards (after the VCA cards)
+  function renderAutomixCards(box) {
+    const nav = div("ac-cfg-nav", box);
+    div("ac-cfg-navlab k-am-t", nav, esc(T("automix.title", "Mixage automatique") + " · " + amList().length));
+    const cards = div("ac-cards ac-cards--bus", box);
+    amList().forEach((g) => {
+      const c = div("ac-card ac-card--bus ac-card--am", cards);
+      const h = div("ac-card-head", c);
+      div("ac-cfg-kind", h, esc(T("automix.kind", "Automix"))); div("ac-zid", h, esc(g.id));
+      const main = div("ac-card-main", div("ac-card-body", c));
+      cfgText(main, g.label, T("cfg.name", "Nom"), (val) => editStructure((nd) => { nd.automix_groups.find((q) => q.id === g.id).label = val; }));
+      const base = "automix_groups." + g.id;
+      bindParam("toggle", div("", main), { label: T("automix.on", "En service"), size: "small", tone: "ok" }, base + ".on", { k: "on", type: "bool" });
+      const kn = div("ac-am-knobs", main);
+      SP_AM.forEach((sp) => bindParam("knob", div("", kn), knobOpts(sp, { label: T("automix." + sp.k, sp.k) }), base + "." + sp.k, sp));
+      const mem = (DOC.strips || []).filter((st) => st.automix === g.id);
+      div("ac-out-sub", main, esc(fmt(T("vca.n_members", "{n} membre(s)"), { n: mem.length })
+        + (mem.length ? " · " + mem.map((st) => st.short || st.label || st.id).join(", ") : "")));
+      div("ac-cfg-hint", main, esc(T("automix.hint", "Le gain se partage entre les micros du groupe selon qui parle : un seul à 0 dB, les inactifs descendus de la plage, gain total constant. Membres : carte de chaque tranche.")));
+      const f = div("ac-card-foot", c);
+      cfgBtn(f, "✕", () => removeAutomix(g.id), "danger", T("cfg.remove", "Supprimer"));
+    });
+    const plus = document.createElement("button");
+    plus.type = "button"; plus.className = "ac-card ac-card--add"; plus.disabled = PUBLIC || !canBuild();
+    plus.textContent = "+ " + T("automix.kind", "Automix");
+    plus.addEventListener("click", () => editStructure((nd) => { addAutomix(nd); }));
     cards.appendChild(plus);
   }
 
@@ -3857,6 +3930,11 @@
         { value: "mono", label: T("im.mono", "Somme mono") }, { value: "ms", label: T("im.ms", "M/S → G/D") }] });
       im.on("change", (v) => { if (v && v !== (s.input_mode || "normal")) editItem("strips", s.id, (x) => { x.input_mode = v; }); });
     }
+    if (amList().length) {
+      const as = mk("select", div("", main), { label: T("automix.group", "Mixage automatique"), options: amOpts(), value: s.automix || "" });
+      as.on("change", (v) => { if ((s.automix || "") !== v) editItem("strips", s.id, (x) => { x.automix = v || null; if (!v) delete x.automix_weight; }); });
+      if (s.automix) bindParam("knob", div("", main), knobOpts(SP_AMW, { label: T("automix.weight", "Poids") }), "strips." + s.id + ".automix_weight", SP_AMW);
+    }
     const ms = mk("toggle", div("", main), { label: T("vca.mute_safe", "Mute Safe"), size: "small", value: !!s.mute_safe });
     ms.el.title = T("vca.mute_safe_hint", "Le mute d'un VCA ne coupe jamais cette tranche");
     ms.on("change", (on) => editItem("strips", s.id, (x) => { if (!!x.mute_safe === !!on) return false; x.mute_safe = !!on; }));
@@ -3927,6 +4005,7 @@
       listen: T("cfg.listen_note", "Repli, niveau et mode PFL / AFL : section Monitoring.") }[CFG.kind];
     if (note) div("ac-cfg-hint", box, esc(note));
     renderVcaCards(box);
+    renderAutomixCards(box);
   }
 
   // Flows page: what the console RECEIVES (input ports, wired on the Cables page at flow level) and

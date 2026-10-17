@@ -14,13 +14,14 @@
 #include <math.h>
 #include "audio_dsp.h"
 
-#define PLAN_ABI 7   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
+#define PLAN_ABI 8   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
                         3 : slots de mesure à 13 doubles (par canal), OP_BP_SAVE/OP_BP_MIX (bypass),
                             OP_MIXF (ordre vers une sortie N-1), canal et drapeau bypass dans OP_COMP/GATE/LIMITER ;
                         4 : OP_MONO (moniteur d'écoute) ;
                         5 : porte et niveau vivants des générateurs (surimpression, 0.4.17) ;
                         6 : slot à 16 doubles, réduction du limiteur séparée de celle du compresseur (0.4.25) ;
-                        7 : OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS (lien stéréo, key, mode d'entrée M/S — 0.4.42) */
+                        7 : OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS (lien stéréo, key, mode d'entrée M/S — 0.4.42) ;
+                        8 : mixage automatique de micros, OP_AM_DETECT / OP_AUTOMIX + dsp_automix (codes à partir de 40) */
 /* Slot de mesure (double[16]) : 0 crête, 1 Σ², 2 n, 3 GR compresseur max, 4 gate max,
  * 5..6 crête par canal, 7..8 Σ² par canal, 9..10 GR compresseur par canal, 11..12 gate par canal,
  * 13 GR limiteur max, 14..15 GR limiteur par canal. */
@@ -29,7 +30,8 @@ enum {
     OP_INPUT = 1, OP_GEN_TONE, OP_GEN_PINK, OP_GAIN, OP_PAN, OP_BIQUAD, OP_EQ4, OP_COMP, OP_GATE,
     OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER,
     OP_BP_SAVE, OP_BP_MIX, OP_MIXF, OP_MONO,
-    OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS
+    OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS,
+    OP_AM_DETECT = 40, OP_AUTOMIX = 41
 };
 
 /* Enregistrement d'opération (96 octets, sans remplissage). i[0] = code. Les pointeurs sont des
@@ -72,6 +74,57 @@ static void mixw32(const float *s, float *d, int ws, int wb, int B, double g0, d
 }
 
 static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr, const int32_t *flow_rows);
+
+/* ---------------------------------------------------------------- mixage automatique de micros
+ * Un groupe de n membres (tranches). Appelé UNE fois par bloc, AVANT les tranches ; il lit les énergies que
+ * OP_AM_DETECT a mesurées au bloc précédent et écrit la CIBLE du gain automatique de chaque membre (gains[i] =
+ * adresse d'un {cur, cible} double) ; l'OP_GAIN du membre y monte en rampe sur le bloc. Exporté : l'exécuteur
+ * Python l'appelle aussi (même code, même bit).
+ *   energy[i] Σx² du dernier bloc AVANT le fader (tous canaux), count[i] nb d'échantillons correspondants,
+ *   energy[n + i] Σx² au point du mixage (après fader / mute) : nul = membre FERMÉ,
+ *   weight[i] poids en puissance (10^(dB/10)), lev[i] niveau estimé (état, carré moyen),
+ *   prm = {marche, coef d'attaque, coef de relâche, seuil d'activité (carré moyen), plancher (puissance)}.
+ * Algorithme (cf. engine.py, docstring de _automix_ops) :
+ *   1. un membre dont le bloc est NUL au point du mixage (coupé, fader fermé) est FERMÉ : hors partage, niveau oublié ;
+ *   2. si au moins un membre ouvert dépasse le seuil, chaque niveau suit son carré moyen (attaque si plus fort,
+ *      relâche sinon) ; sinon les niveaux sont GELÉS : le dernier partage tient pendant les silences ;
+ *   3. part_i = poids·niveau / Σ (parts égales si tout est nul), relevée au plancher, puis normalisée :
+ *      Σ g² = 1 sur les membres ouverts (gain total constant) ; un fermé reçoit le plancher (il revient doucement) ;
+ *   4. aucun membre ouvert : cibles tenues ; groupe arrêté : cibles 1 (niveaux suivis quand même). */
+void dsp_automix(int n, const double *energy, const double *count, const double *weight,
+                 const double *prm, double *lev, const uint64_t *gains) {
+    const double a_att = prm[1], a_rel = prm[2], thr = prm[3], fl = prm[4];
+    int talk = 0, nopen = 0;
+    for (int i = 0; i < n; i++)
+        if (energy[n + i] > 0.0 && energy[i] / count[i] > thr) talk = 1;
+    double sum = 0.0;
+    for (int i = 0; i < n; i++) {
+        double ms = energy[i] / count[i];
+        if (!(energy[n + i] > 0.0)) { lev[i] = 0.0; continue; }
+        nopen++;
+        if (talk) lev[i] += (ms > lev[i] ? a_att : a_rel) * (ms - lev[i]);
+        sum += weight[i] * lev[i];
+    }
+    if (prm[0] == 0.0) {
+        for (int i = 0; i < n; i++) ((double *)(uintptr_t)gains[i])[1] = 1.0;
+        return;
+    }
+    if (nopen == 0) return;
+    double norm = 0.0;
+    for (int i = 0; i < n; i++) {
+        if (!(energy[n + i] > 0.0)) continue;
+        double sh = sum > 1e-30 ? weight[i] * lev[i] / sum : 1.0 / nopen;
+        norm += sh < fl ? fl : sh;
+    }
+    for (int i = 0; i < n; i++) {
+        double sh = fl;
+        if (energy[n + i] > 0.0) {
+            sh = sum > 1e-30 ? weight[i] * lev[i] / sum : 1.0 / nopen;
+            if (sh < fl) sh = fl;
+        }
+        ((double *)(uintptr_t)gains[i])[1] = sqrt(sh / norm);
+    }
+}
 
 /* Retourne 0, ou -(1 + index) de l'opération au code inconnu. flow_ptr[f] : adresse du bloc
  * (rangées, B) float32 contigu du flux f, 0 = absent/invalide ; flow_rows[f] : nombre de rangées.
@@ -296,6 +349,15 @@ static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr
             break;
         case OP_OVER:                          /* p0 rangée de sortie, p1 slot{compte,verrou,crête,max/appel} */
             dsp_over(PF(0), B, PD(1));
+            break;
+        case OP_AM_DETECT: {                   /* i1 nb canaux ; p0 tampon, p1 énergie du membre (double) */
+            double e = 0.0;
+            for (int c = 0; c < o->i[1]; c++) e += dsp_sumsq(PF(0) + (size_t)c * B, B);
+            *PD(1) = e;
+            break;
+        }
+        case OP_AUTOMIX:                       /* i1 n ; p0 énergies (2n), p1 comptes, p2 poids, p3 prm, p4 niveaux, p5 gains */
+            dsp_automix(o->i[1], PD(0), PD(1), PD(2), PD(3), PD(4), (const uint64_t *)(uintptr_t)o->p[5]);
             break;
         default:
             return -(1 + k);

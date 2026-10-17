@@ -82,6 +82,13 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
              groupe ou "free" (Libre). La phase est gardée DANS un groupe, aucun retard n'est ajouté ENTRE
              groupes (cf. latency_plan). Défaut : un groupe « g_main » (libellé "" = « Principal » à l'écran),
              toutes les tranches dedans = la règle d'avant.
+  automix_groups : [{id a_*, label, on, range_db, attack_ms, release_ms, threshold_dbfs}] — MIXAGE AUTOMATIQUE
+             de micros (2026-10-16). Tranche `automix` = id d'un groupe ou null, `automix_weight` (dB, posé sur les
+             membres) = son poids. Le gain se répartit entre les membres selon qui parle, somme des gains en
+             PUISSANCE constante (Σ g² = 1 : bruit de fond et repisse ne montent pas quand plusieurs micros sont
+             ouverts) ; un membre inactif descend au plus de `range_db`. Niveau mesuré AVANT le fader (point du PFL),
+             gain appliqué juste après le fader (et le mute, s'il le suit) : cf. `automix_tap` et engine.py.
+             Membres : tranches à fader seulement ; tous les réglages du groupe et le poids sont À CHAUD (macros).
 """
 import copy
 import json
@@ -96,8 +103,11 @@ PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT = "s_", "b_", "e_"
 PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE = "m_", "x_", "z_"
 PREFIX_OUTPUT, PREFIX_INPUT, PREFIX_DIRECT, PREFIX_ALIGN = "o_", "i_", "d_", "g_"
 PREFIX_VCA = "v_"
+PREFIX_AUTOMIX = "a_"
 PREFIXES = (PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT, PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE, PREFIX_OUTPUT, PREFIX_INPUT,
-            PREFIX_DIRECT, PREFIX_ALIGN, PREFIX_VCA)
+            PREFIX_DIRECT, PREFIX_ALIGN, PREFIX_VCA, PREFIX_AUTOMIX)
+# Mixage automatique (2026-10-16) : réglages d'un groupe (champs `automix_group.<f>` de la bibliothèque), tous à chaud
+AUTOMIX_FIELDS = ("on", "range_db", "attack_ms", "release_ms", "threshold_dbfs")
 # VCA (0.4.36, docs/chantiers/CONSOLE_VCA.md) : groupes de COMMANDE, aucun signal. Membres : tranches, groupes, aux,
 # autres VCA (imbrication ≤ VCA_MAX_DEPTH). Un membre = un seul VCA (champ `vca` côté membre).
 VCA_MEMBER_KINDS = ("group", "aux")
@@ -408,7 +418,8 @@ def validate(doc, library):
     bad_output, output_channels, patch_channel, patch_duplicate, patch_source_unknown, expose_not_allowed,
     bad_input_port, input_src_unknown, assign_shape, mixminus_follow_kind, send_mirror_unknown,
     bad_vca, vca_unknown, vca_member_kind, vca_member_no_fader, vca_cycle, vca_too_deep, bad_input_mode,
-    bad_key, key_src_unknown.
+    bad_key, key_src_unknown, bad_automix_group, automix_unknown, automix_member_kind, automix_member_no_fader
+    (poids `automix_weight` : bad_param_type / param_out_of_range).
     (entrée B : mêmes codes que l'entrée A, chemin `.input_b` ; input_active : bad_enum)
     La topologie est acyclique par construction (étages fixes) : seules les règles de genre
     sont imposées, il n'y a pas de détection de cycle."""
@@ -751,6 +762,8 @@ def validate(doc, library):
             elif not any(isinstance(e, dict) and e.get("kind") == "fader" for e in o.get("chain") or []):
                 _err(errs, "vca_member_no_fader", p, "membre sans fader")
 
+    _check_automix(doc, strips, buses, library, errs, seen)
+
     for n, z in enumerate(doc.get("zones", [])):
         p = "zones.%d" % n
         _check_id(z.get("id"), PREFIX_ZONE, p, errs, seen)
@@ -759,6 +772,51 @@ def validate(doc, library):
             if mem not in known:
                 _err(errs, "zone_member_unknown", "%s.members.%d" % (p, m), "membre %r inconnu", mem)
     return errs
+
+
+def _check_automix(doc, strips, buses, library, errs, seen):
+    """Groupes de mixage automatique et appartenance des tranches (cf. docstring du module)."""
+    groups = doc.get("automix_groups", [])
+    ids = set()
+    if not isinstance(groups, list):
+        _err(errs, "bad_automix_group", "automix_groups", "liste attendue")
+        groups = []
+    specs = {f: library["fields"]["automix_group." + f] for f in AUTOMIX_FIELDS}
+    for n, g in enumerate(groups):
+        p = "automix_groups.%d" % n
+        if not isinstance(g, dict):
+            _err(errs, "bad_automix_group", p, "objet attendu")
+            continue
+        _check_id(g.get("id"), PREFIX_AUTOMIX, p, errs, seen)
+        ids.add(g.get("id"))
+        sub = []
+        _check_params(specs, {k: g[k] for k in AUTOMIX_FIELDS if k in g}, p, sub)
+        if sub or not isinstance(g.get("label", ""), str):
+            _err(errs, "bad_automix_group", p, "réglages du groupe invalides")
+    for n, s in enumerate(strips):
+        p = "strips.%d" % n
+        gid = s.get("automix")
+        if gid in (None, ""):
+            continue
+        if gid not in ids:
+            _err(errs, "automix_unknown", p + ".automix", "groupe de mixage automatique %r inconnu", gid)
+        elif automix_tap(s.get("chain")) is None:
+            _err(errs, "automix_member_no_fader", p + ".automix", "membre sans fader")
+        if "automix_weight" in s:
+            _check_value(library["fields"]["automix_weight"], s["automix_weight"], p + ".automix_weight", errs)
+    for n, b in enumerate(buses):
+        if b.get("automix") not in (None, ""):
+            _err(errs, "automix_member_kind", "buses.%d.automix" % n, "seules les tranches vont dans un mixage automatique")
+
+
+def automix_tap(chain):
+    """Point du mixage automatique d'une tranche : l'élément `fader` ou `mute` qui vient en DERNIER dans la chaîne
+    (le gain automatique s'applique juste après ; un bloc nul à ce point = micro coupé ou fermé, hors partage — le
+    NIVEAU, lui, se mesure avant le fader, à `pfl_tap`). None sans fader (pas membre : automix_member_no_fader)."""
+    items = [e for e in chain or [] if isinstance(e, dict)]
+    if not any(e.get("kind") == "fader" for e in items):
+        return None
+    return [e.get("id") for e in items if e.get("kind") in ("mute", "fader")][-1]
 
 
 # ───────────────────────── forme canonique ─────────────────────────
@@ -1095,7 +1153,26 @@ def canonicalize(doc, library):
     for b in d.get("buses", []):
         if isinstance(b, dict) and b.get("kind") in VCA_MEMBER_KINDS:
             b.setdefault("vca", None)
+    _canon_automix(d, library, taken)
     return d
+
+
+def _canon_automix(d, library, taken):
+    """Groupes de mixage automatique : défauts posés ; `automix` (null) sur toute tranche, `automix_weight` sur
+    les MEMBRES seulement (le poids d'une tranche hors groupe n'a pas de sens : ni réglage, ni macro)."""
+    if not isinstance(d.setdefault("automix_groups", []), list):
+        return                                     # validate le dira (bad_automix_group)
+    for g in d["automix_groups"]:
+        if isinstance(g, dict):
+            g.setdefault("id", new_id(PREFIX_AUTOMIX, taken))
+            g.setdefault("label", "")
+            for f in AUTOMIX_FIELDS:
+                g.setdefault(f, library["fields"]["automix_group." + f]["default"])
+    for s in d.get("strips", []):
+        if isinstance(s, dict):
+            s.setdefault("automix", None)
+            if s["automix"]:
+                s.setdefault("automix_weight", library["fields"]["automix_weight"]["default"])
 
 
 def vca_effect(doc, vid):
@@ -1502,6 +1579,8 @@ def param_paths(doc):
       monitoring)     listen_mode (alias : mode du premier)
       strips.<sid>.direct_outs.<did>.chain.<eid>.params.<p>   strips.<sid>.mixminus_out.chain.<eid>.params.<p>
       buses.<bid>.chain.<eid>.params.<p>         buses.<bid>.sources.<src_bus_id>.level_db | .on
+      automix_groups.<aid>.on | range_db | attack_ms | release_ms | threshold_dbfs
+      strips.<sid>.automix_weight                (membres d'un mixage automatique)
     Un module à groupes (eq4) donne params.<groupe>.<p>."""
     out = []
     has_listen = any(b.get("kind") == LISTEN for b in doc.get("buses", []))
@@ -1539,4 +1618,7 @@ def param_paths(doc):
     if isinstance(doc.get("talkback"), dict):
         out += ["talkback.level_db", "talkback.dim_db"]
     out += ["vcas.%s.%s" % (v["id"], f) for v in doc.get("vcas", []) if isinstance(v, dict) and v.get("id") for f in ("level_db", "mute")]
+    out += ["automix_groups.%s.%s" % (g["id"], f) for g in doc.get("automix_groups", []) if isinstance(g, dict) and g.get("id")
+            for f in AUTOMIX_FIELDS]
+    out += ["strips.%s.automix_weight" % s["id"] for s in doc.get("strips", []) if s.get("automix")]
     return out
