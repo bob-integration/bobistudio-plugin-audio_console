@@ -28,7 +28,8 @@ impl ParamInfo {
         }
         let (lo, hi) = if self.min <= self.max { (self.min, self.max) } else { (self.max, self.min) };
         let mut v = v.max(lo).min(hi);
-        if self.flags & (crate::shm::PF_INTEGER | crate::shm::PF_ENUM) != 0 {
+        // an ENUMERATION is not an integer by itself: its scale points may be 0, 0.333, 0.667, 1 (mda MultiBand)
+        if self.flags & crate::shm::PF_INTEGER != 0 {
             v = v.round();
         }
         if self.flags & crate::shm::PF_TOGGLED != 0 {

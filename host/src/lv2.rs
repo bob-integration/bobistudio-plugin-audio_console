@@ -89,6 +89,20 @@ struct Lilv {
     plugin_get_name: unsafe extern "C" fn(P) -> P,
     plugin_get_class: unsafe extern "C" fn(P) -> P,
     class_get_label: unsafe extern "C" fn(P) -> P,
+    // port metadata (`describe`): read in the sandbox, like the rest of the Turtle
+    port_get_scale_points: unsafe extern "C" fn(P, P) -> P,
+    scale_points_begin: unsafe extern "C" fn(P) -> P,
+    scale_points_is_end: unsafe extern "C" fn(P, P) -> bool,
+    scale_points_get: unsafe extern "C" fn(P, P) -> P,
+    scale_points_next: unsafe extern "C" fn(P, P) -> P,
+    scale_points_free: unsafe extern "C" fn(P),
+    scale_point_get_label: unsafe extern "C" fn(P) -> P,
+    scale_point_get_value: unsafe extern "C" fn(P) -> P,
+    node_as_float: unsafe extern "C" fn(P) -> f32,
+    node_is_uri: unsafe extern "C" fn(P) -> bool,
+    port_get: unsafe extern "C" fn(P, P, P) -> P,
+    port_get_properties: unsafe extern "C" fn(P, P) -> P,
+    world_get: unsafe extern "C" fn(P, P, P, P) -> P,
     plugin_get_value: unsafe extern "C" fn(P, P) -> P,
     plugin_get_library_uri: unsafe extern "C" fn(P) -> P,
 }
@@ -330,6 +344,19 @@ fn world() -> Result<&'static World, (u32, String)> {
             plugin_get_name: sym(h, "lilv_plugin_get_name")?,
             plugin_get_class: sym(h, "lilv_plugin_get_class")?,
             class_get_label: sym(h, "lilv_plugin_class_get_label")?,
+            port_get_scale_points: sym(h, "lilv_port_get_scale_points")?,
+            scale_points_begin: sym(h, "lilv_scale_points_begin")?,
+            scale_points_is_end: sym(h, "lilv_scale_points_is_end")?,
+            scale_points_get: sym(h, "lilv_scale_points_get")?,
+            scale_points_next: sym(h, "lilv_scale_points_next")?,
+            scale_points_free: sym(h, "lilv_scale_points_free")?,
+            scale_point_get_label: sym(h, "lilv_scale_point_get_label")?,
+            scale_point_get_value: sym(h, "lilv_scale_point_get_value")?,
+            node_as_float: sym(h, "lilv_node_as_float")?,
+            node_is_uri: sym(h, "lilv_node_is_uri")?,
+            port_get: sym(h, "lilv_port_get")?,
+            port_get_properties: sym(h, "lilv_port_get_properties")?,
+            world_get: sym(h, "lilv_world_get")?,
             plugin_get_value: sym(h, "lilv_plugin_get_value")?,
             plugin_get_library_uri: sym(h, "lilv_plugin_get_library_uri")?,
         })
@@ -839,4 +866,128 @@ pub fn list() -> Result<Vec<Listed>, (u32, String)> {
     }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(out)
+}
+
+const NS_UNITS: &str = "http://lv2plug.in/ns/extensions/units#";
+const NS_PG: &str = "http://lv2plug.in/ns/ext/port-groups#";
+const RDFS_LABEL: &str = "http://www.w3.org/2000/01/rdf-schema#label";
+/// Namespaces shortened in the output (a property / designation is sent as "lv2:toggled", "pprops:logarithmic"…).
+const SHORT: &[(&str, &str)] = &[
+    ("http://lv2plug.in/ns/lv2core#", "lv2:"), ("http://lv2plug.in/ns/ext/port-props#", "pprops:"),
+    ("http://lv2plug.in/ns/ext/port-groups#", "pg:"), ("http://lv2plug.in/ns/extensions/units#", "units:"),
+    ("http://lv2plug.in/ns/ext/parameters#", "param:"),
+];
+
+fn short(u: &str) -> String {
+    for (ns, p) in SHORT {
+        if let Some(rest) = u.strip_prefix(ns) {
+            return format!("{}{}", p, rest);
+        }
+    }
+    u.to_string()
+}
+
+/// `describe`: what the plugin declares about its CONTROL ports beyond what the shared segment carries —
+/// properties (toggled, integer, enumeration, logarithmic, notOnGUI, expensive…), scale points (named values),
+/// unit, port group, designation (lv2:enabled = bypass…). One JSON object, read INSIDE the sandbox (third-party
+/// Turtle, like `list`). Display only: bounds and values stay those of the segment (checked by engine and host).
+pub fn describe(uri: &str) -> Result<String, (u32, String)> {
+    let w = world()?;
+    let l = &w.l;
+    let un = w.uri(uri);
+    let plugin = unsafe { (l.plugins_get_by_uri)((l.get_all_plugins)(w.world), un.0) };
+    if plugin.is_null() {
+        return Err((ST_ERR_NOT_FOUND, format!("LV2 plugin not installed: {}", uri)));
+    }
+    let jesc = crate::jesc;
+    let c = |s: &str| w.uri(&format!("{}{}", LV2_CORE, s));
+    let (c_in, c_ctl) = (c("InputPort"), c("ControlPort"));
+    let (p_desig, p_symbol) = (c("designation"), c("symbol"));
+    let p_unit = w.uri(&format!("{}unit", NS_UNITS));
+    let p_usym = w.uri(&format!("{}symbol", NS_UNITS));
+    let p_group = w.uri(&format!("{}group", NS_PG));
+    let p_sco = w.uri(&format!("{}sideChainOf", NS_PG));
+    let p_main = w.uri(&format!("{}mainInput", NS_PG));
+    let p_label = w.uri(RDFS_LABEL);
+    // a LilvNodes collection -> strings (the collection is freed)
+    let nodes_str = |ns: P| -> Vec<String> {
+        let mut v = Vec::new();
+        if ns.is_null() {
+            return v;
+        }
+        let mut it = unsafe { (l.nodes_begin)(ns) };
+        while !unsafe { (l.nodes_is_end)(ns, it) } {
+            v.push(w.s(unsafe { (l.nodes_get)(ns, it) }));
+            it = unsafe { (l.nodes_next)(ns, it) };
+        }
+        unsafe { (l.nodes_free)(ns) };
+        v
+    };
+    let get1 = |subj: P, pred: &Node| -> String {
+        if subj.is_null() {
+            return String::new();
+        }
+        let n = Node(unsafe { (l.world_get)(w.world, subj, pred.0, std::ptr::null_mut()) }, w);
+        w.s(n.0)
+    };
+    let mut groups: Vec<(String, String)> = Vec::new();
+    let mut ports: Vec<String> = Vec::new();
+    let n = unsafe { (l.num_ports)(plugin) };
+    let (mut mins, mut maxs, mut defs) = (vec![f32::NAN; n as usize], vec![f32::NAN; n as usize], vec![f32::NAN; n as usize]);
+    unsafe { (l.port_ranges_float)(plugin, mins.as_mut_ptr(), maxs.as_mut_ptr(), defs.as_mut_ptr()) };
+    let num = |v: f32| if v.is_finite() { format!("{}", v) } else { "null".to_string() };
+    for i in 0..n {
+        let port = unsafe { (l.port_by_index)(plugin, i) };
+        if !unsafe { (l.port_is_a)(plugin, port, c_ctl.0) } {
+            continue;
+        }
+        let input = unsafe { (l.port_is_a)(plugin, port, c_in.0) };
+        let symbol = w.s(unsafe { (l.port_get_symbol)(plugin, port) });
+        let name_node = Node(unsafe { (l.port_get_name)(plugin, port) }, w);
+        let name = w.s(name_node.0);
+        let props: Vec<String> = nodes_str(unsafe { (l.port_get_properties)(plugin, port) })
+            .iter().take(32).map(|u| format!("\"{}\"", jesc(&short(u)))).collect();
+        let desig = Node(unsafe { (l.port_get)(plugin, port, p_desig.0) }, w);
+        let group = Node(unsafe { (l.port_get)(plugin, port, p_group.0) }, w);
+        let unit = Node(unsafe { (l.port_get)(plugin, port, p_unit.0) }, w);
+        let (unit_id, unit_sym, unit_label) = if unit.0.is_null() {
+            (String::new(), String::new(), String::new())
+        } else {
+            let id = if unsafe { (l.node_is_uri)(unit.0) } { short(&w.s(unit.0)) } else { String::new() };
+            (id, get1(unit.0, &p_usym), get1(unit.0, &p_label))
+        };
+        let mut scale = Vec::new();
+        let sps = unsafe { (l.port_get_scale_points)(plugin, port) };
+        if !sps.is_null() {
+            let mut it = unsafe { (l.scale_points_begin)(sps) };
+            while !unsafe { (l.scale_points_is_end)(sps, it) } && scale.len() < 128 {
+                let sp = unsafe { (l.scale_points_get)(sps, it) };
+                let v = unsafe { (l.node_as_float)((l.scale_point_get_value)(sp)) };
+                let lab = w.s(unsafe { (l.scale_point_get_label)(sp) });
+                if v.is_finite() {
+                    scale.push(format!("[{},\"{}\"]", v, jesc(&lab)));
+                }
+                it = unsafe { (l.scale_points_next)(sps, it) };
+            }
+            unsafe { (l.scale_points_free)(sps) };
+        }
+        let g = w.s(group.0);
+        if !g.is_empty() && !groups.iter().any(|(k, _)| *k == g) {
+            let body = format!("\"{}\":{{\"label\":\"{}\",\"symbol\":\"{}\",\"side_chain_of\":\"{}\"}}", jesc(&g),
+                               jesc(&get1(group.0, &p_label)), jesc(&get1(group.0, &p_symbol)), jesc(&get1(group.0, &p_sco)));
+            groups.push((g.clone(), body));
+        }
+        let k = i as usize;
+        ports.push(format!("{{\"index\":{},\"symbol\":\"{}\",\"name\":\"{}\",\"min\":{},\"max\":{},\"default\":{},\"output\":{},\
+                            \"props\":[{}],\"designation\":\"{}\",\"group\":\"{}\",\"unit\":\"{}\",\"unit_symbol\":\"{}\",\
+                            \"unit_label\":\"{}\",\"scale\":[{}]}}",
+                           i, jesc(&symbol), jesc(&name), num(mins[k]), num(maxs[k]), num(defs[k]), !input, props.join(","),
+                           jesc(&short(&w.s(desig.0))), jesc(&g),
+                           jesc(&unit_id), jesc(&unit_sym), jesc(&unit_label), scale.join(",")));
+    }
+    let mains: Vec<String> = nodes_str(unsafe { (l.plugin_get_value)(plugin, p_main.0) })
+        .iter().map(|m| format!("\"{}\"", jesc(m))).collect();
+    let gs: Vec<String> = groups.into_iter().map(|(_, b)| b).collect();
+    Ok(format!("{{\"uri\":\"{}\",\"main_input\":[{}],\"groups\":{{{}}},\"ports\":[{}]}}", jesc(uri), mains.join(","),
+               gs.join(","), ports.join(",")))
 }

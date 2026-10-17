@@ -134,8 +134,13 @@
   const SP_SEND = { k: "level_db", min: -Infinity, max: 10, scale: "db", unit: "dB", def: 0, inf: true };
   const WIRE_FLOOR = -120;
   // sp.num : a toggle whose wire value is a NUMBER (plugin "toggled" port: max when on, min when off)
-  const toWire = (v, sp) => (sp && sp.num ? (v ? sp.max : sp.min) : sp && sp.inv ? !v : (sp && sp.inf && v === -Infinity ? WIRE_FLOOR : v));
-  const fromWire = (v, sp) => (sp && sp.num ? Number(v) > (sp.min + sp.max) / 2 : sp && sp.inv ? !v
+  // sp.pts : a CHOICE among a plugin's named values — the control holds the INDEX, the wire the value (nearest on read:
+  // a float32 value never equals its scale point as text). sp.lin : a plugin's LINEAR gain shown and set in dB.
+  const toWire = (v, sp) => (sp && sp.pts ? sp.pts[Math.max(0, Math.min(sp.pts.length - 1, Math.round(Number(v) || 0)))]
+    : sp && sp.lin ? Math.max(sp.lin.min, Math.min(sp.lin.max, v <= sp.lin.lo && sp.lin.min <= 0 ? 0 : puiDbToLin(v)))
+    : sp && sp.num ? (v ? sp.max : sp.min) : sp && sp.inv ? !v : (sp && sp.inf && v === -Infinity ? WIRE_FLOOR : v));
+  const fromWire = (v, sp) => (sp && sp.pts ? puiNearest(sp.pts, Number(v)) : sp && sp.lin ? puiLinToDb(Number(v), sp.lin.lo)
+    : sp && sp.num ? Number(v) > (sp.min + sp.max) / 2 : sp && sp.inv ? !v
     : (sp && sp.inf && typeof v === "number" && v <= WIRE_FLOOR ? -Infinity : v));
   const SP_IN = { k: "bypass", type: "bool", inv: true };      // module "in" = NOT bypass
 
@@ -3021,6 +3026,18 @@
   const xf = (x, W) => FMIN * Math.pow(FMAX / FMIN, x / W);
   const gy = (g, H) => H / 2 - g / GMAX * (H / 2 - 4);
   const yg = (y, H) => (H / 2 - y) / (H / 2 - 4) * GMAX;
+  // frequency / gain grid of a response curve (the console's EQ and filter, a plugin's EQ view)
+  function eqGrid(W, H, mini) {
+    let grid = "";
+    if (!mini) {
+      [100, 1000, 10000].forEach((fr) => { grid += '<line class="ac-g-major" x1="' + fx(fr, W) + '" y1="0" x2="' + fx(fr, W) + '" y2="' + H + '"/>'
+        + '<text class="ac-g-txt" x="' + (fx(fr, W) + 3) + '" y="' + (H - 4) + '">' + (fr >= 1000 ? fr / 1000 + " k" : fr) + "</text>"; });
+      [50, 200, 500, 2000, 5000].forEach((fr) => { grid += '<line class="ac-g-minor" x1="' + fx(fr, W) + '" y1="0" x2="' + fx(fr, W) + '" y2="' + H + '"/>'; });
+      [12, 6, -6, -12].forEach((g) => { grid += '<line class="ac-g-minor" x1="0" y1="' + gy(g, H) + '" x2="' + W + '" y2="' + gy(g, H) + '"/>'
+        + '<text class="ac-g-txt" x="3" y="' + (gy(g, H) - 2) + '">' + (g > 0 ? "+" : "") + g + "</text>"; });
+    }
+    return grid + '<line class="ac-g-zero" x1="0" y1="' + gy(0, H) + '" x2="' + W + '" y2="' + gy(0, H) + '"/>';
+  }
   function eqSvg(m, f, W, H, opt) {
     const fl = eqFilters(m, f).filter((x) => x.on), pts = [];
     const N = opt.mini ? 48 : 160;
@@ -3039,16 +3056,7 @@
         gp.push(fx(fr, W).toFixed(1) + " " + gy(Math.max(-GMAX, Math.min(GMAX, magDb(x.coef, fr))), H).toFixed(1)); }
       ghosts += '<path class="ac-eq-ghost" d="M' + gp.join(" L") + '"/>';
     });
-    let grid = "";
-    if (!opt.mini) {
-      [100, 1000, 10000].forEach((fr) => { grid += '<line class="ac-g-major" x1="' + fx(fr, W) + '" y1="0" x2="' + fx(fr, W) + '" y2="' + H + '"/>'
-        + '<text class="ac-g-txt" x="' + (fx(fr, W) + 3) + '" y="' + (H - 4) + '">' + (fr >= 1000 ? fr / 1000 + " k" : fr) + "</text>"; });
-      [50, 200, 500, 2000, 5000].forEach((fr) => { grid += '<line class="ac-g-minor" x1="' + fx(fr, W) + '" y1="0" x2="' + fx(fr, W) + '" y2="' + H + '"/>'; });
-      [12, 6, -6, -12].forEach((g) => { grid += '<line class="ac-g-minor" x1="0" y1="' + gy(g, H) + '" x2="' + W + '" y2="' + gy(g, H) + '"/>'
-        + '<text class="ac-g-txt" x="3" y="' + (gy(g, H) - 2) + '">' + (g > 0 ? "+" : "") + g + "</text>"; });
-    }
-    grid += '<line class="ac-g-zero" x1="0" y1="' + gy(0, H) + '" x2="' + W + '" y2="' + gy(0, H) + '"/>';
-    return '<svg viewBox="0 0 ' + W + " " + H + '" class="ac-eq-svg" aria-hidden="true">' + grid
+    return '<svg viewBox="0 0 ' + W + " " + H + '" class="ac-eq-svg" aria-hidden="true">' + eqGrid(W, H, opt.mini)
       + ghosts + '<path class="ac-eq-fill" d="' + path + " L" + W + " " + gy(0, H) + " L0 " + gy(0, H) + ' Z"/><path class="ac-eq-line" d="' + path + '"/>'
       + (opt.handles || "") + "</svg>";
   }
@@ -3066,15 +3074,18 @@
     return x;
   }
   function dynSvg(type, p, S) {
+    return lawSvg((x) => dynOut(type, p, x), type === "limiter" ? p.ceiling_db : p.threshold, S, type === "duck");
+  }
+  // transfer curve of a law fn (input dB -> output dB) over −60…0 dB, threshold marked (dynamics modules, plugin views)
+  function lawSvg(fn, thr, S, key) {
     const dx = (d) => (d + 60) / 60 * S, dy = (d) => S - (d + 60) / 60 * S, pts = [];
-    for (let i = 0; i <= 120; i++) { const x = -60 + i / 2; pts.push(dx(x).toFixed(1) + " " + dy(Math.max(-60, Math.min(0, dynOut(type, p, x)))).toFixed(1)); }
-    const thr = type === "limiter" ? p.ceiling_db : p.threshold;
+    for (let i = 0; i <= 120; i++) { const x = -60 + i / 2, y = fn(x); pts.push(dx(x).toFixed(1) + " " + dy(Math.max(-60, Math.min(0, isFinite(y) ? y : -60))).toFixed(1)); }
     let g = "";
     [-48, -36, -24, -12].forEach((d) => { g += '<line class="ac-g-minor" x1="' + dx(d) + '" y1="0" x2="' + dx(d) + '" y2="' + S + '"/><line class="ac-g-minor" x1="0" y1="' + dy(d) + '" x2="' + S + '" y2="' + dy(d) + '"/>'; });
     return '<svg viewBox="0 0 ' + S + " " + S + '" class="ac-dyn-svg" aria-hidden="true">' + g
       + '<line class="ac-g-diag" x1="0" y1="' + S + '" x2="' + S + '" y2="0"/><line class="ac-g-thr" x1="' + dx(thr) + '" y1="0" x2="' + dx(thr) + '" y2="' + S + '"/>'
       + '<path class="ac-eq-line" d="M' + pts.join(" L") + '"/>'
-      + '<text class="ac-g-txt" x="3" y="10">' + esc(T("fiche.out", "sortie")) + '</text><text class="ac-g-txt" x="' + (S - 3) + '" y="' + (S - 4) + '" text-anchor="end">' + esc(type === "duck" ? T("fiche.key_in", "key") : T("fiche.in", "entrée")) + "</text></svg>";
+      + '<text class="ac-g-txt" x="3" y="10">' + esc(T("fiche.out", "sortie")) + '</text><text class="ac-g-txt" x="' + (S - 3) + '" y="' + (S - 4) + '" text-anchor="end">' + esc(key ? T("fiche.key_in", "key") : T("fiche.in", "entrée")) + "</text></svg>";
   }
 
   // ─── Strip panel (« fiche ») : the side panel of the Console view ────────────────────────────
@@ -3429,6 +3440,669 @@
     const r = div("ac-frow ac-frow--wrap", div("ac-fsub", s));
     MODS.filter.params.forEach((sp) => paramControl(div("", r), path + ".params." + sp.k, sp));
   }
+  // ═══ PLUGIN UI PURE (2026-10-17) ═══════════════════════════════════════════════════════════════════════════
+  // Interface of a THIRD-PARTY plugin: what each control port is, how it reads, which view shows it. Pure functions of
+  // the description /plugins/params gives (the segment's flags + `meta`, what the host reads in its sandbox: scale
+  // points, unit, group, designation, notOnGUI…) and of the values. The DOM side follows (pluginGeneric, pluginView).
+  // tests/verif_console_plugin_ui.py runs this block in node. Native plugin UIs (X11 / GTK) cannot show in a browser.
+
+  // ESSENTIALS — the settings an operator reaches for first; the rest goes under « Avancé », folded. ONE table, in
+  // PRIORITY order, matched against the WORDS of a port's symbol and name (split on non-letters and camelCase, lower
+  // case): a port is essential when one of its words is listed; when more than PUI_ESSENTIAL_MAX ports match, the
+  // best-ranked (earliest word) are kept, then shown in the plugin's own order. Add a word HERE, nowhere else.
+  const PUI_ESSENTIAL_WORDS = ["dry", "wet", "mix", "drywet", "blend", "threshold", "thresh", "ratio", "attack", "release",
+    "makeup", "knee", "ceiling", "time", "decay", "predelay", "delay", "size", "room", "damping", "depth", "rate", "speed",
+    "feedback", "drive", "amount", "frequency", "freq", "cutoff", "resonance", "q", "width", "gain", "level", "volume",
+    "input", "output", "in", "out"];
+  const PUI_ESSENTIAL_MAX = 12;
+  const PUI_FLAT_MAX = 8;            // a plugin with this many settings or fewer: one open section, nothing folded
+
+  // LV2 units (units: namespace) -> [symbol shown, kind]. A unit the plugin defines itself (a blank node) brings its own
+  // symbol; LSP's linear gain ("G") is shown and set in dB.
+  const PUI_UNITS = { "units:hz": ["Hz", "hz"], "units:khz": ["kHz", "khz"], "units:mhz": ["MHz", "mhz"], "units:db": ["dB", "db"],
+    "units:ms": ["ms", "ms"], "units:s": ["s", "s"], "units:min": ["min", "min"], "units:pc": ["%", "pc"], "units:bpm": ["bpm", "bpm"],
+    "units:cent": ["ct", "cent"], "units:semitone12TET": ["st", "st"], "units:oct": ["oct", "oct"], "units:coef": ["×", "coef"],
+    "units:degree": ["°", "deg"], "units:frame": ["fr", "frame"], "units:m": ["m", "m"], "units:cm": ["cm", "cm"], "units:mm": ["mm", "mm"],
+    "units:km": ["km", "km"], "units:bar": ["bar", "bar"], "units:beat": ["beat", "beat"], "units:midiNote": ["note", "note"] };
+  const PUI_GAIN_FLOOR_DB = -60;     // a linear gain of 0 (or below -60 dB) shows as this floor
+
+  const puiMeta = (p) => p.meta || {};
+  const puiHas = (p, prop) => (puiMeta(p).props || []).indexOf(prop) >= 0;
+  function puiUnit(p) {
+    const m = puiMeta(p), u = PUI_UNITS[m.unit];
+    if (u) return { sym: u[0], k: u[1] };
+    const s = m.unit_symbol || "";
+    if (s === "G") return { sym: "dB", k: "gain" };
+    if (s === "dB") return { sym: "dB", k: "db" };
+    if (s === "Hz") return { sym: "Hz", k: "hz" };
+    if (s === "ms") return { sym: "ms", k: "ms" };
+    if (s === "%") return { sym: "%", k: "pc" };
+    return { sym: s, k: s ? "other" : "" };
+  }
+  // named values (scale points), sorted by value, deduplicated
+  function puiPoints(p) {
+    const out = [];
+    (puiMeta(p).scale || []).forEach((x) => { if (typeof x[0] === "number" && !out.some((y) => y[0] === x[0])) out.push([x[0], String(x[1])]); });
+    return out.sort((a, b) => a[0] - b[0]);
+  }
+  const PUI_HIDDEN_DESIG = ["lv2:freeWheeling", "lv2:latency", "lv2:control", "param:sampleRate"];
+  // hidden | meter (output) | bypass candidate handled by puiModel | trigger | toggle | choice | int | gain | log | knob
+  function puiKind(p) {
+    const f = p.flags || 0, m = puiMeta(p);
+    if (puiHas(p, "pprops:notOnGUI") || puiHas(p, "lv2:reportsLatency") || PUI_HIDDEN_DESIG.indexOf(m.designation) >= 0) return "hidden";
+    if (p.output) return "meter";
+    if (puiHas(p, "pprops:trigger")) return "trigger";
+    if ((f & 2) || puiHas(p, "lv2:toggled")) return "toggle";
+    const pts = puiPoints(p), isInt = (f & 4) || puiHas(p, "lv2:integer");
+    if (pts.length >= 2 && ((f & 8) || puiHas(p, "lv2:enumeration"))) return "choice";
+    // an INTEGER port whose every value is named (a mode, a type…) is a choice too
+    if (pts.length >= 2 && isInt && pts.length >= Math.round(p.max - p.min) + 1) return "choice";
+    if (isInt) return "int";
+    if (puiUnit(p).k === "gain") return "gain";
+    if ((f & 16) || puiHas(p, "pprops:logarithmic")) return "log";
+    return "knob";
+  }
+  // decimals shown for a value, by unit and amplitude (never « 5.000000000000000000 »)
+  function puiDecimals(p, kind, unit) {
+    if (kind === "int" || kind === "choice" || kind === "toggle") return 0;
+    const k = (unit || puiUnit(p)).k, span = Math.abs((p.max || 0) - (p.min || 0));
+    if (k === "db" || k === "gain") return 1;
+    if (k === "hz" || k === "khz") return span >= 100 ? 0 : 1;
+    if (k === "pc") return span > 10 ? 0 : 1;
+    if (k === "ms") return span > 200 ? 0 : (span > 20 ? 1 : 2);
+    if (k === "s") return span >= 10 ? 1 : (span >= 1 ? 2 : 3);
+    return span >= 100 ? 0 : (span >= 10 ? 1 : (span >= 1 ? 2 : 3));
+  }
+  const puiLinToDb = (v, lo) => (v > 0 ? Math.max(lo == null ? PUI_GAIN_FLOOR_DB : lo, 20 * Math.log10(v)) : (lo == null ? PUI_GAIN_FLOOR_DB : lo));
+  const puiDbToLin = (db) => Math.pow(10, db / 20);
+  function puiNearest(pts, v) {
+    let best = 0;
+    pts.forEach((x, i) => { if (Math.abs(x - v) < Math.abs(pts[best] - v)) best = i; });
+    return best;
+  }
+  // a value as text: its named value when it has one, linear gains in dB, the precision of its unit
+  function puiFmt(v, p) {
+    if (typeof v !== "number" || !isFinite(v)) return "—";
+    const kind = p.kind || puiKind(p), u = p.unit || puiUnit(p), pts = p.pts || puiPoints(p);
+    if (kind === "toggle") return v > (p.min + p.max) / 2 ? "ON" : "OFF";
+    const named = pts.find((x) => Math.abs(x[0] - v) < 1e-6 * Math.max(1, Math.abs(x[0])));
+    if (named) return named[1];
+    if (u.k === "gain") return v <= 0 || 20 * Math.log10(v) <= PUI_GAIN_FLOOR_DB ? "−∞ dB" : (20 * Math.log10(v)).toFixed(1).replace("-", "−") + " dB";
+    let x = v, sym = u.sym, d = puiDecimals(p, kind, u);
+    if (u.k === "hz" && Math.abs(v) >= 1000) { x = v / 1000; sym = "kHz"; d = Math.abs(x) >= 10 ? 1 : 2; }
+    const s = x.toFixed(d).replace("-", "−");
+    return sym ? s + (sym === "%" || sym === "°" || sym === "×" ? "" : " ") + sym : s;
+  }
+  function puiWords(s) {
+    return String(s || "").replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]{2,})([a-z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  }
+  // rank of a port in the essentials table (lower = more essential), Infinity when not essential
+  function puiEssentialRank(p) {
+    let r = Infinity;
+    puiWords(p.symbol).concat(puiWords(p.name)).forEach((w) => { const i = PUI_ESSENTIAL_WORDS.indexOf(w); if (i >= 0 && i < r) r = i; });
+    return r;
+  }
+  // trailing number of a symbol (« freq1 », « f_0 », « gain_3 ») when it is a band / section index
+  function puiNumber(sym) { const m = /^(.*?[A-Za-z])_?(\d{1,2})$/.exec(sym || ""); return m ? Number(m[2]) : null; }
+
+  // The model of the generic interface: bypass port, sections (declared groups, numbered bands, essentials, advanced),
+  // meters (output ports shown live). Sections keep the plugin's port order.
+  function puiModel(r) {
+    const all = (r.params || []).map((p) => Object.assign({}, p, { kind: puiKind(p), unit: puiUnit(p), pts: puiPoints(p) }));
+    all.forEach((p) => { p.dec = puiDecimals(p, p.kind, p.unit); });
+    // lv2:enabled = the plugin's own bypass, driven by the chip — never a setting of its own. Some plugins designate
+    // TWO ports (x42 darc: « enable » and « hold ») : the one named enable / bypass wins, otherwise the first.
+    const en = all.filter((p) => !p.output && p.kind === "toggle" && puiMeta(p).designation === "lv2:enabled");
+    const bypass = en.find((p) => /^(enabled?|bypass|on|active)$/i.test(p.symbol)) || en[0] || null;
+    const ctl = all.filter((p) => !p.output && p.kind !== "hidden" && p !== bypass);
+    const meters = all.filter((p) => p.output && p.kind === "meter");
+    const sections = [], groups = r.groups || {}, left = ctl.slice();
+    const take = (pred) => { const out = []; for (let i = left.length - 1; i >= 0; i--) if (pred(left[i])) out.unshift(left.splice(i, 1)[0]); return out; };
+    // 1. groups the plugin DECLARES (pg:group), labelled as it labels them
+    const gk = [];
+    ctl.forEach((p) => { const g = puiMeta(p).group; if (g && gk.indexOf(g) < 0) gk.push(g); });
+    gk.forEach((g) => {
+      const items = take((p) => puiMeta(p).group === g);
+      const gi = groups[g] || {};
+      if (items.length) sections.push({ key: "g:" + g, kind: "group", title: gi.label || gi.symbol || g.replace(/^.*[#/]/, ""), items });
+    });
+    // 2. numbered bands / sections (freq1 q1 gain1…, f_0 g_0…): at least two numbers with two settings each
+    const byN = {};
+    left.forEach((p) => { const n = puiNumber(p.symbol); if (n != null) (byN[n] = byN[n] || []).push(p); });
+    const nums = Object.keys(byN).map(Number).filter((n) => byN[n].length >= 2).sort((a, b) => a - b);
+    if (nums.length >= 2) nums.forEach((n) => {
+      const items = take((p) => puiNumber(p.symbol) === n);
+      const named = items.find((p) => p.kind === "toggle" && /\d$/.test(p.name || "") && puiWords(p.name).length === 2);   // « Section 1 »
+      sections.push({ key: "n:" + n, kind: "band", n, title: named ? named.name : null, items });
+    });
+    // 3. essentials, then the rest
+    const ranked = left.map((p) => ({ p, r: puiEssentialRank(p) })).filter((x) => x.r < Infinity)
+      .sort((a, b) => a.r - b.r || a.p.index - b.p.index).slice(0, PUI_ESSENTIAL_MAX).map((x) => x.p);
+    const ess = take((p) => ranked.indexOf(p) >= 0), adv = left.splice(0);
+    if (!sections.length && ess.length + adv.length <= PUI_FLAT_MAX) {
+      if (ess.length + adv.length) sections.push({ key: "all", kind: "all", title: null, items: ess.concat(adv) });
+    } else {
+      if (ess.length) sections.unshift({ key: "ess", kind: "essentials", title: null, items: ess });
+      if (adv.length) sections.push({ key: "adv", kind: "advanced", title: null, items: adv });
+    }
+    // open by default: everything when flat; otherwise the essentials, or the first section when there are none
+    const firstOpen = sections.find((s) => s.kind === "essentials" || s.kind === "all") || sections[0];
+    sections.forEach((s) => { s.open = s === firstOpen || s.kind === "all"; });
+    return { bypass, sections, meters, all };
+  }
+
+  // COST of a plugin on its core (fiche state): its qualified cost per block (p99.9) against the budget the console gives
+  // it inside the block, and blocks that went through untreated lately. over = it cannot hold its budget; warn = close
+  // to it (≥ PUI_COST_NEAR) or dry blocks in the last PUI_LATE_WINDOW_MS. Never « Prêt » in green for a plugin that is
+  // too heavy (seen: an LSP chorus at 5182 µs for a 5 ms block, shown ready).
+  const PUI_COST_NEAR = 0.75, PUI_LATE_WINDOW_MS = 10000;
+  function puiCost(i, track, now) {
+    if (!i || !i.ready) return null;
+    const c = i.counts || {}, late = c.dry_late || 0, dry = late + (c.dry_busy || 0) + (c.dry_nan || 0) + (c.dry_nohost || 0);
+    const q = i.qual_p999_us || 0, bud = i.budget_us || i.block_us || 0;
+    if (track) {
+      if (track.late != null && late > track.late) track.at = now;
+      track.late = late;
+    }
+    const rising = !!(track && track.at && now - track.at < PUI_LATE_WINDOW_MS);
+    const out = { us: Math.round(q), budget: Math.round(bud), block: Math.round(i.block_us || 0), dry, late, rising };
+    if (bud > 0 && q >= bud) return Object.assign(out, { level: "over" });
+    if ((bud > 0 && q >= PUI_COST_NEAR * bud) || rising) return Object.assign(out, { level: "warn" });
+    return Object.assign(out, { level: "ok" });
+  }
+
+  // ─── Dedicated views: ONE table, URI -> view. kind eq | dyn | meter | spectrum; `model` picks the law. ──────────
+  const PUI_VIEWS = (() => {
+    const v = {}, add = (uris, view) => uris.forEach((u) => { v[u] = view; });
+    const G = "http://gareus.org/oss/lv2/", L = "http://lsp-plug.in/plugins/lv2/", M = G + "meters#";
+    add([G + "fil4#mono", G + "fil4#stereo"], { kind: "eq", model: "fil4" });
+    add([L + "para_equalizer_x8_mono", L + "para_equalizer_x8_stereo"], { kind: "eq", model: "lspeq", bands: 8 });
+    add([L + "para_equalizer_x16_mono", L + "para_equalizer_x16_stereo"], { kind: "eq", model: "lspeq", bands: 16 });
+    add([G + "dpl#mono", G + "dpl#stereo"], { kind: "dyn", model: "dpl" });
+    add([G + "darc#mono", G + "darc#stereo"], { kind: "dyn", model: "darc" });
+    add([L + "compressor_mono", L + "compressor_stereo", L + "compressor_lr", L + "compressor_ms"], { kind: "dyn", model: "lspcomp" });
+    add(["urn:zamaudio:ZamComp", "urn:zamaudio:ZamCompX2"], { kind: "dyn", model: "zamcomp" });
+    // x42 meters (meters.lv2): the published level is read on the plugin's output control ports
+    [["VU", "vu"], ["BBC", "bbc"], ["EBU", "ebu"], ["DIN", "din"], ["NOR", "nor"]].forEach(([n, t]) => {
+      add([M + n + "mono"], { kind: "meter", type: t, ports: [["level1", ""]] });
+      add([M + n + "stereo"], { kind: "meter", type: t, ports: [["levelL", "L"], ["levelR", "R"]] });
+    });
+    add([M + "BBCM6"], { kind: "meter", type: "bbc", ports: [["levelM6", "M"], ["levelS6", "S"]] });
+    [12, 14, 20].forEach((k) => {
+      add([M + "K" + k + "mono"], { kind: "meter", type: "k", k, ports: [["level1", "", "peak"]] });
+      add([M + "K" + k + "stereo"], { kind: "meter", type: "k", k, ports: [["levelL", "L", "peakL"], ["levelR", "R", "peakR"]] });
+    });
+    add([M + "dBTPmono"], { kind: "meter", type: "dbtp", ports: [["level1", "", "peak"]] });
+    add([M + "dBTPstereo"], { kind: "meter", type: "dbtp", ports: [["levelL", "L", "peakL"], ["levelR", "R", "peakR"]] });
+    add([M + "COR"], { kind: "meter", type: "cor", ports: [["correlation", ""]] });
+    add([M + "spectr30mono", M + "spectr30stereo"], { kind: "spectrum" });
+    return v;
+  })();
+
+  // x42-eq (fil4): the plugin GUI's own response formulas (x42/fil4.lv2 gui/fil4.c: update_filter / update_iir /
+  // get_*_response; resonance maps RESHP / RESLP of src/uris.h), at 48 kHz. Values by symbol; a section off is flat.
+  const PUI_FS = 48000;
+  function puiFil4Sections(v) {
+    const out = [];
+    for (let i = 1; i <= 4; i++) {
+      const on = Number(v["sec" + i]) > 0.5;
+      let fr = (v["freq" + i] || 1000) / PUI_FS; fr = Math.max(0.0002, Math.min(0.4998, fr));
+      const g = on ? Math.pow(10, 0.05 * (v["gain" + i] || 0)) : 1, bw = v["q" + i] || 0.5;
+      const b = 7 * bw * fr / Math.sqrt(g), s2 = (1 - b) / (1 + b), s1 = -Math.cos(2 * Math.PI * fr) * (1 + s2);
+      out.push({ s1, s2, gdb: 0.5 * (g - 1) * (1 - s2) });
+    }
+    return out;
+  }
+  function puiFil4Shelf(hs, freq, bw, gain) {
+    let fr = freq / PUI_FS, q = 0.2129 + bw / 2.25;
+    fr = Math.max(0.0004, Math.min(0.47, fr)); q = Math.max(0.25, Math.min(2, q));
+    const w0 = 2 * Math.PI * fr, c = Math.cos(w0), A = Math.pow(10, 0.025 * gain), As = Math.sqrt(A), a = Math.sin(w0) / 2 / q;
+    let b0, b1, b2, a0, a1, a2;
+    if (hs) {
+      b0 = A * ((A + 1) + (A - 1) * c + 2 * As * a); b1 = -2 * A * ((A - 1) + (A + 1) * c); b2 = A * ((A + 1) + (A - 1) * c - 2 * As * a);
+      a0 = (A + 1) - (A - 1) * c + 2 * As * a; a1 = 2 * ((A - 1) - (A + 1) * c); a2 = (A + 1) - (A - 1) * c - 2 * As * a;
+    } else {
+      b0 = A * ((A + 1) - (A - 1) * c + 2 * As * a); b1 = 2 * A * ((A - 1) - (A + 1) * c); b2 = A * ((A + 1) - (A - 1) * c - 2 * As * a);
+      a0 = (A + 1) + (A - 1) * c + 2 * As * a; a1 = -2 * ((A - 1) + (A + 1) * c); a2 = (A + 1) + (A - 1) * c - 2 * As * a;
+    }
+    return { A: (b0 + b2) / a0, B: (b0 - b2) / a0, C: 1 + a2 / a0, D: 1 - a2 / a0, A1: a1 / a0, B1: b1 / a0 };
+  }
+  function puiFil4Mag(v, f) {
+    const w = 2 * Math.PI * f / PUI_FS, c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+    let db = v.gain || 0;
+    puiFil4Sections(v).forEach((s) => {
+      let x = c2 + s.s1 * c1 + s.s2, y = s2 + s.s1 * s1;
+      const t1 = Math.hypot(x, y);
+      x += s.gdb * (c2 - 1); y += s.gdb * s2;
+      db += 20 * Math.log10(Math.hypot(x, y) / t1);
+    });
+    const shelf = (on, hs, fq, bw, g) => {
+      if (!on) return 0;
+      const k = puiFil4Shelf(hs, fq, bw, g), A = k.A * c1 + k.B1, B = k.B * s1, C = k.C * c1 + k.A1, D = k.D * s1;
+      return 20 * Math.log10(Math.sqrt((A * A + B * B) * (C * C + D * D)) / (C * C + D * D));
+    };
+    db += shelf(Number(v.LSsec) > 0.5, false, v.LSfreq || 80, v.LSq || 1, v.LSgain || 0);
+    db += shelf(Number(v.HSsec) > 0.5, true, v.HSfreq || 8000, v.HSq || 1, v.HSgain || 0);
+    if (Number(v.HighPass) > 0.5) {
+      const fc = Math.max(5, Math.min(PUI_FS / 12, v.HPfreq || 20)), r = 0.7 + 0.78 * Math.tanh(1.82 * ((v.HPQ || 0) - 0.8));
+      const q = r < 1.3 ? 3.01 * Math.sqrt(r / (r + 2)) : Math.sqrt(4 - 0.09 / (r - 1.09)), wr = fc / f;
+      db += -10 * Math.log10(Math.pow(1 + wr * wr, 2) - Math.pow(q * wr, 2));
+    }
+    if (Number(v.LowPass) > 0.5) {
+      const fc = Math.max(PUI_FS * 0.0002, Math.min(PUI_FS * 0.4998, v.LPfreq || 20000)), r = 3 * Math.pow(Math.max(0, v.LPQ || 0), 3.20772);
+      const q = Math.sqrt(4 * r / (1 + r)), x = Math.sin(Math.PI * f / PUI_FS) / Math.sin(Math.PI * fc / PUI_FS);
+      db += -10 * Math.log10(Math.pow(1 + x * x, 2) - Math.pow(q * x, 2));
+    }
+    return db;
+  }
+  // handles of the x42-eq curve: [id, freq symbol, gain symbol (null: a filter, dragged along the frequency axis), on symbol]
+  const PUI_FIL4_HANDLES = [["HP", "HPfreq", null, "HighPass"], ["LS", "LSfreq", "LSgain", "LSsec"], ["1", "freq1", "gain1", "sec1"],
+    ["2", "freq2", "gain2", "sec2"], ["3", "freq3", "gain3", "sec3"], ["4", "freq4", "gain4", "sec4"], ["HS", "HSfreq", "HSgain", "HSsec"],
+    ["LP", "LPfreq", null, "LowPass"]];
+  const PUI_FIL4_BANDS = { HP: ["HighPass", "HPfreq", "HPQ"], LS: ["LSsec", "LSfreq", "LSq", "LSgain"], 1: ["sec1", "freq1", "q1", "gain1"],
+    2: ["sec2", "freq2", "q2", "gain2"], 3: ["sec3", "freq3", "q3", "gain3"], 4: ["sec4", "freq4", "q4", "gain4"],
+    HS: ["HSsec", "HSfreq", "HSq", "HSgain"], LP: ["LowPass", "LPfreq", "LPQ"] };
+
+  // LSP Parametric Equalizer: an APPROXIMATE curve (RBJ sections: bell / shelves / notch / band-pass, Butterworth
+  // HP / LP cascaded ×slope). LSP's own filter modes (RLC, BWC, LRX, APO) differ in shape; the label says so.
+  function puiRbjX(type, fc, g, q) {
+    const w = 2 * Math.PI * Math.max(1, Math.min(PUI_FS * 0.49, fc)) / PUI_FS, c = Math.cos(w), al = Math.sin(w) / (2 * q);
+    if (type === "notch") return [1, -2 * c, 1, 1 + al, -2 * c, 1 - al];
+    if (type === "bpf") return [al, 0, -al, 1 + al, -2 * c, 1 - al];
+    return rbj(type, Math.max(1, Math.min(PUI_FS * 0.49, fc)), g, q);
+  }
+  function puiLspEqFilters(v, n) {
+    const out = [];
+    for (let j = 0; j < n; j++) {
+      const t = Math.round(v["ft_" + j] || 0);
+      if (!t || Number(v["xm_" + j]) > 0.5) continue;           // off or muted
+      const f = v["f_" + j] || 1000, g = puiLinToDb(v["g_" + j] == null ? 1 : v["g_" + j], -60), qq = v["q_" + j] > 0 ? v["q_" + j] : 0.7071;
+      const sl = Math.round(v["s_" + j] || 0) + 1, wd = v["w_" + j] || 4, sec = [];
+      if (t === 1) sec.push(rbj("peak", f, g, qq));
+      else if (t === 2 || t === 4) for (let k = 0; k < sl; k++) sec.push(rbj(t === 2 ? "hpf" : "lpf", f, 0, 0.7071));
+      else if (t === 3) sec.push(rbj("highshelf", f, g, qq));
+      else if (t === 5) sec.push(rbj("lowshelf", f, g, qq));
+      else if (t === 6) sec.push(puiRbjX("notch", f, 0, qq));
+      else if (t === 7) sec.push(rbj("peak", f, g, Math.max(qq, 2)));
+      else if (t === 9) sec.push(puiRbjX("bpf", f, 0, qq));
+      else if (t === 10) { const k = Math.pow(2, wd / 2); for (let i = 0; i < sl; i++) { sec.push(rbj("hpf", f / k, 0, 0.7071)); sec.push(rbj("lpf", f * k, 0, 0.7071)); } }
+      else if (t === 11) sec.push(puiRbjX("notch", f, 0, Math.max(0.1, Math.sqrt(Math.pow(2, wd)) / (Math.pow(2, wd) - 1))));
+      if (sec.length) out.push({ j, coef: sec });                // 8 = allpass: flat in magnitude
+    }
+    return out;
+  }
+  const puiLspEqMag = (v, n, f) => puiLspEqFilters(v, n).reduce((a, x) => a + magDb(x.coef, f), 0);
+
+  // Static TRANSFER law of a dynamics plugin (input dB -> output dB) from its own settings, and the threshold to mark.
+  //  zamcomp, lspcomp: soft knee (the console's comp law); LSP gives linear thresholds / knee / makeup (G units);
+  //  dpl: brick wall at the threshold after the input gain; darc: x42-darc's law (src/lv2.c: gain = (20·zr2)^(-ratio/2),
+  //  zr2 = threshold power + signal power: auto make-up below the knee, ratio 0..1 = 1:1 .. limiter).
+  function puiDynLaw(model, v) {
+    const lin = (x) => puiLinToDb(x, -120);
+    if (model === "zamcomp") {
+      const p = { threshold: v.thr || 0, ratio: v.rat || 1, knee_db: v.kn || 0, makeup_db: v.mak || 0 };
+      return { thr: p.threshold, fn: (x) => dynOut("comp", p, x) };
+    }
+    if (model === "lspcomp") {
+      const kn = v.kn > 0 ? v.kn : 0.5, p = { threshold: lin(v.al == null ? 0.25 : v.al), ratio: v.cr || 1, knee_db: -40 * Math.log10(Math.min(1, kn)), makeup_db: lin(v.mk == null ? 1 : v.mk) };
+      return { thr: p.threshold, fn: (x) => dynOut("comp", p, x), mode: Math.round(v.cm || 0) };
+    }
+    if (model === "dpl") {
+      const g = v.gain || 0, t = v.threshold == null ? -1 : v.threshold;
+      return { thr: t - g, fn: (x) => Math.min(x + g, t) };
+    }
+    if (model === "darc") {
+      const g = v.inputgain || 0, t = v.threshold == null ? -30 : v.threshold, r = Math.max(0, Math.min(1, v.Ratio || 0));
+      const gain = (y) => -r * (10 + 10 * Math.log10(Math.pow(10, t / 10) + Math.pow(10, y / 10)));
+      return { thr: t - g, fn: (x) => x + g + gain(x + g), gain };
+    }
+    return null;
+  }
+  // Gain reduction NOW (dB, ≥ 0) from what the plugin publishes on its output ports, or null when it publishes none.
+  function puiDynGr(model, v, out) {
+    const has = (k) => typeof out[k] === "number" && isFinite(out[k]);
+    if (model === "zamcomp") return has("gr") ? Math.max(0, out.gr) : null;
+    if (model === "lspcomp") {
+      const ks = ["rlm", "rlm_l", "rlm_r"].filter(has);
+      return ks.length ? Math.max(...ks.map((k) => Math.max(0, -puiLinToDb(out[k], -120)))) : null;
+    }
+    if (model === "dpl") return has("level") ? Math.max(0, out.level) : null;   // peak over the threshold (src/lv2.cc)
+    if (model === "darc") {                                                      // gain now vs the gain at rest
+      if (!has("gain_min")) return null;
+      const L = puiDynLaw("darc", v);
+      return Math.max(0, L.gain(-120) - out.gain_min);
+    }
+    return null;
+  }
+
+  // x42 meters: needle DEFLECTION 0..1 from the published value — the plugin GUI's own law (x42/meters.lv2
+  // gui/needle.c: meter_deflect). The published value already carries the calibration (ref → rlgain in
+  // src/meters.cc), so the scale marks sit at fixed values: mark at x dB ↔ value 10^((x + off) / 20).
+  function puiDeflect(type, v) {
+    if (type === "vu") return 5.6234149 * v;
+    if (type === "bbc" || type === "ebu") { v *= 3.17; return v < 0.1 ? v * 0.855 : 0.3 * Math.log(v) + 0.77633; }
+    if (type === "din") { v = Math.sqrt(Math.sqrt(2.002353 * v)) - 0.1885; return v < 0 ? 0 : v; }
+    if (type === "nor") return v < 1e-5 ? 0 : 0.4166666 * Math.log10(v) + 1.125;
+    if (type === "cor") return 0.5 * (1 + v);
+    return 0;
+  }
+  // scale marks [label, deflection]: BBC 1–7 (4 dB apart, « 4 » = alignment), EBU −12…+12 (« TEST » = 0),
+  // DIN −50…+5, Nordic −36…+6 (« TEST » = 0), VU −20…+3, correlation −1…+1
+  function puiScale(type) {
+    const at = (x, off) => puiDeflect(type, Math.pow(10, (x + off) / 20));
+    if (type === "bbc") return [1, 2, 3, 4, 5, 6, 7].map((k) => [String(k), at(4 * (k - 4), -18)]);
+    if (type === "ebu") return [-12, -8, -4, 0, 4, 8, 12].map((x) => [x === 0 ? "TEST" : (x > 0 ? "+" : "") + x, at(x, -18)]);
+    if (type === "din") return [-50, -40, -30, -20, -10, -5, 0, 5].map((x) => [(x > 0 ? "+" : "") + x, at(x, -6)]);
+    if (type === "nor") return [-36, -30, -24, -18, -12, -6, 0, 6].map((x) => [x === 0 ? "TEST" : (x > 0 ? "+" : "") + x, at(x, -18)]);
+    if (type === "vu") return [-20, -10, -7, -5, -3, -2, -1, 0, 1, 2, 3].map((x) => [(x > 0 ? "+" : "") + x, at(x, -18)]);
+    if (type === "cor") return [-1, -0.5, 0, 0.5, 1].map((x) => [(x > 0 ? "+" : "") + x, puiDeflect("cor", x)]);
+    return [];
+  }
+  // bar meters (K-meter, true peak): published value -> dBFS as the plugin GUI reads it (gui/kmeter.c: floor -90 dB);
+  // no calibration there (src/meters.cc applies rlgain to the needles only). ≤ −500 = the plugin's UI handshake: no reading.
+  const puiBarDb = (v) => (typeof v !== "number" || v <= -500 ? null : (v > 0.000031623 ? 20 * Math.log10(v) : -90));
+  // ═══ END PLUGIN UI PURE ═══
+  // ═══ PLUGIN UI (DOM) ═══════════════════════════════════════════════════════════════════════════════════════
+  // Generic interface of a third-party plugin (every plugin) and the dedicated views of a few (PUI_VIEWS). Values are
+  // written where the old flat list wrote them (…params.values.<symbol>): tool memories, copy / paste and the macro
+  // tree (param_tree_id, map_caps) see the same paths. Output ports (measures, gain reduction) are read live by the
+  // open fiche only (/plugins/params?outputs=1, ≥ PUI_LIVE_MS apart, one request at a time): nothing in the audio thread.
+  const PUI = { open: {}, gen: {}, cost: {} };   // folded sections (uri|key), « all parameters » chosen (insert id), cost track
+  const PUI_LIVE_MS = 100;
+  const puiSecTitle = (sec) => sec.title || (sec.kind === "essentials" ? T("pui.essentials", "Essentiels")
+    : sec.kind === "advanced" ? T("pui.advanced", "Avancé") : sec.kind === "band" ? fmt(T("pui.band", "Bande {n}"), { n: sec.n })
+    : T("pui.settings", "Réglages"));
+  // the spec of one control port for bindParam (sp: wire conversion) and the control kind
+  function puiSpec(p) {
+    const sp = { k: p.symbol, min: p.min, max: p.max, def: p.default, unit: p.unit.sym };
+    if (p.kind === "toggle" || p.kind === "trigger") return { kind: "toggle", sp: { k: p.symbol, type: "bool", num: true, min: p.min, max: p.max } };
+    if (p.kind === "choice") return { kind: p.pts.length <= 5 ? "buttons" : "select", sp: { k: p.symbol, pts: p.pts.map((x) => x[0]) } };
+    if (p.kind === "int") return { kind: "knob", sp: Object.assign(sp, { step: 1, precision: 0 }) };
+    if (p.kind === "gain") {
+      const lo = p.min > 0 ? Math.max(PUI_GAIN_FLOOR_DB, 20 * Math.log10(p.min)) : PUI_GAIN_FLOOR_DB;
+      const hi = Math.max(lo + 1, p.max > 0 ? 20 * Math.log10(p.max) : 0);
+      return { kind: "knob", sp: { k: p.symbol, min: lo, max: hi, def: puiLinToDb(p.default, lo), unit: "dB", step: 0.1, precision: 1, lin: { lo, min: p.min, max: p.max } } };
+    }
+    if (p.kind === "log") {
+      const lo = p.min > 0 ? p.min : (p.max > 0 ? p.max / 1000 : 0.001);
+      return { kind: "knob", sp: Object.assign(sp, { min: lo, scale: "log" }) };
+    }
+    return { kind: "knob", sp: Object.assign(sp, { step: Math.pow(10, -p.dec), precision: p.dec }) };
+  }
+  // one control for one port; `onSet` (optional) is told of every change made here (a curve redraws)
+  function puiControl(host, vp, p, onSet) {
+    const cell = div("ac-pui-cell" + (p.kind === "choice" && p.pts.length > 5 ? " ac-pui-cell--wide" : ""), host);
+    const label = p.name || p.symbol, S = puiSpec(p);
+    if (getAt(DOC, vp) === undefined) { const m = /^(.*)\.([^.]+)$/.exec(vp), vals = m && getAt(DOC, m[1]); if (vals) vals[m[2]] = p.default; }
+    let inst;
+    if (p.kind === "trigger") {
+      inst = mk("toggle", cell, { label, mode: "momentary", size: "small" });
+      inst.on("change", (on) => { sendSet(vp, on ? p.max : p.min); if (onSet) onSet(); });
+    } else if (S.kind === "toggle") inst = bindParam("toggle", cell, { label, size: "small", led: true }, vp, S.sp);
+    else if (S.kind !== "knob") inst = bindParam(S.kind, cell, { label, options: p.pts.map((x, i) => ({ value: i, label: x[1] })) }, vp, S.sp);
+    else {
+      const o = knobOpts(S.sp, { label });
+      if (S.sp.precision != null) o.precision = S.sp.precision;
+      inst = bindParam("knob", cell, o, vp, S.sp);
+    }
+    if (onSet && p.kind !== "trigger") inst.on("input", () => onSet());
+    if (puiHas(p, "pprops:expensive")) { cell.classList.add("ac-pui-cell--exp"); cell.title = T("pui.expensive", "Réglage coûteux : le changer peut faire passer des blocs sans traitement"); }
+    // a CONTINUOUS port with named values (x42-eq resonance « −3 dB flat »…): the knob, plus one touch per name
+    if (p.kind !== "choice" && p.kind !== "toggle" && p.pts.length && !PUBLIC && !CURDIS) {
+      const row = div("ac-pui-pts", cell);
+      p.pts.forEach((x) => {
+        const b = document.createElement("button"); b.type = "button"; b.className = "ac-pui-pt"; b.textContent = x[1];
+        b.addEventListener("click", () => { sendSet(vp, x[0]); syncAll(); if (onSet) onSet(); });
+        row.appendChild(b);
+      });
+    }
+    return inst;
+  }
+  // The plugin's lv2:enabled port is not a setting: the chip bypasses the insert. The port is HELD at « on » — a plugin
+  // left disabled inside (an old state, a preset) would pass dry while its chip says active.
+  function puiHoldEnabled(vbase, model) {
+    const b = model.bypass;
+    if (!b || PUBLIC || CURDIS) return false;
+    const v = getAt(DOC, vbase + b.symbol);
+    if (typeof v === "number" && v > (b.min + b.max) / 2) return false;
+    sendSet(vbase + b.symbol, b.max);
+    return true;
+  }
+  // a foldable section, 44 px header; its state survives a render (per plugin URI and section)
+  function puiSection(host, uri, key, title, open, count) {
+    const k = uri + "|" + key, isOpen = PUI.open[k] != null ? PUI.open[k] : open;
+    const sec = div("ac-pui-sec" + (isOpen ? " open" : ""), host);
+    const h = document.createElement("button"); h.type = "button"; h.className = "ac-pui-sec-h";
+    h.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    h.textContent = title + (count ? " · " + count : "");
+    sec.appendChild(h);
+    const body = div("ac-pui-grid", sec);
+    body.hidden = !isOpen;
+    h.addEventListener("click", () => { const o = body.hidden; body.hidden = !o; PUI.open[k] = o; sec.classList.toggle("open", o); h.setAttribute("aria-expanded", o ? "true" : "false"); });
+    return body;
+  }
+  // GENERIC interface: sections (declared groups, bands, essentials, advanced), then the live measures
+  function pluginGeneric(ctl, vbase, r, model, live) {
+    puiHoldEnabled(vbase, model);
+    const uri = r.uri || "";
+    model.sections.forEach((sec) => {
+      const body = puiSection(ctl, uri, sec.key, puiSecTitle(sec), sec.open, sec.kind === "advanced" ? sec.items.length : 0);
+      sec.items.forEach((p) => puiControl(body, vbase + p.symbol, p));
+    });
+    if (model.meters.length) puiReadouts(puiSection(ctl, uri, "meters", T("pui.meters", "Mesures"), true, 0), model.meters, live);
+    if (!model.sections.length && !model.meters.length) div("ac-out-sub", ctl, esc(T("plug.no_params", "Ce plugin n'a pas de réglage.")));
+  }
+  // output ports as read-outs (their unit, their precision), refreshed by the live read
+  function puiReadouts(host, meters, live) {
+    const cells = meters.map((p) => {
+      const c = div("ac-pui-ro", host);
+      div("ac-pui-ro-k", c, esc(p.name || p.symbol));
+      return { p, v: div("ac-pui-ro-v", c, "—") };
+    });
+    live.push((out) => cells.forEach((c) => { const v = out[c.p.symbol]; if (typeof v === "number") c.v.textContent = puiFmt(v, c.p); }));
+  }
+  const puiVals = (vbase, model) => {
+    const o = {};
+    model.all.forEach((p) => { if (!p.output) { const v = getAt(DOC, vbase + p.symbol); o[p.symbol] = typeof v === "number" ? v : p.default; } });
+    return o;
+  };
+  const puiBy = (model) => { const o = {}; model.all.forEach((p) => { o[p.symbol] = p; }); return o; };
+  const puiClampTo = (p, v) => Math.max(Math.min(p.min, p.max), Math.min(Math.max(p.min, p.max), v));
+
+  // ─── EQ view (x42-eq, LSP Parametric Equalizer): its response, one handle per band (drag: frequency ↔, gain ↕) ──
+  function eqCurveSvg(magAt, W, H, handles) {
+    const pts = [];
+    for (let i = 0; i <= 160; i++) {
+      const fr = FMIN * Math.pow(FMAX / FMIN, i / 160), g = magAt(fr);
+      pts.push(fx(fr, W).toFixed(1) + " " + gy(Math.max(-GMAX, Math.min(GMAX, isFinite(g) ? g : -GMAX)), H).toFixed(1));
+    }
+    const path = "M" + pts.join(" L");
+    return '<svg viewBox="0 0 ' + W + " " + H + '" class="ac-eq-svg" aria-hidden="true">' + eqGrid(W, H, false)
+      + '<path class="ac-eq-fill" d="' + path + " L" + W + " " + gy(0, H) + " L0 " + gy(0, H) + ' Z"/><path class="ac-eq-line" d="' + path + '"/>'
+      + (handles || "") + "</svg>";
+  }
+  function puiEqView(s, vbase, model, view) {
+    const by = puiBy(model), fil4 = view.model === "fil4";
+    const mag = (v, f) => (fil4 ? puiFil4Mag(v, f) : puiLspEqMag(v, view.bands, f));
+    // handles: [id, freq symbol, gain symbol | null, on test]
+    const hs = fil4 ? PUI_FIL4_HANDLES.filter((h) => by[h[1]]).map((h) => ({ id: h[0], f: h[1], g: h[2], on: (v) => Number(v[h[3]]) > 0.5, band: PUI_FIL4_BANDS[h[0]] }))
+      : Array.from({ length: view.bands }, (_, j) => ({ id: String(j + 1), f: "f_" + j, g: "g_" + j, lin: true,
+          on: (v) => Math.round(v["ft_" + j] || 0) > 0 && !(Number(v["xm_" + j]) > 0.5),
+          band: ["ft_" + j, "f_" + j, "g_" + j, "q_" + j, "s_" + j, "xm_" + j, "fm_" + j] })).filter((h) => by[h.f]);
+    const H = 150, box = div("ac-eq-box", s);
+    let sel = 0;
+    const draw = () => {
+      const v = puiVals(vbase, model), W = fit.W;
+      let h = "";
+      hs.forEach((x, i) => {
+        const fr = v[x.f] || 1000, on = x.on(v), y = gy(Math.max(-GMAX, Math.min(GMAX, on ? mag(v, fr) : 0)), H);
+        h += '<g class="ac-eq-h' + (i === sel ? " sel" : "") + (on ? "" : " off") + '" data-i="' + i + '"><circle cx="' + fx(Math.max(FMIN, Math.min(FMAX, fr)), W).toFixed(1)
+          + '" cy="' + y.toFixed(1) + '" r="' + (i === sel ? 13 : 11) + '"/><text x="' + fx(Math.max(FMIN, Math.min(FMAX, fr)), W).toFixed(1) + '" y="' + (y + 3.5).toFixed(1) + '">' + esc(x.id) + "</text></g>";
+      });
+      box.innerHTML = eqCurveSvg((f) => mag(v, f), W, H, h);
+    };
+    const fit = fitCurve(box, draw);
+    draw(); SYNC.push(draw);
+    if (!fil4) div("ac-out-sub", s, esc(T("pui.approx", "Courbe approchée : les modes de filtre propres au plugin (RLC, BWC, LRX…) ne sont pas reproduits.")));
+    if (!PUBLIC && !CURDIS) {
+      let drag = null;
+      box.addEventListener("pointerdown", (ev) => {
+        const g = ev.target.closest && ev.target.closest(".ac-eq-h"); if (!g) return;
+        ev.preventDefault(); const i = Number(g.dataset.i);
+        if (i !== sel) { sel = i; paintBand(); }
+        drag = { i, id: ev.pointerId }; try { box.setPointerCapture(ev.pointerId); } catch (e) { /* gone */ } box.classList.add("ctl-dragging");
+      });
+      box.addEventListener("pointermove", (ev) => {
+        if (!drag || ev.pointerId !== drag.id) return;
+        const x = hs[drag.i], W = fit.W, rc = box.querySelector("svg").getBoundingClientRect();
+        const px = Math.max(0, Math.min(W, (ev.clientX - rc.left) / rc.width * W)), py = Math.max(0, Math.min(H, (ev.clientY - rc.top) / rc.height * H));
+        const fr = Math.round(puiClampTo(by[x.f], xf(px, W)));
+        sendSet(vbase + x.f, fr);
+        if (x.g && by[x.g]) {
+          const db = Math.round(Math.max(-GMAX, Math.min(GMAX, yg(py, H))) * 10) / 10;
+          sendSet(vbase + x.g, puiClampTo(by[x.g], x.lin ? puiDbToLin(db) : db));
+        }
+        syncAll(); draw();
+      });
+      const end = (ev) => { if (drag && ev.pointerId === drag.id) { drag = null; box.classList.remove("ctl-dragging"); } };
+      box.addEventListener("pointerup", end); box.addEventListener("pointercancel", end);
+    }
+    const tabs = div("ac-eq-tabs", s), ctl = div("ac-pui-grid", s);
+    const paintBand = () => {
+      tabs.innerHTML = "";
+      hs.forEach((x, i) => {
+        const t = document.createElement("button"); t.type = "button"; t.className = "ac-eq-tab" + (i === sel ? " sel" : "");
+        t.textContent = x.id; t.setAttribute("aria-pressed", i === sel ? "true" : "false");
+        t.addEventListener("click", () => { sel = i; paintBand(); draw(); });
+        tabs.appendChild(t);
+      });
+      ctl.innerHTML = "";
+      (hs[sel] ? hs[sel].band : []).forEach((k) => { if (by[k] && by[k].kind !== "hidden") puiControl(ctl, vbase + k, by[k], draw); });
+      if (fil4 && by.gain) puiControl(ctl, vbase + "gain", by.gain, draw);
+      syncAll();
+    };
+    paintBand();
+  }
+
+  // ─── Dynamics view (x42 dpl / darc, LSP Compressor, ZamComp): transfer curve, gain reduction published by the plugin
+  const PUI_DYN_MAIN = { zamcomp: ["thr", "rat", "kn", "att", "rel", "mak", "slew"], lspcomp: ["cm", "al", "cr", "kn", "at", "rt", "mk", "cdw"],
+    dpl: ["gain", "threshold", "release", "truepeak"], darc: ["inputgain", "threshold", "Ratio", "attack", "release", "hold"] };
+  function puiDynView(s, vbase, model, view, live) {
+    const by = puiBy(model), row = div("ac-dyn-row", s), cv = div("ac-dyn-curve", row);
+    const draw = () => { const L = puiDynLaw(view.model, puiVals(vbase, model)); if (L) cv.innerHTML = lawSvg(L.fn, L.thr, 150, false); };
+    draw(); SYNC.push(draw);
+    const side = div("ac-dyn-side", row);
+    div("ac-fsec-k", side, esc(T("fiche.gr", "Réduction de gain")));
+    const g = mk("grmeter", div("", side), { orientation: "horizontal", max: 20, readout: true, ticks: [0, 6, 12, 20], label: "" });
+    const hist = div("ac-dyn-hist", side), note = div("ac-out-sub", side), a = [];
+    note.hidden = true;
+    live.push((out) => {
+      const gr = puiDynGr(view.model, puiVals(vbase, model), out);
+      if (gr == null) { note.hidden = false; note.textContent = T("pui.no_gr", "Le plugin ne publie pas sa réduction de gain : courbe seule."); return; }
+      note.hidden = true; g.set(gr); a.push(gr); if (a.length > HIST_N) a.shift();
+      const pts = a.map((v, i) => (i * 200 / (HIST_N - 1)).toFixed(1) + " " + (Math.min(20, v) * 2.5).toFixed(1));
+      hist.innerHTML = '<svg viewBox="0 0 200 50" preserveAspectRatio="none" aria-hidden="true"><path class="ac-gr-hist" d="M0 0 L' + pts.join(" L") + " L" + ((a.length - 1) * 200 / (HIST_N - 1)).toFixed(1) + ' 0 Z"/></svg>';
+    });
+    if (view.model === "lspcomp") {
+      const md = div("ac-out-sub", s), paint = () => { md.hidden = Math.round(puiVals(vbase, model).cm || 0) === 0; };
+      md.textContent = T("pui.lsp_mode", "Courbe tracée pour le mode « Down » (compression vers le bas).");
+      paint(); SYNC.push(paint);
+    }
+    const r = div("ac-pui-grid", s);
+    (PUI_DYN_MAIN[view.model] || []).forEach((k) => { if (by[k] && by[k].kind !== "hidden") puiControl(r, vbase + k, by[k], draw); });
+  }
+
+  // ─── Meter views (x42 meters.lv2): needle on the standard's scale, or bars (K-meter, true peak), or 1/3-octave bands
+  function puiNeedleSvg(type, label) {
+    const W = 220, H = 128, cx = W / 2, cy = H - 10, R = 100, ang = (d) => (-50 + 100 * d) * Math.PI / 180;
+    const pt = (d, r) => [(cx + r * Math.sin(ang(d))).toFixed(1), (cy - r * Math.cos(ang(d))).toFixed(1)];
+    let g = "";
+    const arc = (d0, d1, r, cls) => { const a = pt(d0, r), b = pt(d1, r); g += '<path class="' + cls + '" d="M' + a.join(" ") + " A" + r + " " + r + " 0 0 1 " + b.join(" ") + '"/>'; };
+    arc(0, 1, R - 6, "ac-mtr-arc");
+    if (type === "vu") arc(puiDeflect("vu", Math.pow(10, -18 / 20)), 1, R - 6, "ac-mtr-arc ac-mtr-arc--hot");
+    puiScale(type).forEach(([t, d]) => {
+      if (d < -0.01 || d > 1.01) return;
+      const a = pt(d, R - 12), b = pt(d, R - 2), c = pt(d, R + 8);
+      g += '<line class="ac-mtr-tick" x1="' + a[0] + '" y1="' + a[1] + '" x2="' + b[0] + '" y2="' + b[1] + '"/>'
+        + '<text class="ac-mtr-lab" x="' + c[0] + '" y="' + c[1] + '">' + esc(t) + "</text>";
+    });
+    return '<svg viewBox="0 0 ' + W + " " + H + '" class="ac-mtr-svg" role="img" aria-label="' + esc(label) + '">' + g
+      + '<line class="ac-mtr-needle" x1="' + cx + '" y1="' + cy + '" x2="' + cx + '" y2="' + (cy - R + 4) + '" transform="rotate(-50 ' + cx + " " + cy + ')"/>'
+      + '<circle class="ac-mtr-pivot" cx="' + cx + '" cy="' + cy + '" r="5"/></svg>';
+  }
+  // reading in the scale's own unit, for the text under the needle
+  function puiNeedleText(type, v) {
+    if (type === "cor") return (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(2);
+    if (!(v > 0)) return "—";
+    const db = 20 * Math.log10(v);
+    if (type === "bbc") return "PPM " + Math.max(0, 4 + (db + 18) / 4).toFixed(1);
+    if (type === "din") return (db + 6).toFixed(1).replace("-", "−") + " dB";
+    if (type === "vu") return (db + 18).toFixed(1).replace("-", "−") + " VU";
+    return (db + 18).toFixed(1).replace("-", "−") + " dB";
+  }
+  function puiMeterView(s, vbase, model, view, live) {
+    const wrap = div("ac-mtr-row", s), by = puiBy(model);
+    const ports = view.ports.filter((x) => by[x[0]]);
+    if (view.type === "k" || view.type === "dbtp") {
+      // dBFS range shown: −40…0 for a K-meter (its scale reads dBFS + K), −60…0 for true peak
+      const lo = view.type === "k" ? -40 : -60, K = view.k || 0;
+      const ticks = view.type === "k" ? [-20, -10, -5, 0, 4, 8, 12, 14, 20].filter((t) => t - K >= lo && t - K <= 0) : [-60, -48, -36, -24, -18, -12, -6, -3, 0];
+      const pos = (db) => Math.max(0, Math.min(1, (db - lo) / -lo)) * 100;
+      const bars = ports.map((x) => {
+        const c = div("ac-mtr-bar", wrap);
+        div("ac-pui-ro-k", c, esc(x[1] || (view.type === "k" ? "K-" + K : "dBTP")));
+        const tr = div("ac-mtr-track", c), fill = div("ac-mtr-fill", tr), pk = div("ac-mtr-peak", tr), val = div("ac-pui-ro-v", c, "—");
+        const sc = div("ac-mtr-scale", c);
+        ticks.forEach((t) => { const tk = div("ac-mtr-sct", sc, esc((view.type === "k" && t > 0 ? "+" : "") + t)); tk.style.left = pos(view.type === "k" ? t - K : t) + "%"; });
+        return { x, fill, pk, val };
+      });
+      live.push((out) => bars.forEach((b) => {
+        const db = puiBarDb(out[b.x[0]]);
+        if (db == null) return;
+        const lvl = view.type === "k" ? db + K : db;
+        b.fill.style.width = pos(db) + "%";
+        b.fill.classList.toggle("hot", view.type === "k" ? lvl > 4 : db > -1);
+        b.fill.classList.toggle("warm", view.type === "k" && lvl > 0 && lvl <= 4);
+        const pdb = b.x[2] ? puiBarDb(out[b.x[2]]) : null;
+        if (pdb != null) b.pk.style.left = pos(pdb) + "%";
+        b.val.textContent = db <= -90 ? "−∞" : (lvl >= 0 && view.type === "k" ? "+" : "") + lvl.toFixed(1).replace("-", "−") + (view.type === "k" ? "" : " dBTP");
+      }));
+      return;
+    }
+    const needles = ports.map((x) => {
+      const c = div("ac-mtr-cell", wrap);
+      c.innerHTML = puiNeedleSvg(view.type, x[1] || "");
+      if (x[1]) div("ac-pui-ro-k", c, esc(x[1]));
+      return { x, line: c.querySelector(".ac-mtr-needle"), val: div("ac-pui-ro-v", c, "—") };
+    });
+    live.push((out) => needles.forEach((n) => {
+      const v = out[n.x[0]];
+      if (typeof v !== "number" || v <= -500) return;
+      const d = Math.max(-0.02, Math.min(1.04, puiDeflect(view.type, v)));
+      if (n.line) n.line.setAttribute("transform", "rotate(" + (-50 + 100 * d).toFixed(2) + " 110 118)");
+      n.val.textContent = puiNeedleText(view.type, v);
+    }));
+    if (by.ref && by.ref.kind !== "hidden") puiControl(div("ac-pui-grid", s), vbase + "ref", by.ref);   // « Reference Level 0dBu »
+  }
+  function puiSpectrumView(s, model, live) {
+    const bands = model.all.filter((p) => p.output && /^band\d+$/.test(p.symbol)).sort((a, b) => a.index - b.index);
+    const box = div("ac-mtr-spec", s), cols = bands.map((p) => { const c = div("ac-mtr-spec-c", box); c.title = p.name || p.symbol; return { p, f: div("ac-mtr-spec-f", c) }; });
+    live.push((out) => cols.forEach((c) => {
+      const v = out[c.p.symbol];
+      if (typeof v !== "number") return;
+      const lo = Math.min(c.p.min, c.p.max), hi = Math.max(c.p.min, c.p.max);
+      c.f.style.height = (Math.max(0, Math.min(1, (v - lo) / ((hi - lo) || 1))) * 100).toFixed(1) + "%";
+    }));
+  }
+  // dedicated view of a plugin (PUI_VIEWS), always with a way to the generic interface
+  function pluginView(ctl, vbase, r, model, view, live) {
+    puiHoldEnabled(vbase, model);
+    if (view.kind === "eq") puiEqView(ctl, vbase, model, view);
+    else if (view.kind === "dyn") puiDynView(ctl, vbase, model, view, live);
+    else if (view.kind === "meter") puiMeterView(ctl, vbase, model, view, live);
+    else if (view.kind === "spectrum") puiSpectrumView(ctl, model, live);
+  }
+  // ═══ END PLUGIN UI (DOM) ═══
   // Third-party plugin: state (ready, error, blocks that passed dry), the latency the plugin declares vs the one
   // the console compensates (Compensate = a structure change: the latency jump is confirmed), then ITS settings,
   // generated from the description the sandboxed host gives (bounds re-checked by the engine and the host).
@@ -3451,12 +4125,19 @@
       editStructure((nd) => { const e = getAt(nd, path); if (!e) return false; e.params.latency_samples = want; }); });
     GRAPHS.push((stt) => {
       const i = ((stt.plugins || {})[m.id]) || {};
-      const c = i.counts || {}, dry = (c.dry_late || 0) + (c.dry_busy || 0) + (c.dry_nan || 0) + (c.dry_nohost || 0);
-      st.className = "ac-plug-state" + (i.ready ? " ok" : (i.error ? " err" : ""));
-      st.textContent = i.ready
-        ? fmt(T("plug.ready", "Prêt · {us} µs par bloc (qualification) · {d} bloc(s) passé(s) sec"), { us: Math.round(i.qual_p999_us || 0), d: dry })
-        : (i.error ? T("plug.err." + i.error, PLUG_ERR[i.error] || i.error) + (i.errmsg ? " — " + i.errmsg : "")
-                   : T("plug.loading_one", "Chargement du plugin…"));
+      // COST (2026-10-17): a plugin over (or near) its budget per block, or passing blocks dry lately, is NOT « ready »
+      const cost = puiCost(i, PUI.cost[m.id] = PUI.cost[m.id] || {}, Date.now());
+      st.className = "ac-plug-state" + (cost ? (cost.level === "over" ? " err" : cost.level === "warn" ? " warn" : " ok") : (i.error ? " err" : ""));
+      st.textContent = !cost
+        ? (i.error ? T("plug.err." + i.error, PLUG_ERR[i.error] || i.error) + (i.errmsg ? " — " + i.errmsg : "")
+                   : T("plug.loading_one", "Chargement du plugin…"))
+        : cost.level === "over"
+        ? fmt(T("plug.cost_over", "Trop lourd pour ce cœur : {us} µs par bloc pour un budget de {b} µs ; {d} bloc(s) passé(s) sans traitement"), { us: cost.us, b: cost.budget, d: cost.dry })
+        : cost.level === "warn" && cost.rising
+        ? fmt(T("plug.cost_late", "Des blocs passent sans traitement ({d}) : {us} µs par bloc pour un budget de {b} µs"), { us: cost.us, b: cost.budget, d: cost.dry })
+        : cost.level === "warn"
+        ? fmt(T("plug.cost_near", "Proche de la limite : {us} µs par bloc pour un budget de {b} µs ; {d} bloc(s) passé(s) sans traitement"), { us: cost.us, b: cost.budget, d: cost.dry })
+        : fmt(T("plug.ready", "Prêt · {us} µs par bloc (qualification) · {d} bloc(s) passé(s) sec"), { us: cost.us, d: cost.dry });
       const L = i.latency_measured >= 0 ? i.latency_measured : i.latency_declared;
       want = i.latency_mismatch && !i.latency_too_long ? L : null;
       lat.firstChild && lat.firstChild.nodeType === 3 && lat.removeChild(lat.firstChild);
@@ -3470,21 +4151,41 @@
       lat.classList.toggle("warn", !!(i.latency_mismatch || i.latency_too_long || i.latency_unverified));
       comp.hidden = want == null || !canBuild();
     });
-    const ctl = div("ac-frow ac-frow--wrap ac-plug-params", s);
+    // ITS settings (PLUGIN UI, 2026-10-17): the dedicated view when the plugin has one (PUI_VIEWS), otherwise — or on
+    // « Tous les paramètres » — the generic interface built from what the plugin declares about its ports
+    const ctl = div("ac-plug-params", s), vbase = path + ".params.values.";
+    let R = null;
+    const build = () => {
+      if (!R) return;
+      ctl.innerHTML = "";
+      const vals = getAt(DOC, path + ".params.values");
+      if (vals) (R.params || []).forEach((x) => { if (!x.output && vals[x.symbol] === undefined) vals[x.symbol] = (R.values || {})[x.symbol]; });
+      const model = puiModel(R), view = PUI_VIEWS[R.uri || (m.params || {}).uri], live = [];
+      if (view) {
+        const sw = document.createElement("button"); sw.type = "button"; sw.className = "ac-fiche-btn ac-pui-switch";
+        sw.textContent = PUI.gen[m.id] ? T("pui.dedicated", "Vue dédiée") : T("pui.all_params", "Tous les paramètres");
+        sw.addEventListener("click", () => { PUI.gen[m.id] = !PUI.gen[m.id]; build(); });
+        div("ac-frow", ctl).appendChild(sw);
+      }
+      if (view && !PUI.gen[m.id]) pluginView(div("", ctl), vbase, R, model, view, live);
+      else pluginGeneric(div("", ctl), vbase, R, model, live);
+      // live read of the output ports: only while this fiche is shown (GRAPHS is emptied by the next render)
+      if (live.length) {
+        const lv = { busy: false, t: 0 };
+        GRAPHS.push(() => {
+          const now = Date.now();
+          if (lv.busy || now - lv.t < PUI_LIVE_MS || !ctl.isConnected) return;
+          lv.busy = true; lv.t = now;
+          getJSON("/plugins/params?id=" + encodeURIComponent(m.id) + "&outputs=1")
+            .then((o) => { const out = o.out || {}; live.forEach((f) => f(out)); }).catch(() => { /* next poll */ })
+            .then(() => { lv.busy = false; });
+        });
+      }
+      syncAll();
+    };
     const loadParams = (tries) => getJSON("/plugins/params?id=" + encodeURIComponent(m.id)).then((r) => {
       if (!r.ready && tries > 0) { setTimeout(() => loadParams(tries - 1), 1000); return; }
-      ctl.innerHTML = "";
-      (r.params || []).filter((x) => !x.output).forEach((x) => {
-        const sp = { k: x.symbol, min: x.min, max: x.max, def: x.default, step: (x.flags & 4) ? 1 : (x.max - x.min) / 200 };
-        if (x.flags & 2) sp.type = "bool";
-        if (x.flags & 16 && x.min > 0) sp.scale = "log";
-        const vp = path + ".params.values." + x.symbol;
-        if (getAt(DOC, vp) === undefined) { const vals = getAt(DOC, path + ".params.values"); if (vals) vals[x.symbol] = (r.values || {})[x.symbol]; }
-        const label = x.name || x.symbol;
-        if (sp.type === "bool") bindParam("toggle", div("", ctl), { label, size: "small" }, vp, { k: x.symbol, type: "bool", num: true, min: x.min, max: x.max });
-        else bindParam("knob", div("", ctl), knobOpts(sp, { label }), vp, sp);
-      });
-      if (!(r.params || []).some((x) => !x.output)) div("ac-out-sub", ctl, esc(T("plug.no_params", "Ce plugin n'a pas de réglage.")));
+      R = r; build();
     }).catch(() => { if (tries > 0) setTimeout(() => loadParams(tries - 1), 1000); });
     loadParams(20);
     if (canBuild()) {

@@ -775,7 +775,51 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .ac-plug-lat { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: 0.85em; color: var(--text-muted); }
 .ac-plug-lat.warn { color: var(--status-warning-fg); }
 .ac-plug-lat:empty { display: none; }
-.ac-plug-params { margin-top: var(--space-2); }
+.ac-plug-params { margin-top: var(--space-2); display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); }
+.ac-plug-state.warn { color: var(--status-warning-fg); }
+/* PLUGIN UI (2026-10-17) : interface générique d'un plugin tiers — sections repliables (en-tête de 44 px), réglages
+   en grille qui profite de la fiche large ; vues dédiées (courbe d'EQ, dynamique, mesureurs). Au doigt d'abord. */
+.ac-pui-sec { border: 1px solid var(--border-soft); border-radius: var(--radius-small); background: var(--bg); }
+.ac-pui-sec-h { width: 100%; min-height: 44px; box-sizing: border-box; display: flex; align-items: center; gap: var(--space-2, 0.5rem);
+  padding: 0 var(--space-3, 0.75rem); cursor: pointer; font: inherit; font-weight: 600; text-align: left; border: 0; background: transparent; color: var(--text); }
+.ac-pui-sec-h::before { content: "▸"; color: var(--text-muted); }
+.ac-pui-sec.open > .ac-pui-sec-h::before { content: "▾"; }
+.ac-pui-sec-h:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ac-pui-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: var(--space-2, 0.5rem); align-items: start;
+  padding: var(--space-2, 0.5rem); }
+.ac-pui-cell { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.ac-pui-cell--wide { grid-column: span 2; align-items: stretch; }
+.ac-pui-cell--exp { border-bottom: 2px dotted var(--status-warning-fg); }
+.ac-pui-cell .ctl-btnrow__row { flex-wrap: wrap; }
+.ac-pui-cell .ctl-push, .ac-pui-cell .ctl-select { min-height: 44px; }
+.ac-pui-pts { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+.ac-pui-pt { min-height: 44px; padding: 0 var(--space-2, 0.5rem); cursor: pointer; font: inherit; font-size: 0.8em; border: 1px solid var(--border);
+  border-radius: var(--radius-small); background: var(--bg-elev); color: var(--text); }
+.ac-pui-pt:hover, .ac-pui-pt:focus-visible { border-color: var(--accent); color: var(--accent); }
+.ac-pui-ro { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ac-pui-ro-k { font-size: 0.75em; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-pui-ro-v { font-family: var(--font-mono); font-size: 0.95em; color: var(--text-strong, var(--text)); }
+.ac-pui-switch { align-self: flex-start; min-height: 44px; }
+.ac-mtr-row { display: flex; flex-wrap: wrap; gap: var(--space-2, 0.5rem); }
+.ac-mtr-cell { flex: 1 1 12rem; min-width: 0; max-width: 22rem; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.ac-mtr-svg { display: block; width: 100%; height: auto; background: var(--bg-input, var(--bg)); border-radius: 4px; }
+.ac-mtr-arc { fill: none; stroke: var(--border); stroke-width: 2; }
+.ac-mtr-arc--hot { stroke: var(--status-error-fg); stroke-width: 4; }
+.ac-mtr-tick { stroke: var(--text-muted); stroke-width: 1.5; }
+.ac-mtr-lab { fill: var(--text-muted); font-size: 10px; text-anchor: middle; dominant-baseline: middle; }
+.ac-mtr-needle { stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; }
+.ac-mtr-pivot { fill: var(--text); }
+.ac-mtr-bar { flex: 1 1 100%; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ac-mtr-track { position: relative; height: 18px; background: var(--bg-input, var(--bg)); border-radius: 3px; overflow: hidden; }
+.ac-mtr-fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--status-running-fg); }
+.ac-mtr-fill.warm { background: var(--status-warning-fg); }
+.ac-mtr-fill.hot { background: var(--status-error-fg); }
+.ac-mtr-peak { position: absolute; top: 0; bottom: 0; width: 2px; left: 0; background: var(--text); }
+.ac-mtr-scale { position: relative; height: 1.1em; font-size: 0.7em; color: var(--text-muted); }
+.ac-mtr-sct { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.ac-mtr-spec { display: flex; align-items: flex-end; gap: 2px; height: 7rem; padding: 4px; background: var(--bg-input, var(--bg)); border-radius: 4px; }
+.ac-mtr-spec-c { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+.ac-mtr-spec-f { width: 100%; height: 0; background: var(--accent); border-radius: 2px 2px 0 0; }
 
 /* Vue d'ensemble (2026-10-17) : miniatures touchables — historique de réduction de gain, départs aux en barres
    alignés bus par bus, sorties directes */

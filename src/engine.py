@@ -1070,7 +1070,7 @@ class Plan:
                 if f & plugin_host.PLUG_PF_TOGGLED:
                     ps[p["symbol"]] = {"type": "int", "label": p["name"], "min": 0, "max": 1,
                                        "default": 1 if p["default"] >= 0.5 else 0, "step": 1}
-                elif f & (plugin_host.PLUG_PF_INTEGER | plugin_host.PLUG_PF_ENUM):
+                elif f & plugin_host.PLUG_PF_INTEGER:          # une énumération NON entière (0, 0,333…) reste un réel
                     lo, hi = math.ceil(p["min"]), math.floor(p["max"])
                     if lo > hi:
                         continue

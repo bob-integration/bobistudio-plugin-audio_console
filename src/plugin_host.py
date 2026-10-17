@@ -15,6 +15,7 @@ values, state, supervision (restart after a crash or a watchdog kill, with back-
 absent, feature missing, sandbox incomplete — is not retried).
 """
 import ctypes
+import json
 import math
 import mmap
 import os
@@ -92,6 +93,71 @@ def _cstr(raw, maxlen=PLUG_SYM - 1):
 
 def _finite(v, default=0.0):
     return v if math.isfinite(v) and abs(v) < 1e30 else default
+
+
+# ---------------------------------------------------------------- port metadata (`bobi_plugin_host describe`)
+# What a plugin declares about its control ports beyond the segment (scale points, unit, group, designation,
+# notOnGUI…): read by the host INSIDE its sandbox (third-party Turtle), sanitised here, cached per URI. Display
+# only — bounds and values remain those of the segment, checked by the engine and the host.
+META_PROPS = frozenset(("lv2:toggled", "lv2:integer", "lv2:enumeration", "lv2:connectionOptional", "lv2:reportsLatency",
+                        "pprops:logarithmic", "pprops:notOnGUI", "pprops:expensive", "pprops:trigger",
+                        "pprops:hasStrictBounds", "pprops:causesArtifacts", "pprops:notAutomatic"))
+_META = {}
+META_TTL_S = 600
+
+
+def _txt(v, n):
+    return "".join(ch for ch in str(v or "") if ch.isprintable())[:n]
+
+
+def sanitize_meta(o):
+    """Raw `describe` JSON -> {"ports": {symbol: meta}, "groups": {uri: {label, symbol, side_chain_of}}, "main_input": [...]}.
+    Everything bounded and printable; unknown properties dropped; scale points sorted by value."""
+    ports, groups = {}, {}
+    for p in (o.get("ports") or [])[:PLUG_MAXP * 2]:
+        if not isinstance(p, dict):
+            continue
+        sym = _SYM_RE.sub("_", _txt(p.get("symbol"), PLUG_SYM - 1))[:PLUG_SYM - 1]
+        if not sym or sym in ports:
+            continue
+        scale = []
+        for sp in (p.get("scale") or [])[:128]:
+            try:
+                v = float(sp[0])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if math.isfinite(v):
+                scale.append([v, _txt(sp[1] if len(sp) > 1 else "", 60) or ("%g" % v)])
+        scale.sort(key=lambda x: x[0])
+        ports[sym] = {"props": sorted(set(_txt(x, 40) for x in (p.get("props") or [])[:32]) & META_PROPS),
+                      "designation": _txt(p.get("designation"), 80), "group": _txt(p.get("group"), 300),
+                      "unit": _txt(p.get("unit"), 40), "unit_symbol": _txt(p.get("unit_symbol"), 12),
+                      "unit_label": _txt(p.get("unit_label"), 40), "scale": scale}
+    for k, g in list((o.get("groups") or {}).items())[:64]:
+        if isinstance(g, dict):
+            groups[_txt(k, 300)] = {"label": _txt(g.get("label"), 80), "symbol": _txt(g.get("symbol"), 48),
+                                    "side_chain_of": _txt(g.get("side_chain_of"), 300)}
+    return {"ports": ports, "groups": groups, "main_input": [_txt(x, 300) for x in (o.get("main_input") or [])[:8]]}
+
+
+def describe(uri, lv2_path="", host_bin=None, refresh=False):
+    """Port metadata of an installed plugin (sanitised, cached META_TTL_S). {} when unavailable — the interface
+    then falls back on the segment's flags, never on a guess presented as a declaration."""
+    now = time.monotonic()
+    c = _META.get(uri)
+    if c and not refresh and now - c[0] < META_TTL_S:
+        return c[1]
+    out = {}
+    try:
+        r = subprocess.run([host_bin or HOST_BIN, "describe", str(uri)], env={"LV2_PATH": lv2_path} if lv2_path else {},
+                           capture_output=True, timeout=20, stdin=subprocess.DEVNULL)
+        o = json.loads(r.stdout.decode("utf-8", "replace").strip().splitlines()[-1] or "{}")
+        if isinstance(o, dict) and "ports" in o:
+            out = sanitize_meta(o)
+    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
+        out = {}
+    _META[uri] = (now, out)
+    return out
 
 
 class PluginHost:
@@ -250,6 +316,8 @@ class PluginHost:
                 "latency_declared": lat(self._i32(PO_LATENCY)), "latency_measured": lat(self._i32(PO_LAT_MEAS)),
                 "qual_p999_us": self._u64(PO_QUAL_P999) / 1000.0, "qual_max_us": self._u64(PO_QUAL_MAX) / 1000.0,
                 "proc_max_us": self._u64(PO_PROC_MAX) / 1000.0, "sandbox": self._u32(PO_SANDBOX),
+                # the COST verdict of the interface: the block's duration and the plugin's budget inside it
+                "block_us": self.B * 1e6 / self.rate, "budget_us": self.budget_ns / 1000.0,
                 "audio_io": [min(self._u32(PO_PLUG_AIN), 64), min(self._u32(PO_PLUG_AOUT), 64)],
                 "errmsg": _cstr(bytes(self.mm[PO_ERRMSG:PO_ERRMSG + PLUG_ERR]), PLUG_ERR - 1) if self.error else "",
                 "counts": self.counts, "rt_max_us": int(self.pst[PST_RT_MAX]) / 1000.0, "restarts": self.restarts, "log": list(self._stderr[-5:])}

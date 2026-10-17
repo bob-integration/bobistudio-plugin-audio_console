@@ -4,6 +4,7 @@
 // bobi_plugin_host — co-process hosting ONE third-party audio plugin for the audio console.
 //   bobi_plugin_host run <fd> <uri>  serve ONE plugin through the shared segment <fd> (sealed memfd, inherited)
 //   bobi_plugin_host list            installed LV2 plugins (JSON lines), listed inside the sandbox
+//   bobi_plugin_host describe <uri>  metadata of its control ports (units, scale points, groups…), inside the sandbox
 //   bobi_plugin_host layout          offsets of the shared segment (JSON), compared to plugin_shm.h by the test
 //   bobi_plugin_host probe [--control] [dir…]
 //                                    apply the sandbox, then try what a hostile plugin would try (JSON verdict)
@@ -171,6 +172,29 @@ fn list_plugins() -> i32 {
     }
 }
 
+/// `describe <uri>`: metadata of the plugin's control ports (one JSON object), read INSIDE the sandbox.
+fn describe_plugin(uri: &str) -> i32 {
+    let clean = ensure_clean_env();
+    let dirs: Vec<String> = std::env::var("LV2_PATH").unwrap_or_default()
+        .split(':').filter(|d| d.starts_with('/')).map(|d| d.to_string()).collect();
+    let rep = sandbox::apply(-1, &dirs, clean);
+    if !rep.ok() {
+        println!("{{\"error\":\"sandbox\",\"missing\":{}}}", rep.missing());
+        return 3;
+    }
+    match lv2::describe(uri) {
+        Err((st, msg)) => {
+            println!("{{\"error\":\"{}\",\"status\":{},\"message\":\"{}\"}}",
+                     if st == shm::ST_ERR_LILV { "lilv" } else { "describe" }, st, jesc(&msg));
+            4
+        }
+        Ok(j) => {
+            println!("{}", j);
+            0
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let code = match args.get(1).map(|s| s.as_str()) {
@@ -189,10 +213,11 @@ fn main() {
             }
         }
         Some("list") => list_plugins(),
+        Some("describe") if args.len() == 3 => describe_plugin(&args[2]),
         Some("probe") if args.get(2).map(|s| s.as_str()) == Some("--control") => probe(&args[3..], true),
         Some("probe") => probe(&args[2..], false),
         _ => {
-            elog("usage: bobi_plugin_host layout | list | run <fd> <uri> | probe [--control] [dir…]");
+            elog("usage: bobi_plugin_host layout | list | describe <uri> | run <fd> <uri> | probe [--control] [dir…]");
             2
         }
     };

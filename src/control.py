@@ -304,7 +304,17 @@ class Control:
                 h = self.c._latest().plugin_host(eid)
             if h is None:
                 return 404, {"error": "no_plugin_host", "id": eid}
-            return 200, {"id": eid, "ready": h.ready(), "params": h.params, "values": h.values()}
+            q = dict(kv.split("=", 1) for kv in query.split("&") if "=" in kv)
+            if q.get("outputs") == "1":             # mesures publiées par le plugin (ports de SORTIE) seules : relues
+                outs = {p["symbol"] for p in h.params if p["output"]}   # en direct par la fiche ouverte, peu d'octets
+                return 200, {"id": eid, "ready": h.ready(), "out": {k: v for k, v in h.values().items() if k in outs}}
+            # métadonnées déclarées des ports (unités, valeurs nommées, groupes…), lues par l'hôte DANS son bac à
+            # sable, en cache par URI : AFFICHAGE seulement, les bornes restent celles du segment
+            meta = plugin_host.describe(h.uri, engine.PLUGIN_LV2_PATH, h.host_bin) if h.params else {}
+            mp = meta.get("ports") or {}
+            params = [dict(p, meta=mp[p["symbol"]]) if p["symbol"] in mp else p for p in h.params]
+            return 200, {"id": eid, "uri": h.uri, "ready": h.ready(), "params": params, "values": h.values(),
+                         "groups": meta.get("groups") or {}, "main_input": meta.get("main_input") or []}
         if path == "/clips":                          # journal des saturations, 24 h (2026-10-17)
             q = dict(kv.split("=", 1) for kv in query.split("&") if "=" in kv)
             try:
