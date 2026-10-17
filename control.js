@@ -6878,11 +6878,19 @@
     // l'écran » sur une ligne ; les gestes rares (renommer, partager, copier, supprimer) derrière « ⋯ »
     const top = div("ac-are-head", host);
     const L = areLists();
+    // une rangée de BOUTONS, un par répartition (2026-10-17) : le menu déroulant ouvrait le menu natif du navigateur par-
+    // dessus le nôtre ; il y a peu de répartitions, un toucher suffit (comme pour les pages)
     if (L.length) {
-      const sel = mk("select", div("", top), { label: T("arr.which", "Répartition"), value: C ? C.which + "|" + C.a.id : "",
-        options: L.map((x) => ({ value: x.which + "|" + x.a.id, label: x.a.name + (x.which === "shared" ? " · " + T("arr.shared_short", "partagée") : "") })) });
-      sel.on("change", (v) => { if (!v) return; const i = v.indexOf("|"); ARE.which = v.slice(0, i); ARE.id = v.slice(i + 1);
-        ARE.arm = null; ARE.confirm = false; ARE.renaming = false; render(); });
+      const chips = div("ac-are-chips", top);
+      chips.setAttribute("role", "tablist"); chips.setAttribute("aria-label", T("arr.which", "Répartition"));
+      L.forEach((x) => {
+        const on = !!C && C.which === x.which && C.a.id === x.a.id;
+        const b = areBtn(chips, x.a.name + (x.which === "shared" ? " · " + T("arr.shared_short", "partagée") : ""), () => {
+          if (on) return;
+          ARE.which = x.which; ARE.id = x.a.id; ARE.arm = null; ARE.confirm = false; ARE.renaming = false; ARE.more = false; render();
+        }, { on });
+        b.setAttribute("role", "tab"); b.setAttribute("aria-selected", on ? "true" : "false");
+      });
     }
     areBtn(top, "+ " + T("are.new", "Nouvelle"), areCreate);
     // pas de « Afficher à l'écran » ici (2026-10-17) : le menu de la barre de la vue Console fait ce choix

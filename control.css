@@ -1118,7 +1118,7 @@ button.ac-hist { cursor: pointer; }
 
 /* en-tête compact de l'éditeur de répartition : sélecteur + Nouvelle + Afficher + ⋯ sur une ligne, réglages alignés */
 .ac-are-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2, 0.5rem); }
-.ac-are-head > div:first-child { min-width: 14rem; max-width: 22rem; flex: 0 1 18rem; }
+.ac-are-chips { display: flex; flex-wrap: wrap; gap: var(--space-1, 0.25rem); flex: 1 1 auto; min-width: 0; }
 .ac-are-primary { border-color: var(--accent); color: var(--text-strong); }
 .ac-are-set { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3, 0.75rem); }
 .ac-are-set > div { max-width: 22rem; }
