@@ -60,8 +60,10 @@ plan et adressé par id (`plan.states`). Convertir `ops` en table de structs C n
 information qui ne soit déjà ici ; le coût mesuré de l'exécuteur Python est dans
 tools/bench_engine.py.
 """
+import base64
 import ctypes
 import math
+import os
 import threading
 import time
 import zlib
@@ -70,8 +72,10 @@ import numpy as np
 
 try:
     from . import console_model as cm
+    from . import plugin_host
 except ImportError:                                  # utilisé comme module de tête (tests)
     import console_model as cm
+    import plugin_host
 
 _VP, _I, _F, _D = ctypes.c_void_p, ctypes.c_int, ctypes.c_float, ctypes.c_double
 GEN_TONE_HZ = 1000.0
@@ -79,7 +83,7 @@ WEB_FLOW = "@web_talkback"                      # flux d'entrée fictif de l'ord
 VOICE_PREFIX = "@voice:"                        # flux fictif de l'identification vocale d'un nœud (runtime : clip en boucle)
 GEN_SEL = {"tone": 0.0, "pink": 1.0, "voice": 2.0}
 MONO_K = float(np.float32(2.0 ** -0.5))         # moniteur MONO : (L+R)·k, loi −3 dB du moteur
-PLAN_ABI = 8                                    # doit égaler dsp_plan_abi_version() du .so
+PLAN_ABI = 9                                    # doit égaler dsp_plan_abi_version() du .so
 SLOT_N = 16        # slot de mesure : 0 crête, 1 Σ², 2 n, 3 GR comp, 4 gate, 5-6 crête/canal, 7-8 Σ²/canal, 9-10 GR comp/canal,
                    # 11-12 gate/canal, 13 GR limiteur, 14-15 GR limiteur/canal (séparé du compresseur depuis l'ABI 6)
 # Réduction de gain : chaque module de dynamique écrit dans SON slot (mêmes indices) ; meters() les replie
@@ -91,6 +95,11 @@ OP_DTYPE = np.dtype([("i", np.int32, 8), ("d", np.float64, 2), ("p", np.uint64, 
  OP_BP_SAVE, OP_BP_MIX, OP_MIXF, OP_MONO,
  OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS) = range(1, 26)
 OP_AM_DETECT, OP_AUTOMIX = 40, 41               # mixage automatique de micros (ABI 8), cf. Plan._automix_ops
+OP_PLUGIN = 60                                  # plugin tiers en co-processus (ABI 9), cf. Plan._plugin_ops
+# Échéance COMMUNE des inserts plugins d'un bloc (début du bloc + ce budget) : deux plugins ne cumulent pas leurs
+# budgets — au-delà, le bloc passe sec (tools/plugin_shm.h). Budget d'un insert seul : le même.
+PLUGIN_BLOCK_BUDGET_NS = 2_000_000
+PLUGIN_LV2_PATH = os.environ.get("BOBI_LV2_PATH", "/usr/lib/lv2:/usr/local/lib/lv2:/usr/lib/x86_64-linux-gnu/lv2")
 _SIGS = {
     "gain_ramp": (None, [_VP, _VP, _I, _F, _F]),
     "xfade": (None, [_VP, _VP, _I, _F, _F]),
@@ -123,6 +132,7 @@ _SIGS = {
     "sine": (None, [_VP, _I, _F, _F, _VP]),
     "pink": (None, [_VP, _I, _F, _VP]),
     "automix": (None, [_I, _VP, _VP, _VP, _VP, _VP, _VP]),   # tools/audio_plan.c (partagé par les deux exécuteurs)
+    "plugin_run": (_I, [_VP, _VP, _VP, _VP, _I, _I, _VP]),     # idem : l'échange avec l'hôte de plugins
 }
 
 
@@ -292,10 +302,11 @@ def _dbfs(x):
 
 
 def compile_plan(doc, lib, dsp, sample_rate=48000, block_samples=None, previous=None,
-                 meters=True, fast=None, tolerate=(), executor="python"):
+                 meters=True, fast=None, tolerate=(), executor="python", hosts=True):
     """Valide + canonicalise `doc` puis compile. `tolerate` : codes de validation acceptés
     (réservé aux règles de modèle que le moteur dépasse déjà, ex. compensation_not_allowed).
-    `executor` : "python" (référence) ou "c" (un appel par bloc, lève si indisponible)."""
+    `executor` : "python" (référence) ou "c" (un appel par bloc, lève si indisponible).
+    `hosts` : False pour un plan de VALIDATION — aucun hôte de plugin lancé (les inserts plugins passent sec)."""
     try:
         d = cm.canonicalize(doc, lib)
     except (TypeError, AttributeError, KeyError) as e:
@@ -303,12 +314,12 @@ def compile_plan(doc, lib, dsp, sample_rate=48000, block_samples=None, previous=
     errs = [e for e in cm.validate(d, lib) if e["code"] not in tolerate]
     if errs:
         raise PlanError(errs)
-    return Plan(d, lib, dsp, sample_rate, block_samples, previous, meters, fast, executor)
+    return Plan(d, lib, dsp, sample_rate, block_samples, previous, meters, fast, executor, hosts)
 
 
 class Plan:
     def __init__(self, doc, lib, dsp, sample_rate, block_samples, previous, meters, fast,
-                 executor="python"):
+                 executor="python", hosts=True):
         if executor not in ("python", "c"):
             raise ValueError("executor : 'python' ou 'c'")
         if executor == "c" and fast is not None:
@@ -345,6 +356,9 @@ class Plan:
         self.latency = {}                        # oid -> latence de traitement (échantillons)
         self.inputs_needed = set()
         self._insert_sends, self._insert_gates = [], []          # inserts (cf. _insert_ops)
+        self._spawn_hosts = hosts
+        self._hosts = {}                                          # eid -> PluginHost (cf. _plugin_host)
+        self._plug_deadline = np.zeros(1, np.int64)               # échéance commune du bloc (ns monotones)
         self._insert_miss, self._insert_wet = {}, {}
         self._inputs = {}
         self._keep = []                          # tableaux auxiliaires pointés par la table
@@ -909,6 +923,8 @@ class Plan:
                           lambda: [_row(OP_LIMITER, (L, c), (), (cur.p[c], pp, sp[c],
                                                                 _addr(slot) if slot is not None else 0, wet_p()))
                                    for c in range(nch)]))
+        elif t == "plugin":
+            return self._plugin_ops(el, key, cur, wet, reg)
         elif t == "delay":
             d = int(round(p["ms"] * fs / 1000.0))
             reg(lambda: None)
@@ -920,6 +936,67 @@ class Plan:
         if wet is not None and ops:
             ops = self._bypass_ops(ops, key, eid, cur, wet, L_dry)
         return ops
+
+    def _plugin_host(self, eid, p, nch):
+        """L'hôte (co-processus) d'un insert plugin, REPRIS d'un plan à l'autre tant que plugin, largeur, bloc,
+        fréquence et état d'origine sont les mêmes : modifier un réglage ou la structure autour ne le relance
+        pas. Compté par plan (`plans`) : `retire` ferme celui qu'aucun plan vivant ne tient plus."""
+        uri = p.get("uri") or ""
+        if not uri:
+            return None
+        sig = ("plugin", uri, nch, self.B, self.fs, p.get("state") or "")
+
+        def make():
+            if not self._spawn_hosts:
+                return None
+            try:
+                state = base64.b64decode(p.get("state") or "", validate=True)
+            except ValueError:
+                state = b""
+            h = plugin_host.PluginHost(uri, nch, self.B, int(self.fs), lv2_path=PLUGIN_LV2_PATH,
+                                       budget_ns=PLUGIN_BLOCK_BUDGET_NS).bind(self.dsp.lib)
+            h.plans = 0
+            h.supervise(values=p.get("values") or {}, state=state)
+            return h
+        h = self._st("plugin:" + eid, sig, make)
+        if h is not None:
+            h.plans += 1
+            self._hosts[eid] = h
+        return h
+
+    def _plugin_ops(self, el, key, cur, wet, reg):
+        """Insert PLUGIN TIERS : le bloc part au co-processus et revient traité, ou passe SEC (hôte absent, en
+        retard, occupé, sortie non finie — tools/plugin_shm.h). La latence déclarée du module (`latency_samples`,
+        compensée par latency_plan comme celle des autres modules) est TENUE dans les deux cas : le sec traverse
+        une ligne à retard de L alimentée en continu (celle du bypass) et remplace la sortie quand le plugin ne
+        répond pas — un plugin qui décroche ne décale jamais le calage."""
+        eid, p, nch, B = el["id"], el["params"], cur.nch, self.B
+        L = int(p.get("latency_samples") or 0)
+        host = self._plugin_host(eid, p, nch)
+
+        def refresh():
+            if host is not None:
+                host.set_values(p.get("values") or {})
+        reg(refresh)
+        if host is None:                                  # pas de plugin choisi (ou plan de validation) : sec
+            if L > 0:
+                dr = self._delay_run(eid + "/pl", cur, cur, L)
+                return [Op("delay", dr, nch, key, dr.emit)]
+            return []
+        dry_out = []
+        seg, pst, dl, pr = host.base, host.pst.ctypes.data, _addr(self._plug_deadline), self.F.plugin_run
+
+        def run():
+            r = pr(seg, pst, cur.p[0], cur.p[min(1, nch - 1)], nch, B, dl)
+            if r != 0 and L > 0:
+                np.copyto(cur.arr, dry_out[0].arr)
+        op = Op("plugin", run, 1, key,
+                lambda: [_row(OP_PLUGIN, (nch,), (), (cur.p[0], seg, pst, dl, dry_out[0].p[0] if L > 0 else 0))])
+        return self._bypass_ops([op], key, eid, cur, wet, L, dry_out=dry_out)
+
+    def plugins(self):
+        """{eid: état de l'insert plugin} — informatif (assaini par plugin_host), pour l'affichage."""
+        return {eid: h.info() for eid, h in self._hosts.items()}
 
     def _insert_ops(self, el, key, cur, path, lat):
         """Insert : ENVOI = copie du signal ici (signal « <sid>/<eid> », publié par le patch, au plus tôt) ;
@@ -945,13 +1022,15 @@ class Plan:
                              latency_param="ext_latency_ms")
         return ops + self._bypass_ops([read], key, eid, cur, wet, L)
 
-    def _bypass_ops(self, ops, key, eid, cur, wet, L):
+    def _bypass_ops(self, ops, key, eid, cur, wet, L, dry_out=None):
         """Enveloppe d'un module bypassable : [sec] + traitement + fondu enchaîné.
         L = 0 : le sec est une COPIE de l'entrée, prise seulement en transition ou bypassé (hors de là,
         deux tests de drapeau). L > 0 (limiteur) : le sec traverse une ligne à retard de L échantillons
         alimentée EN CONTINU, pour qu'au moment du bypass elle contienne déjà le passé du signal."""
         nch, B = cur.nch, self.B
         dry = self._buf(nch)
+        if dry_out is not None:
+            dry_out.append(dry)
         xf, pk = self.F.xfade, (lambda: _addr(wet.a))
         pre = []
         if L > 0:
@@ -1949,6 +2028,8 @@ class Plan:
             a = inputs.get(flow) if flow else None
             ok = a is not None and getattr(a, "ndim", 0) == 2 and a.shape[1] == B and a.shape[0] >= need
             wet.target = 1.0 if (ok and p.get("on", True)) else 0.0
+        if self._hosts:
+            self._plug_deadline[0] = time.monotonic_ns() + PLUGIN_BLOCK_BUDGET_NS
         if self.executor == "c":
             self._process_c(inputs)
             return
@@ -1969,6 +2050,10 @@ class Plan:
         audio jusqu'à 130 ms (mesuré 2026-10-14). Les états REPRIS par le plan suivant ne sont pas
         touchés : celui-ci les référence directement. Après `retire`, le plan est inutilisable."""
         with self.lock:
+            for h in getattr(self, "_hosts", {}).values():
+                h.plans -= 1
+                if h.plans <= 0:
+                    h.close()
             self.__dict__.clear()
 
     # ------------------------------------------------------------------ réglages à chaud
@@ -1990,10 +2075,14 @@ class Plan:
             rest = rest[1:]
         try:
             s = ctl.specs
-            for k in rest[:-1]:
-                s = s[k]["params"]
-            spec = s[rest[-1]]
-        except (KeyError, IndexError, TypeError):
+            if len(rest) == 2 and s.get(rest[0], {}).get("type") == "map":
+                # réglage d'un plugin tiers par symbole : borné par l'hôte aux limites que le plugin déclare
+                spec = {"type": "float", "min": -1e30, "max": 1e30}
+            else:
+                for k in rest[:-1]:
+                    s = s[k]["params"]
+                spec = s[rest[-1]]
+        except (KeyError, IndexError, TypeError, AttributeError):
             raise _unknown_path(path)
         errs = []
         cm._check_value(spec, value, path, errs)

@@ -449,9 +449,11 @@ static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr
         case OP_AUTOMIX:                       /* i1 n ; p0 énergies (2n), p1 comptes, p2 poids, p3 prm, p4 niveaux, p5 gains */
             dsp_automix(o->i[1], PD(0), PD(1), PD(2), PD(3), PD(4), (const uint64_t *)(uintptr_t)o->p[5]);
             break;
-        case OP_PLUGIN:                        /* i1 nb canaux ; p0 tampon, p1 segment, p2 pst, p3 échéance commune */
-            dsp_plugin_run((uint8_t *)(uintptr_t)o->p[1], (int64_t *)(uintptr_t)o->p[2], PF(0), PF(0) + B,
-                           o->i[1], B, (const int64_t *)(uintptr_t)o->p[3]);
+        case OP_PLUGIN:                        /* i1 nb canaux ; p0 tampon, p1 segment, p2 pst, p3 échéance commune,
+                                                  p4 sec retardé de la latence déclarée (0 = latence nulle) */
+            if (dsp_plugin_run((uint8_t *)(uintptr_t)o->p[1], (int64_t *)(uintptr_t)o->p[2], PF(0), PF(0) + B,
+                               o->i[1], B, (const int64_t *)(uintptr_t)o->p[3]) != PLUG_OK && o->p[4])
+                memcpy(PF(0), PF(4), (size_t)o->i[1] * B * sizeof(float));   /* sec : la latence est TENUE */
             break;
         default:
             return -(1 + k);

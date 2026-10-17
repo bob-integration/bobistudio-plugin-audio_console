@@ -808,6 +808,42 @@
     "kind": "param_ms",
     "param": "ms"
    }
+  },
+  "plugin": {
+   "params": {
+    "uri": {
+     "type": "str",
+     "max_len": 300,
+     "default": "",
+     "structure": true
+    },
+    "values": {
+     "type": "map",
+     "max_entries": 256,
+     "default": {}
+    },
+    "state": {
+     "type": "str",
+     "max_len": 1500000,
+     "default": "",
+     "structure": true
+    },
+    "latency_samples": {
+     "type": "int",
+     "min": 0,
+     "max": 48000,
+     "default": 0,
+     "structure": true
+    },
+    "bypass": {
+     "type": "bool",
+     "default": false
+    }
+   },
+   "latency": {
+    "kind": "param_samples",
+    "param": "latency_samples"
+   }
   }
  },
  "inputs": {

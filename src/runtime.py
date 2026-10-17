@@ -474,7 +474,8 @@ class Console:
             return {"ok": False, "errors": errs}
         d["version"] = cur + 1
         try:
-            plan = engine.compile_plan(d, self.lib, self.dsp, fast=self.fast, executor=self.executor)
+            plan = engine.compile_plan(d, self.lib, self.dsp, fast=self.fast, executor=self.executor,
+                                       hosts=False)        # validation : aucun hôte de plugin lancé
         except engine.PlanError as e:
             return {"ok": False, "errors": e.errors}
         try:

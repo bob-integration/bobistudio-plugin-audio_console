@@ -103,6 +103,7 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
 """
 import copy
 import json
+import math
 import os
 import re
 import secrets
@@ -193,6 +194,9 @@ def _is_num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
+_MAP_KEY = re.compile(r"^[A-Za-z0-9_]{1,47}$")
+
+
 def _check_value(spec, v, path, errs):
     t = spec.get("type")
     if t == "bool":
@@ -207,6 +211,17 @@ def _check_value(spec, v, path, errs):
         elif not (spec["min"] <= v <= spec["max"]):     # NaN échoue aussi
             _err(errs, "param_out_of_range", path,
                  "%r hors de [%s, %s]", v, spec["min"], spec["max"])
+    elif t == "map":                                    # réglages d'un plugin tiers : {symbole: nombre}
+        if not isinstance(v, dict):
+            _err(errs, "bad_param_type", path, "objet attendu")
+        elif len(v) > spec.get("max_entries", 256):
+            _err(errs, "too_many_entries", path, "%d entrées au plus", spec.get("max_entries", 256))
+        else:
+            for k, x in v.items():
+                if not (isinstance(k, str) and _MAP_KEY.match(k)):
+                    _err(errs, "bad_map_key", "%s.%s" % (path, k), "symbole attendu ([A-Za-z0-9_], 47 au plus)")
+                elif not _is_num(x) or not math.isfinite(x):
+                    _err(errs, "bad_param_type", "%s.%s" % (path, k), "nombre fini attendu")
     elif t == "str":
         if not isinstance(v, str):
             _err(errs, "bad_param_type", path, "texte attendu")
@@ -1489,6 +1504,8 @@ def module_latency_samples(el, library, sample_rate=48000, block_samples=None, m
         M = library["console"]["read_margin_samples"] if margin_samples is None else margin_samples
         ms = (el.get("params") or {}).get(rule["param"], spec["params"][rule["param"]]["default"])
         return B + M + int(round(ms * sample_rate / 1000.0))
+    if rule["kind"] == "param_samples":                 # plugin tiers : latence déclarée / mesurée, en échantillons
+        return int((el.get("params") or {}).get(rule["param"], spec["params"][rule["param"]]["default"]))
     if rule["kind"] == "param_ms":
         spec_p = spec["params"][rule["param"]]
         ms = (el.get("params") or {}).get(rule["param"], spec_p["default"])

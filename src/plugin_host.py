@@ -173,7 +173,7 @@ class PluginHost:
         state = bytes(state or b"")[:PLUG_STATE_MAX]
         self.mm[PO_STATE:PO_STATE + len(state)] = state
         self._put32(PO_STATE_LEN, len(state))
-        self._pending_values = dict(values or {})
+        self._last_values.update(values or {})       # the description phase reads the LATEST values
         env = {"LV2_PATH": self.lv2_path} if self.lv2_path else {}
         self.proc = subprocess.Popen([self.host_bin, "run", str(self.fd), self.uri], pass_fds=(self.fd,), env=env,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
@@ -186,17 +186,23 @@ class PluginHost:
             st = self._u32(PO_STATUS)
             if st in PLUG_ST_ERRORS:
                 self.error = PLUG_ST_ERRORS[st]
-                self.proc.wait(2)
+                proc = self.proc
+                if proc is not None:
+                    proc.wait(2)
                 return False
             if st == PLUG_ST_DESCRIBED and not described:
                 self._describe()
-                self.set_values(self._pending_values)      # always bumps params_gen: the host stops waiting
+                self.set_values(dict(self._last_values))   # always bumps params_gen: the host stops waiting
                 described = True
             if self._u32(PO_HOST_READY) == self.gen and st == PLUG_ST_READY:
                 if not described:
                     self._describe()
                 return True
-            if self.proc.poll() is not None:
+            proc = self.proc
+            if proc is None or self._closed:              # closed meanwhile (close() from another thread)
+                self.error = self.error or "closed"
+                return False
+            if proc.poll() is not None:
                 self.error = "exited"
                 return False
             time.sleep(0.005)
