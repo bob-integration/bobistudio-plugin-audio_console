@@ -1139,5 +1139,9 @@
   "plugin.audio_console.arr.err.layout_bad_field": "Invalid arrangement",
   "plugin.audio_console.arr.err.arrangement_bad_item": "Invalid element in a page",
   "plugin.audio_console.arr.err.arrangement_too_many": "Too many arrangements",
-  "plugin.audio_console.arr.err.arrangement_bad_pages": "Too many pages or elements"
+  "plugin.audio_console.arr.err.arrangement_bad_pages": "Too many pages or elements",
+  "type.audio_console.cfg.rt_priority.label": "Real-time audio thread (priority, 0 = normal)",
+  "type.audio_console.cfg.gil_switch_ms.label": "Python lock switch interval (ms)",
+  "type.audio_console.cfg.audio_thread.label": "Audio thread (python | c)",
+  "type.audio_console.cfg.audio_thread.help": "Audio thread: the kernel's C thread (default, GIL-free, with real-time priority) or the Python loop (fallback: prone to late blocks under load). If C is refused, the Python fallback is published in /state.audio_thread."
 }
