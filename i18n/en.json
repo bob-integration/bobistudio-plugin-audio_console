@@ -1141,6 +1141,7 @@
   "plugin.audio_console.are.drop_bad": "Not here",
   "plugin.audio_console.are.u_remove": "Item removed",
   "plugin.audio_console.are.mode": "Arrangement",
+  "plugin.audio_console.are.more": "More actions on this arrangement",
   "plugin.audio_console.are.general": "General layout",
   "plugin.audio_console.are.general_t": "The console itself: its strips and buses, in its order",
   "plugin.audio_console.are.custom": "Custom arrangements",

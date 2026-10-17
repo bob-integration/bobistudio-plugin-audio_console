@@ -1141,6 +1141,7 @@
   "plugin.audio_console.are.drop_bad": "Impossible ici",
   "plugin.audio_console.are.u_remove": "Élément retiré",
   "plugin.audio_console.are.mode": "Répartition",
+  "plugin.audio_console.are.more": "Autres actions sur cette répartition",
   "plugin.audio_console.are.general": "Répartition générale",
   "plugin.audio_console.are.general_t": "La console elle-même : ses tranches et ses bus, dans son ordre",
   "plugin.audio_console.are.custom": "Répartitions personnalisées",

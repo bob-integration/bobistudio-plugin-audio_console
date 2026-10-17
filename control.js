@@ -6351,8 +6351,7 @@
     els.forEach((e) => { by[arrKey(e.t, e.o.id)] = e; });
     const ps = a.page_size || 8;
     let master = null;
-    if (a.master && a.master.kind === "monitor") { const lb = listenBus(); master = lb ? by[arrKey("bus", lb.id)] || null : null; }
-    else if (a.master) master = by[arrKey(a.master.kind, a.master.id)] || null;
+    // le master d'une répartition est une affaire de SURFACE (service des surfaces) : l'écran ne l'ajoute plus
     const placed = new Set(), pages = [];
     (a.pages || []).forEach((p, pi) => {
       // emplacements VIDES permis (2026-10-17) : un trou reste un trou (null) ; un élément disparu de la console est sauté
@@ -6868,8 +6867,9 @@
     });
   }
   function areEditor(host, C) {
+    // en-tête COMPACT (2026-10-17 : « pas très esthétique ») : le choix de la répartition, « Nouvelle » et « Afficher à
+    // l'écran » sur une ligne ; les gestes rares (renommer, partager, copier, supprimer) derrière « ⋯ »
     const top = div("ac-are-head", host);
-    div("ac-zones-title", top, esc(T("arr.editor", "Répartition")));
     const L = areLists();
     if (L.length) {
       const sel = mk("select", div("", top), { label: T("arr.which", "Répartition"), value: C ? C.which + "|" + C.a.id : "",
@@ -6877,11 +6877,13 @@
       sel.on("change", (v) => { if (!v) return; const i = v.indexOf("|"); ARE.which = v.slice(0, i); ARE.id = v.slice(i + 1);
         ARE.arm = null; ARE.confirm = false; ARE.renaming = false; render(); });
     }
+    areBtn(top, "+ " + T("are.new", "Nouvelle"), areCreate);
+    if (C && (C.which === "mine" || arrOffered(C.a))) areBtn(top, T("are.show", "Afficher à l'écran"), () => setScreen("mine", C.a.id), { cls: "ac-are-primary" });
+    if (C) areBtn(top, "⋯", () => { ARE.more = !ARE.more; render(); }, { on: !!ARE.more, aria: T("are.more", "Autres actions sur cette répartition") });
     const acts = div("ac-are-acts", host);
-    areBtn(acts, "+ " + T("are.new", "Nouvelle"), areCreate);
+    acts.hidden = !(C && ARE.more);
     if (C && !C.ro) {
       areBtn(acts, T("are.rename", "Renommer"), () => { ARE.renaming = !ARE.renaming; ARE.confirm = false; render(); }, { on: ARE.renaming });
-      areBtn(acts, T("arr.delete", "Supprimer"), () => { ARE.confirm = !ARE.confirm; ARE.renaming = false; render(); }, { cls: "ac-are-danger" });
     }
     if (C && C.which === "mine" && ARR.canShare) areBtn(acts, T("arr.share", "Partager à tous"), async () => {
       const c = Object.assign(clone(C.a), { id: rid("r"), for_user: null });
@@ -6892,8 +6894,7 @@
       ARE.which = "mine"; ARE.id = c.id;
       areSave("mine", T("are.u_copy", "Répartition copiée dans les vôtres"), (l) => { l.push(c); });
     });
-    if (C && (C.which === "mine" || arrOffered(C.a))) areBtn(acts, T("are.show", "Afficher à l'écran"), () => setScreen("mine", C.a.id));
-    areBtn(acts, T("close", "Fermer"), () => { ARE.on = false; ARE.sel = []; ARE.arm = null; render(); });
+    if (C && !C.ro) areBtn(acts, T("arr.delete", "Supprimer"), () => { ARE.confirm = !ARE.confirm; ARE.renaming = false; render(); }, { cls: "ac-are-danger" });
     if (ARE.undo) {
       const u = div("ac-are-undo", host);
       u.setAttribute("role", "status"); u.setAttribute("aria-live", "polite");
@@ -6932,19 +6933,9 @@
     const rl = mk("select", div("", set), { label: T("arr.rows_layout", "Disposition des rangées"), value: A.rows_layout || "",
       options: [{ value: "", label: T("arr.rows_mine", "— celle de l'opérateur") }].concat(layAll().map((l) => ({ value: l.id, label: layName(l) }))) });
     rl.on("change", (v) => areEdit(T("are.u_rows", "Disposition changée"), (X) => { if ((X.rows_layout || null) === (v || null)) return false; X.rows_layout = v || null; }));
-    const mv = !A.master ? "" : A.master.kind === "monitor" ? "monitor" : arrKey(A.master.kind, A.master.id);
-    const ms = mk("select", div("", set), { label: T("arr.master", "Master (fader fixe)"), value: mv,
-      options: [{ value: "", label: T("arr.master_none", "— aucun") }, { value: "monitor", label: T("arr.master_monitor", "Mon monitoring") }]
-        .concat(arrElems().map((e) => ({ value: arrKey(e.t, e.o.id), label: arrElemLabel({ kind: e.t, id: e.o.id }) }))) });
-    ms.on("change", (v) => areEdit(T("are.u_master", "Master changé"), (X) => {
-      if (!v) X.master = null; else if (v === "monitor") X.master = { kind: "monitor", id: null }; else X.master = areItem(v); }));
-    if (C.ro) { sz.setDisabled(true); rl.setDisabled(true); ms.setDisabled(true); }
-    const mc = div("ac-are-slot ac-are-master" + (A.master ? " full" : ""), set);
-    mc.dataset.areMaster = "1"; mc.tabIndex = 0; mc.setAttribute("role", "button");
-    mc.setAttribute("aria-label", T("are.master_slot", "Emplacement du master : déposez-y un élément"));
-    div("ac-are-slot-n", mc, "M");
-    div("ac-are-slot-name", mc).textContent = !A.master ? "—" : A.master.kind === "monitor" ? T("arr.master_monitor", "Mon monitoring") : areShort(A.master);
-    if (!C.ro) areDraggable(mc, null, areTapMaster);
+    // pas de « master / fader fixe » ici (2026-10-17) : c'est une propriété de la SURFACE (une surface à 8 + 1 faders),
+    // réglée dans le service des surfaces quand on lui affecte une répartition — pas de la répartition
+    if (C.ro) { sz.setDisabled(true); rl.setDisabled(true); }
     // what is armed / what to do next
     if (ARE.arm || ARE.sel.length || ARE.hint) {
       const h = div("ac-are-armed", host);
