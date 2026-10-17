@@ -843,6 +843,7 @@
     scrollRestore(keep);
     ELV.style.minHeight = "";
     if (TOOL.cur) toolBuild();                       // le popup d'outil survit à un rendu (ses commandes viennent d'être détruites)
+    tmAllRebuild();                                  // TOOL MEMORIES: the full pop-up too
   }
   // Scroll positions of the page and of the scrolled elements of the view, keyed by class + rank (the rebuild makes
   // new nodes with the same classes, in the same order).
@@ -1399,7 +1400,12 @@
   const layAll = () => LAY.mine.concat(LAY.shared, BUILTIN_LAYOUTS);
   const layKey = () => "ac_layout_" + VMID;
   function layChoice() { try { return localStorage.getItem(layKey()) || "auto"; } catch (e) { return "auto"; } }
-  function setLayChoice(id) { try { localStorage.setItem(layKey(), id); } catch (e) { /* private window */ } render(); }
+  function setLayChoice(id) {
+    try { localStorage.setItem(layKey(), id); } catch (e) { /* private window */ }
+    const l = LAY.mine.find((x) => x.id === id) ? "mine" : LAY.shared.find((x) => x.id === id) ? "shared" : null;
+    if (l) libUse("layout", id, l);                  // LIBRARIES: counted (built-in layouts are not a library)
+    render();
+  }
   // "auto": the first layout (mine, then shared, then built-in) whose bounds hold the screen width.
   function activeLayout() {
     const ra = arrRowsLayout(); if (ra) return ra;     // the active arrangement carries its rows layout
@@ -1487,7 +1493,7 @@
   let POP = null;
   function closePop(rebuild) { if (!rebuild) TOOL.cur = null; if (POP) { POP.remove(); POP = null; document.removeEventListener("pointerdown", popAway, true); document.removeEventListener("keydown", popEsc); } }
   function popEsc(ev) { if (ev.key === "Escape") closePop(); }
-  function popAway(ev) { if (POP && !POP.contains(ev.target) && !ev.target.closest(".ac-asg") && !ev.target.closest(".ac-chipbtn, .ac-mini-curve")) closePop(); }
+  function popAway(ev) { if (POP && !POP.contains(ev.target) && !ev.target.closest(".ac-asg") && !ev.target.closest(".ac-chipbtn, .ac-mini-curve, .ac-tm-dlg")) closePop(); }
   function assignPop(anchor, it) {
     closePop();
     POP = div("ac-pop ctl-dense", document.body);
@@ -6314,6 +6320,7 @@
   async function setScreen(mode, arrangement) {
     const v = { mode, arrangement: arrangement || null };
     ARR.page = 0;
+    if (mode === "mine" && arrangement) libUse("arrangement", arrangement, ARR.mine.some((a) => a.id === arrangement) ? "mine" : "shared");   // LIBRARIES
     const local = () => { try { localStorage.setItem(scrKey(), JSON.stringify(v)); } catch (e) { /* private window */ } };
     if (screenLocal()) { local(); render(); return; }        // « propre à cet écran »
     const u = orch("/screen");
@@ -7058,7 +7065,7 @@
     // Répartitions: every operator; Opérateurs: admin only, HIDDEN for the others (plan validated 2026-10-17)
     if (CFGP.tab === "operators" && !ME.can_assign) CFGP.tab = "monitor";
     [["monitor", T("cfgp.monitor", "Monitoring")], ["display", T("cfgp.display", "Affichage")],
-      ["arrangements", T("cfgp.arrangements", "Répartitions")], ["scenes", T("cfgp.scenes", "Scènes")], ["shows", T("cfgp.shows", "Shows")], ["cart", T("cfgp.cart", "Cartouchier")]].concat(ME.can_assign ? [["operators", T("cfgp.operators", "Opérateurs")]] : [],
+      ["arrangements", T("cfgp.arrangements", "Répartitions")], ["scenes", T("cfgp.scenes", "Scènes")], ["shows", T("cfgp.shows", "Shows")], ["libraries", T("cfgp.libraries", "Bibliothèques")], ["cart", T("cfgp.cart", "Cartouchier")]].concat(ME.can_assign ? [["operators", T("cfgp.operators", "Opérateurs")]] : [],
       [["journals", T("cfgp.journals", "Journaux")]]).forEach(([k, lab]) => {
       const t = document.createElement("button");
       t.type = "button"; t.className = "ac-cfgp-tab" + (CFGP.tab === k ? " on" : ""); t.setAttribute("role", "tab");
@@ -7073,6 +7080,7 @@
     else if (CFGP.tab === "scenes") { renderSceneSettings(SETHOST); SETHOST = null; }   // SCENES / SAFE
     else if (CFGP.tab === "journals") { renderJournalsTab(SETHOST); SETHOST = null; }
     else if (CFGP.tab === "shows") { renderShowsTab(SETHOST); SETHOST = null; }   // SHOWS
+    else if (CFGP.tab === "libraries") { renderLibrariesTab(SETHOST); SETHOST = null; }   // LIBRARIES
     else if (CFGP.tab === "cart") { renderCartSettings(SETHOST); SETHOST = null; }   // CART PANEL
   }
   // Onglet Affichage : préférences de l'opérateur, retenues par navigateur.
@@ -7885,8 +7893,8 @@
   // differ in shape, a dry run comes FIRST and the page says what will pass, stay and be dropped; the operator confirms in
   // place. Strip / bus colour: a closed palette of names, drawn with the theme-invariant --ident-* tokens (base.css).
   // Not on a public page: the orchestrator API is not behind the plugin proxy.
-  const TM = { open: null, mode: null, ctx: null, box: null, lists: {}, clip: undefined, form: null, edit: null,
-    targets: [], report: null, busy: false };
+  const TM = { open: null, mode: null, ctx: null, box: null, lists: {}, loading: {}, clip: undefined, form: null, edit: null,
+    targets: [], report: null, busy: false, dlg: null, q: "", only: "all" };
   const TM_FAMILY = { filter: "filter", eq4: "eq", comp: "dyn", gate: "dyn", duck: "dyn", limiter: "dyn", delay: "delay",
     gain: "gain", trim: "gain", plugin: "plugin" };
   const TM_COLORS = ["red", "orange", "yellow", "green", "cyan", "blue", "violet", "pink", "gray"];
@@ -7927,38 +7935,81 @@
     const c = (b && (b.error_code || b.error)) || "other", p = Object.assign({}, b || {}, (b && b.params) || {});
     return fmt(T("tm.err." + c, T("tm.err.other", "Refusé ({c})")), { c, max: p.max || p.max_len, name: p.name, p: p.missing_permission });
   }
-  // The bar under a tool's chip: three 44 px buttons, and the panel of THIS tool when it is the open one.
+  // The bar under a tool's chip (COMPACT since 2026-10-17, « Bibliothèques et affichage compact des mémoires »): the
+  // tool's name, a row of 44 px memory chips — the operator's FAVOURITES first, then the last used, 8 at most, computed
+  // by the orchestrator (`compact`) — one touch recalls on this tool (another shape: the « at best » report comes FIRST,
+  // as before), then « Toutes… » (the full pop-up: search, infos, apply on several strips, store, rename, delete,
+  // favourite), « Copier », « Coller ». The inline box below only carries a chip's report or the paste panel.
   function tmBar(host, it, base, el) {
     if (PUBLIC || WIN || !el || !tmToolOf(el)) return;
     const path = base + ".chain." + el.id, dis = !canOperate(it.o.id);
+    const tool = tmToolOf(el), key = tmKey(tool);
     const bar = div("ac-tm-bar", host);
     // l'OUTIL visé est nommé (2026-10-17) : une fiche « Filtre · égaliseur » porte deux rangées identiques (filtre, puis
     // EQ) — sans nom, on copiait le filtre en croyant copier l'EQ, et le collage sur un EQ était refusé
-    const tname = tmToolLabel(tmToolOf(el));
+    const tname = tmToolLabel(tool);
     div("ac-tm-name", bar, esc(tname));
     bar.setAttribute("aria-label", tname);
-    const btn = (txt, fn, off, pressed) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-fiche-btn ac-fiche-btn--wide";
-      b.textContent = txt; b.disabled = !!off; if (pressed !== undefined) b.setAttribute("aria-pressed", pressed ? "true" : "false");
-      b.addEventListener("click", fn); bar.appendChild(b); return b; };
-    const open = TM.open === path;
-    btn(T("tm.memories", "Mémoires…"), () => tmToggle(path, "mem", it, base, el), false, open && TM.mode === "mem");
-    btn(fmt(T("tm.copy_tool", "Copier {t}"), { t: tname }), () => tmCopy(path));
-    btn(fmt(T("tm.paste_tool", "Coller sur {t}"), { t: tname }), () => tmToggle(path, "paste", it, base, el), dis, open && TM.mode === "paste");
     const box = div("ac-tm-box", host);
     box.hidden = true;
-    if (open) { TM.box = box; TM.ctx = { it, base, el, path }; tmDraw(); }
+    const chips = div("ac-tm-chips", bar);
+    chips.dataset.key = key;
+    chips.setAttribute("role", "group");
+    chips.setAttribute("aria-label", fmt(T("tm.compact", "Mémoires favorites et récentes · {t}"), { t: tname }));
+    chips._tmDraw = () => tmChips(chips, { it, base, el, path }, box, dis);
+    chips._tmDraw();
+    if (TM.lists[key] === undefined) tmLoad(key);
+    const btn = (txt, fn, off, pressed, title) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-fiche-btn ac-tm-btn";
+      b.textContent = txt; b.disabled = !!off; if (pressed !== undefined) b.setAttribute("aria-pressed", pressed ? "true" : "false");
+      if (title) { b.title = title; b.setAttribute("aria-label", title); }
+      b.addEventListener("click", fn); bar.appendChild(b); return b; };
+    const open = TM.open === path;
+    btn(T("tm.all", "Toutes…"), () => tmAllOpen({ it, base, el, path }), false, open && TM.mode === "all",
+      fmt(T("tm.all_t", "Toutes les mémoires · {t}"), { t: tname }));
+    btn(T("tm.copy", "Copier"), () => tmCopy(path), false, undefined, fmt(T("tm.copy_tool", "Copier {t}"), { t: tname }));
+    btn(T("tm.paste", "Coller"), () => tmToggle(path, "paste", it, base, el), dis, open && TM.mode === "paste",
+      fmt(T("tm.paste_tool", "Coller sur {t}"), { t: tname }));
+    if (open && TM.mode !== "all") { TM.box = box; TM.ctx = { it, base, el, path }; tmDraw(); }
+  }
+  // The compact row: favourites (★) then the last used; nothing to show yet → a short hint, never an empty band.
+  function tmChips(host, c, box, dis) {
+    host.innerHTML = "";
+    const L = TM.lists[tmKey(tmToolOf(c.el))];
+    if (!L) return;
+    const list = L.compact || [];
+    if (!list.length) { div("ac-tm-none", host, esc(T("tm.compact_none", "Aucune favorite ni récente"))); return; }
+    list.forEach((x) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "ac-tm-chip" + (x.favorite ? " ac-tm-chip--fav" : "");
+      b.textContent = (x.favorite ? "★ " : "") + x.name;
+      b.title = fmt(T("tm.recall_t", "Rappeler « {n} »"), { n: x.name });
+      b.disabled = dis;
+      b.addEventListener("click", () => {
+        TM.open = c.path; TM.mode = "chip"; TM.ctx = c; TM.box = box; TM.report = null; TM.targets = [c.path];
+        tmRun({ memory: x.id, name: x.name });
+      });
+      host.appendChild(b);
+    });
+  }
+  function tmChipsRefresh(key) {
+    document.querySelectorAll(".ac-tm-chips").forEach((n) => { if (n.dataset.key === key && n._tmDraw) n._tmDraw(); });
   }
   function tmToggle(path, mode, it, base, el) {
     if (TM.open === path && TM.mode === mode) { TM.open = null; TM.report = null; render(); return; }
+    tmAllClose(true);
     TM.open = path; TM.mode = mode; TM.report = null; TM.form = null; TM.edit = null; TM.targets = [path];
     TM.ctx = { it, base, el, path };
-    if (mode === "mem") tmLoad(tmKey(tmToolOf(el)));
-    else tmLoadClip();
+    tmLoadClip();
     if (POP && TOOL.cur) toolBuild(); else render();
   }
   async function tmLoad(key) {
-    const r = await tmFetch("/" + VMID + "/memories?key=" + encodeURIComponent(key));
-    TM.lists[key] = r.ok ? r.body : { error: r.body, shared: [], mine: [] };
+    if (TM.loading[key]) return;
+    TM.loading[key] = true;
+    try {
+      const r = await tmFetch("/" + VMID + "/memories?key=" + encodeURIComponent(key));
+      TM.lists[key] = r.ok ? r.body : { error: r.body, shared: [], mine: [], shared_with_me: [], compact: [] };
+    } finally { TM.loading[key] = false; }
+    tmChipsRefresh(key);
     tmDraw();
   }
   async function tmLoadClip() {
@@ -7978,8 +8029,9 @@
     if (!box || !box.isConnected || !c || TM.open !== c.path) return;
     box.innerHTML = ""; box.hidden = false;
     const tool = tmToolOf(c.el);
-    if (TM.report) tmReport(box);
-    else if (TM.mode === "mem") tmMemPanel(box, c, tool);
+    if (TM.mode === "all") tmAllPanel(box, c, tool);              // the full pop-up (its report is drawn inside)
+    else if (TM.report) tmReport(box);
+    else if (TM.mode === "chip") box.hidden = true;               // a chip recalled at once: nothing to show
     else tmPastePanel(box, c, tool);
   }
   // « Apply on »: this tool, and the same family of tool on the strips / buses this operator may touch.
@@ -7998,28 +8050,106 @@
     const sel = mk("buttons", div("ac-tm-targets", host), { multiple: true, label: T("tm.targets", "Appliquer sur"), options: opts, value: TM.targets });
     sel.on("change", (v) => { TM.targets = v.length ? v : [c.path]; });
   }
-  function tmMemPanel(box, c, tool) {
+  // ── the FULL pop-up (« Toutes… »): a dialog of its own, above the tool pop-up / fiche. Built from plain nodes and
+  // the same panels as before (targets, store form, report); redrawn after every render (its controls live in the
+  // render's registries). Search over name, folder, tags and author; a filter by library; favourites first.
+  function tmAllOpen(c) {
+    tmAllClose(true);
+    TM.open = c.path; TM.mode = "all"; TM.ctx = c; TM.report = null; TM.form = null; TM.edit = null; TM.targets = [c.path];
+    const ov = div("ac-tm-dlg", document.body);
+    ov.setAttribute("role", "dialog");
+    ov.setAttribute("aria-modal", "true");
+    ov.setAttribute("aria-label", fmt(T("tm.mem_title", "Mémoires · {t}"), { t: tmToolLabel(tmToolOf(c.el)) }));
+    ov.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); tmAllClose(); } });
+    ov.addEventListener("pointerdown", (ev) => { if (ev.target === ov) tmAllClose(); });
+    TM.dlg = div("ac-tm-dlg-in", ov);
+    TM.box = TM.dlg;
+    tmLoad(tmKey(tmToolOf(c.el)));
+    tmDraw();
+  }
+  function tmAllClose(quiet) {
+    const ov = TM.dlg && TM.dlg.parentNode;
+    if (ov) ov.remove();
+    if (TM.dlg && TM.box === TM.dlg) TM.box = null;
+    TM.dlg = null;
+    if (TM.mode === "all") { TM.open = null; TM.mode = null; TM.report = null; if (!quiet && POP && TOOL.cur) toolBuild(); }
+  }
+  // after a render: the context (strip, element) is looked up again; gone → the pop-up closes
+  function tmAllRebuild() {
+    if (!TM.dlg || TM.mode !== "all" || !TM.ctx) return;
+    const it = findItem(TM.ctx.it.o.id), el = it && getAt(DOC, TM.ctx.path);
+    if (!it || !el || !tmToolOf(el)) { tmAllClose(true); return; }
+    TM.ctx = { it, base: TM.ctx.base, el, path: TM.ctx.path };
+    TM.box = TM.dlg;
+    tmDraw();
+  }
+  const TM_ORIGIN = () => ({ shared: T("tm.o_shared", "Commune"), mine: T("tm.o_mine", "La mienne"), shared_with_me: T("tm.o_with_me", "Partagée avec moi") });
+  function tmAllPanel(box, c, tool) {
     const key = tmKey(tool), L = TM.lists[key];
-    div("ac-tm-title", box, esc(fmt(T("tm.mem_title", "Mémoires · {t}"), { t: tmToolLabel(tool) })));
+    const head = div("ac-tm-dlg-h", box);
+    div("ac-tm-title", head, esc(fmt(T("tm.mem_title", "Mémoires · {t}"), { t: tmToolLabel(tool) })));
+    div("ac-top-sp", head);
+    const x = document.createElement("button");
+    x.type = "button"; x.className = "ac-fiche-btn ac-tm-btn"; x.textContent = "✕"; x.setAttribute("aria-label", T("close", "Fermer"));
+    x.addEventListener("click", () => tmAllClose());
+    head.appendChild(x);
+    if (TM.report) { tmReport(box); return; }
     if (!L) { div("ac-scn-note", box, esc(T("tm.loading", "Chargement…"))); return; }
     if (L.error) div("ac-scn-rep-l", box, esc(tmErrText(L.error)));
-    [["shared", T("tm.shared", "Commune (toutes les consoles)")], ["mine", T("tm.mine", "Les miennes (me suivent sur toutes les consoles)")]].forEach(([w, lab]) => {
-      const sec = div("ac-tm-lib", box);
-      div("ac-fsec-k", sec, esc(lab));
-      const list = L[w] || [];
-      if (!list.length) div("ac-scn-note", sec, esc(T("tm.empty", "Aucune mémoire pour cet outil.")));
-      list.forEach((x) => tmMemRow(sec, c, x, w === "mine" || L.can_share));
-    });
+    const tb = div("ac-tm-tools", box);
+    const q = document.createElement("input");
+    q.type = "search"; q.className = "ac-zinput ac-tm-search"; q.value = TM.q; q.maxLength = 60;
+    q.placeholder = T("tm.search", "Rechercher (nom, dossier, étiquette, auteur)"); q.setAttribute("aria-label", T("tm.search", "Rechercher (nom, dossier, étiquette, auteur)"));
+    tb.appendChild(q);
+    const only = div("ac-tm-only", tb);
+    only.setAttribute("role", "group");
+    only.setAttribute("aria-label", T("tm.only", "Bibliothèque"));
+    const origins = TM_ORIGIN();
+    [["all", T("tm.o_all", "Toutes")], ["fav", "★ " + T("tm.o_fav", "Favorites")], ["mine", origins.mine], ["shared", origins.shared]]
+      .concat((L.shared_with_me || []).length ? [["shared_with_me", origins.shared_with_me]] : []).forEach(([v, lab]) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "ac-tm-chip"; b.textContent = lab;
+        b.setAttribute("aria-pressed", TM.only === v ? "true" : "false");
+        b.addEventListener("click", () => { TM.only = v; tmDraw(); });
+        only.appendChild(b);
+      });
+    const list = div("ac-tm-list", box);
+    const draw = () => {
+      list.innerHTML = "";
+      const s = TM.q.trim().toLowerCase();
+      const all = [].concat(L.shared || [], L.mine || [], L.shared_with_me || []).filter((m) =>
+        (TM.only === "all" || (TM.only === "fav" ? m.favorite : m.which === TM.only))
+        && (!s || [m.name, m.folder || "", (m.tags || []).join(" "), (m.author || {}).name || ""].join(" ").toLowerCase().indexOf(s) >= 0));
+      all.sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
+      if (!all.length) div("ac-scn-note", list, esc((L.shared || []).length + (L.mine || []).length ? T("tm.no_match", "Aucune mémoire ne correspond.") : T("tm.empty", "Aucune mémoire pour cet outil.")));
+      all.forEach((m) => tmMemRow(list, c, m, m.which === "mine" || (m.which === "shared" && L.can_share)));
+    };
+    q.addEventListener("input", () => { TM.q = q.value; draw(); });
+    draw();
     if (tool.type === "plugin") div("ac-scn-note", box, esc(T("tm.factory_none", "Présélections d'usine du plugin : pas encore listées par l'hôte de plugins.")));
     tmTargets(box, c, TM_FAMILY[tool.type]);
     tmSaveForm(box, c, L);
+    const more = div("ac-scn-nav", box);
+    const lb = document.createElement("button");
+    lb.type = "button"; lb.className = "ac-fiche-btn ac-tm-btn"; lb.textContent = T("tm.manage", "Dossiers, étiquettes, partage : Réglages › Bibliothèques");
+    lb.addEventListener("click", () => { tmAllClose(); closePop(); LIB.kind = "tool_memory"; LIB.data = null; CFGP.tab = "libraries"; setView("settings"); });
+    more.appendChild(lb);
   }
   function tmMemRow(host, c, x, canEdit) {
-    const row = div("ac-scn-row", host);
+    const row = div("ac-tm-row", host);
+    const st = document.createElement("button");
+    st.type = "button"; st.className = "ac-tm-star"; st.textContent = x.favorite ? "★" : "☆";
+    st.setAttribute("aria-pressed", x.favorite ? "true" : "false");
+    st.setAttribute("aria-label", x.favorite ? T("lib.unfav", "Retirer des favoris") : T("lib.fav", "Mettre en favori"));
+    st.title = st.getAttribute("aria-label");
+    st.addEventListener("click", () => tmFav(x));
+    row.appendChild(st);
     const go = document.createElement("button");
     go.type = "button"; go.className = "ac-scn-go ac-tm-go";
     const when = x.updated_at ? String(x.updated_at).replace("T", " ").slice(0, 16) : "";
-    go.innerHTML = '<span class="ac-scn-name">' + esc(x.name) + '</span><span class="ac-scn-meta">' + esc([(x.author || {}).name, when].filter(Boolean).join(" · ")) + "</span>";
+    const meta = [TM_ORIGIN()[x.which], (x.author || {}).name, when, x.folder ? "▸ " + x.folder : "",
+      (x.tags || []).map((t) => "#" + t).join(" "), x.use_count ? fmt(T("lib.uses", "{n} rappel(s)"), { n: x.use_count }) : ""].filter(Boolean).join(" · ");
+    go.innerHTML = '<span class="ac-scn-name">' + esc(x.name) + '</span><span class="ac-scn-meta">' + esc(meta) + "</span>";
     go.title = fmt(T("tm.recall_t", "Rappeler « {n} »"), { n: x.name });
     go.disabled = !canOperate(c.it.o.id);
     go.addEventListener("click", () => tmRun({ memory: x.id, name: x.name }));
@@ -8045,6 +8175,13 @@
       scnBtn(q, T("tm.delete", "Supprimer"), () => tmEdit(x, "DELETE"), "danger");
       scnBtn(q, T("tm.cancel", "Annuler"), () => { e.del = false; tmDraw(); });
     }
+  }
+  async function tmFav(x) {
+    const u = BASE ? null : "/api/console-library/" + VMID + "/tool_memory/favorite";
+    if (!u) return;
+    const r = await libFetch(u, "PUT", { ref: String(x.id), on: !x.favorite });
+    if (!r.ok) { toastErr(libErrText(r.body)); return; }
+    tmLoad(x.key);
   }
   async function tmEdit(x, method, body) {
     const r = await tmFetch("/memories/" + x.id, method, body);
@@ -8124,6 +8261,7 @@
       TM.report = quiet ? null : { done: r.body, src };
       fetchDoc(true);
       tmDraw();
+      if (src.memory != null) tmLoad(tmKey(tmToolOf(c.el)));     // counted by the orchestrator: the compact row moves
     } finally { TM.busy = false; }
   }
   function tmReport(box) {
@@ -8193,6 +8331,265 @@
     });
   }
 
+  // ═══ LIBRARIES (Réglages › Bibliothèques, 2026-10-17, docs/chantiers/CONSOLE_MEMOIRES.md) ══════════════════════════
+  // One page for every library of the console: tool memories, scenes, shows, arrangements, rows layouts. The content
+  // stays where it lives; the orchestrator keeps the CLASSIFICATION (app/console_library.py): a star PER USER
+  // (favourites first, here and in the compact row of the tools), free tags, one folder, and the recall counter + date.
+  // Sharing is offered for the tool memories only (personal → common with console.build, or to given users / groups);
+  // a scene belongs to the console, a show to the installation, an arrangement has its own sharing (Répartitions).
+  const LIB = { kind: "tool_memory", sort: "name", desc: "", q: "", tag: "", folder: "*", fav: false, data: null, err: null,
+    busy: false, edit: null, share: null, recips: null, pick: "" };
+  const LIB_KINDS = () => [["tool_memory", T("lib.k.tool_memory", "Mémoires d'outils")], ["scene", T("lib.k.scene", "Scènes")],
+    ["show", T("lib.k.show", "Shows")], ["arrangement", T("lib.k.arrangement", "Répartitions")], ["layout", T("lib.k.layout", "Dispositions des rangées")]];
+  const LIB_SORTS = () => [["name", T("lib.s.name", "Nom")], ["date", T("lib.s.date", "Date")], ["author", T("lib.s.author", "Auteur")],
+    ["last_used", T("lib.s.last_used", "Dernière utilisation")], ["use_count", T("lib.s.use_count", "Nombre d'utilisations")]];
+  const libUrl = (p) => (BASE ? null : "/api/console-library" + p);
+  async function libFetch(u, method, body) {
+    if (!u) return { ok: false, status: 0, body: { error: "public" } };
+    let r;
+    try {
+      r = await fetch(u, { method: method || "GET", headers: body ? { "Content-Type": "application/json" } : {},
+        body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
+    } catch (e) { return { ok: false, status: 0, body: { error: "unreachable" } }; }
+    let b = null;
+    try { b = await r.json(); } catch (e) { b = { error: "http_" + r.status }; }
+    return { ok: r.ok, status: r.status, body: b || {} };
+  }
+  function libErrText(b) {
+    const c = (b && (b.error_code || b.error)) || "other", p = Object.assign({}, b || {}, (b && b.params) || {});
+    return fmt(T("lib.err." + c, T("tm.err." + c, T("lib.err.other", "Refusé ({c})"))), { c, max: p.max, max_len: p.max_len, name: p.name, p: p.missing_permission });
+  }
+  // a rows layout / an arrangement picked on screen: their recall happens in the page, the orchestrator counts it
+  function libUse(kind, id, which) {
+    const u = libUrl("/" + VMID + "/use");
+    if (!u || PUBLIC || !id) return;
+    libFetch(u, "POST", { kind, id, which }).then(() => { if (LIB.kind === kind) LIB.data = null; });
+  }
+  const libRerender = () => { if (alive && VIEW === "settings" && CFGP.tab === "libraries") render(); };
+  async function libLoad() {
+    const p = new URLSearchParams({ sort: LIB.sort });
+    if (LIB.desc) p.set("desc", LIB.desc);
+    if (LIB.q.trim()) p.set("q", LIB.q.trim());
+    if (LIB.tag) p.set("tag", LIB.tag);
+    if (LIB.folder !== "*") p.set("folder", LIB.folder);
+    if (LIB.fav) p.set("fav", "1");
+    const r = await libFetch(libUrl("/" + VMID + "/" + LIB.kind + "?" + p.toString()));
+    if (r.ok) { LIB.data = r.body; LIB.err = null; } else { LIB.data = null; LIB.err = libErrText(r.body); }
+  }
+  function libReload() { libLoad().then(libRerender); }
+  function libBtn(host, label, fn, tone, title) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-shw-btn" + (tone ? " ac-shw-btn--" + tone : ""); b.textContent = label;
+    if (title) { b.title = title; b.setAttribute("aria-label", title); }
+    b.addEventListener("click", fn);
+    host.appendChild(b);
+    return b;
+  }
+  function libSelect(host, label, value, opts, fn) {
+    const l = document.createElement("label"); l.className = "ac-lib-field";
+    div("ac-scn-flab", l, esc(label));
+    const s = document.createElement("select"); s.className = "ac-zinput ac-lib-sel"; s.setAttribute("aria-label", label);
+    opts.forEach(([v, t]) => { const o = document.createElement("option"); o.value = v; o.textContent = t; if (v === value) o.selected = true; s.appendChild(o); });
+    s.addEventListener("change", () => fn(s.value));
+    l.appendChild(s); host.appendChild(l);
+    return s;
+  }
+  function libDownload(url) { const a = document.createElement("a"); a.href = url; a.download = ""; document.body.appendChild(a); a.click(); a.remove(); }
+  function libImport(file, which) {
+    const rd = new FileReader();
+    rd.onload = async () => {
+      let doc;
+      try { doc = JSON.parse(rd.result); } catch (e) { showNotice("error", [libErrText({ error: "bad_format" })]); return; }
+      const r = await libFetch("/api/console-tools/memories/import", "POST", { document: doc, which });
+      if (!r.ok) { showNotice("error", [libErrText(r.body)]); return; }
+      const sk = r.body.skipped || [];
+      showNotice(sk.length ? "warn" : "ok", [fmt(T("lib.imported", "{c} mémoire(s) importée(s), {s} ignorée(s)"), { c: r.body.created + r.body.replaced, s: sk.length })]
+        .concat(sk.slice(0, 8).map((x) => x.name + " : " + libErrText({ error: x.error }))));
+      TM.lists = {};
+      libReload();
+    };
+    rd.readAsText(file);
+  }
+  function libExchange(host) {
+    const d = LIB.data || {};
+    const row = div("ac-shw-row", host);
+    if (LIB.kind === "tool_memory") {
+      libBtn(row, T("lib.export_mine", "Exporter les miennes"), () => libDownload("/api/console-tools/memories/export?which=mine"));
+      libBtn(row, T("lib.export_shared", "Exporter la commune"), () => libDownload("/api/console-tools/memories/export?which=shared"));
+      [["mine", T("lib.import_mine", "Importer dans les miennes…")]].concat(d.can_build ? [["shared", T("lib.import_shared", "Importer dans la commune…")]] : []).forEach(([w, lab]) => {
+        const f = document.createElement("input");
+        f.type = "file"; f.accept = "application/json,.json"; f.hidden = true;
+        f.addEventListener("change", () => { if (f.files && f.files[0]) libImport(f.files[0], w); });
+        row.appendChild(f);
+        libBtn(row, lab, () => f.click());
+      });
+    } else if (LIB.kind === "show") {
+      div("ac-zones-note", row, esc(T("lib.x_show", "Export et import d'un show : onglet Shows.")));
+      libBtn(row, T("cfgp.shows", "Shows"), () => { CFGP.tab = "shows"; render(); });
+    } else if (LIB.kind === "scene") {
+      div("ac-zones-note", row, esc(T("lib.x_scene", "Les scènes voyagent avec le show de la console (onglet Shows). Partage : sans objet, une scène appartient à la console et tous ses opérateurs la voient.")));
+    } else {
+      div("ac-zones-note", row, esc(LIB.kind === "arrangement" ? T("lib.x_arr", "Une répartition se partage depuis l'onglet Répartitions (pour tous, ou pour un opérateur), avec le droit de configurer la console. Pas d'export de fichier.")
+        : T("lib.x_layout", "Une disposition se partage depuis l'éditeur des dispositions (onglet Affichage). Pas d'export de fichier.")));
+    }
+  }
+  const LIB_ORIGIN = () => ({ shared: T("tm.o_shared", "Commune"), mine: T("tm.o_mine", "La mienne"), shared_with_me: T("tm.o_with_me", "Partagée avec moi"),
+    installation: T("lib.o_installation", "Installation"), console: T("lib.o_console", "Console") });
+  function libRow(host, x) {
+    const card = div("ac-lib-row", host);
+    const head = div("ac-lib-head", card);
+    const st = document.createElement("button");
+    st.type = "button"; st.className = "ac-tm-star"; st.textContent = x.favorite ? "★" : "☆";
+    st.setAttribute("aria-pressed", x.favorite ? "true" : "false");
+    st.setAttribute("aria-label", x.favorite ? T("lib.unfav", "Retirer des favoris") : T("lib.fav", "Mettre en favori"));
+    st.title = st.getAttribute("aria-label");
+    st.addEventListener("click", async () => {
+      const r = await libFetch(libUrl("/" + VMID + "/" + LIB.kind + "/favorite"), "PUT", { ref: x.ref, on: !x.favorite });
+      if (!r.ok) { toastErr(libErrText(r.body)); return; }
+      if (LIB.kind === "tool_memory") TM.lists = {};
+      libReload();
+    });
+    head.appendChild(st);
+    const info = div("ac-lib-info", head);
+    const name = (x.number != null ? x.number + " · " : "") + (x.name || x.id);
+    div("ac-shw-name-t", info, esc(name) + ' <span class="ac-lib-badge">' + esc((LIB_ORIGIN()[x.origin] || x.origin) + (x.key_label ? " · " + x.key_label : "")) + "</span>");
+    const when = (x.updated_at || x.created_at || "").replace("T", " ").slice(0, 16);
+    const used = x.use_count ? fmt(T("lib.used", "{n} rappel(s), dernier le {d}"), { n: x.use_count, d: (x.last_used_at || "").replace("T", " ").slice(0, 16) }) : T("lib.never", "jamais rappelée");
+    div("ac-shw-meta", info, esc([(x.author || {}).name, when, used].filter(Boolean).join(" · ")));
+    const cls = div("ac-lib-cls", info);
+    if (x.folder) div("ac-lib-folder", cls, esc("▸ " + x.folder));
+    (x.tags || []).forEach((t) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-lib-tag"; b.textContent = "#" + t;
+      b.title = fmt(T("lib.filter_tag", "Filtrer sur « {t} »"), { t }); b.addEventListener("click", () => { LIB.tag = t; libReload(); }); cls.appendChild(b); });
+    if ((x.shares || []).length) div("ac-lib-shares", info, esc(fmt(T("lib.shared_to", "Partagée avec : {who}"), { who: x.shares.map((s) => s.label).join(", ") })));
+    const acts = div("ac-shw-acts", head);
+    if (x.can_edit) libBtn(acts, T("lib.classify", "Classer…"), () => { LIB.edit = LIB.edit === x.ref ? null : x.ref; LIB.share = null; render(); });
+    if (LIB.kind === "tool_memory" && (x.can_share || x.can_unshare_all))
+      libBtn(acts, T("lib.share", "Partager…"), () => { LIB.share = LIB.share === x.ref ? null : x.ref; LIB.edit = null; if (!LIB.recips) libRecips(); render(); });
+    if (LIB.edit === x.ref) libEditForm(card, x);
+    if (LIB.share === x.ref) libSharePanel(card, x);
+  }
+  function libEditForm(host, x) {
+    const f = div("ac-scn-form", host);
+    const e = { folder: x.folder || "", tags: (x.tags || []).join(", ") };
+    const l1 = div("ac-scn-field", f);
+    div("ac-scn-flab", l1, esc(T("lib.folder", "Dossier")));
+    const i1 = document.createElement("input");
+    i1.type = "text"; i1.className = "ac-zinput ac-lib-in"; i1.value = e.folder; i1.maxLength = 60; i1.setAttribute("aria-label", T("lib.folder", "Dossier"));
+    const dl = document.createElement("datalist"); dl.id = "ac-lib-folders-" + VMID;
+    ((LIB.data || {}).folders || []).forEach((fo) => { const o = document.createElement("option"); o.value = fo; dl.appendChild(o); });
+    i1.setAttribute("list", dl.id);
+    i1.addEventListener("input", () => { e.folder = i1.value; });
+    l1.appendChild(i1); l1.appendChild(dl);
+    const l2 = div("ac-scn-field", f);
+    div("ac-scn-flab", l2, esc(T("lib.tags", "Étiquettes (séparées par des virgules)")));
+    const i2 = document.createElement("input");
+    i2.type = "text"; i2.className = "ac-zinput ac-lib-in"; i2.value = e.tags; i2.maxLength = 400; i2.setAttribute("aria-label", T("lib.tags", "Étiquettes (séparées par des virgules)"));
+    i2.addEventListener("input", () => { e.tags = i2.value; });
+    l2.appendChild(i2);
+    const a = div("ac-shw-acts", f);
+    libBtn(a, T("lib.save", "Enregistrer"), async () => {
+      const r = await libFetch(libUrl("/" + VMID + "/" + LIB.kind + "/meta"), "PUT",
+        { ref: x.ref, folder: e.folder.trim(), tags: e.tags.split(",").map((t) => t.trim()).filter(Boolean) });
+      if (!r.ok) { toastErr(libErrText(r.body)); return; }
+      LIB.edit = null;
+      if (LIB.kind === "tool_memory") TM.lists = {};
+      libReload();
+    }, "ok");
+    libBtn(a, T("cancel", "Annuler"), () => { LIB.edit = null; render(); });
+  }
+  async function libRecips() {
+    const r = await libFetch(libUrl("/recipients"));
+    LIB.recips = r.ok ? r.body : { users: [], groups: [] };
+    libRerender();
+  }
+  async function libShare(x, method, body) {
+    const r = await libFetch("/api/console-tools/memories/" + x.id + "/share", method, body);
+    if (!r.ok) { toastErr(libErrText(r.body)); return; }
+    TM.lists = {};
+    libReload();
+  }
+  function libSharePanel(host, x) {
+    const f = div("ac-scn-form ac-lib-share", host);
+    if (x.origin === "shared") {
+      div("ac-zones-note", f, esc(T("lib.common_note", "Mémoire commune : tous les opérateurs la voient.")));
+      if (x.can_unshare_all) libBtn(div("ac-shw-acts", f), T("lib.unshare_all", "Retirer de la commune (rendre à son auteur)"), () => libShare(x, "DELETE", { to: "all" }), "danger");
+      return;
+    }
+    if (x.can_share_all) {
+      const a = div("ac-shw-acts", f);
+      libBtn(a, T("lib.share_all", "Partager à tous (passe dans la commune)"), () => libShare(x, "POST", { to: "all" }), "warn");
+    } else div("ac-zones-note", f, esc(T("lib.share_all_admin", "Partager à tous (bibliothèque commune) demande le droit de configurer la console.")));
+    div("ac-scn-flab", f, esc(T("lib.share_to", "Partager avec des utilisateurs ou des groupes")));
+    const R = LIB.recips;
+    if (!R) { div("ac-scn-note", f, esc(T("tm.loading", "Chargement…"))); return; }
+    const opts = [["", T("lib.pick", "Choisir…")]].concat((R.groups || []).map((g) => ["group:" + g.id, "👥 " + g.label]), (R.users || []).map((u) => ["user:" + u.id, u.label]));
+    const row = div("ac-shw-row", f);
+    libSelect(row, T("lib.recipient", "Destinataire"), LIB.pick, opts, (v) => { LIB.pick = v; });
+    libBtn(row, T("lib.add_share", "Partager"), () => {
+      const [k, id] = (LIB.pick || "").split(":");
+      if (!id) return;
+      LIB.pick = "";
+      libShare(x, "POST", k === "group" ? { groups: [Number(id)] } : { users: [Number(id)] });
+    }, "ok");
+    const cur = x.shares || [];
+    if (!cur.length) div("ac-scn-note", f, esc(T("lib.no_share", "Partagée avec personne.")));
+    cur.forEach((s) => {
+      const r = div("ac-shw-row", f);
+      div("ac-lib-share-who", r, esc((s.subject_kind === "group" ? "👥 " : "") + s.label));
+      libBtn(r, T("lib.unshare", "Retirer"), () => libShare(x, "DELETE", { subject_kind: s.subject_kind, subject_id: s.subject_id }), "danger",
+        fmt(T("lib.unshare_t", "Retirer le partage avec {who}"), { who: s.label }));
+    });
+  }
+  function renderLibrariesTab(host) {
+    const sec = div("ac-mon-sec", host);
+    div("ac-sec", sec, esc(T("lib.title", "Bibliothèques")));
+    div("ac-scn-note", sec, esc(T("lib.note", "Tout ce que la console garde, au même endroit : favoris (les vôtres, remontés en tête partout), étiquettes, dossiers, tri, export et partage. Le rappel, lui, se fait depuis l'outil, la conduite des scènes ou la barre.")));
+    if (PUBLIC) return;
+    const kinds = div("ac-tm-only", sec);
+    kinds.setAttribute("role", "tablist");
+    kinds.setAttribute("aria-label", T("lib.kind", "Genre"));
+    LIB_KINDS().forEach(([k, lab]) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "ac-tm-chip"; b.textContent = lab; b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", LIB.kind === k ? "true" : "false");
+      b.addEventListener("click", () => { if (LIB.kind === k) return; LIB.kind = k; LIB.data = null; LIB.tag = ""; LIB.folder = "*"; LIB.edit = null; LIB.share = null; render(); });
+      kinds.appendChild(b);
+    });
+    if (!LIB.data && !LIB.err) { if (!LIB.busy) { LIB.busy = true; libLoad().then(() => { LIB.busy = false; libRerender(); }); } div("ac-scn-note", sec, esc(T("tm.loading", "Chargement…"))); return; }
+    if (LIB.err) { div("ac-shw-bad", sec, esc(LIB.err)); libBtn(sec, T("lib.retry", "Réessayer"), () => { LIB.err = null; render(); }); return; }
+    const d = LIB.data;
+    const fl = div("ac-lib-filters", sec);
+    const q = document.createElement("input");
+    q.type = "search"; q.className = "ac-zinput ac-tm-search"; q.value = LIB.q; q.maxLength = 60;
+    q.placeholder = T("lib.search", "Rechercher"); q.setAttribute("aria-label", T("lib.search", "Rechercher"));
+    let tmr = null;
+    q.addEventListener("input", () => { LIB.q = q.value; clearTimeout(tmr); tmr = setTimeout(libReload, 300); });
+    fl.appendChild(q);
+    libSelect(fl, T("lib.sort", "Tri"), LIB.sort, LIB_SORTS(), (v) => { LIB.sort = v; LIB.desc = ""; libReload(); });
+    libSelect(fl, T("lib.order", "Ordre"), LIB.desc, [["", T("lib.order_def", "Par défaut")], ["0", T("lib.order_asc", "Croissant")], ["1", T("lib.order_desc", "Décroissant")]],
+      (v) => { LIB.desc = v; libReload(); });
+    libSelect(fl, T("lib.tag", "Étiquette"), LIB.tag, [["", T("lib.all", "Toutes")]].concat((d.tags || []).map((t) => [t, "#" + t])), (v) => { LIB.tag = v; libReload(); });
+    libSelect(fl, T("lib.folder", "Dossier"), LIB.folder, [["*", T("lib.all_folders", "Tous")], ["", T("lib.no_folder", "Sans dossier")]].concat((d.folders || []).map((f) => [f, f])),
+      (v) => { LIB.folder = v; libReload(); });
+    const fv = document.createElement("button");
+    fv.type = "button"; fv.className = "ac-tm-chip"; fv.textContent = "★ " + T("lib.fav_only", "Favoris seulement");
+    fv.setAttribute("aria-pressed", LIB.fav ? "true" : "false");
+    fv.addEventListener("click", () => { LIB.fav = !LIB.fav; libReload(); });
+    fl.appendChild(fv);
+    libExchange(sec);
+    const list = div("ac-shw-list", host);
+    const items = d.items || [];
+    if (!items.length) div("ac-scn-note", list, esc(T("lib.empty", "Rien à montrer avec ces filtres.")));
+    const groups = LIB.kind === "tool_memory" ? ["mine", "shared_with_me", "shared"] : [null];
+    groups.forEach((g) => {
+      const part = g ? items.filter((x) => x.origin === g) : items;
+      if (!part.length) return;
+      if (g) div("ac-fsec-k", list, esc(g === "mine" ? T("tm.mine", "Les miennes (me suivent sur toutes les consoles)") : g === "shared" ? T("tm.shared", "Commune (toutes les consoles)")
+        : T("lib.with_me", "Partagées avec moi")));
+      part.forEach((x) => libRow(list, x));
+    });
+  }
+  // ═══ end LIBRARIES ════════════════════════════════════════════════════════════════════════════════
   // ═══ SOURCES OF THE STRIPS — cart machine phase 2 (docs/chantiers/CARTOUCHIER.md « Intégration dans la console ») ═══
   // Three things, all orchestrator-side and all skipped on a public page (orch() is null there):
   //   1. per strip, what its source is PLAYING: a producer that declares `control.flow_status` publishes, per flow,
@@ -8477,7 +8874,8 @@
     SCN.open = false; SCN.data = null; SCN.form = null; SCN.edit = null; SCN.report = null; SCN.sig = "";
     SRC.open = false; SRC.sel = null; CRBTN = null; CREL = null;      // SOURCES / CART PANEL
     showsReset();                                   // SHOWS
-    TM.open = null; TM.report = null; TM.clip = undefined; TM.lists = {};       // TOOL MEMORIES / CLIPBOARD
+    tmAllClose(true); TM.open = null; TM.report = null; TM.clip = undefined; TM.lists = {}; TM.loading = {};       // TOOL MEMORIES / CLIPBOARD
+    LIB.data = null; LIB.edit = null; LIB.share = null;                              // LIBRARIES
     shell();
     fetchMe();
     ttsCheck();

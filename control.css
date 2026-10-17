@@ -988,6 +988,54 @@ button.ac-hist { cursor: pointer; }
 .ac-tm-rep-l { font-size: 0.9em; color: var(--text); }
 .ac-tm-targets { max-width: 100%; }
 
+/* compact row of the tool (2026-10-17) : pastilles de 44 px (favorites, puis récentes), « Toutes… », Copier, Coller */
+.ac-tm-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 14rem; min-width: 0; }
+.ac-tm-chip { min-height: 44px; min-width: 44px; max-width: 14rem; padding: 0 12px; box-sizing: border-box; cursor: pointer; font: inherit;
+  font-size: 0.9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 22px; }
+.ac-tm-chip:hover:not(:disabled), .ac-tm-chip:focus-visible { border-color: var(--accent); color: var(--accent); outline: none; }
+.ac-tm-chip[aria-pressed="true"], .ac-tm-chip[aria-selected="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--text-strong); }
+.ac-tm-chip--fav { border-color: var(--accent); }
+.ac-tm-chip:disabled { opacity: 0.4; cursor: default; }
+.ac-tm-none { align-self: center; font-size: 0.85em; color: var(--text-muted); }
+.ac-tm-btn { font-size: 0.85em; }
+/* full pop-up « Toutes… » : une boîte de dialogue au-dessus du popup d'outil et de la fiche */
+.ac-tm-dlg { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: var(--space-3, 0.75rem);
+  background: color-mix(in srgb, var(--bg) 55%, transparent); }
+.ac-tm-dlg-in { width: min(40rem, 100%); max-height: calc(100vh - 2 * var(--space-3, 0.75rem)); overflow-y: auto; box-sizing: border-box;
+  display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding: var(--space-3, 0.75rem); background: var(--bg-elev);
+  border: 1px solid var(--border-strong, var(--border)); border-radius: var(--radius); box-shadow: var(--shadow); }
+.ac-tm-dlg-h { display: flex; align-items: center; gap: var(--space-2, 0.5rem); }
+.ac-tm-tools { display: flex; flex-wrap: wrap; gap: var(--space-2, 0.5rem); align-items: center; }
+.ac-tm-search { flex: 1 1 12rem; max-width: 24rem; min-height: 44px; box-sizing: border-box; }
+.ac-tm-only { display: flex; flex-wrap: wrap; gap: 6px; }
+.ac-tm-list { display: flex; flex-direction: column; gap: 4px; }
+.ac-tm-row { display: flex; align-items: center; gap: 6px; }
+.ac-tm-row .ac-tm-go { grid-template-columns: minmax(0, 1fr); gap: 0; padding-block: 4px; }
+.ac-tm-row .ac-scn-meta { overflow: hidden; text-overflow: ellipsis; }
+.ac-tm-star { flex: none; width: 44px; height: 44px; cursor: pointer; font: inherit; font-size: 1.2em; color: var(--text-muted); background: transparent;
+  border: 1px solid var(--border); border-radius: var(--radius-small); }
+.ac-tm-star[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.ac-tm-star:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Réglages › Bibliothèques (2026-10-17) — mise en page seulement, jetons du thème */
+.ac-lib-filters { display: flex; flex-wrap: wrap; gap: var(--space-2, 0.5rem); align-items: flex-end; }
+.ac-lib-field { display: flex; flex-direction: column; gap: 2px; }
+.ac-lib-sel { min-height: 44px; max-width: 14rem; }
+.ac-lib-in { min-height: 44px; max-width: 24rem; width: 100%; box-sizing: border-box; }
+.ac-lib-row { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding: var(--space-2, 0.5rem) var(--space-3, 0.75rem);
+  background: var(--bg-elev); border: 1px solid var(--border-soft); border-radius: var(--radius-small); }
+.ac-lib-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem) var(--space-3, 0.75rem); }
+.ac-lib-info { flex: 1 1 16rem; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ac-lib-badge { margin-left: 0.4em; font-size: 0.75em; font-weight: 600; color: var(--text-muted); }
+.ac-lib-cls { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.ac-lib-folder { font-size: 0.85em; color: var(--text); }
+.ac-lib-tag { min-height: 32px; padding: 0 8px; cursor: pointer; font: inherit; font-size: 0.8em; color: var(--accent); background: var(--accent-soft);
+  border: 0; border-radius: 16px; }
+.ac-lib-tag:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ac-lib-shares { font-size: 0.85em; color: var(--text-muted); }
+.ac-lib-share-who { flex: 1 1 auto; min-width: 0; }
+
 /* ── SOURCES DES TRANCHES (cartouchier phase 2, 2026-10-17) : ce que joue la source, fader start, panneau cartouchier.
    Mise en page seulement, jetons du thème. */
 .ac-cell--src { align-items: stretch; min-height: 2.6rem; }
