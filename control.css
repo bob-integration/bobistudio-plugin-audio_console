@@ -964,3 +964,25 @@ button.ac-hist { cursor: pointer; }
 .ac-tm-clip { color: var(--text); }
 .ac-tm-rep-l { font-size: 0.9em; color: var(--text); }
 .ac-tm-targets { max-width: 100%; }
+
+/* ── SOURCES DES TRANCHES (cartouchier phase 2, 2026-10-17) : ce que joue la source, fader start, panneau cartouchier.
+   Mise en page seulement, jetons du thème. */
+.ac-cell--src { align-items: stretch; min-height: 2.6rem; }
+.ac-src { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.ac-src-t { font-size: 0.7em; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-src-r { font-size: 0.95em; font-weight: 700; color: var(--text-strong, var(--text)); text-align: center; }
+.ac-src-m { font-size: 0.62em; color: var(--status-warning-fg); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ac-src-t:empty, .ac-src-r:empty, .ac-src-m:empty { display: none; }
+.ac-src--playing .ac-src-r, .ac-src--fading .ac-src-r { color: var(--status-running-fg); }
+.ac-src--paused .ac-src-r, .ac-src--cued .ac-src-r { color: var(--text-muted); }
+.ac-src--alert .ac-src-r { color: var(--status-error-fg); }
+.ac-fs-chip { background: var(--accent-soft); color: var(--accent); }
+.ac-fs { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding-top: var(--space-2, 0.5rem); border-top: 1px solid var(--border-soft); }
+.ac-fs-top, .ac-fs-btns { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); }
+.ac-fs-cur { color: var(--text); }
+.ac-fs-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2, 0.5rem); }
+.ac-cart { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding: var(--space-3, 0.75rem); background: var(--bg-elev);
+  border: 1px solid var(--border-soft); border-radius: var(--radius); }
+.ac-cart-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem) var(--space-3, 0.75rem); }
+.ac-cart-name { color: var(--text-muted); }
+.ac-cart-body { min-width: 0; }

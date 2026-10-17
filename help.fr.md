@@ -133,6 +133,14 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
 - Contrôle : `/set` (réglage à chaud), `/mute`, `/structure/validate` puis `/structure/apply` (versionné).
 - Le noyau DSP est une bibliothèque C livrée avec le plugin. S'il ne se charge pas (CPU sans AVX2 par
   exemple), la console refuse de démarrer et en donne la raison sur le port 8080.
+- Sources des tranches : une tranche alimentée par un producteur qui publie l'état de ses flux (cartouchier
+  aujourd'hui) affiche, dans la rangée « Source en cours », le titre, le décompte restant au dixième (couleur
+  d'alerte sous le seuil du producteur) et intro / fin avec leur propre décompte. Rien sur la page publique.
+- Fader start : fiche d'une tranche (Tranches et bus) → « Lier à un lecteur… » : producteur, lecteur, et à la
+  fermeture arrêt / pause / rien. Le lien est un déclencheur du projet (droits des déclencheurs : éditeur) ;
+  badge FS sur la tranche ; il se retire au même endroit.
+- Panneau cartouchier : bouton de la barre du haut, présent dès qu'un cartouchier alimente une prise (ou s'il
+  est choisi dans Réglages → Cartouchier). Il monte l'interface du cartouchier lui-même.
 
 Macros : actions *couper* et *rétablir* par id de tranche ou de bus. Les macros par paramètre
 viendront avec le travail orchestrateur (lot 2.5).

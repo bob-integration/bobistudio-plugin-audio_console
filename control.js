@@ -751,6 +751,9 @@
       const right = div("ac-top-r", top);
       const scb = iconBtn(right, "scenes", T("scn.title", "Scènes"), () => { SCN.open = !SCN.open; scb.setAttribute("aria-pressed", SCN.open ? "true" : "false");
         if (SCN.open) scnLoad().then(renderScenes); else renderScenes(); }, SCN.open);   // SCENES / SAFE
+      // CART PANEL: shown when a cart feeds a port of the console, or is chosen in Réglages → Cartouchier
+      CRBTN = iconBtn(right, "cart", T("cart.title", "Cartouchier"), cartToggle, SRC.open);
+      CRBTN.hidden = !cartList().length || !window.MXLPluginUI;
       const zb = iconBtn(right, "zones", T("zones", "Zones"), () => { ZUI.open = !ZUI.open; zb.setAttribute("aria-pressed", ZUI.open ? "true" : "false");
         if (ZUI.open) loadZoneData().then(render); else render(); }, ZUI.open);
       // monitoring (listen, talkback) is operators' business: never on a public page
@@ -788,6 +791,8 @@
     root.insertBefore(MEL, ELV);
     SCEL = div("ac-zhost", root); SCEL.hidden = true;           // SCENES / SAFE : panneau de conduite
     root.insertBefore(SCEL, ELV);
+    CREL = div("ac-zhost", root); CREL.hidden = true;           // CART PANEL: never rebuilt by render()
+    root.insertBefore(CREL, ELV);
   }
   function segSync() {
     if (shell.cfgBtn) shell.cfgBtn.setAttribute("aria-pressed", VIEW === "settings" ? "true" : "false");
@@ -832,6 +837,8 @@
     renderMonitor();
     syncAll();
     if (STATE) applyState(STATE);
+    srcCheck();                                      // SOURCES: what feeds the strips (countdowns)
+    if (!PUBLIC && !WIN && !SRC.links && !SRC.linksLoading) fsLoad();   // fader start badges
     if (fid) { const n = ELV.querySelector('.ac-blk[data-id="' + fid + '"], .ac-st-label[data-id="' + fid + '"]'); if (n) n.focus({ preventScroll: true }); }
     scrollRestore(keep);
     ELV.style.minHeight = "";
@@ -1099,6 +1106,7 @@
       else if (r.k === "send") { if ((DOC.buses || []).some((b) => b.id === r.o)) rows.push(r); }
       else if (r.k === "pfl") { if (lbus) rows.push(r); }
       else if (r.k === "talk") { if (hasTalk) rows.push(r); }
+      else if (r.k === "src") { if (srcHasPorts()) rows.push(r); }   // only when a port has a status-publishing producer
       else rows.push(r);
     });
     if (CONS.on && canBuild()) {            // construction: rows to add an aux row, a direct out, a mix-minus
@@ -1137,7 +1145,7 @@
     const lg = div("ac-st ac-st--legend", grid);
     const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau"), pfl: "PFL",
       talk: T("legend.talk", "Ordre"), gen: T("legend.gen", "Générateur"), input: T("legend.input", "Entrée"), eq: T("legend.eq", "EQ"), dyn: T("legend.dyn", "Dynamique"),
-      assign: T("legend.assign", "Affect."), ins: T("legend.ins", "Inserts"), auxbars: T("legend.auxbars", "Aux"), dout: T("legend.dout", "Direct out"), lvlhist: T("legend.hist", "Historique") };
+      assign: T("legend.assign", "Affect."), src: T("legend.src", "Source"), ins: T("legend.ins", "Inserts"), auxbars: T("legend.auxbars", "Aux"), dout: T("legend.dout", "Direct out"), lvlhist: T("legend.hist", "Historique") };
     const CLG = { c_do: "Direct Out", c_nm: T("asg.nm", "N-1") };
     rows.forEach((r) => {
       if (r.k === "c_aux") { const c = div("ac-cell ac-lg", lg); plusBtn(c, T("cons.aux", "Aux"), "k-aux", () => (CONS.batch ? build("Aux", (nd) => { addBusTo(nd, "aux", 2); }) : addBus("aux", 2))); return; }
@@ -1170,7 +1178,7 @@
     if (MULTI.on) multiPanel(ELV);
     else if (CUR && findItem(CUR) && DOCK_OPEN && !FW.detached) renderFiche(div("ac-cw-side", wrap));
   }
-  const CELL_CLS = { c_do: "ac-cell--cons", c_nm: "ac-cell--cons", name: "ac-cell--label", eq: "ac-cell--chip", dyn: "ac-cell--chip", fader: "ac-cell--fader", num: "ac-cell--num",
+  const CELL_CLS = { src: "ac-cell--src", c_do: "ac-cell--cons", c_nm: "ac-cell--cons", name: "ac-cell--label", eq: "ac-cell--chip", dyn: "ac-cell--chip", fader: "ac-cell--fader", num: "ac-cell--num",
     ins: "ac-cell--chip", auxbars: "ac-cell--chip", dout: "ac-cell--cons", lvlhist: "ac-cell--chip" };
   // Selecting = touching the strip's NUMBER (at the bottom, under the thumb) or its name.
   function selectStrip(id) { CUR = id; DOCK_OPEN = true; SEL = null; render(); }
@@ -1195,8 +1203,10 @@
         vcaChip(c, o);
         if (it.t === "strip") amChip(c, o);
         afvChip(c, it.t === "strip" ? "strips" : "buses", o);
+        if (it.t === "strip") fsChip(c, o);
         return;
       }
+      case "src": if (it.t === "strip") srcCell(c, o); return;
       case "input":
         if (it.t === "strip" && o.input) bindParam("buttons", div("", c), { label: "", value: "a", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] },
           base + ".input_active", { k: "input_active", type: "enum" });
@@ -1334,14 +1344,14 @@
     { id: "std", builtin: true, width: "normal", auto_min: null, auto_max: null, rows: [
       // ORDRE DU SIGNAL, de haut en bas (2026-10-17) : source (générateur), trim, filtre, EQ, dynamique, départs aux,
       // ordre, pan, affectations, mute / PFL, puis le fader — la tranche se lit comme le signal la traverse
-      { k: "name" }, { k: "gen" }, { k: "trim" }, { k: "hpf" }, { k: "eq", items: [{ el: "on" }] },
+      { k: "name" }, { k: "src" }, { k: "gen" }, { k: "trim" }, { k: "hpf" }, { k: "eq", items: [{ el: "on" }] },
       { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "gate.on" }, { el: "gate.gr" }] },
       { k: "auxes" }, { k: "talk" }, { k: "pan" }, { k: "assign" }, { k: "mute" }, { k: "pfl" }, { k: "fader" }, { k: "num" }] },
     // VUE D'ENSEMBLE (2026-10-17) : tout se VOIT (courbe d'EQ, historique de réduction de gain, inserts et plugins,
     // niveaux des départs aux, sorties directes, affectations), un toucher ouvre l'outil (mode popup). Même ordre
     // du signal que Standard ; les départs aux sont alignés bus par bus d'une tranche à l'autre.
     { id: "overview", builtin: true, width: "wide", auto_min: null, auto_max: null, rows: [
-      { k: "name" }, { k: "gen" }, { k: "trim" }, { k: "eq", items: [{ el: "curve" }] },
+      { k: "name" }, { k: "src" }, { k: "gen" }, { k: "trim" }, { k: "eq", items: [{ el: "curve" }] },
       { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.hist" }, { el: "gate.on" }, { el: "gate.gr" }] },
       { k: "ins" }, { k: "auxbars" }, { k: "talk" }, { k: "dout" }, { k: "pan" }, { k: "assign" }, { k: "mute" }, { k: "pfl" }, { k: "lvlhist" }, { k: "fader" }, { k: "num" }] },
     { id: "stage", builtin: true, width: "normal", auto_min: null, auto_max: null, rows: [
@@ -1365,10 +1375,11 @@
     assign: {}, auxes: {}, send: { bus: true }, pan: {}, mute: {}, pfl: {}, talk: {}, gen: {}, fader: { fixed: true }, num: { fixed: true },
     ins: {}, auxbars: {}, dout: {},          // vue d'ensemble (2026-10-17) : inserts / plugins, départs aux en barres, sorties directes
     lvlhist: {},                             // historique de niveau (gardé par la console)
+    src: {},                                 // ce que joue la source de la tranche : titre, décompte, intro / fin
   };
   const ROW_LABEL = (k) => T("lay.row." + k, ({ name: "Nom", input: "Entrée A / B", trim: "Trim", hpf: "Filtre", eq: "Égaliseur", assign: "Affectations",
     dyn: "Dynamique", auxes: "Départs aux", send: "Départ", pan: "Pan", mute: "Mute", pfl: "PFL", talk: "Ordre",
-    gen: "Générateur", fader: "Niveau", num: "Numéro", ins: "Inserts · plugins", auxbars: "Départs aux (barres)", dout: "Sorties directes", lvlhist: "Historique du niveau" })[k] || k);
+    gen: "Générateur", fader: "Niveau", num: "Numéro", ins: "Inserts · plugins", auxbars: "Départs aux (barres)", dout: "Sorties directes", lvlhist: "Historique du niveau", src: "Source en cours" })[k] || k);
   const MODKEY = { comp: "comp", gate: "gate", lim: "limiter", hpf: "filter" };
   const elLabel = (el) => {
     const [a, b] = el.split(".");
@@ -4876,6 +4887,7 @@
     ms.on("change", (on) => editItem("strips", s.id, (x) => { if (!!x.mute_safe === !!on) return false; x.mute_safe = !!on; }));
     [["input", "a"], ["input_b", "b"]].forEach(([key, ab]) => sourceRow(main, s, key, ab));
     afvRow(main, "strips", s);
+    fsRow(main, s);                                          // FADER START link
     meterInto(body, "strip", s, "9rem");
     const f = div("ac-card-foot", c);
     const n = DOC.strips.length;
@@ -6433,7 +6445,7 @@
     // Répartitions: every operator; Opérateurs: admin only, HIDDEN for the others (plan validated 2026-10-17)
     if (CFGP.tab === "operators" && !ME.can_assign) CFGP.tab = "monitor";
     [["monitor", T("cfgp.monitor", "Monitoring")], ["display", T("cfgp.display", "Affichage")],
-      ["arrangements", T("cfgp.arrangements", "Répartitions")], ["scenes", T("cfgp.scenes", "Scènes")], ["shows", T("cfgp.shows", "Shows")]].concat(ME.can_assign ? [["operators", T("cfgp.operators", "Opérateurs")]] : [],
+      ["arrangements", T("cfgp.arrangements", "Répartitions")], ["scenes", T("cfgp.scenes", "Scènes")], ["shows", T("cfgp.shows", "Shows")], ["cart", T("cfgp.cart", "Cartouchier")]].concat(ME.can_assign ? [["operators", T("cfgp.operators", "Opérateurs")]] : [],
       [["journals", T("cfgp.journals", "Journaux")]]).forEach(([k, lab]) => {
       const t = document.createElement("button");
       t.type = "button"; t.className = "ac-cfgp-tab" + (CFGP.tab === k ? " on" : ""); t.setAttribute("role", "tab");
@@ -6448,6 +6460,7 @@
     else if (CFGP.tab === "scenes") { renderSceneSettings(SETHOST); SETHOST = null; }   // SCENES / SAFE
     else if (CFGP.tab === "journals") { renderJournalsTab(SETHOST); SETHOST = null; }
     else if (CFGP.tab === "shows") { renderShowsTab(SETHOST); SETHOST = null; }   // SHOWS
+    else if (CFGP.tab === "cart") { renderCartSettings(SETHOST); SETHOST = null; }   // CART PANEL
   }
   // Onglet Affichage : préférences de l'opérateur, retenues par navigateur.
   function renderDisplaySettings(host) {
@@ -7558,6 +7571,279 @@
     });
   }
 
+  // ═══ SOURCES OF THE STRIPS — cart machine phase 2 (docs/chantiers/CARTOUCHIER.md « Intégration dans la console ») ═══
+  // Three things, all orchestrator-side and all skipped on a public page (orch() is null there):
+  //   1. per strip, what its source is PLAYING: a producer that declares `control.flow_status` publishes, per flow,
+  //      {title, remaining_ms, intro_ms, outro_ms, state…}; the orchestrator joins port ↔ flow ↔ producer and serves
+  //      /sources (one read per producer, cached). Read at ~1 Hz, ONLY if a port has such a producer; the countdown
+  //      is interpolated between two reads while playing / fading (never while paused);
+  //   2. the one-step FADER START link of a strip (Tranches et bus → strip card): triggers with a direct action,
+  //      written by the orchestrator (app/console_fader_links.py) — the triggers' rights apply;
+  //   3. the CART PANEL (top bar): mounts the cart's own UI (window.MXLPlugins.<type>.mount) through the page's
+  //      plugin-UI loader (window.MXLPluginUI, templates/plugin_section.html) — nothing of the cart is copied here.
+  ICON.cart = '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><rect x="2.5" y="2.5" width="6.5" height="6.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="11" y="2.5" width="6.5" height="6.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="2.5" y="11" width="6.5" height="6.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12.5 11.5v6l5-3z" fill="currentColor"/></svg>';
+  ICON.close = '<svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M5 5l10 10M15 5 5 15" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>';
+  const SRC = { prods: null, ports: {}, data: {}, recv: 0, pollT: null, tickT: null, sig: null, loading: false, lastProdAt: 0,
+    links: null, linksLoading: false, fsAdd: {}, players: {}, open: false, sel: null, mounted: null, ctls: [], seq: 0 };
+  let CREL = null, CRBTN = null;
+  const SRC_POLL_MS = 1000, SRC_TICK_MS = 100, SRC_PROD_REFRESH_MS = 30000, SRC_ALERT_S = 10;
+  const srcHasPorts = () => Object.keys(SRC.ports).length > 0;
+  const srcLive = (e) => !!e && (e.state === "playing" || e.state === "fading");
+
+  async function srcLoadProducers() {
+    const u = orch("/sources/producers");
+    if (!u || SRC.loading) return;
+    SRC.loading = true;
+    const had = srcHasPorts();
+    try {
+      const r = await fetch(u, { cache: "no-store" });
+      if (r.ok) { const j = await r.json(); SRC.prods = j; SRC.ports = j.ports || {}; }
+    } catch (e) { /* orchestrator unreachable: keep what we had */ }
+    SRC.loading = false; SRC.lastProdAt = Date.now();
+    if (!alive) return;
+    srcArm(); cartBtnSync();
+    if (had !== srcHasPorts() && VIEW === "console") render();        // the « source » row appears / goes away
+  }
+  // Called after every render: re-reads who produces what when the input ports change (or every 30 s), then paints.
+  function srcCheck() {
+    if (PUBLIC || WIN || !DOC) return;
+    const sg = JSON.stringify((DOC.inputs || []).map((i) => [i.id, i.flow]));
+    if (sg !== SRC.sig || Date.now() - SRC.lastProdAt > SRC_PROD_REFRESH_MS) { SRC.sig = sg; srcLoadProducers(); }
+    srcPaint();
+  }
+  function srcArm() {
+    if (srcHasPorts() && alive) { if (!SRC.pollT) { SRC.pollT = setInterval(srcPoll, SRC_POLL_MS); srcPoll(); } return; }
+    if (SRC.pollT) { clearInterval(SRC.pollT); SRC.pollT = null; }
+    SRC.data = {}; srcPaint();
+  }
+  async function srcPoll() {
+    const u = orch("/sources");
+    if (!u || !alive || document.hidden) return;
+    try {
+      const r = await fetch(u, { cache: "no-store" });
+      if (!r.ok) return;
+      SRC.data = await r.json(); SRC.recv = performance.now();
+    } catch (e) { return; }
+    srcPaint();
+  }
+  function srcStop() {
+    if (SRC.pollT) clearInterval(SRC.pollT);
+    if (SRC.tickT) clearInterval(SRC.tickT);
+    SRC.pollT = SRC.tickT = null; SRC.data = {}; SRC.prods = null; SRC.ports = {}; SRC.sig = null; SRC.links = null; SRC.fsAdd = {}; SRC.players = {};
+  }
+  // The port feeding a strip right now: its active input (A, or B when B is in service), by port id, else by flow.
+  function srcPortOf(o) {
+    const inp = o && (o.input_active === "b" ? o.input_b : o.input);
+    if (!inp || inp.kind === "generator") return null;
+    if (inp.src) return inp.src;
+    const p = inp.flow ? (DOC.inputs || []).find((i) => i.flow === inp.flow) : null;
+    return p ? p.id : null;
+  }
+  function srcNow(e) {
+    const dt = srcLive(e) ? (performance.now() - SRC.recv) + (e.age_ms || 0) : 0;
+    return { el: (e.elapsed_ms || 0) + dt, rem: Math.max(0, (e.remaining_ms || 0) - dt) };
+  }
+  function srcClock(ms) {                                   // to the tenth: 7.8 · 1:12.3
+    const t = Math.max(0, Math.floor(ms / 100)), s = Math.floor(t / 10), d = t % 10;
+    return s >= 60 ? Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0") + "." + d : s + "." + d;
+  }
+  function srcCell(c, o) {
+    const box = div("ac-src ac-src--none", c);
+    box.dataset.id = o.id;
+    div("ac-src-t", box); div("ac-src-r", box); div("ac-src-m", box);
+  }
+  function srcPaint() {
+    if (!ELV) return;
+    let live = false;
+    ELV.querySelectorAll(".ac-src[data-id]").forEach((box) => {
+      const o = (DOC.strips || []).find((s) => s.id === box.dataset.id);
+      const pid = o ? srcPortOf(o) : null, e = pid ? SRC.data[pid] : null;
+      const [t, r, m] = box.children;
+      if (!e) { box.className = "ac-src ac-src--none"; t.textContent = r.textContent = m.textContent = ""; box.title = ""; return; }
+      const now = srcNow(e), isLive = srcLive(e);
+      live = live || isLive;
+      const alertMs = (e.alert_s != null ? Number(e.alert_s) : SRC_ALERT_S) * 1000;
+      box.className = "ac-src ac-src--" + e.state + (isLive && now.rem < alertMs ? " ac-src--alert" : "");
+      t.textContent = e.title || (e.state === "idle" ? "" : "—");
+      r.textContent = e.state === "idle" ? "" : (e.state === "cued" ? srcClock(e.duration_ms || 0) : "-" + srcClock(now.rem));
+      const marks = [];
+      if (e.state !== "idle") {
+        if (e.intro_ms > 0 && now.el < e.intro_ms) marks.push(T("src.intro", "INTRO") + " " + srcClock(e.intro_ms - now.el));
+        if (e.outro_ms > 0 && now.el < e.outro_ms) marks.push(T("src.outro", "FIN") + " " + srcClock(e.outro_ms - now.el));
+      }
+      m.textContent = marks.join(" · ");
+      box.title = (e.title || "") + (e.title ? " · " : "") + T("src.state." + e.state, e.state);
+    });
+    if (live && !SRC.tickT) SRC.tickT = setInterval(srcPaint, SRC_TICK_MS);
+    else if (!live && SRC.tickT) { clearInterval(SRC.tickT); SRC.tickT = null; }
+  }
+
+  // ── fader start link (strip card) ──
+  async function fsLoad() {
+    const u = orch("/fader-links");
+    if (!u || SRC.linksLoading) return;
+    SRC.linksLoading = true;
+    try { const r = await fetch(u, { cache: "no-store" }); SRC.links = r.ok ? await r.json() : { links: {}, targets: [], can_edit: false }; }
+    catch (e) { SRC.links = { links: {}, targets: [], can_edit: false }; }
+    SRC.linksLoading = false;
+    if (alive) render();
+  }
+  function fsLinks() { if (!SRC.links && !PUBLIC) fsLoad(); return SRC.links; }
+  const FS_CLOSE = () => [{ value: "stop", label: T("fs.close_stop", "arrêt") }, { value: "pause", label: T("fs.close_pause", "pause") },
+    { value: "none", label: T("fs.close_none", "rien") }];
+  function fsErr(code) { toastErr(T("fs.err." + code, T("fs.err.generic", "Lien fader start refusé"))); }
+  // The producer's own live list of players (the macro editor's `options_endpoint`, read through the plugin proxy).
+  function fsPlayers(t) {
+    if (SRC.players[t.vmid]) return SRC.players[t.vmid];
+    SRC.players[t.vmid] = [];
+    if (t.players_endpoint) {
+      fetch("/api/containers/" + t.vmid + "/plugin" + t.players_endpoint, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null)).then((j) => {
+          const l = j && (Array.isArray(j) ? j : (j.items || j.options));
+          if (Array.isArray(l) && l.length) { SRC.players[t.vmid] = l.map((x) => ({ value: String(x.value), label: String(x.label != null ? x.label : x.value) })); if (alive) render(); }
+        }).catch(() => { /* producer unreachable: numbers only */ });
+    }
+    return SRC.players[t.vmid];
+  }
+  function fsChip(host, o) {                       // console view: the strip SHOWS it has a fader start
+    const l = SRC.links && SRC.links.links && SRC.links.links[o.id];
+    if (!l) return;
+    const ch = div("ac-vca-chip ac-fs-chip", host, esc(T("fs.chip", "FS")));
+    ch.title = fmt(T("fs.current", "Fader start → {p} · lecteur {n}"), { p: l.target_label || "?", n: l.player }) + " · "
+      + T("fs.on_close", "À la fermeture") + " : " + (FS_CLOSE().find((x) => x.value === l.on_close) || {}).label;
+  }
+  function fsRow(host, s) {
+    if (PUBLIC || !orch("")) return;
+    const L = fsLinks();
+    if (!L) return;
+    const cur = (L.links || {})[s.id], add = SRC.fsAdd[s.id];
+    if (!cur && !add && (!L.can_edit || !(L.targets || []).length)) return;      // nothing to show nor to do
+    const box = div("ac-fs", host);
+    const top = div("ac-fs-top", box);
+    div("ac-sec", top, esc(T("fs.title", "Fader start")));
+    if (cur) {
+      div("ac-fs-cur", box, esc(fmt(T("fs.current", "Fader start → {p} · lecteur {n}"), { p: cur.target_label || "?", n: cur.player })
+        + " · " + T("fs.on_close", "À la fermeture") + " : " + ((FS_CLOSE().find((x) => x.value === cur.on_close) || {}).label || cur.on_close)));
+      if (L.can_edit) cfgBtn(box, T("fs.remove", "Retirer le lien"), () => fsRemove(s.id), "danger");
+      else div("ac-out-sub", box, esc(T("fs.read_only", "Modifiable par un éditeur du projet (déclencheurs).")));
+      return;
+    }
+    if (!add) { cfgBtn(top, T("fs.add", "Lier à un lecteur…"), () => { SRC.fsAdd[s.id] = { target: L.targets[0].instance_uuid, player: "1", on_close: "stop" }; render(); }); return; }
+    const t = L.targets.find((x) => x.instance_uuid === add.target) || L.targets[0];
+    const r = div("ac-fs-add", box);
+    const ps = mk("select", div("", r), { label: T("fs.producer", "Producteur"), value: t.instance_uuid,
+      options: L.targets.map((x) => ({ value: x.instance_uuid, label: x.hostname + " · " + x.label })) });
+    ps.on("change", (v) => { add.target = v; add.player = "1"; render(); });
+    const pl = fsPlayers(t);
+    const opts = pl.length ? pl : Array.from({ length: 8 }, (_, k) => ({ value: String(k + 1), label: fmt(T("fs.player_n", "Lecteur {n}"), { n: k + 1 }) }));
+    const pp = mk("select", div("", r), { label: T("fs.player", "Lecteur"), value: String(add.player), options: opts });
+    pp.on("change", (v) => { add.player = v; });
+    const oc = mk("buttons", div("", r), { label: T("fs.on_close", "À la fermeture"), value: add.on_close, options: FS_CLOSE() });
+    oc.on("change", (v) => { if (v) add.on_close = v; });
+    const f = div("ac-fs-btns", box);
+    cfgBtn(f, T("fs.create", "Créer le lien"), () => fsSave(s.id), "ok");
+    cfgBtn(f, T("fs.cancel", "Annuler"), () => { delete SRC.fsAdd[s.id]; render(); });
+  }
+  async function fsSave(sid) {
+    const a = SRC.fsAdd[sid];
+    if (!a) return;
+    const r = await fetch(orch("/fader-links/" + encodeURIComponent(sid)), { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target: a.target, player: Number(a.player) || 1, on_close: a.on_close }) }).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (!r || !r.ok) { fsErr(j.error_code || j.error || "generic"); return; }
+    delete SRC.fsAdd[sid]; SRC.links = null; fsLoad();
+  }
+  async function fsRemove(sid) {
+    const r = await fetch(orch("/fader-links/" + encodeURIComponent(sid)), { method: "DELETE" }).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (!r || !r.ok) { fsErr(j.error_code || j.error || "generic"); return; }
+    SRC.links = null; fsLoad();
+  }
+
+  // ── cart panel (top bar) ──
+  const cartList = () => (SRC.prods && SRC.prods.panel) || [];
+  function cartBtnSync() {
+    if (!CRBTN) return;
+    CRBTN.hidden = !cartList().length || !window.MXLPluginUI;
+    if (CRBTN.hidden && SRC.open) cartClose();
+  }
+  function cartCtlsDrop() { SRC.ctls.forEach((c) => { try { c.destroy(); } catch (e) { /* gone */ } }); SRC.ctls = []; }
+  function cartUnmount() {
+    const m = SRC.mounted;
+    SRC.mounted = null;
+    if (m && m.api && typeof m.api.unmount === "function") { try { m.api.unmount(); } catch (e) { /* already gone */ } }
+  }
+  function cartClose() {
+    SRC.seq++; cartUnmount(); cartCtlsDrop(); SRC.open = false;
+    if (CREL) { CREL.innerHTML = ""; CREL.hidden = true; }
+    if (CRBTN) CRBTN.setAttribute("aria-pressed", "false");
+  }
+  // The panel host lives OUTSIDE the view (render() never touches it): the mounted cart keeps its own polling and
+  // state across console renders. Rebuilt only when it opens or the chosen cart changes.
+  async function cartOpen() {
+    const list = cartList(), L = window.MXLPluginUI;
+    if (!list.length || !CREL || !L) return;
+    cartUnmount(); cartCtlsDrop();
+    const seq = ++SRC.seq;
+    SRC.open = true; CRBTN.setAttribute("aria-pressed", "true");
+    const p = list.find((x) => x.vmid === SRC.sel) || list[0];
+    SRC.sel = p.vmid;
+    CREL.innerHTML = ""; CREL.hidden = false;
+    const box = div("ac-cart", CREL), hd = div("ac-cart-head", box);
+    div("ac-scn-title", hd, esc(T("cart.title", "Cartouchier")));
+    if (list.length > 1) {
+      const sel = BC().create("select", div("", hd), { label: T("cart.pick", "Cartouchier affiché"), value: String(p.vmid),
+        options: list.map((x) => ({ value: String(x.vmid), label: x.hostname || x.label })) });
+      sel.on("change", (v) => { if (Number(v) !== SRC.sel) { SRC.sel = Number(v); cartOpen(); } });
+      SRC.ctls.push(sel);
+    } else div("ac-cart-name", hd, esc(p.hostname || p.label));
+    div("ac-top-sp", hd);
+    const x = document.createElement("button");
+    x.type = "button"; x.className = "ac-ib"; x.innerHTML = ICON.close;
+    x.setAttribute("aria-label", T("cart.close", "Fermer le panneau")); x.title = T("cart.close", "Fermer le panneau");
+    x.addEventListener("click", cartClose); hd.appendChild(x);
+    const host = div("ac-cart-body", box);
+    div("ac-scn-note", host, esc(T("cart.loading", "Chargement…")));
+    let html;
+    try { html = await L.load(p.type, p.vmid, p.version); } catch (e) { html = null; }
+    if (seq !== SRC.seq || !alive) return;                     // closed or another cart chosen meanwhile
+    const api = window.MXLPlugins && window.MXLPlugins[p.type];
+    if (html == null || !api || typeof api.mount !== "function") { host.innerHTML = ""; div("ac-scn-note", host, esc(T("cart.no_ui", "Interface du cartouchier indisponible."))); return; }
+    host.innerHTML = html;
+    try { api.mount(host, p.vmid, { toast: TOAST, type: p.type, instance: p, embedded: true }); SRC.mounted = { api }; }
+    catch (e) { host.innerHTML = ""; div("ac-scn-note", host, esc(T("cart.no_ui", "Interface du cartouchier indisponible."))); }
+  }
+  function cartToggle() { if (SRC.open) cartClose(); else cartOpen(); }
+  // Réglages → Cartouchier: carts offered in the panel even when none feeds a port (shared, console.build).
+  function renderCartSettings(host) {
+    const sec = div("ac-mon-sec", host);
+    div("ac-zones-title", sec, esc(T("cart.set_title", "Panneau cartouchier")));
+    div("ac-zones-note", sec, esc(T("cart.set_note", "Le bouton Cartouchier de la barre du haut apparaît dès qu'un cartouchier alimente une prise de la console. Cochez ici ceux à proposer en plus, même s'ils n'alimentent aucune prise.")));
+    const P = SRC.prods;
+    if (!P) { div("ac-zones-note", sec, esc(T("cart.loading", "Chargement…"))); srcLoadProducers(); return; }
+    const cands = P.candidates || [];
+    if (!cands.length) { div("ac-zones-note", sec, esc(T("cart.none", "Aucun cartouchier accessible."))); return; }
+    const feeding = new Set((P.producers || []).map((x) => x.vmid));
+    cands.forEach((p) => {
+      const r = div("ac-mon-row", sec);
+      const on = (P.pinned || []).indexOf(p.instance_uuid) >= 0;
+      const tg = mk("toggle", div("", r), { label: p.hostname || p.label, size: "small", value: on });
+      if (!P.can_pin) tg.setDisabled(true);
+      tg.on("change", (v) => cartPin(p.instance_uuid, v));
+      if (feeding.has(p.vmid)) div("ac-zones-note", r, esc(T("cart.feeding", "alimente une prise : toujours proposé")));
+    });
+    if (!P.can_pin) div("ac-zones-note", sec, esc(T("cart.pin_ro", "Réservé aux personnes qui construisent la console.")));
+  }
+  async function cartPin(uuid, on) {
+    const P = SRC.prods || {};
+    const l = (P.pinned || []).filter((u) => u !== uuid);
+    if (on) l.push(uuid);
+    const r = await fetch(orch("/sources/panel"), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pinned: l }) }).catch(() => null);
+    if (!r || !r.ok) toastErr(T("cart.pin_err", "Choix non enregistré"));
+    await srcLoadProducers();
+    if (alive) render();
+  }
+
   function mount(el, vmid, ctx) {
     EL = el; VMID = vmid; BASE = (ctx && ctx.base) || null; PUBLIC = !!BASE;
     WIN = (ctx && ctx.window) || null;
@@ -7567,6 +7853,7 @@
     el.classList.add("ac-mounted");
     ME = { restricted: false, zones: [] }; ZUI.open = false; ZUI.grants = null; LBL.names = null;
     SCN.open = false; SCN.data = null; SCN.form = null; SCN.edit = null; SCN.report = null; SCN.sig = "";
+    SRC.open = false; SRC.sel = null; CRBTN = null; CREL = null;      // SOURCES / CART PANEL
     showsReset();                                   // SHOWS
     TM.open = null; TM.report = null; TM.clip = undefined; TM.lists = {};       // TOOL MEMORIES / CLIPBOARD
     shell();
@@ -7589,6 +7876,7 @@
       const id = activeLayout().id; if (id !== lastLayId) { lastLayId = id; render(); } }, 300);
   }
   function unmount() {
+    cartClose(); srcStop();                         // the mounted cart UI goes with the console
     alive = false;
     window.removeEventListener("resize", onResize);
     fwClose();

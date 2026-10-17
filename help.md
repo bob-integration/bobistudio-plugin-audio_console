@@ -125,6 +125,14 @@ ordered processing chains), applied live without cutting existing outputs.
 - Control: `/set` (hot parameter), `/mute`, `/structure/validate` then `/structure/apply` (versioned).
 - The DSP kernel is a compiled C library shipped with the plugin. If it cannot load (for instance a
   CPU without AVX2) the console refuses to start and says why on port 8080.
+- Strip sources: a strip fed by a producer that publishes the status of its flows (the cart machine today)
+  shows, in the "Source playing" row, the title, the remaining time to the tenth (alert colour under the
+  producer's threshold) and intro / outro with their own countdown. Nothing on the public page.
+- Fader start: strip card (Strips and buses) → "Link to a player…": producer, player, and on close stop /
+  pause / nothing. The link is a project trigger (trigger rights: editor); FS badge on the strip; removed
+  from the same place.
+- Cart panel: top-bar button, present as soon as a cart feeds a port (or is chosen in Settings → Cart
+  machine). It mounts the cart machine's own interface.
 
 Macros: actions *mute* and *unmute* by strip or bus id. Per-parameter macros arrive with the
 orchestrator work (lot 2.5).
