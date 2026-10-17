@@ -443,6 +443,7 @@
   "plugin.audio_console.verr.duplicate_id": "identifiant « {0} » déjà utilisé",
   "plugin.audio_console.verr.element_not_allowed": "« {0} » n'a pas sa place dans cette chaîne",
   "plugin.audio_console.verr.expose_not_allowed": "seuls un master ou l'écoute ont leur propre flux",
+  "plugin.audio_console.verr.external_loop": "boucle : cette sortie revient sur elle-même par une prise de la console ({0}), le signal tournerait sans fin",
   "plugin.audio_console.verr.gen_not_allowed": "« {0} » ne porte pas de générateur",
   "plugin.audio_console.verr.input_src_unknown": "prise « {0} » inconnue",
   "plugin.audio_console.verr.listen_fallback_kind": "le repli de l'écoute est un master, un groupe, un aux, une matrice ou une source externe",

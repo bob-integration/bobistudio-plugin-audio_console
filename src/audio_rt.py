@@ -798,5 +798,4 @@ class CRuntime:
         return self.lib.audio_rt_pacer_flush(self.rt, int(now_ns))
 
 
-def out_flow_name(hostname, oid):
-    return "%s_%s" % (hostname, oid.replace("/", "_"))
+out_flow_name = engine.cm.out_flow_name          # une seule définition : console_model

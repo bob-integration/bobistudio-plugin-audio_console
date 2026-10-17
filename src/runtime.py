@@ -199,10 +199,7 @@ def _rss_mb():
 SceneError = scn.SceneError
 
 
-def out_flow_name(hostname, oid):
-    """Nom de flux d'une sortie : `{hostname}_{id}` (l'UUID du flux en est dérivé : un id stable
-    donne un flux stable). Ids composés (« s_x/d_y ») : `/` devient `_`."""
-    return "%s_%s" % (hostname, oid.replace("/", "_"))
+out_flow_name = cm.out_flow_name          # nom de flux d'une sortie (le modèle en a besoin : boucles externes)
 
 
 def _shallow(item):
@@ -314,6 +311,10 @@ class Console:
                            "taken_over": 0}
         self.plan = engine.compile_plan(doc, lib, dsp, fast=fast, executor=executor)
         self._installed(self.plan)
+        # Document de démarrage (persisté par l'orchestrateur, console éteinte) : une boucle externe n'empêche pas
+        # la console de démarrer (tout couper pour un câble serait pire) mais elle est DITE.
+        for err in cm.external_loops(self.plan.doc, cm.own_flows(self.plan.doc, hostname)):
+            self.log("WARNING external loop at start: %s (%s)" % (" -> ".join(err["cycle"]), err["path"]))
 
     # ------------------------------------------------------------------ plan en service
     def _latest(self):
@@ -908,6 +909,12 @@ class Console:
                             "after_ms": round(n["latency_ms"], 3)})
         return out, new
 
+    def _check(self, d):
+        """Validation de structure : règles du modèle, puis boucles EXTERNES (une sortie de cette console qui
+        revient sur l'une de ses prises et se retrouve dans son propre flux) — seul le runtime connaît le
+        hostname, donc les noms des flux publiés."""
+        return cm.validate(d, self.lib) or cm.external_loops(d, cm.own_flows(d, self.hostname))
+
     def validate(self, doc, base_version=None):
         """Validation à blanc. {ok:true, doc:canonique(version=base+1), latency, latency_jump} ou
         {ok:false, errors:[{code,path,message}]}. Compile pour de bon (sans rien mettre en service)
@@ -924,7 +931,7 @@ class Console:
             d = cm.canonicalize(self._with_live_scenes(doc), self.lib)
         except (TypeError, AttributeError, KeyError) as e:
             return {"ok": False, "errors": [{"code": "bad_document", "path": "", "message": str(e)}]}
-        errs = cm.validate(d, self.lib)
+        errs = self._check(d)
         if errs:
             return {"ok": False, "errors": errs}
         d["version"] = cur + 1
@@ -957,7 +964,7 @@ class Console:
             except (TypeError, AttributeError, KeyError) as e:
                 return {"ok": False, "error": "invalid", "errors": [
                     {"code": "bad_document", "path": "", "message": str(e)}]}
-            errs = cm.validate(d, self.lib)
+            errs = self._check(d)
             if errs:
                 return {"ok": False, "error": "invalid", "errors": errs}
             d["version"] = cur + 1

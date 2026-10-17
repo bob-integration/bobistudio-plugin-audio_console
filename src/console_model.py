@@ -560,8 +560,9 @@ def validate(doc, library):
     bad_afv, afv_not_allowed, afv_no_fader, bad_afv_source, afv_source_duplicate
     (poids `automix_weight` : bad_param_type / param_out_of_range).
     (entrée B : mêmes codes que l'entrée A, chemin `.input_b` ; input_active : bad_enum)
-    La topologie est acyclique par construction (étages fixes) : seules les règles de genre
-    sont imposées, il n'y a pas de détection de cycle."""
+    La topologie INTERNE est acyclique par construction (étages fixes) : seules les règles de genre
+    sont imposées. Une boucle EXTERNE (une sortie publiée recâblée sur une prise de la même console)
+    échappe au document seul : cf. external_loops (code external_loop), appelée par le runtime."""
     errs = []
     if not isinstance(doc, dict) or not isinstance(doc.get("strips", []), list) \
             or not isinstance(doc.get("buses", []), list) or not isinstance(doc.get("zones", []), list):
@@ -918,6 +919,203 @@ def validate(doc, library):
         for m, mem in enumerate(z.get("members", [])):
             if mem not in known:
                 _err(errs, "zone_member_unknown", "%s.members.%d" % (p, m), "membre %r inconnu", mem)
+    return errs
+
+
+# ───────────────────────── boucle externe (2026-10-17) ─────────────────────────
+# `validate` ne voit que le document : les règles de genre rendent toute boucle INTERNE impossible. Une sortie
+# publiée (flux `{hostname}_{id}`) peut pourtant revenir sur une prise de la MÊME console par la page Câbles :
+# le document ne connaît pas les noms de ses propres flux, c'est l'appelant (runtime, orchestrateur) qui les donne.
+# Renvoyer une sortie sur sa propre entrée n'est PAS toujours une boucle (aux → tranche de retour qui va au master
+# sans revenir dans cet aux : légitime). Il y a boucle seulement si le signal de la prise revient, à travers le
+# routage, au flux qui l'alimente — directement ou par plusieurs allers-retours.
+# Arêtes (prudentes) : prise → tranche (entrée A, entrée B, retour d'insert) ; tranche → bus par un départ EN
+# MARCHE (`on` faux = pas de chemin ; le niveau ne compte pas : −∞ en marche est un chemin ; un miroir suit la
+# marche du départ suivi) ; tranche → sortie directe / envoi d'insert ; tranche T → N-1 de S (T ≠ S, départ en
+# marche vers ce bus N-1) ; groupe → master (route_to) ; bus → matrice (source en marche) ; tout ce qui peut passer
+# en PFL → bus d'écoute (le PFL est un geste MOMENTANÉ que la validation ne revoit jamais : compté comme possible),
+# repli et sources externes → écoute ; ordre (talkback, momentané lui aussi) → toutes les sorties N-1 ;
+# signal → sortie par le patch ; sortie ou bus exposé → son flux. Un key (sidechain) ne transporte pas d'audio.
+
+def out_flow_name(hostname, oid):
+    """Nom de flux d'une sortie : `{hostname}_{id}` (l'UUID du flux en est dérivé : un id stable
+    donne un flux stable). Ids composés (« s_x/d_y ») : `/` devient `_`. Même gabarit que le manifeste
+    (wiring.produces : "{hostname}_{key_flat}")."""
+    return "%s_%s" % (hostname, oid.replace("/", "_"))
+
+
+def own_flows(doc, hostname):
+    """{id de sortie ou de bus exposé: nom de flux} — les flux que cette console PUBLIE. Vide sans hostname."""
+    if not hostname or not isinstance(doc, dict):
+        return {}
+    out = {}
+    for o in doc.get("outputs") or []:
+        if isinstance(o, dict) and isinstance(o.get("id"), str):
+            out[o["id"]] = out_flow_name(hostname, o["id"])
+    for b in doc.get("buses") or []:
+        if isinstance(b, dict) and b.get("expose") and isinstance(b.get("id"), str):
+            out[b["id"]] = out_flow_name(hostname, b["id"])
+    return out
+
+
+FLOW_NODE = "\0flow:"                     # préfixe des nœuds « flux » du graphe (jamais un id du document)
+
+
+def signal_graph(doc):
+    """{nœud: set(nœuds suivants)} — le chemin du signal dans la console, des prises (et des flux lus sans
+    prise, nœud FLOW_NODE + nom) jusqu'aux sorties. Arêtes : cf. le commentaire de section."""
+    g = {}
+
+    def edge(a, b):
+        if a and b:
+            g.setdefault(a, set()).add(b)
+    strips = [s for s in doc.get("strips") or [] if isinstance(s, dict) and isinstance(s.get("id"), str)]
+    buses = {b["id"]: b for b in doc.get("buses") or [] if isinstance(b, dict) and isinstance(b.get("id"), str)}
+    ports = {i["id"]: i for i in doc.get("inputs") or [] if isinstance(i, dict) and isinstance(i.get("id"), str)}
+    for pid, p in ports.items():
+        if isinstance(p.get("flow"), str) and p["flow"]:
+            edge(FLOW_NODE + p["flow"], pid)
+
+    def feed(inp, node):
+        """Entrée lue sur une prise (`src`), sinon directement sur un flux (document d'avant les prises)."""
+        if not isinstance(inp, dict) or inp.get("kind", "flow") != "flow":
+            return
+        if inp.get("src") in ports:
+            edge(inp["src"], node)
+        elif isinstance(inp.get("flow"), str) and inp["flow"]:
+            edge(FLOW_NODE + inp["flow"], node)
+
+    def running(s, x):
+        if x.get("mirror") is not None:                 # miroir : marche / arrêt du départ suivi
+            ref = next((y for y in s.get("sends") or [] if isinstance(y, dict) and y.get("id") == x["mirror"]), None)
+            return ref is not None and ref.get("on", True) is not False
+        return x.get("on", True) is not False
+    mm_feeders = {}                                     # bus N-1 -> tranches qui y envoient (départ en marche)
+    for s in strips:
+        sid = s["id"]
+        feed(s.get("input"), sid)
+        feed(s.get("input_b"), sid)
+        for e in strip_inserts(s):
+            feed(e.get("return"), sid)
+            edge(sid, "%s/%s" % (sid, e.get("id")))
+        for x in s.get("sends") or []:
+            if not isinstance(x, dict) or x.get("bus") not in buses or not running(s, x):
+                continue
+            if buses[x["bus"]].get("kind") == "mixminus":
+                mm_feeders.setdefault(x["bus"], set()).add(sid)
+            else:
+                edge(sid, x["bus"])
+        for d in s.get("direct_outs") or []:
+            if isinstance(d, dict):
+                edge(sid, "%s/%s" % (sid, d.get("id")))
+    tb = doc.get("talkback") if isinstance(doc.get("talkback"), dict) else None
+    if tb:
+        feed(tb.get("input"), "talkback")
+    for s in strips:
+        mo = s.get("mixminus_out")
+        if isinstance(mo, dict) and mo.get("bus") in buses:
+            node = "%s/mixminus_out" % s["id"]
+            for t in mm_feeders.get(mo["bus"], ()):
+                if t != s["id"]:                        # le N-1 retire la contribution de la tranche elle-même
+                    edge(t, node)
+            if tb:
+                edge("talkback", node)
+    for bid, b in buses.items():
+        kind = b.get("kind")
+        if kind == "group":
+            for t in b.get("route_to") or []:
+                edge(bid, t)
+        elif kind == "matrix":
+            for x in b.get("sources") or []:
+                if isinstance(x, dict) and x.get("bus") in buses and x.get("on", True) is not False:
+                    edge(x["bus"], bid)
+        elif kind == LISTEN:
+            for s in strips:
+                edge(s["id"], bid)
+            for o in buses.values():
+                if o.get("kind") in PFL_KINDS:
+                    edge(o["id"], bid)
+            if b.get("fallback") in buses:
+                edge(b["fallback"], bid)
+            for x in b.get("externals") or []:
+                if isinstance(x, dict):
+                    feed(x.get("input"), bid)
+    for o in doc.get("outputs") or []:
+        if isinstance(o, dict) and isinstance(o.get("id"), str):
+            for x in o.get("patch") or []:
+                if isinstance(x, dict) and isinstance(x.get("src"), str):
+                    edge(x["src"], o["id"])
+    return g
+
+
+def _node_label(doc, node):
+    """Libellé d'un nœud du graphe pour le message (libellé de l'exploitant, sinon l'id)."""
+    def name(o, fallback):
+        return (o.get("label") or o.get("id") or fallback) if isinstance(o, dict) else fallback
+    by_id = {}
+    for coll in ("strips", "buses", "inputs", "outputs"):
+        for o in doc.get(coll) or []:
+            if isinstance(o, dict) and isinstance(o.get("id"), str):
+                by_id[o["id"]] = o
+    if node in by_id:
+        return name(by_id[node], node)
+    if "/" in node:
+        sid, sub = node.split("/", 1)
+        s = by_id.get(sid, {})
+        if sub == "mixminus_out":
+            return "%s · %s" % (name(s, sid), name(by_id.get((s.get("mixminus_out") or {}).get("bus")), "N-1"))
+        sub_o = next((d for d in list(s.get("direct_outs") or []) + strip_inserts(s)
+                      if isinstance(d, dict) and d.get("id") == sub), None)
+        return "%s · %s" % (name(s, sid), name(sub_o, sub))
+    return node
+
+
+def _shortest_cycle(g, start):
+    """Plus court chemin de `start` à lui-même (largeur d'abord), [start, …, start] ; None sans cycle."""
+    prev, todo = {start: None}, [start]
+    while todo:
+        nxt = []
+        for n in todo:
+            for m in sorted(g.get(n, ())):
+                if m == start:
+                    path = [n]
+                    while prev[path[-1]] is not None:
+                        path.append(prev[path[-1]])
+                    return path[::-1] + [start]
+                if m not in prev:
+                    prev[m] = n
+                    nxt.append(m)
+        todo = nxt
+    return None
+
+
+def external_loops(doc, own):
+    """Boucles EXTERNES. `own` = {id de sortie ou de bus exposé: nom du flux publié} (cf. own_flows). Une erreur
+    `external_loop` par cycle : {code, path, message, params: [cycle en libellés], cycle: [ids]} — le cycle part
+    de la sortie, passe par la prise (ou l'entrée) qui relit son flux et revient à elle. Liste vide : aucune
+    boucle. Fonction pure ; `own` vide (hostname inconnu, document sans sortie) : rien n'est cherché."""
+    if not isinstance(doc, dict) or not own:
+        return []
+    g = signal_graph(doc)
+    for oid, fname in own.items():                      # sortie -> son flux publié
+        g.setdefault(oid, set()).add(FLOW_NODE + fname)
+    where = {}
+    for coll in ("outputs", "buses"):
+        for k, o in enumerate(doc.get(coll) or []):
+            if isinstance(o, dict) and isinstance(o.get("id"), str):
+                where.setdefault(o["id"], "%s.%d" % (coll, k))
+    errs, seen = [], set()
+    for oid in own:
+        cyc = _shortest_cycle(g, oid)
+        if cyc is None:
+            continue
+        ids = [x for x in cyc if not x.startswith(FLOW_NODE)]
+        if frozenset(ids) in seen:                      # le même cycle, vu depuis une autre de ses sorties
+            continue
+        seen.add(frozenset(ids))
+        _err(errs, "external_loop", where.get(oid, ""), "la sortie revient sur elle-même : %s",
+             " → ".join(_node_label(doc, x) for x in ids))
+        errs[-1]["cycle"] = ids
     return errs
 
 

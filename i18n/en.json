@@ -444,6 +444,7 @@
   "plugin.audio_console.verr.duplicate_id": "id « {0} » already used",
   "plugin.audio_console.verr.element_not_allowed": "« {0} » does not belong in this chain",
   "plugin.audio_console.verr.expose_not_allowed": "only a master or the listen bus have their own flow",
+  "plugin.audio_console.verr.external_loop": "loop: this output comes back to itself through one of the console inputs ({0}), the signal would circulate endlessly",
   "plugin.audio_console.verr.gen_not_allowed": "« {0} » has no generator",
   "plugin.audio_console.verr.input_src_unknown": "unknown input port « {0} »",
   "plugin.audio_console.verr.listen_fallback_kind": "the listen fallback is a master, group, aux, matrix or external source",
