@@ -841,8 +841,16 @@
       else rows.push(r);
     });
     if (CONS.on && canBuild()) {            // construction: rows to add an aux row, a direct out, a mix-minus
-      const fi = rows.findIndex((r) => r.k === "fader"), extra = [{ k: "c_aux" }, { k: "c_do" }, { k: "c_nm" }];
-      rows.splice(fi >= 0 ? fi : rows.length, 0, ...extra);
+      // à leur place dans l'ordre du signal (2026-10-17) : « + Aux » JUSTE SOUS les départs aux ; N-1 et sorties
+      // directes après l'ordre (ou, sans rangée d'ordre, après « + Aux »). Sans départ aux affiché : avant le premier
+      // élément d'aval (pan, affectations, mute, PFL, fader).
+      const DOWN = ["pan", "assign", "mute", "pfl", "fader", "num"];
+      const lastSend = rows.map((r) => r.k).lastIndexOf("send");
+      const firstDown = rows.findIndex((r) => DOWN.indexOf(r.k) >= 0);
+      const ai = lastSend >= 0 ? lastSend + 1 : (firstDown >= 0 ? firstDown : rows.length);
+      rows.splice(ai, 0, { k: "c_aux" });
+      const ti = rows.findIndex((r) => r.k === "talk");
+      rows.splice(ti >= 0 && ti > ai ? ti + 1 : ai + 1, 0, { k: "c_nm" }, { k: "c_do" });
     } else if (CONS.on) CONS.on = false;
     // dispositions, sélection multiple et construction : dans la barre du haut (maquette B) ; l'écoute et l'ordre
     // ne prennent plus de bandeau ici (bouton casque + panneau Monitoring)
@@ -1047,9 +1055,11 @@
   const LAY = { mine: [], shared: [], canShare: false, loaded: false, edit: null };
   const BUILTIN_LAYOUTS = [
     { id: "std", builtin: true, width: "normal", auto_min: null, auto_max: null, rows: [
-      { k: "name" }, { k: "trim" }, { k: "hpf" }, { k: "eq", items: [{ el: "on" }] },
+      // ORDRE DU SIGNAL, de haut en bas (2026-10-17) : source (générateur), trim, filtre, EQ, dynamique, départs aux,
+      // ordre, pan, affectations, mute / PFL, puis le fader — la tranche se lit comme le signal la traverse
+      { k: "name" }, { k: "gen" }, { k: "trim" }, { k: "hpf" }, { k: "eq", items: [{ el: "on" }] },
       { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "gate.on" }, { el: "gate.gr" }] },
-      { k: "assign" }, { k: "auxes" }, { k: "pan" }, { k: "mute" }, { k: "pfl" }, { k: "talk" }, { k: "gen" }, { k: "fader" }, { k: "num" }] },
+      { k: "auxes" }, { k: "talk" }, { k: "pan" }, { k: "assign" }, { k: "mute" }, { k: "pfl" }, { k: "fader" }, { k: "num" }] },
     { id: "stage", builtin: true, width: "normal", auto_min: null, auto_max: null, rows: [
       { k: "name" }, { k: "input" },
       { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "comp.threshold", form: "knob" }] },
