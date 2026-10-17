@@ -1110,14 +1110,23 @@
     Object.keys(byKind).forEach((k) => {
       div("ac-asg-k " + KIND_CLS[k], host, esc(KT[k] || busKindLabel(k).toUpperCase()));
       const g = div("ac-asg-grid", host);
-      byKind[k].forEach((t) => {
-        const dis = !t.path && !canBuild();
+      byKind[k].forEach((t0) => {
+        // The target is RE-READ from the live document (render, every sync, every click): the one captured at
+        // render went stale after the first change — the button kept its colour until a page reload (iPad,
+        // 2026-10-17), and a second press re-sent the same value.
+        const live = () => {
+          const fo = ((it.t === "strip" ? DOC.strips : DOC.buses) || []).find((x) => x.id === it.o.id);
+          return (fo && assignTargets({ t: it.t, o: fo }).find((x) => x.bus.id === t0.bus.id)) || t0;
+        };
         const btn = document.createElement("button");
-        btn.type = "button"; btn.className = "ac-asg-btn " + KIND_CLS[k] + (t.on ? " on" : "");
-        btn.textContent = t.bus.short || t.bus.label || t.bus.id;
-        btn.setAttribute("aria-pressed", t.on ? "true" : "false");
-        btn.disabled = PUBLIC || CURDIS || dis;
-        btn.addEventListener("click", () => { assignSet(it, t, !t.on); if (after) after(); });
+        btn.type = "button"; btn.textContent = t0.bus.short || t0.bus.label || t0.bus.id;
+        const paint = () => { const t = live();
+          btn.className = "ac-asg-btn " + KIND_CLS[k] + (t.on ? " on" : "");
+          btn.setAttribute("aria-pressed", t.on ? "true" : "false");
+          btn.disabled = PUBLIC || CURDIS || (!t.path && !canBuild()); };
+        paint();
+        SYNC.push(paint);
+        btn.addEventListener("click", () => { const t = live(); assignSet(it, t, !t.on); paint(); if (after) after(); });
         g.appendChild(btn);
       });
     });
