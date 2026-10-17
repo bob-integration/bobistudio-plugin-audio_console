@@ -63,6 +63,7 @@ HIST_COARSE_N = 600
 CLIP_KEEP_S = 86400        # journal des saturations : 24 h glissantes (décision de l'exploitant, 2026-10-17)
 CLIP_GAP_MS = 1000         # une saturation reprise moins d'une seconde après la précédente = le MÊME événement
 CLIP_MAX = 20000           # garde-fou mémoire / disque
+VOICE_DIR = "/var/lib/bobi/voices"       # clips d'identification vocale (2026-10-17) : retrouvés au redémarrage
 CLIP_FILE = "/var/lib/bobi/clips.json"   # volume d'état du conteneur (manifeste : state_volume) ; absent = mémoire seule
 
 
@@ -243,7 +244,7 @@ def diff_docs(old, new):
 
 class Console:
     def __init__(self, io, dsp, lib, doc, hostname, kernel=None, fast=None, log=print, executor="c",
-                 audio_thread="python"):
+                 audio_thread="python", voice_dir=VOICE_DIR):
         self.io, self.dsp, self.lib, self.hostname = io, dsp, lib, hostname
         # fil audio : "python" (boucle ci-dessous) ou "c" (tools/audio_rt.c) ; choisi par select_audio_thread()
         self.athread = {"requested": "c" if audio_thread == "c" else "python", "active": "python",
@@ -268,6 +269,8 @@ class Console:
         self.listen_hubs = {}                      # /listen.pcm?bus= : sortie d'un bus d'écoute vers le navigateur
         self.voices = {}                           # id du nœud -> {key, clip, pos} : identification vocale
         self.voice_lock = threading.Lock()
+        self.voice_dir = voice_dir
+        self._voices_load()
         self.hubs_lock = threading.Lock()
         self.talk_jb = mxl_io.TalkJitter()         # /talk.pcm : micro du navigateur (ordre « web »)
         self.margin = lib["console"]["read_margin_samples"]
@@ -346,11 +349,67 @@ class Console:
                 self.voices.pop(nid, None)
                 if self._crt is not None:
                     self._crt.set_voice(nid, key, None)
+                self._voice_save(nid, key, None)
                 return
             clip = np.concatenate([np.asarray(pcm, np.float32), np.zeros(FS, np.float32)])
             self.voices[nid] = {"key": key, "clip": clip, "pos": 0}
             if self._crt is not None:                        # fil C : le clip est déposé au C (rt_voice, accusé)
                 self._crt.set_voice(nid, key, clip)
+        self._voice_save(nid, key, pcm)
+
+    # Les clips vivaient en mémoire seulement : une console redémarrée (redéploiement, relance par la surveillance)
+    # gardait le signal « voix » mais n'avait plus rien à jouer — la tranche devenait muette tant qu'aucune page ne
+    # renvoyait le clip. Ils sont désormais écrits sur le volume d'état (state_volume) et relus au démarrage.
+    # Sans volume (dossier non inscriptible) : mémoire seule, comme avant.
+    def _voice_paths(self, nid):
+        safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in str(nid))
+        return os.path.join(self.voice_dir, safe + ".f32"), os.path.join(self.voice_dir, safe + ".json")
+
+    def _voice_save(self, nid, key, pcm):
+        # le dossier PARENT est le volume d'état : sans lui (hors conteneur, tests), on ne crée rien
+        if not self.voice_dir or not os.path.isdir(os.path.dirname(os.path.abspath(self.voice_dir))):
+            return
+        fpcm, fmeta = self._voice_paths(nid)
+        try:
+            if pcm is None or not len(pcm):
+                for f in (fpcm, fmeta):
+                    if os.path.exists(f):
+                        os.remove(f)
+                return
+            import numpy as np
+            os.makedirs(self.voice_dir, exist_ok=True)
+            for f, data in ((fpcm, np.asarray(pcm, "<f4").tobytes()),
+                            (fmeta, json.dumps({"node": nid, "key": key}).encode())):
+                tmp = f + ".part"
+                with open(tmp, "wb") as fh:
+                    fh.write(data)
+                os.replace(tmp, f)
+        except OSError as e:
+            self.log("audio_console: voice clip for %s not saved (%s)" % (nid, e))
+
+    def _voices_load(self):
+        if not self.voice_dir or not os.path.isdir(self.voice_dir):
+            return
+        import numpy as np
+        n = 0
+        for name in sorted(os.listdir(self.voice_dir)):
+            if not name.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(self.voice_dir, name)) as fh:
+                    meta = json.load(fh)
+                with open(os.path.join(self.voice_dir, name[:-5] + ".f32"), "rb") as fh:
+                    raw = fh.read()
+                if not raw or len(raw) % 4:
+                    continue
+                pcm = np.frombuffer(raw, "<f4")
+                self.voices[str(meta["node"])] = {"key": meta.get("key", ""), "pos": 0,
+                                                  "clip": np.concatenate([pcm.astype(np.float32), np.zeros(FS, np.float32)])}
+                n += 1
+            except (OSError, ValueError, KeyError) as e:
+                self.log("audio_console: voice clip %s unreadable (%s)" % (name, e))
+        if n:
+            self.log("audio_console: %d voice clip(s) restored from %s" % (n, self.voice_dir))
 
     def voices_state(self):
         with self.voice_lock:
