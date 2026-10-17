@@ -398,16 +398,32 @@
     SYNC.push(() => { if (!writing(path)) inst.set(!!getAt(DOC, path)); });
     return inst;
   }
-  function addMonitor() {
-    editStructure((nd) => {
+  async function addMonitor() {
+    let made = null;
+    await editStructure((nd) => {
       const ls = nd.buses.filter((b) => b.kind === "listen"), base = ls[0] || {};
       const id = freshId("b", idsOf(nd));
       const label = ME.user ? fmt(T("mon.mine_of", "Monitoring {u}"), { u: ME.user }) : fmt(T("mon.n", "Monitoring {n}"), { n: ls.length + 1 });
       nd.buses.push({ id, kind: "listen", label, short: "", width: base.width || 2, chain: [], fallback: base.fallback || "",
         output: true, compensation: "minimal", solo: {}, mode: base.mode || "pfl" });
-      MYMON = id;
+      MYMON = id; made = id;
       try { localStorage.setItem(monKey(), id); } catch (e) { /* private window */ }
     });
+    // le monitoring qu'on se crée est À SOI (2026-10-17) : le serveur l'attribue aussitôt à son créateur
+    if (made && DOC && (DOC.buses || []).some((b) => b.id === made)) monClaim(made);
+  }
+  function monClaim(id) {
+    const u = orch("/monitor/claim");
+    if (!u) return;
+    fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bus: id }) })
+      .then((r) => r.json().then((j) => ({ r, j })))
+      .then(({ r, j }) => {
+        if (!r.ok) throw new Error(j.error_code || ("http_" + r.status));
+        ME.monitor = j.monitor;
+        if (LST.on) { listenStop(); listenStart(); }
+        render();
+      })
+      .catch((e) => toastErr(T("mon.err_" + (e && e.message), T("mon.err_claim", "Monitoring créé, mais pas attribué par le serveur"))));
   }
 
   // ─── Document helpers ──────────────────────────────────────────────────────────────────────

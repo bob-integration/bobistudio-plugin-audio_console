@@ -359,6 +359,7 @@
   "plugin.audio_console.mon.which": "Monitoring",
   "plugin.audio_console.mon.default": "par défaut",
   "plugin.audio_console.mon.create_mine": "Créer le mien",
+  "plugin.audio_console.mon.err_claim": "Monitoring créé, mais pas attribué par le serveur",
   "plugin.audio_console.mon.remove": "Supprimer ce monitoring",
   "plugin.audio_console.mon.mine_of": "Monitoring {u}",
   "plugin.audio_console.mon.n": "Monitoring {n}",
