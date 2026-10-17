@@ -449,57 +449,104 @@
   }
 
   // ═══ Shell ════════════════════════════════════════════════════════════════════════════════════
+  // Barre du haut sur UNE ligne (maquette B retenue le 2026-10-17) : vues en icônes, outils de la vue, état en
+  // texte court, bascules Zones / Monitoring / Écoute en boutons-icônes de 44 px. Icônes en SVG au trait,
+  // couleur du texte (currentColor) : le thème décide, aucune couleur ici.
+  const ICON = (() => {
+    const sv = (w, body) => '<svg width="' + w + '" height="' + w + '" viewBox="0 0 20 20" aria-hidden="true" focusable="false">' + body + "</svg>";
+    const st = 'fill="none" stroke="currentColor" stroke-width="1.6"';
+    return {
+      console: sv(20, '<path d="M4 3v14M10 3v14M16 3v14" ' + st + '/><rect x="2" y="11" width="4" height="3" rx="1" fill="currentColor"/><rect x="8" y="6" width="4" height="3" rx="1" fill="currentColor"/><rect x="14" y="9" width="4" height="3" rx="1" fill="currentColor"/>'),
+      detail: sv(20, '<rect x="3" y="3" width="14" height="14" rx="2" ' + st + '/><path d="M6 13c2-6 4 2 8-6" ' + st + '/>'),
+      chain: sv(20, '<rect x="1.5" y="7" width="4.5" height="6" rx="1" ' + st + '/><rect x="7.75" y="7" width="4.5" height="6" rx="1" ' + st + '/><rect x="14" y="7" width="4.5" height="6" rx="1" ' + st + '/>'),
+      synoptic: sv(20, '<circle cx="4" cy="5" r="2" ' + st + '/><circle cx="4" cy="15" r="2" ' + st + '/><circle cx="16" cy="10" r="2" ' + st + '/><path d="M6 5c5 0 5 5 8 5M6 15c5 0 5-5 8-5" ' + st + '/>'),
+      config: sv(20, '<path d="M3 6h14M3 14h14" ' + st + '/><circle cx="8" cy="6" r="2.2" fill="var(--bg, transparent)" stroke="currentColor" stroke-width="1.6"/><circle cx="13" cy="14" r="2.2" fill="var(--bg, transparent)" stroke="currentColor" stroke-width="1.6"/>'),
+      zones: sv(20, '<rect x="2.5" y="2.5" width="6" height="6" rx="1.2" ' + st + '/><rect x="11.5" y="2.5" width="6" height="6" rx="1.2" ' + st + '/><rect x="2.5" y="11.5" width="6" height="6" rx="1.2" ' + st + '/><rect x="11.5" y="11.5" width="6" height="6" rx="1.2" ' + st + '/>'),
+      monitor: sv(20, '<path d="M4 11a6 6 0 0 1 12 0" ' + st + '/><path d="M10 11 13 7" ' + st + '/><path d="M3 15h14" ' + st + '/>'),
+      listen: sv(22, '<path d="M3.5 12v-1.5a6.5 6.5 0 0 1 13 0V12" ' + st + '/><rect x="2.5" y="11.2" width="3.6" height="5.6" rx="1.4" fill="currentColor"/><rect x="13.9" y="11.2" width="3.6" height="5.6" rx="1.4" fill="currentColor"/>'),
+      multi: sv(18, '<rect x="2.5" y="2.5" width="6" height="6" rx="1.2" ' + st + '/><rect x="11.5" y="2.5" width="6" height="6" rx="1.2" fill="currentColor"/><rect x="2.5" y="11.5" width="6" height="6" rx="1.2" fill="currentColor"/><rect x="11.5" y="11.5" width="6" height="6" rx="1.2" ' + st + '/>'),
+      build: sv(18, '<path d="M3.5 16.5 13 7M11 4.5l4.5 4.5-2.3 2.3-4.5-4.5z" ' + st + '/>'),
+      chev: '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
+    };
+  })();
+  // Bouton-icône de 44 px. `pressed` : bascule (aria-pressed), sinon simple bouton.
+  function iconBtn(parent, icon, label, onClick, pressed) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-ib"; b.innerHTML = ICON[icon] || "";
+    b.setAttribute("aria-label", label); b.title = label;
+    if (pressed !== undefined) b.setAttribute("aria-pressed", pressed ? "true" : "false");
+    if (onClick) b.addEventListener("click", onClick);
+    parent.appendChild(b);
+    return b;
+  }
+  const VIEWS = () => [
+    { value: "console", label: T("view.console", "Console") },
+    { value: "detail", label: T("view.detail", "Vue détaillée") },
+    { value: "chain", label: T("view.chain", "Ordre du signal") },
+    { value: "synoptic", label: T("view.synoptic", "Synoptique") }].concat(PUBLIC ? [] : [
+    { value: "config", label: T("view.config", "Configuration") }]);
   let ELV = null;   // view host
   function shell() {
     EL.innerHTML = "";
     const root = div("ac-root", EL);
     const top = div("ac-top", root);
-    const views = div("ac-views", top);
-    const stat = div("ac-stat", top);
-    stat.innerHTML = '<span class="ac-conn" id="ac-conn"></span><span class="ac-ver" id="ac-ver"></span>' +
-      '<span class="ac-read" id="ac-r-cpu"></span><span class="ac-read" id="ac-r-late"></span><span class="ac-read" id="ac-r-d"></span>';
     const nt = div("ac-notice", root); nt.id = "ac-notice"; nt.hidden = true;
     ELV = div("ac-view", root);
     ELV.id = "ac-view";
-    // The view switch, outside the per-render registry (it survives a re-render).
-    if (WIN) { root.classList.add("ac-root--win"); shell.sw = null; shell.zb = null; ZEL = div("ac-zhost", root); ZEL.hidden = true; MEL = div("ac-zhost", root); MEL.hidden = true;
-      root.insertBefore(ZEL, ELV); root.insertBefore(MEL, ELV); shellStat(); return; }
-    const sw = BC().create("buttons", div("ac-vsw", views), { options: [
-      { value: "console", label: T("view.console", "Console") },
-      { value: "detail", label: T("view.detail", "Vue détaillée") },
-      { value: "chain", label: T("view.chain", "Ordre du signal") },
-      { value: "synoptic", label: T("view.synoptic", "Synoptique") }].concat(PUBLIC ? [] : [
-      { value: "config", label: T("view.config", "Configuration") }]), value: VIEW });
-    sw.on("change", (v) => { if (v) setView(v); });
-    shell.sw = sw;
-    if (!PUBLIC) {
-      const zb = BC().create("toggle", div("ac-zbtn", views), { label: T("zones", "Zones"), value: ZUI.open });
-      zb.on("change", (v) => { ZUI.open = !!v; if (ZUI.open) loadZoneData().then(render); else render(); });
-      shell.zb = zb;
+    shell.tools = null; shell.seg = null; shell.lstSync = null;
+    if (WIN) {
+      const stat = div("ac-stat", top);
+      stat.innerHTML = '<span class="ac-conn" id="ac-conn"></span><span class="ac-ver" id="ac-ver"></span><span class="ac-st-txt" id="ac-st-txt"></span>';
+      root.classList.add("ac-root--win"); ZEL = div("ac-zhost", root); ZEL.hidden = true; MEL = div("ac-zhost", root); MEL.hidden = true;
+      root.insertBefore(ZEL, ELV); root.insertBefore(MEL, ELV); return;
     }
-    if (!PUBLIC) {   // monitoring (listen, talkback) is operators' business: never on a public page
-      const mb = BC().create("toggle", div("ac-zbtn", views), { label: T("monitoring", "Monitoring"), value: MON.open });
-      mb.on("change", (v) => { MON.open = !!v; render(); });
+    // place laissée au sélecteur d'instances COMMUN à tous les plugins (gabarit plugin_section, autre session)
+    div("ac-top-slot", top);
+    const seg = div("ac-seg", top);
+    seg.setAttribute("role", "tablist"); seg.setAttribute("aria-label", T("view.label", "Vue"));
+    VIEWS().forEach((v) => { const b = iconBtn(seg, v.value, v.label, () => setView(v.value)); b.classList.add("ac-seg-b"); b.setAttribute("role", "tab"); b.dataset.v = v.value; });
+    shell.seg = seg; segSync();
+    shell.tools = div("ac-top-tools", top);            // outils de la vue courante, reconstruits à chaque rendu
+    div("ac-top-sp", top);
+    const stat = div("ac-stat", top);
+    stat.innerHTML = '<span class="ac-conn" id="ac-conn"></span><span class="ac-ver" id="ac-ver"></span><span class="ac-st-txt" id="ac-st-txt"></span>';
+    if (!PUBLIC) {
+      const right = div("ac-top-r", top);
+      const zb = iconBtn(right, "zones", T("zones", "Zones"), () => { ZUI.open = !ZUI.open; zb.setAttribute("aria-pressed", ZUI.open ? "true" : "false");
+        if (ZUI.open) loadZoneData().then(render); else render(); }, ZUI.open);
+      // monitoring (listen, talkback) is operators' business: never on a public page
+      const mb = iconBtn(right, "monitor", T("monitoring", "Monitoring"), () => { MON.open = !MON.open; mb.setAttribute("aria-pressed", MON.open ? "true" : "false"); render(); }, MON.open);
+      // Écouter la console d'un appui, sans passer par le panneau Monitoring (demande du 2026-10-17)
+      const lb = iconBtn(right, "listen", T("lst.head_off", "Écouter la console"), () => { const on = !LST.on; listenRemember(on); if (on) listenStart(); else listenStop(); }, LST.on);
+      lb.classList.add("ac-ib--listen");
+      shell.lstSync = () => {
+        lb.setAttribute("aria-pressed", LST.on ? "true" : "false");
+        lb.classList.toggle("ac-ib--err", !!LST.err);
+        const t = LST.err ? fmt(T("mon.error", "Erreur : {m}"), { m: LST.err }) : (LST.on ? T("lst.head_on", "Écoute active : appuyer pour couper") : T("lst.head_off", "Écouter la console"));
+        lb.title = t; lb.setAttribute("aria-label", t);
+      };
+      shell.lstSync();
     }
     ZEL = div("ac-zhost", root); ZEL.hidden = true;
     root.insertBefore(ZEL, ELV);
     MEL = div("ac-zhost", root); MEL.hidden = true;
     root.insertBefore(MEL, ELV);
-    shellStat();
   }
-  function shellStat() {
-    shell.stat = {
-      cpu: BC().create("readout", EL.querySelector("#ac-r-cpu"), { label: T("st.cpu", "CPU"), unit: "%", precision: 1 }),
-      late: BC().create("readout", EL.querySelector("#ac-r-late"), { label: T("st.late", "Blocs en retard"), precision: 0 }),
-      d: BC().create("readout", EL.querySelector("#ac-r-d"), { label: T("st.latency", "Latence D"), unit: "ms", precision: 1 }),
-    };
+  function segSync() {
+    if (!shell.seg) return;
+    shell.seg.querySelectorAll(".ac-seg-b").forEach((b) => { const on = b.dataset.v === VIEW; b.setAttribute("aria-selected", on ? "true" : "false"); b.classList.toggle("on", on); });
+  }
+  // Toute surface qui montre l'état de l'écoute (panneau Monitoring, bouton casque de la barre) est resynchronisée ici.
+  function lstSyncAll() {
+    if (MON.syncLst) MON.syncLst();
+    if (shell.lstSync) shell.lstSync();
   }
 
   function setView(v, id) {
     VIEW = v;
     if (id) { CUR = id; SEL = null; }
     try { localStorage.setItem("ac_view2", v); } catch (e) { /* private window */ }
-    if (shell.sw) shell.sw.set(v);
+    segSync();
     render();
   }
 
@@ -514,6 +561,7 @@
     resetRegistries();
     ELV.style.minHeight = ELV.offsetHeight + "px";
     ELV.innerHTML = "";
+    if (shell.tools) shell.tools.innerHTML = "";
     CURDIS = false;
     if (VIEW === "config" && PUBLIC) VIEW = "console";
     if (WIN) renderFicheWin();
@@ -796,14 +844,11 @@
       const fi = rows.findIndex((r) => r.k === "fader"), extra = [{ k: "c_aux" }, { k: "c_do" }, { k: "c_nm" }];
       rows.splice(fi >= 0 ? fi : rows.length, 0, ...extra);
     } else if (CONS.on) CONS.on = false;
-    renderListenBar();
-    const bar = div("ac-laybar", ELV);
-    const lsel = mk("buttons", div("", bar), { label: T("lay.layout", "Disposition"), value: layChoice() === "auto" ? "auto" : L.id,
-      options: [{ value: "auto", label: T("lay.auto_short", "Auto") + " · " + layName(L) }].concat(layAll().map((l) => ({ value: l.id, label: layName(l) }))) });
-    lsel.on("change", (v) => { if (v) setLayChoice(v); });
+    // dispositions, sélection multiple et construction : dans la barre du haut (maquette B) ; l'écoute et l'ordre
+    // ne prennent plus de bandeau ici (bouton casque + panneau Monitoring)
+    const bar = shell.tools || div("ac-laybar", ELV);
+    layMenu(bar, L);
     if (!PUBLIC) {
-      const eb = mk("toggle", div("", bar), { label: T("lay.edit", "Dispositions…"), mode: "momentary", size: "small" });
-      eb.on("change", (on) => { if (on) openLayoutEditor(); });
       multiBar(bar);
       consBar(bar);
       if (SPILL.id) { const sb = mk("toggle", div("ac-fw-chip", bar), { label: fmt(T("vca.spilled", "VCA {v} déployé"), { v: vcaName(SPILL.id) }) + " · " + T("vca.unspill", "Tout"), mode: "momentary", size: "small" });
@@ -962,36 +1007,38 @@
   }
 
   // Listen bus + talkback block: source in use, talkback level / dim.
-  function renderListenBar() {
-    const lb = listenBus(), tb = DOC.talkback;
-    if (!lb && !tb) return;
-    const bar = div("ac-lbar ctl-dense", ELV);
-    if (lb) {
-      const g = div("ac-lbar-g", bar);
-      div("ac-sec", g, esc(T("listen", "Écoute")) + " · " + esc(lb.label || lb.id));
-      const src = div("ac-lbar-src", g);
-      TEXTS.push(() => {
-        const L = listenState();
-        if (!L) { src.textContent = ""; return; }
-        const n = (L.pfl_strips || []).length + (L.pfl_buses || []).length;
-        src.textContent = L.source === "pfl" ? fmt(T("listen.pfl", "PFL ({n})"), { n })
-          : (L.source === "fallback" ? fmt(T("listen.fallback", "repli : {b}"), { b: busLabel(L.fallback) }) : T("listen.none", "rien"));
-      });
-    }
-    if (tb) {
-      const g = div("ac-lbar-g", bar);
-      div("ac-sec", g, esc(T("talkback_block", "Ordre (talkback)")));
-      const st = div("ac-lbar-src", g);
-      TEXTS.push(() => { st.textContent = talkOk() ? (STATE.talkback.flow || "") : T("talkback_off", "non câblé"); });
-      [["level_db", T("p.level_db", "Niveau"), { min: -60, max: 12, step: 0.1, unit: "dB", def: 0 }],
-       ["dim_db", T("p.dim", "Atténuation"), { min: -60, max: 0, step: 0.1, unit: "dB", def: -20 }]].forEach(([k, lab, sp]) => {
-        const h = div("ac-lbar-k", g);
-        div("ac-lbar-kl", h, esc(lab));
-        bindParam("knob", div("", h), knobOpts(sp, { label: "" }), "talkback." + k, Object.assign({ k }, sp));
-      });
-    }
+  // Menu des dispositions (maquette B) : un bouton qui dit la disposition active, une liste au toucher ; la gestion
+  // (éditeur) en dernière ligne. Fermé par un second toucher, Échap ou un toucher ailleurs.
+  function layMenu(bar, L) {
+    const w = div("ac-laym", bar);
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-laym-b"; b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false");
+    const auto = layChoice() === "auto";
+    const cur = (auto ? T("lay.auto_short", "Auto") + " · " : "") + layName(L);
+    b.innerHTML = esc(cur) + ICON.chev;
+    b.setAttribute("aria-label", T("lay.layout", "Disposition") + " : " + cur); b.title = T("lay.layout", "Disposition");
+    w.appendChild(b);
+    let pop = null;
+    const close = () => { if (pop) { pop.remove(); pop = null; b.setAttribute("aria-expanded", "false"); document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", esc_); } };
+    const outside = (e) => { if (pop && !w.contains(e.target)) close(); };
+    const esc_ = (e) => { if (e.key === "Escape") close(); };
+    const item = (label, on, fn, cls) => {
+      const it = document.createElement("button");
+      it.type = "button"; it.className = "ac-laym-i" + (on ? " on" : "") + (cls ? " " + cls : ""); it.setAttribute("role", "menuitemradio");
+      it.setAttribute("aria-checked", on ? "true" : "false"); it.textContent = label;
+      it.addEventListener("click", () => { close(); fn(); });
+      pop.appendChild(it);
+    };
+    b.addEventListener("click", () => {
+      if (pop) { close(); return; }
+      pop = div("ac-laym-pop", w); pop.setAttribute("role", "menu");
+      item(T("lay.auto_short", "Auto") + " · " + layName(L), auto, () => setLayChoice("auto"));
+      layAll().forEach((l) => item(layName(l), !auto && l.id === L.id, () => setLayChoice(l.id)));
+      if (!PUBLIC) { div("ac-laym-sep", pop); item(T("lay.edit", "Dispositions…"), false, () => openLayoutEditor(), "ac-laym-i--manage"); pop.lastChild.setAttribute("role", "menuitem"); pop.lastChild.removeAttribute("aria-checked"); }
+      b.setAttribute("aria-expanded", "true");
+      document.addEventListener("pointerdown", outside, true); document.addEventListener("keydown", esc_);
+    });
   }
-
   // ═══ Layouts of the Console view (0.4.25) ═════════════════════════════════════════════════════
   // A layout says which rows each strip shows, in which order, and which ELEMENTS a row carries
   // (EQ on/off, a band's gain, the compressor threshold…) and in which form (knob | value).
@@ -1701,8 +1748,7 @@
   const findIn = (nd, id) => (nd.strips || []).concat(nd.buses || []).find((x) => x.id === id);
   function consBar(bar) {
     if (!canBuild()) return;
-    const t = mk("toggle", div("", bar), { label: T("cons.mode", "CONSTRUCTION"), size: "small", value: CONS.on });
-    t.on("change", (v) => { CONS.on = !!v; if (!CONS.on) { CONS.pending = []; CONS.batch = false; } closePop(); render(); });
+    iconBtn(bar, "build", T("cons.mode_t", "Construction"), () => { CONS.on = !CONS.on; if (!CONS.on) { CONS.pending = []; CONS.batch = false; } closePop(); render(); }, CONS.on);
     if (!CONS.on) return;
     const bt = mk("toggle", div("", bar), { label: T("cons.batch", "Regrouper les changements"), size: "small", value: CONS.batch });
     bt.on("change", (v) => { CONS.batch = !!v; if (!CONS.batch && CONS.pending.length) consApply(); render(); });
@@ -1953,8 +1999,7 @@
     return MULTI.sel.map((id) => all.find((x) => x.o.id === id)).filter((x) => x && canOperate(x.o.id));
   }
   function multiBar(bar) {
-    const t = mk("toggle", div("", bar), { label: T("multi.mode", "SÉLECTION MULTIPLE"), size: "small", value: MULTI.on });
-    t.on("change", (v) => setMulti(!!v));
+    iconBtn(bar, "multi", T("multi.mode_t", "Sélection multiple"), () => setMulti(!MULTI.on), MULTI.on);
     if (!MULTI.on) return;
     const saved = MULTI.mine.map((x) => ({ x, which: "mine" })).concat(MULTI.shared.map((x) => ({ x, which: "shared" })));
     if (saved.length) div("ac-multi-k", bar, esc(T("multi.saved", "Sélections")));
@@ -5106,10 +5151,11 @@
     if (LTR.want === "webrtc") {
       LST.err = ""; LST.on = true; LST.under = 0; LST.dropped = 0; LST.bufMs = 0;
       try { await listenStartWebrtc(); } catch (e) { LST.err = String(e && e.message || e); listenStop(true); }
-      if (MON.syncLst) MON.syncLst();
+      lstSyncAll();
       return;
     }
     LST.err = ""; LST.on = true; LST.under = 0; LST.dropped = 0; LST.bufMs = 0;
+    lstSyncAll();                                  // le bouton casque et le panneau suivent dès le départ
     LST.abort = new AbortController();
     try {
       const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -5126,7 +5172,8 @@
       if (!LST.node) {
         LST.ring = new Ring(48000);
         LST.node = LST.ctx.createScriptProcessor(1024, 0, 2);
-        LST.node.onaudioprocess = (e) => LST.ring.pull(e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1));
+        const ring = LST.ring;                       // l'anneau de CE démarrage : un rappel tardif après l'arrêt ne lit pas null
+        LST.node.onaudioprocess = (e) => ring.pull(e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1));
         LST.poll = setInterval(() => { LST.bufMs = LST.ring.n / 48; LST.under = LST.ring.under; LST.dropped = LST.ring.dropped; }, 250);
         LST.mode = "script";
       }
@@ -5165,7 +5212,7 @@
     try { if (LST.ctx) LST.ctx.close(); } catch (e) { /* done */ }
     LST.node = null; LST.ctx = null; LST.gain = null; LST.ring = null; LST.bufMs = 0;
     if (!keepErr) LST.err = "";
-    if (MON.syncLst) MON.syncLst();
+    lstSyncAll();
   }
   // The listening STAYS ON across a reload or a change of page (2026-10-17): the operator's intent (the Écouter
   // button) is remembered per console and replayed at mount. A browser — Safari on iPad first — refuses to start
@@ -5190,13 +5237,13 @@
         const blocked = LST.ctx.state === "suspended";
         if (!blocked) return;
         LST.err = T("lst.tap_resume", "Touchez la page pour reprendre l'écoute");
-        if (MON.syncLst) MON.syncLst();
+        lstSyncAll();
         const once = () => {
           document.removeEventListener("pointerdown", once, true);
           if (LST.ctx) LST.ctx.resume().catch(() => {});
           if (LST.el) LST.el.play().catch(() => {});
           if (LST.err === T("lst.tap_resume", "Touchez la page pour reprendre l'écoute")) LST.err = "";
-          if (MON.syncLst) MON.syncLst();
+          lstSyncAll();
         };
         document.addEventListener("pointerdown", once, true);
       };
@@ -5521,16 +5568,19 @@
     let rt = s.last_error_code ? T("rterr." + s.last_error_code, s.last_error_code) + " : " + (s.last_error || "") : (s.last_error || "");
     const at = s.audio_thread;                    // fil audio C refusé : la console le DIT (repli sur la boucle Python)
     if (at && at.fallback) rt = (rt ? rt + " · " : "") + T("athread." + at.error_code, at.error_code);
-    if (ce) { ce.classList.toggle("ok", !!s.running); ce.classList.toggle("bad", !s.running); ce.title = rt; }
+    if (ce) { ce.classList.toggle("ok", !!s.running); ce.classList.toggle("bad", !s.running);
+      ce.title = [ce.textContent, "v" + (DOC ? DOC.version : (s.structure || {}).applied_version), rt].filter(Boolean).join(" · "); }
     if (s.error_code && !startShown) {           // the console refused to start: say why, in the reader's language
       startShown = true;
       showNotice("error", [T("start." + s.error_code, s.error_code), s.error || ""].concat((s.errors || []).map((e) => errText(e))));
     }
     set("#ac-ver", "v" + (DOC ? DOC.version : (s.structure || {}).applied_version));
-    if (shell.stat) {
-      shell.stat.cpu.set(((s.cpu || {}).load || 0) * 100);
-      shell.stat.late.set(s.late_blocks || 0);
-      shell.stat.d.set(s.d_ms == null ? 0 : s.d_ms);
+    const stx = EL && EL.querySelector("#ac-st-txt");
+    if (stx) {                                       // état en texte court sur la ligne de la barre (plus de rangée à part)
+      const cpu = (((s.cpu || {}).load || 0) * 100).toFixed(1), late = s.late_blocks || 0;
+      stx.innerHTML = esc(T("st.cpu", "CPU")) + " " + esc(cpu) + " %" + ' · <span class="ac-st-late' + (late ? " warn" : "") + '">' + esc(fmt(T("st.late_n", "retard {n}"), { n: late })) + "</span>"
+        + (s.d_ms == null ? "" : " · " + esc((+s.d_ms).toFixed(1)) + " ms");
+      stx.title = T("st.cpu", "CPU") + " · " + T("st.late", "Blocs en retard") + " · " + T("st.latency", "Latence D");
     }
     const M = s.meters || {};
     METERS.forEach((m) => {

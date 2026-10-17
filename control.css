@@ -4,13 +4,45 @@
    jetons du thème sont utilisés : aucune couleur en dur. */
 
 .ac-root { display: flex; flex-direction: column; gap: var(--space-3, 0.75rem); color: var(--text); font-size: 0.9em; }
-.ac-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3, 0.75rem); }
-.ac-stat { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3, 0.75rem); color: var(--text-muted); }
+/* Barre du haut sur UNE ligne (maquette B, 2026-10-17) : vues en icônes, outils de la vue, état en texte court,
+   bascules en boutons-icônes de 44 px. Elle passe à la ligne si l'écran est étroit, sans rien masquer. */
+.ac-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); padding-right: 72px; }
+.ac-root--win .ac-top { padding-right: 0; }    /* le lien public et les réglages du gabarit commun sont posés dans ce coin */
+.ac-top-slot:empty { display: none; }
+.ac-top-sp { flex: 1 1 0; min-width: 0; }
+.ac-top-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); }
+.ac-top-tools:empty { display: none; }
+.ac-top-r { display: flex; align-items: center; gap: var(--space-2, 0.5rem); padding-left: var(--space-2, 0.5rem); border-left: 1px solid var(--border-soft); }
+.ac-seg { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--bg-input, var(--bg)); }
+.ac-ib { width: 44px; height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; padding: 0; cursor: pointer;
+  border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--bg-elev); color: var(--text); }
+.ac-ib:hover, .ac-ib:focus-visible { border-color: var(--accent); color: var(--accent); }
+.ac-ib[aria-pressed="true"], .ac-ib.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.ac-seg .ac-ib { width: 44px; height: 38px; border-color: transparent; background: transparent; color: var(--text-muted); }
+.ac-seg .ac-ib.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.ac-ib--listen[aria-pressed="true"] { border-color: var(--status-running-fg); color: var(--status-running-fg); background: transparent; }
+.ac-ib--err { border-color: var(--status-error-fg); color: var(--status-error-fg); }
+.ac-laym { position: relative; }
+.ac-laym-b { min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; gap: var(--space-2, 0.5rem); padding: 0 var(--space-3, 0.75rem);
+  cursor: pointer; font: inherit; font-weight: 600; border: 1px solid var(--accent); border-radius: var(--radius-small); background: var(--accent-soft); color: var(--accent); }
+.ac-laym-pop { position: absolute; left: 0; top: calc(100% + 6px); z-index: 30; min-width: 260px; display: flex; flex-direction: column; padding: 6px;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-elev); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35); }
+.ac-laym-i { min-height: 44px; text-align: left; padding: 0 var(--space-3, 0.75rem); cursor: pointer; font: inherit; border: 0; border-radius: var(--radius-small); background: transparent; color: var(--text); }
+.ac-laym-i:hover, .ac-laym-i:focus-visible { background: var(--accent-soft); }
+.ac-laym-i.on { color: var(--accent); font-weight: 600; }
+.ac-laym-i--manage { color: var(--text-muted); }
+.ac-laym-sep { height: 1px; margin: 4px; background: var(--border-soft); }
+.ac-stat { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3, 0.75rem); color: var(--text-muted); white-space: nowrap; }
+.ac-st-txt { font-family: var(--font-mono); font-size: 0.85em; }
+.ac-top .ac-ver { display: none; }              /* la version passe dans l'infobulle de l'état (barre sur une ligne) */
+.ac-st-late.warn { color: var(--status-warning-fg); }
 .ac-conn { font-weight: 600; }
+/* en marche : une pastille (le mot reste lu par les lecteurs d'écran) ; arrêtée, injoignable, refusée : le texte reste visible */
+.ac-top .ac-conn.ok { font-size: 0; display: inline-flex; align-items: center; }
+.ac-top .ac-conn.ok::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
 .ac-conn.ok { color: var(--status-running-fg); }
 .ac-conn.bad { color: var(--status-error-fg); }
 .ac-ver { font-family: var(--font-mono); }
-.ac-read { display: inline-flex; }
 .ac-empty { color: var(--text-muted); padding: var(--space-5, 1.5rem) 0; }
 .ac-sec { font-size: 0.72em; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
 
@@ -370,8 +402,6 @@
 .ac-zone--none { border-top-color: transparent; }
 .ac-st--dim, .ac-col--dim { opacity: 0.45; }
 .ac-st--dim .ac-st-label, .ac-col--dim .ac-col-title { opacity: 1; }
-.ac-zbtn, .ac-vsw { display: inline-block; }
-.ac-views { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3, 0.75rem); }
 .ac-zhost { margin-bottom: var(--space-3, 0.75rem); }
 .ac-zones { display: flex; flex-direction: column; gap: var(--space-3, 0.75rem); padding: var(--space-3, 0.75rem); background: var(--bg-elev);
   border: 1px solid var(--border-soft); border-radius: var(--radius); }
@@ -394,12 +424,6 @@
 .ac-zcreate { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); }
 
 /* ── Écoute et ordre ── */
-.ac-lbar { display: flex; flex-wrap: wrap; gap: var(--space-4, 1rem); align-items: flex-start; margin-bottom: var(--space-2, 0.5rem);
-  padding: var(--space-2, 0.5rem) var(--space-3, 0.75rem); border: 1px solid var(--border-soft); border-radius: var(--radius-small); background: var(--bg-elev); }
-.ac-lbar-g { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3, 0.75rem); }
-.ac-lbar-src { font-family: var(--font-mono); font-size: 0.8em; color: var(--text-muted); }
-.ac-lbar-k { display: flex; flex-direction: column; align-items: center; }
-.ac-lbar-kl { font-size: 0.62em; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); }
 
 /* ── Monitoring (écoute + ordre) ── */
 .ac-mon { display: flex; flex-wrap: wrap; gap: var(--space-4, 1rem); padding: var(--space-3, 0.75rem); background: var(--bg-elev);
