@@ -461,6 +461,71 @@
     return "";
   }
 
+  // ═══ Saturation (2026-10-17) ══════════════════════════════════════════════════════════════════
+  // Une crête à 0 dBFS ou plus sur une tranche ou un bus est RETENUE : alerte « CLIP » dans la barre du haut (nombre,
+  // liste au toucher, acquittement) et témoin de chaque vu-mètre. Durée au choix de l'opérateur (page Réglages ›
+  // Affichage) : quelques secondes, ou jusqu'à acquittement. 10 relèves par seconde suffisent : chaque relève porte
+  // la crête MAXIMALE de sa fenêtre, aucune saturation brève n'est perdue.
+  const CLIP = { items: {}, pop: null };
+  const clipMode = () => { try { return localStorage.getItem("ac.clip_mode") === "ack" ? "ack" : "secs"; } catch (e) { return "secs"; } };
+  const clipSecs = () => { try { const v = parseFloat(localStorage.getItem("ac.clip_secs")); return v >= 1 && v <= 60 ? v : 3; } catch (e) { return 3; } };
+  function clipTrack(M) {
+    const now = Date.now();
+    [["strips", DOC.strips], ["buses", DOC.buses]].forEach(([k, list]) => {
+      Object.entries(M[k] || {}).forEach(([id, g]) => {
+        const pk = g.peak_db_ch || [g.peak_db];
+        if (pk.some((v) => typeof v === "number" && v >= 0)) {
+          const o = (list || []).find((x) => x.id === id);
+          const it = CLIP.items[id] || (CLIP.items[id] = { id, label: (o && (o.label || o.id)) || id, first: now, n: 0 });
+          it.last = now; it.n++; it.max = Math.max(it.max == null ? -Infinity : it.max, ...pk.filter((v) => typeof v === "number"));
+        }
+      });
+    });
+    if (clipMode() === "secs") {
+      const lim = clipSecs() * 1000;
+      Object.keys(CLIP.items).forEach((id) => { if (now - CLIP.items[id].last > lim) delete CLIP.items[id]; });
+    }
+    clipPaint();
+  }
+  function clipAck() { CLIP.items = {}; METERS.forEach((m) => { if (m.inst.resetClip) m.inst.resetClip(); }); clipPaint(); clipPopClose(); }
+  function clipPaint() {
+    const b = shell.clipBtn; if (!b) return;
+    const ids = Object.keys(CLIP.items);
+    b.hidden = !ids.length;
+    b.textContent = "CLIP · " + ids.length;
+    b.setAttribute("aria-label", fmt(T("clip.aria", "Saturation sur {n} élément(s) : voir la liste"), { n: ids.length }));
+    if (CLIP.pop) clipPopFill();
+  }
+  function clipPopClose() { if (CLIP.pop) { CLIP.pop.remove(); CLIP.pop = null; document.removeEventListener("pointerdown", clipAway, true); } }
+  function clipAway(ev) { if (CLIP.pop && !CLIP.pop.contains(ev.target) && ev.target !== shell.clipBtn) clipPopClose(); }
+  function clipPopFill() {
+    const P = CLIP.pop; P.innerHTML = "";
+    div("ac-pop-t", P, esc(T("clip.title", "Saturation atteinte")));
+    const now = Date.now(), list = Object.values(CLIP.items).sort((a, b) => b.last - a.last);
+    if (!list.length) div("ac-empty", P, esc(T("clip.none", "Plus aucune saturation retenue.")));
+    list.forEach((it) => {
+      const r = div("ac-clip-row", P);
+      div("ac-clip-n", r, esc(it.label));
+      div("ac-clip-t", r, esc(fmt(T("clip.ago", "il y a {s} s · max {m} dBFS"), { s: Math.round((now - it.last) / 1000), m: (it.max || 0).toFixed(1) })));
+    });
+    const a = document.createElement("button");
+    a.type = "button"; a.className = "ac-fiche-btn ac-fiche-btn--wide"; a.textContent = T("clip.ack", "Acquitter");
+    a.addEventListener("click", clipAck);
+    P.appendChild(a);
+    div("ac-clip-mode", P, esc(clipMode() === "ack" ? T("clip.mode_ack", "Retenu jusqu'à acquittement (Réglages › Affichage)")
+      : fmt(T("clip.mode_secs", "Retenu {s} s (Réglages › Affichage)"), { s: clipSecs() })));
+  }
+  function clipPopOpen() {
+    if (CLIP.pop) { clipPopClose(); return; }
+    CLIP.pop = div("ac-pop ctl-dense ac-clip-pop", document.body);
+    clipPopFill();
+    const r = shell.clipBtn.getBoundingClientRect(), w = Math.min(340, window.innerWidth - 32);
+    CLIP.pop.style.width = w + "px";
+    CLIP.pop.style.left = Math.max(16, Math.min(window.innerWidth - w - 16, r.right - w)) + "px";
+    CLIP.pop.style.top = (r.bottom + 6) + "px";
+    document.addEventListener("pointerdown", clipAway, true);
+  }
+
   // ═══ Shell ════════════════════════════════════════════════════════════════════════════════════
   // Barre du haut sur UNE ligne (maquette B retenue le 2026-10-17) : vues en icônes, outils de la vue, état en
   // texte court, bascules Zones / Monitoring / Écoute en boutons-icônes de 44 px. Icônes en SVG au trait,
@@ -529,6 +594,10 @@
     shell.seg = seg; segSync();
     shell.tools = div("ac-top-tools", top);            // outils de la vue courante, reconstruits à chaque rendu
     div("ac-top-sp", top);
+    const cb = document.createElement("button");             // alerte de saturation : cachée tant que rien n'a saturé
+    cb.type = "button"; cb.className = "ac-clip-btn"; cb.hidden = true;
+    cb.addEventListener("click", clipPopOpen);
+    top.appendChild(cb); shell.clipBtn = cb; clipPaint();
     const stat = div("ac-stat", top);
     stat.innerHTML = '<span class="ac-conn" id="ac-conn"></span><span class="ac-ver" id="ac-ver"></span><span class="ac-st-txt" id="ac-st-txt"></span>';
     if (!PUBLIC) {
@@ -607,7 +676,7 @@
     else if (VIEW === "settings") renderSettings(); else if (VIEW === "config" || VIEW === "io") renderConfig(); else if (VIEW === "synoptic") renderSynoptic(); else renderCompact();
     if (FW.ch) { if (WIN) { if (FW.sent !== CUR && !FW.locked) { FW.sent = CUR; fwPost({ t: "sel", id: CUR }); } } else fwSendSel(false); }
     renderZones();
-    if (VIEW !== "settings") SETHOST = null;
+    if (VIEW !== "settings" || CFGP.tab !== "monitor") SETHOST = null;
     renderMonitor();
     syncAll();
     if (STATE) applyState(STATE);
@@ -5842,7 +5911,7 @@
     div("ac-cfgp-title", head, esc(T("cfgp.title", "Réglages de la console")));
     const tabs = div("ac-cfgp-tabs", page);
     tabs.setAttribute("role", "tablist");
-    [["monitor", T("cfgp.monitor", "Monitoring")]].forEach(([k, lab]) => {
+    [["monitor", T("cfgp.monitor", "Monitoring")], ["display", T("cfgp.display", "Affichage")]].forEach(([k, lab]) => {
       const t = document.createElement("button");
       t.type = "button"; t.className = "ac-cfgp-tab" + (CFGP.tab === k ? " on" : ""); t.setAttribute("role", "tab");
       t.setAttribute("aria-selected", CFGP.tab === k ? "true" : "false"); t.textContent = lab;
@@ -5850,6 +5919,22 @@
       tabs.appendChild(t);
     });
     SETHOST = div("ac-cfgp-body", page);
+    if (CFGP.tab === "display") { renderDisplaySettings(SETHOST); SETHOST = null; }
+  }
+  // Onglet Affichage : préférences de l'opérateur, retenues par navigateur.
+  function renderDisplaySettings(host) {
+    const sec = div("ac-mon-sec", host);
+    div("ac-zones-title", sec, esc(T("clip.set_title", "Témoin de saturation")));
+    div("ac-zones-note", sec, esc(T("clip.set_note", "Une crête à 0 dBFS ou plus allume l'alerte CLIP de la barre du haut et le témoin du vu-mètre concerné.")));
+    const r = div("ac-mon-row", sec);
+    const mode = mk("buttons", div("", r), { label: T("clip.set_mode", "Durée"), value: clipMode(), options: [
+      { value: "secs", label: T("clip.opt_secs", "Quelques secondes") }, { value: "ack", label: T("clip.opt_ack", "Jusqu'à acquittement") }] });
+    mode.on("change", (v) => { try { localStorage.setItem("ac.clip_mode", v === "ack" ? "ack" : "secs"); } catch (e) { /* private window */ } render(); });
+    if (clipMode() === "secs") {
+      const sp = { k: "clip_secs", min: 1, max: 60, step: 1, unit: "s", def: 3 };
+      const kn = mk("knob", div("", r), knobOpts(sp, { label: T("clip.set_secs", "Secondes"), value: clipSecs() }));
+      kn.on("input", (v) => { try { localStorage.setItem("ac.clip_secs", String(Math.round(v))); } catch (e) { /* private window */ } });
+    }
   }
   function renderMonitor() {
     MON.micMeter = MON.lstMeter = null; MON.syncLst = MON.syncMic = null;
@@ -6079,11 +6164,15 @@
       stx.title = T("st.cpu", "CPU") + " · " + T("st.late", "Blocs en retard") + " · " + T("st.latency", "Latence D");
     }
     const M = s.meters || {};
+    clipTrack(M);
     METERS.forEach((m) => {
       const g = (M[m.kind === "bus" ? "buses" : "strips"] || {})[m.id];
       if (!g) return;
       if (m.gr) m.inst.set(grOfMeter(g, m.field, m.mod));
-      else m.inst.set({ peak: g.peak_db_ch || [g.peak_db], rms: g.rms_db_ch || [g.rms_db] });
+      else {
+        m.inst.set({ peak: g.peak_db_ch || [g.peak_db], rms: g.rms_db_ch || [g.rms_db] });
+        if (m.inst.resetClip && !CLIP.items[m.id]) m.inst.resetClip();      // témoin du vu-mètre : même durée que l'alerte
+      }
     });
     READS.forEach((r) => r.inst.set(r.f(s)));
     GRAPHS.forEach((f) => { try { f(s); } catch (e) { /* node gone */ } });

@@ -820,3 +820,10 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .ac-pc--pre.on::after, .ac-pc--pre.taken::after { content: none; }
 .ac-pc--sub:hover:not(:disabled)::after { content: attr(data-hover); font-weight: 700; color: var(--accent); }
 .ac-pc--sub.on:hover::after, .ac-pc--sub.taken:hover::after { content: none; }
+/* Saturation : alerte CLIP dans la barre du haut, liste au toucher */
+.ac-clip-btn { min-height: 44px; padding: 0 var(--space-3, 0.75rem); cursor: pointer; font: inherit; font-family: var(--font-mono); font-weight: 700;
+  color: var(--bg); background: var(--status-error-fg); border: 0; border-radius: var(--radius-small); }
+.ac-clip-pop { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); }
+.ac-clip-row { display: flex; justify-content: space-between; gap: var(--space-2, 0.5rem); }
+.ac-clip-n { font-weight: 600; }
+.ac-clip-t, .ac-clip-mode { font-size: 0.82em; color: var(--text-muted); }
