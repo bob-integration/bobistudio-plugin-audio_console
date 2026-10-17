@@ -1184,6 +1184,13 @@
     if (MULTI.on) multiPanel(ELV);
     else if (CUR && findItem(CUR) && DOCK_OPEN && !FW.detached) ficheSide(wrap);
   }
+  // nom d'un bus sous son fader (2026-10-17) : le genre, numéroté quand il y en a plusieurs (« Master 1 », « Aux 2 »), dans
+  // l'ordre des bus de la console — le même ordre que les carrés des affectations
+  function busNumLabel(o) {
+    const same = (DOC.buses || []).filter((b) => b.kind === o.kind), k = busKindLabel(o.kind);
+    const name = k.charAt(0).toUpperCase() + k.slice(1);
+    return same.length > 1 ? name + " " + (same.findIndex((b) => b.id === o.id) + 1) : name;
+  }
   const CELL_CLS = { hpf: "ac-cell--chip", src: "ac-cell--src", c_do: "ac-cell--cons", c_nm: "ac-cell--cons", name: "ac-cell--label", eq: "ac-cell--chip", dyn: "ac-cell--chip", fader: "ac-cell--fader", num: "ac-cell--num",
     ins: "ac-cell--chip", auxbars: "ac-cell--chip", dout: "ac-cell--cons", lvlhist: "ac-cell--chip" };
   // Selecting = touching the strip's NUMBER (at the bottom, under the thumb) or its name.
@@ -1286,7 +1293,7 @@
         const b = document.createElement("button");
         const on = MULTI.on ? MULTI.sel.indexOf(o.id) >= 0 : o.id === CUR;
         b.type = "button"; b.className = "ac-st-num" + (on ? " sel" : "") + (MULTI.on ? " ac-st-num--multi" : "");
-        b.textContent = (MULTI.on ? (on ? "✓ " : "") : "") + (it.t === "strip" ? String(n + 1) : busKindLabel(o.kind));
+        b.textContent = (MULTI.on ? (on ? "✓ " : "") : "") + (it.t === "strip" ? String(n + 1) : busNumLabel(o));
         b.title = o.label || o.id;
         b.setAttribute("aria-pressed", on ? "true" : "false");
         b.setAttribute("aria-label", fmt(MULTI.on ? T("multi.toggle", "Ajouter ou retirer {n}") : T("lay.select", "Sélectionner {n}"), { n: o.label || o.id }));
