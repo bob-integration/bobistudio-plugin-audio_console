@@ -576,6 +576,7 @@
     if (fid) { const n = ELV.querySelector('.ac-blk[data-id="' + fid + '"], .ac-st-label[data-id="' + fid + '"]'); if (n) n.focus({ preventScroll: true }); }
     scrollRestore(keep);
     ELV.style.minHeight = "";
+    if (TOOL.cur) toolBuild();                       // le popup d'outil survit à un rendu (ses commandes viennent d'être détruites)
   }
   // Scroll positions of the page and of the scrolled elements of the view, keyed by class + rank (the rebuild makes
   // new nodes with the same classes, in the same order).
@@ -1043,6 +1044,10 @@
       pop = div("ac-laym-pop", w); pop.setAttribute("role", "menu");
       item(T("lay.auto_short", "Auto") + " · " + layName(L), auto, () => setLayChoice("auto"));
       layAll().forEach((l) => item(layName(l), !auto && l.id === L.id, () => setLayChoice(l.id)));
+      div("ac-laym-sep", pop);
+      div("ac-laym-k2", pop, esc(T("tool.mode", "Réglage au toucher")));
+      item(T("tool.popup", "Popup sur l'outil"), toolMode() === "popup", () => setToolMode("popup"));
+      item(T("tool.fiche", "Fiche latérale"), toolMode() === "fiche", () => setToolMode("fiche"));
       if (!PUBLIC) { div("ac-laym-sep", pop); item(T("lay.edit", "Dispositions…"), false, () => openLayoutEditor(), "ac-laym-i--manage"); pop.lastChild.setAttribute("role", "menuitem"); pop.lastChild.removeAttribute("aria-checked"); }
       b.setAttribute("aria-expanded", "true");
       document.addEventListener("pointerdown", outside, true); document.addEventListener("keydown", esc_);
@@ -1179,8 +1184,9 @@
     c.appendChild(b);
   }
   let POP = null;
-  function closePop() { if (POP) { POP.remove(); POP = null; document.removeEventListener("pointerdown", popAway, true); } }
-  function popAway(ev) { if (POP && !POP.contains(ev.target) && !ev.target.closest(".ac-asg")) closePop(); }
+  function closePop(rebuild) { if (!rebuild) TOOL.cur = null; if (POP) { POP.remove(); POP = null; document.removeEventListener("pointerdown", popAway, true); document.removeEventListener("keydown", popEsc); } }
+  function popEsc(ev) { if (ev.key === "Escape") closePop(); }
+  function popAway(ev) { if (POP && !POP.contains(ev.target) && !ev.target.closest(".ac-asg") && !ev.target.closest(".ac-chipbtn, .ac-mini-curve")) closePop(); }
   function assignPop(anchor, it) {
     closePop();
     POP = div("ac-pop ctl-dense", document.body);
@@ -2145,10 +2151,95 @@
   const modOf = (o, type) => (o.chain || []).find((e) => e.kind === "module" && e.type === type);
   const GR_FIELD = { comp: "comp_db", gate: "gate_db", limiter: "lim_db" };
   const CHIP = { eq4: "EQ", comp: "COMP", gate: "GATE", limiter: "LIM", filter: "HPF", plugin: "PLUG" };
-  function chipOf(host, it, base, m, section) {
-    const bp = base + ".chain." + m.id + ".params.bypass";
-    const ch = bindParam("toggle", div("", host), { label: T("chip." + m.type, CHIP[m.type]), size: "small", tone: "ok" }, bp, SP_IN);
-    ch.on("change", () => { CUR = it.o.id; DOCK_OPEN = true; FICHE.jump = section; setTimeout(render, 150); });
+  // Puce d'un module. DANS UNE TRANCHE (`fromStrip`) en mode popup : un toucher ouvre l'outil dans un popup (l'état
+  // marche / arrêt se règle dedans). Dans un panneau (fiche, popup) : l'interrupteur marche / arrêt du module.
+  function chipOf(host, it, base, m, section, fromStrip) {
+    const bp = base + ".chain." + m.id + ".params.bypass", label = T("chip." + m.type, CHIP[m.type]);
+    if (fromStrip && toolMode() === "popup" && !WIN) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "ctl-push ctl-push--led ctl-push--small ctl-push--ok ac-chipbtn";   // l'habillage du catalogue : l'état se lit sur aria-pressed
+      const sp = document.createElement("span"); sp.textContent = label; b.appendChild(sp);
+      const paint = () => { const off = !!getAt(DOC, bp);
+        b.setAttribute("aria-pressed", off ? "false" : "true");
+        b.setAttribute("aria-label", label + " · " + (off ? T("state.off", "inactif") : T("state.on", "actif")) + " · " + T("tool.open", "ouvrir les réglages")); };
+      paint(); SYNC.push(paint);
+      b.addEventListener("click", () => toolOpen(b, it, section, m));
+      div("", host).appendChild(b);
+      return;
+    }
+    const ch = bindParam("toggle", div("", host), { label, size: "small", tone: "ok" }, bp, SP_IN);
+    if (!TOOL.building) ch.on("change", () => { CUR = it.o.id; DOCK_OPEN = true; FICHE.jump = section; setTimeout(render, 150); });
+  }
+
+  // ═══ Mode popup (2026-10-17) ══════════════════════════════════════════════════════════════════
+  // Toucher un outil dans une tranche (puce EQ / COMP / GATE…, mini-courbe) ouvre CET outil dans un popup ancré, avec
+  // ses vrais réglages — les mêmes fonctions que la fiche (ficheEq, ficheDyn, fichePlugin) : un seul code pour les
+  // commandes. « Fiche complète » bascule sur le panneau latéral. Choix par navigateur (localStorage), popup par
+  // défaut ; la fenêtre décrochée (WIN) reste en fiche. Le popup est reconstruit après un rendu (ses commandes
+  // vivent dans les registres du rendu).
+  const TOOL = { cur: null, rect: null, building: false };
+  function toolMode() { try { return localStorage.getItem("ac.touch_mode") === "fiche" ? "fiche" : "popup"; } catch (e) { return "popup"; } }
+  function setToolMode(v) { try { localStorage.setItem("ac.touch_mode", v); } catch (e) { /* private window */ } closePop(); render(); }
+  function toolOpen(anchor, it, sec, m) {
+    if (toolMode() !== "popup" || WIN) { CUR = it.o.id; DOCK_OPEN = true; FICHE.jump = sec; render(); return; }
+    TOOL.cur = { id: it.o.id, t: it.t, sec, mid: m && m.id };
+    TOOL.rect = anchor.getBoundingClientRect();
+    toolBuild();
+  }
+  function toolTitle(sec, o, m) {
+    if (sec === "eq") return T("fiche.eq", "Filtre · égaliseur");
+    if (sec === "plug") return pluginName(((m || {}).params || {}).uri);
+    if (sec === "sends") return T("fiche.sends", "Départs");
+    return m ? MOD_LABEL(m.type) : "";
+  }
+  function toolBuild() {
+    closePop(true);
+    const c = TOOL.cur, it = c && findItem(c.id);
+    if (!it) { TOOL.cur = null; return; }
+    const o = it.o, base = baseOf(it), m = c.mid ? (o.chain || []).find((e) => e.id === c.mid) : null;
+    if (c.mid && !m) { TOOL.cur = null; return; }               // le module a disparu (structure changée)
+    POP = div("ac-pop ac-toolpop ctl-dense", document.body);
+    POP.setAttribute("role", "dialog");
+    const ttl = (o.label || o.id) + " · " + toolTitle(c.sec, o, m);
+    POP.setAttribute("aria-label", ttl);
+    const head = div("ac-toolpop-h", POP);
+    div("ac-pop-t", head, esc(ttl));
+    div("ac-top-sp", head);
+    const full = document.createElement("button");
+    full.type = "button"; full.className = "ac-fiche-btn ac-fiche-btn--wide"; full.textContent = T("tool.full", "Fiche complète");
+    full.addEventListener("click", () => { const sec = c.sec; closePop(); CUR = o.id; DOCK_OPEN = true; FICHE.jump = sec; render(); });
+    head.appendChild(full);
+    const x = document.createElement("button");
+    x.type = "button"; x.className = "ac-fiche-btn"; x.textContent = "✕"; x.setAttribute("aria-label", T("close", "Fermer"));
+    x.addEventListener("click", () => closePop());
+    head.appendChild(x);
+    const body = div("ac-toolpop-b", POP);
+    TOOL.building = true; CURDIS = !canOperate(o.id);
+    try {
+      if (c.sec === "eq") {
+        const eqs = (o.chain || []).filter((e) => e.kind === "module" && (e.type === "eq4" || e.type === "filter"));
+        const pair = eqPairs(eqs).find(([a, b]) => (a && a.id === c.mid) || (b && b.id === c.mid)) || eqPairs(eqs)[0];
+        if (pair) ficheEq(body, it, base, pair[0], pair[1]);
+      } else if (c.sec === "plug" && m) fichePlugin(body, it, base, m);
+      else if (c.sec === "sends") {
+        const r = div("ac-frow ac-frow--wrap", body);
+        (o.sends || []).filter((q) => !isAssign(q) && !q.mirror).forEach((q) => bindSend(div("", r), base, q, busLabel(q.bus)));
+      } else if (m) ficheDyn(body, it, base, m);
+    } finally { TOOL.building = false; CURDIS = false; }
+    // placement : à droite de l'outil touché, sinon à gauche, sinon dessous ; toujours dans l'écran
+    const vw = window.innerWidth, vh = window.innerHeight, w = Math.min(560, vw - 32), r = TOOL.rect || { left: 16, right: 16, top: 80, bottom: 80 };
+    POP.style.width = w + "px";
+    let left = r.right + 10;
+    if (left + w > vw - 16) left = r.left - w - 10;
+    if (left < 16) left = Math.max(16, Math.min(vw - w - 16, r.left));
+    POP.style.left = left + "px";
+    POP.style.maxHeight = (vh - 32) + "px";
+    const h = POP.offsetHeight;
+    POP.style.top = Math.max(16, Math.min(vh - h - 16, r.top - 20)) + "px";
+    document.addEventListener("pointerdown", popAway, true);
+    document.addEventListener("keydown", popEsc);
+    syncAll();
   }
   // Gain reduction of ONE module (engine ≥ 0.4.28), else the strip's per-type field (older engine).
   function grOfMeter(g, field, mod) {
@@ -2176,10 +2267,10 @@
     const o = it.o, items = row.items || (ROW_KINDS[row.k] || {}).def || [];
     items.forEach((x) => {
       const el = x.el;
-      if (el === "on") { const m = modOf(o, "eq4"); if (m) chipOf(host, it, base, m, "eq"); return; }
+      if (el === "on") { const m = modOf(o, "eq4"); if (m) chipOf(host, it, base, m, "eq", true); return; }
       if (el === "curve") { const m = modOf(o, "eq4"), f = modOf(o, "filter"); if (m || f) miniCurve(host, it, m, f); return; }
       const [a, p] = el.split(".");
-      if (p === "on") { const m = modOf(o, MODKEY[a]); if (m) chipOf(host, it, base, m, a === "hpf" ? "eq" : "dyn"); return; }
+      if (p === "on") { const m = modOf(o, MODKEY[a]); if (m) chipOf(host, it, base, m, a === "hpf" ? "eq" : "dyn", true); return; }
       if (p === "gr") { const m = modOf(o, MODKEY[a]); if (m) grOf(host, it, m); return; }
       const q = elParam(o, base, el);
       if (!q) return;
@@ -2209,7 +2300,7 @@
   function miniCurve(host, it, m, f) {
     const b = document.createElement("button");
     b.type = "button"; b.className = "ac-mini-curve"; b.setAttribute("aria-label", T("fiche.eq", "Filtre · égaliseur"));
-    b.addEventListener("click", () => { CUR = it.o.id; DOCK_OPEN = true; FICHE.jump = "eq"; render(); });
+    b.addEventListener("click", () => toolOpen(b, it, "eq", m || f));
     host.appendChild(b);
     const base = baseOf(it), draw = () => {
       const mm = m && getAt(DOC, base + ".chain." + m.id), ff = f && getAt(DOC, base + ".chain." + f.id);
