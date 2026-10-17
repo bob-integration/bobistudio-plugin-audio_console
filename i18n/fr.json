@@ -876,5 +876,7 @@
   "plugin.audio_console.plug.err.timeout": "Le plugin ne répond pas au chargement",
   "plugin.audio_console.plug.err.exited": "Le plugin s'est arrêté",
   "plugin.audio_console.plug.err.no_host": "Hôte de plugins indisponible",
-  "plugin.audio_console.plug.err.no_plugin": "Aucun plugin choisi"
+  "plugin.audio_console.plug.err.no_plugin": "Aucun plugin choisi",
+  "plugin.audio_console.verr.bad_map_key": "symbole attendu ([A-Za-z0-9_], 47 caractères au plus)",
+  "plugin.audio_console.verr.too_many_entries": "{0} entrées au plus"
 }

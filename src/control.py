@@ -53,7 +53,7 @@ except ImportError:
     import plugin_host
 
 APPLY_WAIT_S = 2.0
-SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply")
+SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state")
 # flux binaires : déclarés dans `control.streams` du manifeste (pas dans `control.endpoints`, qui sont du JSON)
 STREAMS = ("/listen.pcm", "/talk.pcm")
 LISTEN_CONTENT_TYPE = "audio/L16;rate=48000;channels=2"
