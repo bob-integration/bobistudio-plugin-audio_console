@@ -689,9 +689,11 @@
       root.classList.add("ac-root--win"); ZEL = div("ac-zhost", root); ZEL.hidden = true; MEL = div("ac-zhost", root); MEL.hidden = true;
       root.insertBefore(ZEL, ELV); root.insertBefore(MEL, ELV); return;
     }
-    // le NOM de la console en tête (2026-10-17) : le sélecteur d'instances commun a retiré la colonne de gauche,
-    // c'est ici que l'opérateur lit sur quelle console il agit
+    // le NOM de la console en tête (2026-10-17) : visible sur la page publique seulement. Dans l'orchestrateur, la
+    // bande de sous-menu (plugin_section.html, 66c1139) affiche déjà l'instance et son statut : ici il ferait
+    // doublon, il reste pour les lecteurs d'écran
     const nm = div("ac-name", top); nm.id = "ac-name"; nm.textContent = (STATE && STATE.hostname) || "";
+    if (!PUBLIC) nm.classList.add("ac-sr");
     const seg = div("ac-seg", top);
     seg.setAttribute("role", "tablist"); seg.setAttribute("aria-label", T("view.label", "Vue"));
     VIEWS().forEach((v) => { const b = iconBtn(seg, v.icon || v.value, v.label, () => setView(v.value)); b.classList.add("ac-seg-b"); b.setAttribute("role", "tab"); b.dataset.v = v.value; });
