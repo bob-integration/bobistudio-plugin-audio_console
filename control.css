@@ -785,3 +785,12 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .ac-syn-sizer { position: relative; }
 .ac-syn-canvas { transform-origin: 0 0; }
 .ac-syn-node.hit { box-shadow: 0 0 0 2px var(--accent); }
+/* vu-mètre de nœud du synoptique : un trait VERTICAL par canal, à gauche du nœud (crête, -60 à 0 dBFS) — la droite
+   porte la pastille de câblage */
+.ac-syn-node { position: absolute; }
+.ac-syn-vu { position: absolute; left: 5px; top: 6px; bottom: 6px; display: flex; gap: 2px; pointer-events: none; }
+.ac-syn-vu-t { width: 4px; height: 100%; border-radius: 2px; background: var(--border-soft); overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+.ac-syn-vu-b { width: 100%; height: 0; background: var(--status-running-fg); }
+.ac-syn-vu-b.warn { background: var(--status-warning-fg); }
+.ac-syn-vu-b.err { background: var(--status-error-fg); }
+.ac-syn-main { padding-left: 18px; }

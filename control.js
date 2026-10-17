@@ -1682,8 +1682,25 @@
     zb("+", T("syn.zoom_in", "Zoomer"), () => synSetZoom(SYN.zoom + 0.1));
     zb("⤢", T("syn.zoom_fit", "Ajuster à l'écran"), () => { if (SYN.fit) synSetZoom(SYN.fit()); });
     const host = div("ac-syn-host", wrap);
+    // vu-mètres des nœuds : UNE entrée GRAPHS pour la vue, qui parcourt la liste du DERNIER dessin (la recherche
+    // redessine le schéma sans repasser par les registres du rendu : sinon les anciens nœuds s'accumuleraient)
+    SYN.vu = [];
+    GRAPHS.push((st) => {
+      const M = st.meters || {};
+      SYN.vu.forEach((v) => {
+        const g = (M[v.strip ? "strips" : "buses"] || {})[v.id];
+        const pk = g ? (g.peak_db_ch || [g.peak_db]) : [];
+        v.bars.forEach((b, i) => {
+          const db = pk[Math.min(i, pk.length - 1)];
+          const x = typeof db === "number" && isFinite(db) ? Math.max(0, Math.min(1, (db + 60) / 60)) : 0;
+          b.style.height = (x * 100).toFixed(1) + "%";
+          b.className = "ac-syn-vu-b" + (db > -3 ? " err" : db > -12 ? " warn" : "");
+        });
+      });
+    });
     const draw = () => {
     host.innerHTML = "";
+    SYN.vu = [];
     synFit(!!(selNode && !(DOC.strips || []).some((x) => x.id === SYN.sel)));
     const E = synEdges(), F = synFilter(E), shown = synKeep(E).filter((e) => F.keep.has(e.from) && F.keep.has(e.to));
     const touched = new Set(); shown.forEach((e) => { touched.add(e.from); touched.add(e.to); });
@@ -1757,6 +1774,10 @@
         SYN.sel = SYN.sel === o.id ? null : o.id; if (!SYN.sel) SYN.only = false; render();
       });
       n.appendChild(b);
+      const vu = div("ac-syn-vu", n);                   // un trait VERTICAL par canal, à gauche du nœud (la droite porte la pastille)
+      vu.setAttribute("aria-hidden", "true");
+      const bars = Array.from({ length: (o.width || 1) >= 2 ? 2 : 1 }, () => div("ac-syn-vu-b", div("ac-syn-vu-t", vu)));
+      SYN.vu.push({ id: o.id, strip: isStrip, bars });
       if (targetsOf(o.id).length && canBuild()) {
         const port = document.createElement("button"); port.type = "button"; port.className = "ac-syn-port";
         port.setAttribute("aria-label", fmt(T("syn.port", "Tirer un câble depuis {n}"), { n: o.label || o.id }));
