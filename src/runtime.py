@@ -41,11 +41,13 @@ try:
     from . import console_model as cm
     from . import engine
     from . import mxl_io
+    from . import scenes as scn
 except ImportError:                                  # modules de tête (tests)
     import audio_rt
     import console_model as cm
     import engine
     import mxl_io
+    import scenes as scn
 
 FS = mxl_io.FS
 REANCHOR_S = 0.5                # retard au-delà duquel on saute au présent plutôt que rattraper
@@ -194,6 +196,9 @@ def _rss_mb():
         return None
 
 
+SceneError = scn.SceneError
+
+
 def out_flow_name(hostname, oid):
     """Nom de flux d'une sortie : `{hostname}_{id}` (l'UUID du flux en est dérivé : un id stable
     donne un flux stable). Ids composés (« s_x/d_y ») : `/` devient `_`."""
@@ -302,6 +307,11 @@ class Console:
         self._sched_at = 0.0
         self.sched = {}
         self.cpu = {"load": 0.0, "load_max": 0.0, "compute_ms": 0.0}
+        # SCÈNES (2026-10-17) : fondu en cours (un seul ; un nouveau rappel l'interrompt) et coût mesuré de ses pas
+        self._scene_fade = None
+        self._fade_token = None
+        self.scene_cost = {"fades": 0, "steps": 0, "step_ms_avg": 0.0, "step_ms_max": 0.0, "params_max": 0,
+                           "taken_over": 0}
         self.plan = engine.compile_plan(doc, lib, dsp, fast=fast, executor=executor)
         self._installed(self.plan)
 
@@ -336,7 +346,22 @@ class Console:
         état vivant est publié dans /state (`listen`, `talkback`) ; `live=True` les inclut."""
         with self.cl:
             d = self._latest().doc
-            return cm.live_mirror(d) if live else cm.without_momentary(d)
+            if live:
+                # vue de l'INTERFACE (relue toutes les 1,5 s) : sans le contenu des scènes, qui peut peser des
+                # centaines de Ko (GET /scenes en donne la liste) ; protections et scène courante restent
+                return cm.live_mirror({k: v for k, v in d.items() if k != "scenes"})
+            out = cm.without_momentary(d)
+            fade = self._scene_fade
+        if fade is not None and fade.get("targets"):
+            # fondu EN COURS : le document à persister porte les CIBLES (ce vers quoi la console va) — le relevé par
+            # lot de l'orchestrateur tombe au milieu d'un fondu long, et rien ne le relirait après
+            for path, v in fade["targets"]:
+                scn.doc_set(out, path, v)
+            for oid, lab in fade.get("labels") or []:
+                n = scn.node_index(out)[0].get(oid)
+                if n:
+                    n[1].update(lab)
+        return out
 
     # ------------------------------------------------------------------ identification vocale
     def set_voice(self, nid, key, pcm):
@@ -895,7 +920,7 @@ class Console:
                     "changed": diff_docs(base, self.doc()) if base else None,
                     "errors": [{"code": "stale_version", "path": "", "message": "version de base périmée"}]}
         try:
-            d = cm.canonicalize(doc, self.lib)
+            d = cm.canonicalize(self._with_live_scenes(doc), self.lib)
         except (TypeError, AttributeError, KeyError) as e:
             return {"ok": False, "errors": [{"code": "bad_document", "path": "", "message": str(e)}]}
         errs = cm.validate(d, self.lib)
@@ -927,7 +952,7 @@ class Console:
                         "base_version": base_version,
                         "changed": diff_docs(base, self.doc()) if base else None}
             try:
-                d = cm.canonicalize(doc, self.lib)
+                d = cm.canonicalize(self._with_live_scenes(doc), self.lib)
             except (TypeError, AttributeError, KeyError) as e:
                 return {"ok": False, "error": "invalid", "errors": [
                     {"code": "bad_document", "path": "", "message": str(e)}]}
@@ -960,6 +985,372 @@ class Console:
                 applied = self._swapped.wait(wait_s)
             return {"ok": True, "version": plan.doc["version"], "swapped": applied,
                     "latency_jump": jumps, "reused": sorted(plan.reused)}
+
+    # ------------------------------------------------------------------ scènes (2026-10-17)
+    # Scenes, protections and defaults live in the DOCUMENT but are not structure: they are written here, in place,
+    # under `apply_lock` (an apply carries them from the live document, cf. _with_live_scenes) — never a recompile,
+    # never a version bump, so never a latency jump. The cl lock is only taken to swap a field (the Python audio
+    # loop takes it every block): capture and recall planning run outside it.
+    FADE_STEP_S = 0.02                              # a fade pushes one step every 20 ms (gains ramp inside each block)
+
+    def _with_live_scenes(self, doc):
+        if not isinstance(doc, dict):
+            return doc
+        with self.cl:
+            return cm.carry_scenes(dict(doc), self._latest().doc)
+
+    def _set_many(self, items):
+        """Several hot settings in ONE pass: one `quiet()` of the C audio thread for the lot (a fade step writes tens
+        of parameters). [(path, accepted value | None if refused)]."""
+        with self.cl:
+            plan = self._latest()
+        crt = self._crt
+        if crt is not None and items:
+            crt.quiet()
+        done = plan.set_many(items)                  # a refused path (changed under the scene) comes back as None
+        if crt is not None and items:
+            for d in list(crt.descs.values()):
+                if d.plan is plan:
+                    crt.refresh_voice(d)
+        if items:
+            self.rev += 1
+        return done
+
+    def _apply_labels(self, labels):
+        if not labels:
+            return
+        with self.cl:
+            nodes = scn.node_index(self._latest().doc)[0]
+            for oid, lab in labels:
+                n = nodes.get(oid)
+                if n is not None:
+                    n[1].update(lab)
+        self.rev += 1
+
+    def _fade_public(self):
+        f = self._scene_fade
+        if f is None:
+            return None
+        return {k: f[k] for k in ("id", "number", "duration_ms", "progress", "switch_at")} | {"taken_over": len(f["taken"])}
+
+    def scenes_view(self):
+        """GET /scenes : the cue list (without values), current scene, defaults, protections, running fade, and
+        `options` (live list for macros)."""
+        with self.cl:
+            d = self._latest().doc
+            lst = [scn.summary(x) for x in scn.sorted_scenes(d)]
+            cur = d.get("scene_current")
+            safe = copy.deepcopy(d.get("safe") or {})
+            df = dict(d.get("scene_defaults") or {})
+        cur_n = next((x["number"] for x in lst if x["id"] == cur), None)
+        return {"current": cur, "current_number": cur_n, "defaults": df, "safe": safe, "safe_tools": list(cm.SAFE_TOOLS),
+                "scenes": lst, "fading": self._fade_public(), "cost": dict(self.scene_cost),
+                "options": [{"value": x["id"], "label": ("%s · %s" % (x["number"], x["name"])) if x["name"] else str(x["number"])}
+                            for x in lst]}
+
+    @staticmethod
+    def _within(sc, only):
+        """A restricted operator manages a scene only if it holds nothing outside his perimeter (a whole-console
+        scene, scope null, belongs to unrestricted operators)."""
+        return only is None or (sc.get("scope") is not None and set(sc["scope"]) <= set(only))
+
+    def scene_store(self, number=None, name=None, fade_ms=None, switch_at=None, scope=None, only=None, sid=None):
+        if number is not None and cm.scene_number(number) is None:
+            raise SceneError("bad_number", 400)
+        if name is not None and (not isinstance(name, str) or len(name) > cm.SCENE_NAME_MAX):
+            raise SceneError("bad_name", 400, max=cm.SCENE_NAME_MAX)
+        if fade_ms is not None and not cm._is_int_in(fade_ms, 0, cm.SCENE_FADE_MAX_MS):
+            raise SceneError("bad_fade", 400, max=cm.SCENE_FADE_MAX_MS)
+        if switch_at is not None and switch_at not in cm.SCENE_SWITCH_AT:
+            raise SceneError("bad_switch_at", 400)
+        for lst in (scope, only):
+            if lst is not None and not (isinstance(lst, list) and all(isinstance(i, str) for i in lst)):
+                raise SceneError("bad_scope", 400)
+        with self.apply_lock:
+            with self.cl:
+                plan = self._latest()
+                d = plan.doc
+                scenes = list(d.get("scenes") or [])
+            ex = None
+            if sid is not None:
+                ex = next((x for x in scenes if x.get("id") == sid), None)
+                if ex is None:
+                    raise SceneError("unknown_scene", 404, id=sid)
+            elif number is not None:
+                ex = next((x for x in scenes if x.get("number") == cm.scene_number(number)), None)
+            if ex is not None and not self._within(ex, only):
+                raise SceneError("scene_out_of_scope", 403, id=ex["id"])
+            if ex is None and len(scenes) >= cm.SCENE_MAX:
+                raise SceneError("too_many_scenes", 409, max=cm.SCENE_MAX)
+            if number is None:
+                num = ex["number"] if ex is not None else int(max([x.get("number") or 0 for x in scenes] or [0])) + 1
+            else:
+                num = cm.scene_number(number)
+            if any(x is not ex and x.get("number") == num for x in scenes):
+                raise SceneError("number_taken", 409, number=num)
+            nodes = scn.node_index(d)[0]
+            eff = None
+            if scope is not None or only is not None:
+                eff = set(scope if scope is not None else nodes) & (set(only) if only is not None else set(nodes))
+                eff = sorted(i for i in eff if i in nodes)
+            values, sends, labels = scn.capture(plan, d, eff)
+            df = d.get("scene_defaults") or {}
+            new = {"id": ex["id"] if ex is not None else cm.new_id(cm.PREFIX_SCENE, {x.get("id") for x in scenes}),
+                   "number": num,
+                   "name": name if name is not None else (ex.get("name", "") if ex is not None else ""),
+                   "fade_ms": fade_ms if fade_ms is not None else (ex.get("fade_ms", 0) if ex is not None else int(df.get("fade_ms", 0))),
+                   "switch_at": switch_at or (ex.get("switch_at", "end") if ex is not None else df.get("switch_at", "end")),
+                   "scope": eff, "values": values, "sends": sends, "labels": labels}
+            out = sorted([x for x in scenes if x is not ex] + [new], key=lambda x: x.get("number") or 0)
+            with self.cl:
+                d["scenes"] = out
+            self.rev += 1
+        return {"ok": True, "scene": scn.summary(new), "replaced": ex is not None}
+
+    def scene_edit(self, sid, only=None, **fields):
+        """Renumber / rename / fade / switch_at of a scene (its values are untouched)."""
+        with self.apply_lock:
+            with self.cl:
+                d = self._latest().doc
+                scenes = list(d.get("scenes") or [])
+            sc = next((x for x in scenes if x.get("id") == sid), None)
+            if sc is None:
+                raise SceneError("unknown_scene", 404, id=sid)
+            if not self._within(sc, only):
+                raise SceneError("scene_out_of_scope", 403, id=sid)
+            new = dict(sc)
+            if fields.get("number") is not None:
+                n = cm.scene_number(fields["number"])
+                if n is None:
+                    raise SceneError("bad_number", 400)
+                if any(x is not sc and x.get("number") == n for x in scenes):
+                    raise SceneError("number_taken", 409, number=n)
+                new["number"] = n
+            if fields.get("name") is not None:
+                if not isinstance(fields["name"], str) or len(fields["name"]) > cm.SCENE_NAME_MAX:
+                    raise SceneError("bad_name", 400, max=cm.SCENE_NAME_MAX)
+                new["name"] = fields["name"]
+            if fields.get("fade_ms") is not None:
+                if not cm._is_int_in(fields["fade_ms"], 0, cm.SCENE_FADE_MAX_MS):
+                    raise SceneError("bad_fade", 400, max=cm.SCENE_FADE_MAX_MS)
+                new["fade_ms"] = fields["fade_ms"]
+            if fields.get("switch_at") is not None:
+                if fields["switch_at"] not in cm.SCENE_SWITCH_AT:
+                    raise SceneError("bad_switch_at", 400)
+                new["switch_at"] = fields["switch_at"]
+            out = sorted([new if x is sc else x for x in scenes], key=lambda x: x.get("number") or 0)
+            with self.cl:
+                d["scenes"] = out
+            self.rev += 1
+        return {"ok": True, "scene": scn.summary(new)}
+
+    def scene_delete(self, sid, only=None):
+        with self.apply_lock:
+            with self.cl:
+                d = self._latest().doc
+                scenes = list(d.get("scenes") or [])
+            sc = next((x for x in scenes if x.get("id") == sid), None)
+            if sc is None:
+                raise SceneError("unknown_scene", 404, id=sid)
+            if not self._within(sc, only):
+                raise SceneError("scene_out_of_scope", 403, id=sid)
+            with self.cl:
+                d["scenes"] = [x for x in scenes if x is not sc]
+                if d.get("scene_current") == sid:
+                    d["scene_current"] = None
+            self.rev += 1
+        return {"ok": True, "id": sid}
+
+    def scene_recall(self, ident, extra_safe=None, only=None):
+        """Recall: applies the scene's values (only what `only` allows, nothing protected — common `safe` plus the
+        one-shot `extra_safe` of this recall), fading continuous values over the scene's `fade_ms`; switches (mutes,
+        enums, A/B, bypass) and labels at the end or the start (`switch_at`). Report: what was skipped and why."""
+        with self.apply_lock:
+            self._fade_cancel()
+            with self.cl:
+                plan = self._latest()
+                d = plan.doc
+            sc = scn.find(d, ident)
+            if sc is None:
+                raise SceneError("unknown_scene", 404, id=ident)
+            rp = scn.plan_recall(plan, d, sc, d.get("safe") or {}, extra_safe, only)
+            dur = int(sc.get("fade_ms") or 0)
+            at = sc.get("switch_at", "end")
+            if dur <= 0:
+                self._set_many([(p, b) for p, _, b, _ in rp["glide"]] + rp["switch"])
+                self._apply_labels(rp["labels"])
+            else:
+                if at == "start":
+                    self._set_many(rp["switch"])
+                    self._apply_labels(rp["labels"])
+                self._fade_start(sc, rp, dur / 1000.0, at)
+            with self.cl:
+                d2 = self._latest().doc
+                d2["scene_current"] = sc["id"]
+            self.rev += 1
+        return dict(rp["report"], ok=True, id=sc["id"], number=sc.get("number"), fade_ms=dur, switch_at=at,
+                    applied=len(rp["glide"]) + len(rp["switch"]) + len(rp["labels"]))
+
+    def scene_step(self, delta, extra_safe=None, only=None):
+        """Next (+1) / previous (-1) in number order from the current scene. A restricted operator steps through the
+        scenes that touch his perimeter only (the others would apply nothing to him)."""
+        with self.cl:
+            d = self._latest().doc
+            lst = scn.sorted_scenes(d)
+            cur = d.get("scene_current")
+        if only is not None:
+            mine = set(only)
+            lst = [x for x in lst if x.get("scope") is None or set(x["scope"]) & mine]
+        if not lst:
+            raise SceneError("no_scenes", 404)
+        ids = [x["id"] for x in lst]
+        if cur not in ids:
+            num = next((x.get("number") for x in d.get("scenes") or [] if x.get("id") == cur), None)
+            if num is None:
+                if delta < 0:
+                    raise SceneError("no_current", 409)
+                i = 0
+            else:                                    # current outside my list: the neighbour by number
+                after = [k for k, x in enumerate(lst) if x["number"] > num]
+                before = [k for k, x in enumerate(lst) if x["number"] < num]
+                cand = (after[:1] if delta > 0 else before[-1:])
+                if not cand:
+                    raise SceneError("end_of_list" if delta > 0 else "start_of_list", 409)
+                i = cand[0]
+        else:
+            i = ids.index(cur) + (1 if delta > 0 else -1)
+            if i >= len(ids):
+                raise SceneError("end_of_list", 409)
+            if i < 0:
+                raise SceneError("start_of_list", 409)
+        return self.scene_recall(ids[i], extra_safe=extra_safe, only=only)
+
+    def set_safe(self, oid, tools, on):
+        """Common recall protection of a strip / bus / VCA: `tools` = "all" or a list of SAFE_TOOLS; on = add, off =
+        remove (removing a tool from a whole-element safe keeps the others)."""
+        if tools == cm.SAFE_ALL or tools is None or tools == "":
+            tools = [cm.SAFE_ALL]
+        elif isinstance(tools, str):                 # macros : un outil choisi dans une liste
+            tools = [tools]
+        if not isinstance(tools, list) or not tools or any(t != cm.SAFE_ALL and t not in cm.SAFE_TOOLS for t in tools):
+            raise SceneError("bad_tools", 400, tools=list(cm.SAFE_TOOLS))
+        with self.apply_lock:
+            with self.cl:
+                d = self._latest().doc
+            if oid not in scn.node_index(d)[0] or oid.startswith(cm.PREFIX_AUTOMIX):
+                raise SceneError("unknown_node", 404, id=oid)
+            cur = set((d.get("safe") or {}).get(oid) or [])
+            if bool(on):
+                cur = {cm.SAFE_ALL} if cm.SAFE_ALL in tools or cm.SAFE_ALL in cur else cur | set(tools)
+                if cur >= set(cm.SAFE_TOOLS):
+                    cur = {cm.SAFE_ALL}
+            elif cm.SAFE_ALL in tools:
+                cur = set()
+            else:
+                cur = (set(cm.SAFE_TOOLS) if cm.SAFE_ALL in cur else cur) - set(tools)
+            val = [cm.SAFE_ALL] if cm.SAFE_ALL in cur else [t for t in cm.SAFE_TOOLS if t in cur]
+            safe = dict(d.get("safe") or {})
+            if val:
+                safe[oid] = val
+            else:
+                safe.pop(oid, None)
+            with self.cl:
+                d["safe"] = safe
+            self.rev += 1
+        return {"ok": True, "id": oid, "tools": val}
+
+    def set_scene_defaults(self, fade_ms=None, switch_at=None):
+        if fade_ms is not None and not cm._is_int_in(fade_ms, 0, cm.SCENE_FADE_MAX_MS):
+            raise SceneError("bad_fade", 400, max=cm.SCENE_FADE_MAX_MS)
+        if switch_at is not None and switch_at not in cm.SCENE_SWITCH_AT:
+            raise SceneError("bad_switch_at", 400)
+        with self.apply_lock:
+            with self.cl:
+                d = self._latest().doc
+                df = dict(d.get("scene_defaults") or {})
+                if fade_ms is not None:
+                    df["fade_ms"] = fade_ms
+                if switch_at is not None:
+                    df["switch_at"] = switch_at
+                d["scene_defaults"] = df
+            self.rev += 1
+        return {"ok": True, "defaults": df}
+
+    # --- the fade: a control thread pushes one step every FADE_STEP_S through _set_many (never the audio thread)
+    def _fade_cancel(self):
+        th = getattr(self, "_fade_thread", None)
+        with self.cl:
+            self._fade_token = None
+            self._scene_fade = None
+        if th is not None and th.is_alive() and th is not threading.current_thread():
+            th.join(0.2)
+
+    def _fade_start(self, sc, rp, dur_s, at):
+        token = object()
+        glide = [[p, a, b, spec, True, a] for p, a, b, spec in rp["glide"]]   # path, from, to, spec, alive, last set
+        end_sw = rp["switch"] if at == "end" else []
+        end_lab = rp["labels"] if at == "end" else []
+        fade = {"id": sc["id"], "number": sc.get("number"), "duration_ms": int(dur_s * 1000), "progress": 0.0,
+                "switch_at": at, "taken": [], "labels": end_lab,
+                "targets": [(p, b) for p, _, b, _ in rp["glide"]] + list(end_sw)}
+        with self.cl:
+            self._fade_token = token
+            self._scene_fade = fade
+        self._fade_thread = threading.Thread(target=self._fade_run, args=(token, fade, glide, end_sw, end_lab, dur_s),
+                                             daemon=True, name="scene-fade")
+        self._fade_thread.start()
+
+    def _fade_run(self, token, fade, glide, end_sw, end_lab, dur_s):
+        cost = self.scene_cost
+        cost["fades"] += 1
+        t0 = time.monotonic()
+        try:
+            while self._fade_token is token:
+                t = min(1.0, (time.monotonic() - t0) / dur_s)
+                ts = time.perf_counter()
+                with self.cl:
+                    plan = self._latest()
+                batch = []
+                for g in glide:
+                    if not g[4]:
+                        continue
+                    try:
+                        cur = plan.param_value(g[0])
+                    except ValueError:
+                        g[4] = False
+                        continue
+                    if g[5] is not None and cur != g[5]:
+                        # someone moved it during the fade (operator, macro): the hand wins, the fade lets it go
+                        g[4] = False
+                        fade["taken"].append(g[0])
+                        fade["targets"] = [x for x in fade["targets"] if x[0] != g[0]]
+                        cost["taken_over"] += 1
+                        continue
+                    batch.append((g[0], scn.interp(g[3], g[1], g[2], t)))
+                for path, v in self._set_many(batch):
+                    for g in glide:
+                        if g[0] == path:
+                            g[5] = v
+                ms = (time.perf_counter() - ts) * 1000.0
+                cost["steps"] += 1
+                cost["step_ms_avg"] = round(cost["step_ms_avg"] + (ms - cost["step_ms_avg"]) / min(cost["steps"], 100), 4)
+                cost["step_ms_max"] = round(max(cost["step_ms_max"], ms), 4)
+                cost["params_max"] = max(cost["params_max"], len(batch))
+                fade["progress"] = round(t, 3)
+                if t >= 1.0:
+                    break
+                time.sleep(self.FADE_STEP_S)
+            if self._fade_token is token:
+                self._set_many(end_sw)
+                self._apply_labels(end_lab)
+        except Exception as e:                       # never silent: the error is published like the loop's
+            self.errors += 1
+            self.last_error, self.last_error_code = "%s: %s" % (type(e).__name__, e), "scene_fade"
+        finally:
+            with self.cl:
+                if self._fade_token is token:
+                    self._fade_token = None
+                    self._scene_fade = None
 
     # ------------------------------------------------------------------ état publié
     def _live(self, plan):
@@ -1050,4 +1441,9 @@ class Console:
             "rt": io_st["rt"],
             # fil audio demandé / actif, et pourquoi le C a été refusé (code stable : plugin.audio_console.athread.<code>)
             "audio_thread": dict(self.athread),
+            # scènes : la scène COURANTE (état lisible des macros), le fondu en cours, le nombre de scènes
+            "scenes": {"current": d.get("scene_current"),
+                       "current_number": next((x.get("number") for x in d.get("scenes") or []
+                                               if x.get("id") == d.get("scene_current")), None),
+                       "count": len(d.get("scenes") or []), "fading": self._fade_public()},
         }

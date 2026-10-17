@@ -15,6 +15,16 @@ socket. `serve(...)` en fait des serveurs HTTP. Les chemins sont ceux que le man
     POST /loudness             {action: start|stop|reset, bus?} — sans bus : tous les masters
     POST /structure/validate   {doc, base_version?} -> document canonique ou erreurs
     POST /structure/apply      {doc, base_version, accept_latency_jump?}
+    GET  /scenes               conduite : {current, current_number, defaults, safe, safe_tools, scenes[{id, number,
+                               name, fade_ms, switch_at, scope, values, nodes}], fading, cost, options}
+    POST /scenes/store         {number?, name?, fade_ms?, switch_at?, scope?, id?, only?} -> {ok, scene, replaced}
+    POST /scenes/recall        {id | number, extra_safe?: {id: [outils] | "all"}, only?} -> rapport (skipped_zone,
+                               skipped_safe, missing_sends, missing, missing_count, unchanged, applied)
+    POST /scenes/next | /scenes/prev   {extra_safe?, only?} -> rapport du rappel
+    POST /scenes/edit          {id, number?, name?, fade_ms?, switch_at?, only?}    POST /scenes/delete {id, only?}
+    POST /scenes/defaults      {fade_ms?, switch_at?}
+    POST /safe                 {id, on, tools?: [outils] | "all"} — protection COMMUNE au rappel
+                               (`only` = ids que l'opérateur peut toucher, posé par le filtre de zones de l'orchestrateur)
     GET  /listen.pcm[?ch=1][&bus=<id>]    FLUX : sortie d'un bus d'écoute (le premier par défaut) (après contrôles de moniteur), int16 LE entrelacé
                                stéréo 48 kHz (`?ch=1` : mono), HTTP/1.0 à fermeture délimitée (pas de
                                Content-Length, pas de chunked), un morceau de 480 trames par bloc de 10 ms,
@@ -46,14 +56,15 @@ def lower_priority():
         pass
 
 try:
-    from . import console_model as cm, engine, plugin_host
+    from . import console_model as cm, engine, plugin_host, scenes as scn
 except ImportError:
     import console_model as cm
     import engine
     import plugin_host
+    import scenes as scn
 
 APPLY_WAIT_S = 2.0
-SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/meters", "/history", "/clips")
+SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/meters", "/history", "/clips", "/scenes", "/scenes/store", "/scenes/recall", "/scenes/next", "/scenes/prev", "/scenes/edit", "/scenes/delete", "/scenes/defaults", "/safe")   # une seule ligne : lue telle quelle par tests/verif_console_plugin.py
 # flux binaires : déclarés dans `control.streams` du manifeste (pas dans `control.endpoints`, qui sont du JSON)
 STREAMS = ("/listen.pcm", "/talk.pcm")
 LISTEN_CONTENT_TYPE = "audio/L16;rate=48000;channels=2"
@@ -273,6 +284,8 @@ class Control:
                 since = 0.0
             rev, ev = self.c.clips.get(since)
             return 200, {"now": int(time.time() * 1000), "rev": rev, "keep_s": 86400, "events": ev}
+        if path == "/scenes":                         # conduite des scènes (2026-10-17)
+            return 200, self.c.scenes_view()
         if path == "/history":                        # historique de niveau gardé par la console (2026-10-17)
             return 200, history_view(self.c, query)
         if path == "/meters":                         # vu-mètres COMPACTS (surfaces de contrôle, 2026-10-17)
@@ -373,6 +386,8 @@ class Control:
                 return 409, {"error": "state_unavailable", "id": body.get("id"), "message": h.save_error}
             return 200, {"ok": True, "id": body.get("id"), "state": base64.b64encode(st).decode("ascii"),
                          "bytes": len(st)}
+        if path.startswith("/scenes/") or path == "/safe":
+            return self._scenes(path, body)
         if path == "/structure/validate":
             r = self.c.validate(body.get("doc"), body.get("base_version"))
             return (200 if r["ok"] else (409 if r.get("error") == "stale_version" else 422)), r
@@ -382,6 +397,59 @@ class Control:
             if r["ok"]:
                 return 200, r
             return (422 if r["error"] == "invalid" else 409), r
+        return 404, {"error": "inconnu"}
+
+    @staticmethod
+    def _extra_safe(v):
+        """{id: [outils] | "all"} -> {id: [outils]} ; ValueError si malformé."""
+        if v in (None, {}):
+            return None
+        if not isinstance(v, dict):
+            raise ValueError
+        out = {}
+        for k, t in v.items():
+            t = [cm.SAFE_ALL] if t == cm.SAFE_ALL or t is True else t
+            if not isinstance(t, list) or any(x != cm.SAFE_ALL and x not in cm.SAFE_TOOLS for x in t):
+                raise ValueError
+            out[str(k)] = list(t)
+        return out
+
+    def _scenes(self, path, body):
+        """Scènes et protections : codes stables + valeurs, jamais une phrase (l'interface traduit)."""
+        only = body.get("only")
+        try:
+            if path in ("/scenes/recall", "/scenes/next", "/scenes/prev"):
+                try:
+                    extra = self._extra_safe(body.get("extra_safe"))
+                except ValueError:
+                    return 400, {"error": "bad_tools", "tools": list(cm.SAFE_TOOLS)}
+                if only is not None and not (isinstance(only, list) and all(isinstance(i, str) for i in only)):
+                    return 400, {"error": "bad_scope"}
+                if path == "/scenes/recall":
+                    ident = body.get("id") if body.get("id") not in (None, "") else body.get("number")
+                    if ident in (None, ""):
+                        return 400, {"error": "id_required"}
+                    return 200, self.c.scene_recall(ident, extra_safe=extra, only=only)
+                return 200, self.c.scene_step(1 if path == "/scenes/next" else -1, extra_safe=extra, only=only)
+            if path == "/scenes/store":
+                return 200, self.c.scene_store(number=body.get("number"), name=body.get("name"), fade_ms=body.get("fade_ms"),
+                                               switch_at=body.get("switch_at"), scope=body.get("scope"), only=only,
+                                               sid=body.get("id") or None)
+            if path in ("/scenes/edit", "/scenes/delete"):
+                if not body.get("id"):
+                    return 400, {"error": "id_required"}
+                if path == "/scenes/delete":
+                    return 200, self.c.scene_delete(str(body["id"]), only=only)
+                return 200, self.c.scene_edit(str(body["id"]), only=only, number=body.get("number"), name=body.get("name"),
+                                              fade_ms=body.get("fade_ms"), switch_at=body.get("switch_at"))
+            if path == "/scenes/defaults":
+                return 200, self.c.set_scene_defaults(fade_ms=body.get("fade_ms"), switch_at=body.get("switch_at"))
+            if path == "/safe":
+                if not body.get("id") or "on" not in body:
+                    return 400, {"error": "id_on_required"}
+                return 200, self.c.set_safe(str(body["id"]), body.get("tools"), bool(body["on"]))
+        except scn.SceneError as e:
+            return e.status, dict(e.extra, error=e.code)
         return 404, {"error": "inconnu"}
 
     def _set(self, body):

@@ -5,7 +5,7 @@
   "runtime": "docker",
   "lv2_volume": true,
   "state_volume": true,
-  "version": "0.4.72",
+  "version": "0.4.73",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -42,6 +42,10 @@
     {
       "src": "src/control.py",
       "dest": "audio_console/control.py"
+    },
+    {
+      "src": "src/scenes.py",
+      "dest": "audio_console/scenes.py"
     },
     {
       "src": "modules.json",
@@ -707,7 +711,16 @@
       "/plugins/save_state",
       "/meters",
       "/history",
-      "/clips"
+      "/clips",
+      "/scenes",
+      "/scenes/store",
+      "/scenes/recall",
+      "/scenes/next",
+      "/scenes/prev",
+      "/scenes/edit",
+      "/scenes/delete",
+      "/scenes/defaults",
+      "/safe"
     ],
     "read_endpoints": [
       "/state",
@@ -719,7 +732,8 @@
       "/plugins/params",
       "/meters",
       "/history",
-      "/clips"
+      "/clips",
+      "/scenes"
     ],
     "fader_start": {
       "endpoint": "/doc?faders=1"
@@ -729,7 +743,15 @@
       "snapshot": "/doc",
       "settings": [
         "/set",
-        "/mute"
+        "/mute",
+        "/scenes/store",
+        "/scenes/recall",
+        "/scenes/next",
+        "/scenes/prev",
+        "/scenes/edit",
+        "/scenes/delete",
+        "/scenes/defaults",
+        "/safe"
       ],
       "structure": {
         "apply": "/structure/apply",
@@ -757,6 +779,23 @@
           "/structure/apply"
         ],
         "permission": "console.build"
+      },
+      "scoped": {
+        "endpoints": [
+          "/scenes/store",
+          "/scenes/recall",
+          "/scenes/next",
+          "/scenes/prev",
+          "/scenes/edit",
+          "/scenes/delete"
+        ],
+        "field": "only"
+      },
+      "admin": {
+        "endpoints": [
+          "/safe"
+        ],
+        "permission": "console.build"
       }
     },
     "streams": [
@@ -775,6 +814,94 @@
     ]
   },
   "actions": [
+    {
+      "id": "scene_recall",
+      "label": "Rappeler une scène",
+      "endpoint": "/scenes/recall",
+      "params": [
+        {
+          "key": "id",
+          "label": "Scène",
+          "options_endpoint": "/scenes"
+        }
+      ]
+    },
+    {
+      "id": "scene_next",
+      "label": "Scène suivante",
+      "endpoint": "/scenes/next",
+      "params": []
+    },
+    {
+      "id": "scene_prev",
+      "label": "Scène précédente",
+      "endpoint": "/scenes/prev",
+      "params": []
+    },
+    {
+      "id": "safe_on",
+      "label": "Protéger une tranche ou un bus au rappel (safe)",
+      "endpoint": "/safe",
+      "body": {
+        "on": true
+      },
+      "params": [
+        {
+          "key": "id",
+          "label": "Tranche ou bus",
+          "options_endpoint": "/mutables"
+        },
+        {
+          "key": "tools",
+          "label": "Outil",
+          "options": [
+            {"value": "all", "label": "Tout"},
+            {"value": "fader", "label": "Fader"},
+            {"value": "mute", "label": "Mute"},
+            {"value": "pan", "label": "Pan"},
+            {"value": "trim", "label": "Trim"},
+            {"value": "input", "label": "Entrée"},
+            {"value": "eq", "label": "EQ"},
+            {"value": "dyn", "label": "Dynamique"},
+            {"value": "filter", "label": "Filtre"},
+            {"value": "sends", "label": "Départs"},
+            {"value": "name", "label": "Nom"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "safe_off",
+      "label": "Retirer la protection au rappel (safe)",
+      "endpoint": "/safe",
+      "body": {
+        "on": false
+      },
+      "params": [
+        {
+          "key": "id",
+          "label": "Tranche ou bus",
+          "options_endpoint": "/mutables"
+        },
+        {
+          "key": "tools",
+          "label": "Outil",
+          "options": [
+            {"value": "all", "label": "Tout"},
+            {"value": "fader", "label": "Fader"},
+            {"value": "mute", "label": "Mute"},
+            {"value": "pan", "label": "Pan"},
+            {"value": "trim", "label": "Trim"},
+            {"value": "input", "label": "Entrée"},
+            {"value": "eq", "label": "EQ"},
+            {"value": "dyn", "label": "Dynamique"},
+            {"value": "filter", "label": "Filtre"},
+            {"value": "sends", "label": "Départs"},
+            {"value": "name", "label": "Nom"}
+          ]
+        }
+      ]
+    },
     {
       "id": "mute",
       "label": "Couper une tranche ou un bus",

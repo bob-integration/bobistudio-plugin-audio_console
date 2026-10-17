@@ -735,6 +735,8 @@
     stat.innerHTML = '<span class="ac-conn" id="ac-conn"></span><span class="ac-ver" id="ac-ver"></span><span class="ac-st-txt" id="ac-st-txt"></span>';
     if (!PUBLIC) {
       const right = div("ac-top-r", top);
+      const scb = iconBtn(right, "scenes", T("scn.title", "Scènes"), () => { SCN.open = !SCN.open; scb.setAttribute("aria-pressed", SCN.open ? "true" : "false");
+        if (SCN.open) scnLoad().then(renderScenes); else renderScenes(); }, SCN.open);   // SCENES / SAFE
       const zb = iconBtn(right, "zones", T("zones", "Zones"), () => { ZUI.open = !ZUI.open; zb.setAttribute("aria-pressed", ZUI.open ? "true" : "false");
         if (ZUI.open) loadZoneData().then(render); else render(); }, ZUI.open);
       // monitoring (listen, talkback) is operators' business: never on a public page
@@ -770,6 +772,8 @@
     root.insertBefore(ZEL, ELV);
     MEL = div("ac-zhost", root); MEL.hidden = true;
     root.insertBefore(MEL, ELV);
+    SCEL = div("ac-zhost", root); SCEL.hidden = true;           // SCENES / SAFE : panneau de conduite
+    root.insertBefore(SCEL, ELV);
   }
   function segSync() {
     if (shell.cfgBtn) shell.cfgBtn.setAttribute("aria-pressed", VIEW === "settings" ? "true" : "false");
@@ -809,6 +813,7 @@
     else if (VIEW === "settings") renderSettings(); else if (VIEW === "config" || VIEW === "io") renderConfig(); else if (VIEW === "synoptic") renderSynoptic(); else renderCompact();
     if (FW.ch) { if (WIN) { if (FW.sent !== CUR && !FW.locked) { FW.sent = CUR; fwPost({ t: "sel", id: CUR }); } } else fwSendSel(false); }
     renderZones();
+    renderScenes(); scnDecorate();                   // SCENES / SAFE
     if (VIEW !== "settings" || CFGP.tab !== "monitor") SETHOST = null;
     renderMonitor();
     syncAll();
@@ -6411,7 +6416,7 @@
     // Répartitions: every operator; Opérateurs: admin only, HIDDEN for the others (plan validated 2026-10-17)
     if (CFGP.tab === "operators" && !ME.can_assign) CFGP.tab = "monitor";
     [["monitor", T("cfgp.monitor", "Monitoring")], ["display", T("cfgp.display", "Affichage")],
-      ["arrangements", T("cfgp.arrangements", "Répartitions")]].concat(ME.can_assign ? [["operators", T("cfgp.operators", "Opérateurs")]] : []).forEach(([k, lab]) => {
+      ["arrangements", T("cfgp.arrangements", "Répartitions")], ["scenes", T("cfgp.scenes", "Scènes")]].concat(ME.can_assign ? [["operators", T("cfgp.operators", "Opérateurs")]] : []).forEach(([k, lab]) => {
       const t = document.createElement("button");
       t.type = "button"; t.className = "ac-cfgp-tab" + (CFGP.tab === k ? " on" : ""); t.setAttribute("role", "tab");
       t.setAttribute("aria-selected", CFGP.tab === k ? "true" : "false"); t.textContent = lab;
@@ -6422,6 +6427,7 @@
     if (CFGP.tab === "display") { renderDisplaySettings(SETHOST); SETHOST = null; }
     else if (CFGP.tab === "arrangements") { renderArrangementsTab(SETHOST); SETHOST = null; }
     else if (CFGP.tab === "operators") { renderOperatorsTab(SETHOST); SETHOST = null; }
+    else if (CFGP.tab === "scenes") { renderSceneSettings(SETHOST); SETHOST = null; }   // SCENES / SAFE
   }
   // Onglet Affichage : préférences de l'opérateur, retenues par navigateur.
   function renderDisplaySettings(host) {
@@ -6645,6 +6651,7 @@
   }
   function applyState(s) {
     identRepair(s);
+    scnState(s);                                     // SCENES / SAFE
     try { listenBadge(); } catch (e) { /* the badge never breaks the console */ }
     const set = (id, txt) => { const e = EL && EL.querySelector(id); if (e) e.textContent = txt; };
     set("#ac-conn", s.running ? T("running", "En marche") : s.error_code ? T("start.refused", "Démarrage refusé") : T("stopped", "Arrêtée"));
@@ -6718,6 +6725,293 @@
     }
   }
 
+  // ═══ SCENES / SAFE (2026-10-17, docs/chantiers/CONSOLE_MEMOIRES.md) ═════════════════════════════════════════════
+  // Operation panel « Scènes » (top bar): the cue list, recall, next / previous, store, rename / renumber / delete with
+  // the confirmation inside the page, one-shot protections for the NEXT recall. Common protections (« safe ») per
+  // strip / bus / VCA, whole or by tool: badge on the columns, editing (pop-over) reserved to console.build — the
+  // proxy enforces it (control.zones.admin). Defaults and the protections overview: Settings › Scènes.
+  // Everything the console answers is a CODE (+ values), translated here.
+  ICON.scenes = '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M3 5h10M3 9h10M3 13h6M3 17h6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 12v6l5-3z" fill="currentColor"/></svg>';
+  const SCN = { open: false, data: null, busy: false, form: null, edit: null, confirm: null, extraOn: false, extra: [],
+    report: null, sig: "", curEl: null };
+  let SCEL = null;
+  const SAFE_TOOLS = ["fader", "mute", "pan", "trim", "input", "eq", "dyn", "filter", "gain", "plugins", "inserts", "sends", "gen", "automix", "outs", "name"];
+  const SAFE_LABEL = (t) => T("safe.tool." + t, ({ all: "Tout", fader: "Fader", mute: "Mute", pan: "Pan", trim: "Trim", input: "Entrée",
+    eq: "EQ", dyn: "Dynamique", filter: "Filtre", gain: "Gain", plugins: "Plugins", inserts: "Inserts", sends: "Départs / affectations",
+    gen: "Générateur", automix: "Automix", outs: "Sorties directes / N-1", name: "Nom et couleur" })[t] || t);
+  const safeOf = (id) => ((DOC && DOC.safe) || {})[id] || [];
+  const safeItems = () => [].concat((DOC.strips || []).map((o) => ({ t: "strip", o })),
+    (DOC.buses || []).filter((b) => b.kind !== "listen").map((o) => ({ t: "bus", o })), (DOC.vcas || []).map((o) => ({ t: "vca", o })));
+  const nodeName = (id) => { const it = safeItems().find((x) => x.o.id === id); return it ? (it.o.label || it.o.id) : id; };
+  const scnLabel = (x) => String(x.number) + (x.name ? " · " + x.name : "");
+  function scnBtn(host, label, fn, tone) {
+    const b = mk("toggle", div("ac-scn-bw", host), { label, mode: "momentary", tone });
+    b.on("change", (on) => { if (on) fn(); });
+    return b;
+  }
+  function scnText(code, b) {
+    b = b || {};
+    return fmt(T("scn.err." + code, T("scn.err.other", "Scènes : refusé ({c})")), { c: code, number: b.number, max: b.max, id: b.id });
+  }
+  async function scnLoad() {
+    try { SCN.data = await getJSON("/scenes"); } catch (e) { /* the poll shows the connection state */ }
+  }
+  async function scnPost(p, body) {
+    if (PUBLIC || SCN.busy) return null;
+    SCN.busy = true;
+    try {
+      const r = await post(p, body || {});
+      const b = r.body || {};
+      if (!r.ok && b.error && b.error !== "forbidden") { toastErr(scnText(b.error, b)); return null; }
+      if (writeRefused(r)) return null;
+      if (!r.ok) { toastErr(scnText("http_" + r.status, b)); return null; }
+      return b;
+    } catch (e) { toastErr(e.message); return null; } finally {
+      SCN.busy = false;
+      await scnLoad();
+      renderScenes();
+    }
+  }
+  // Recall / next / previous, with the one-shot protections (whole elements) of THIS recall only.
+  async function scnGo(p, body) {
+    body = Object.assign({}, body);
+    if (SCN.extraOn && SCN.extra.length) { body.extra_safe = {}; SCN.extra.forEach((id) => { body.extra_safe[id] = "all"; }); }
+    const r = await scnPost(p, body);
+    if (!r) return;
+    SCN.report = r; SCN.extraOn = false; SCN.extra = [];
+    fetchDoc(true);
+    renderScenes();
+  }
+  function scnReport(host) {
+    const r = SCN.report, lines = [];
+    if ((r.skipped_zone || []).length) lines.push(fmt(T("scn.rep.zone", "Hors de vos zones, non rappelé : {names}"), { names: r.skipped_zone.map(nodeName).join(", ") }));
+    Object.keys(r.skipped_safe || {}).forEach((id) => lines.push(fmt(T("scn.rep.safe", "Protégé, non rappelé : {name} ({tools})"),
+      { name: nodeName(id), tools: r.skipped_safe[id].map(SAFE_LABEL).join(", ") })));
+    (r.missing_sends || []).forEach((m) => lines.push(fmt(T("scn.rep.send", "Affectation sans départ, non rappelée : {strip} → {bus}"),
+      { strip: nodeName(m.strip), bus: busLabel(m.bus) })));
+    if (r.missing_count) lines.push(fmt(T("scn.rep.missing", "{n} réglage(s) de la scène introuvable(s) dans la console"), { n: r.missing_count }));
+    const box = div("ac-scn-rep", host);
+    div("ac-scn-rep-t", box, esc(fmt(T("scn.rep.title", "Scène {n} rappelée : {k} réglage(s)"), { n: r.number, k: r.applied })));
+    lines.forEach((l) => div("ac-scn-rep-l", box, esc(l)));
+    scnBtn(box, T("scn.rep.close", "Fermer"), () => { SCN.report = null; renderScenes(); });
+  }
+  function scnFadeText(D) {
+    const cur = D && (D.scenes || []).find((x) => x.id === D.current);
+    let t = cur ? fmt(T("scn.current", "En cours : {n}"), { n: scnLabel(cur) }) : T("scn.none", "Aucune scène rappelée");
+    if (D && D.fading) t += " · " + fmt(T("scn.fading", "fondu {p} %"), { p: Math.round((D.fading.progress || 0) * 100) });
+    return t;
+  }
+  function renderScenes() {
+    if (!SCEL) return;
+    SCEL.innerHTML = ""; SCN.curEl = null;
+    SCEL.hidden = !SCN.open || PUBLIC || !DOC;
+    if (SCEL.hidden) return;
+    const D = SCN.data || { scenes: [], defaults: { fade_ms: 0, switch_at: "end" } };
+    const box = div("ac-scn", SCEL);
+    const hd = div("ac-scn-head", box);
+    div("ac-scn-title", hd, esc(T("scn.title", "Scènes")));
+    SCN.curEl = div("ac-scn-cur", hd, esc(scnFadeText(D)));
+    const nav = div("ac-scn-nav", box);
+    scnBtn(nav, "◀ " + T("scn.prev", "Précédente"), () => scnGo("/scenes/prev", {}));
+    scnBtn(nav, T("scn.next", "Suivante") + " ▶", () => scnGo("/scenes/next", {}), "accent");
+    scnBtn(nav, T("scn.store", "Enregistrer…"), () => {
+      SCN.form = SCN.form ? null : { number: "", name: "", fade: ((D.defaults || {}).fade_ms || 0) / 1000, at: (D.defaults || {}).switch_at || "end" };
+      SCN.confirm = null; renderScenes(); });
+    const ex = mk("toggle", div("ac-scn-bw", nav), { label: T("scn.extra", "Protéger en plus pour ce rappel"), value: SCN.extraOn });
+    ex.on("change", (on) => { SCN.extraOn = on; if (!on) SCN.extra = []; renderScenes(); });
+    if (SCN.extraOn) {
+      const xs = div("ac-scn-extra", box);
+      div("ac-scn-note", xs, esc(T("scn.extra_note", "Ces éléments ne bougeront pas au prochain rappel (ce rappel seulement).")));
+      const sel = mk("buttons", div("", xs), { multiple: true, label: T("scn.extra_items", "Tranches et bus"),
+        options: safeItems().map((it) => ({ value: it.o.id, label: it.o.label || it.o.id })), value: SCN.extra });
+      sel.on("change", (v) => { SCN.extra = v; });
+    }
+    if (SCN.form) scnForm(box, D);
+    if (SCN.report) scnReport(box);
+    const list = div("ac-scn-list", box);
+    list.setAttribute("role", "list");
+    (D.scenes || []).forEach((x) => scnRow(list, x, D));
+    if (!(D.scenes || []).length) div("ac-scn-note", list, esc(T("scn.empty", "Aucune scène. Réglez la console puis « Enregistrer… ».")));
+    const sh = div("ac-scn-safe", box);
+    div("ac-sec", sh, esc(T("safe.title", "Protections au rappel (communes)")));
+    safeGrid(sh);
+  }
+  // Store form: number (empty = next whole number), name, fade (s), switches at the end or the start.
+  function scnForm(host, D) {
+    const f = SCN.form, box = div("ac-scn-form", host);
+    const field = (lab, inp) => { const l = div("ac-scn-field", box); div("ac-scn-flab", l, esc(lab)); l.appendChild(inp); return inp; };
+    const inp = (type, val, ph, aria) => { const i = document.createElement("input"); i.type = type; i.className = "ac-zinput"; i.value = val;
+      if (ph) i.placeholder = ph; i.setAttribute("aria-label", aria); return i; };
+    const n = field(T("scn.number", "Numéro"), inp("text", f.number, T("scn.number_auto", "suivant"), T("scn.number", "Numéro")));
+    n.inputMode = "decimal"; n.addEventListener("input", () => { f.number = n.value; });
+    const nm = field(T("scn.name", "Nom"), inp("text", f.name, "", T("scn.name", "Nom")));
+    nm.maxLength = 80; nm.addEventListener("input", () => { f.name = nm.value; });
+    const fd = field(T("scn.fade", "Fondu (s)"), inp("number", f.fade, "0", T("scn.fade", "Fondu (s)")));
+    fd.min = "0"; fd.max = "600"; fd.step = "0.1"; fd.addEventListener("input", () => { f.fade = fd.value; });
+    const at = mk("buttons", div("ac-scn-field", box), { label: T("scn.switch_at", "Commutateurs (mutes, A/B…)"), value: f.at,
+      options: [{ value: "end", label: T("scn.at_end", "à la fin") }, { value: "start", label: T("scn.at_start", "au début") }] });
+    at.on("change", (v) => { f.at = v; });
+    const act = div("ac-scn-nav", box);
+    scnBtn(act, T("scn.save", "Enregistrer"), () => {
+      const num = String(f.number).trim().replace(",", ".");
+      const exist = num && (D.scenes || []).find((x) => String(x.number) === String(Number(num)));
+      if (exist && !(SCN.confirm && SCN.confirm.kind === "replace")) { SCN.confirm = { kind: "replace", x: exist }; renderScenes(); return; }
+      scnStore(num);
+    }, "accent");
+    scnBtn(act, T("scn.cancel", "Annuler"), () => { SCN.form = null; SCN.confirm = null; renderScenes(); });
+    if (SCN.confirm && SCN.confirm.kind === "replace") {
+      const c = div("ac-scn-confirm", box);
+      c.setAttribute("role", "alert");
+      div("", c, esc(fmt(T("scn.replace_q", "La scène {n} existe : la remplacer par l'état actuel de la console ?"), { n: scnLabel(SCN.confirm.x) })));
+      scnBtn(c, T("scn.replace", "Remplacer"), () => scnStore(String(SCN.confirm.x.number)), "danger");
+      scnBtn(c, T("scn.cancel", "Annuler"), () => { SCN.confirm = null; renderScenes(); });
+    }
+    setTimeout(() => { try { nm.focus({ preventScroll: true }); } catch (e) { /* ignored */ } }, 0);
+  }
+  async function scnStore(num) {
+    const f = SCN.form, body = { name: f.name.trim(), fade_ms: Math.max(0, Math.round(Number(f.fade || 0) * 1000)), switch_at: f.at };
+    if (num) { if (!isFinite(Number(num))) { toastErr(scnText("bad_number")); return; } body.number = Number(num); }
+    const r = await scnPost("/scenes/store", body);
+    if (r) { SCN.form = null; SCN.confirm = null; TOAST(fmt(T("scn.stored", "Scène {n} enregistrée"), { n: scnLabel(r.scene) })); renderScenes(); }
+  }
+  // One row: recall (the big target), then edit (rename, renumber, fade, switch moment, delete — confirmed in place).
+  function scnRow(host, x, D) {
+    const row = div("ac-scn-row" + (x.id === D.current ? " on" : ""), host);
+    row.setAttribute("role", "listitem");
+    const go = document.createElement("button");
+    go.type = "button"; go.className = "ac-scn-go";
+    go.innerHTML = '<span class="ac-scn-num">' + esc(x.number) + '</span><span class="ac-scn-name">' + esc(x.name || T("scn.unnamed", "Sans nom")) + "</span>"
+      + '<span class="ac-scn-meta">' + esc((x.fade_ms ? fmt(T("scn.fade_s", "fondu {s} s"), { s: (x.fade_ms / 1000).toFixed(1).replace(/\.0$/, "") }) : T("scn.cut", "coupe franche"))
+      + (x.scope ? " · " + fmt(T("scn.partial", "{n} élément(s)"), { n: x.scope.length }) : "")) + "</span>";
+    go.title = fmt(T("scn.recall_t", "Rappeler la scène {n}"), { n: scnLabel(x) });
+    go.addEventListener("click", () => scnGo("/scenes/recall", { id: x.id }));
+    row.appendChild(go);
+    const ed = iconBtn(row, "settings", T("scn.edit", "Modifier la scène"), () => { SCN.edit = SCN.edit && SCN.edit.id === x.id ? null : { id: x.id, number: x.number, name: x.name,
+      fade: (x.fade_ms || 0) / 1000, at: x.switch_at, del: false }; renderScenes(); }, !!(SCN.edit && SCN.edit.id === x.id));
+    ed.classList.add("ac-scn-edb");
+    if (!(SCN.edit && SCN.edit.id === x.id)) return;
+    const e = SCN.edit, box = div("ac-scn-form ac-scn-form--edit", host);
+    const field = (lab, type, val, set) => { const l = div("ac-scn-field", box); div("ac-scn-flab", l, esc(lab));
+      const i = document.createElement("input"); i.type = type; i.className = "ac-zinput"; i.value = val; i.setAttribute("aria-label", lab);
+      i.addEventListener("input", () => set(i.value)); l.appendChild(i); return i; };
+    field(T("scn.number", "Numéro"), "text", e.number, (v) => { e.number = v; }).inputMode = "decimal";
+    field(T("scn.name", "Nom"), "text", e.name || "", (v) => { e.name = v; }).maxLength = 80;
+    const fd = field(T("scn.fade", "Fondu (s)"), "number", e.fade, (v) => { e.fade = v; });
+    fd.min = "0"; fd.step = "0.1";
+    const at = mk("buttons", div("ac-scn-field", box), { label: T("scn.switch_at", "Commutateurs (mutes, A/B…)"), value: e.at,
+      options: [{ value: "end", label: T("scn.at_end", "à la fin") }, { value: "start", label: T("scn.at_start", "au début") }] });
+    at.on("change", (v) => { e.at = v; });
+    const act = div("ac-scn-nav", box);
+    scnBtn(act, T("scn.apply", "Valider"), async () => {
+      const r = await scnPost("/scenes/edit", { id: x.id, number: Number(String(e.number).replace(",", ".")), name: (e.name || "").trim(),
+        fade_ms: Math.max(0, Math.round(Number(e.fade || 0) * 1000)), switch_at: e.at });
+      if (r) { SCN.edit = null; renderScenes(); }
+    }, "accent");
+    scnBtn(act, T("scn.update", "Remplacer par l'état actuel"), () => { SCN.edit.del = "replace"; renderScenes(); });
+    scnBtn(act, T("scn.delete", "Supprimer"), () => { SCN.edit.del = "delete"; renderScenes(); }, "danger");
+    if (e.del) {
+      const c = div("ac-scn-confirm", box);
+      c.setAttribute("role", "alert");
+      div("", c, esc(fmt(e.del === "delete" ? T("scn.delete_q", "Supprimer la scène {n} ?") : T("scn.replace_q", "La scène {n} existe : la remplacer par l'état actuel de la console ?"), { n: scnLabel(x) })));
+      scnBtn(c, e.del === "delete" ? T("scn.delete", "Supprimer") : T("scn.replace", "Remplacer"), async () => {
+        const r = e.del === "delete" ? await scnPost("/scenes/delete", { id: x.id }) : await scnPost("/scenes/store", { id: x.id });
+        if (r) { SCN.edit = null; renderScenes(); }
+      }, "danger");
+      scnBtn(c, T("scn.cancel", "Annuler"), () => { SCN.edit.del = false; renderScenes(); });
+    }
+  }
+  // Common protections: one 44 px chip per strip / bus / VCA; tapping opens the tools pop-over (console.build only).
+  function safeGrid(host) {
+    const g = div("ac-safe-grid", host), can = canBuild();
+    if (!can) div("ac-scn-note", host, esc(T("safe.admin_only", "Modifier les protections demande le droit de configurer la console.")));
+    safeItems().forEach((it) => {
+      const tools = safeOf(it.o.id);
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "ac-safe-chip" + (tools.length ? " on" : "");
+      b.innerHTML = '<span class="ac-safe-n">' + esc(it.o.short || it.o.label || it.o.id) + "</span>"
+        + '<span class="ac-safe-t">' + esc(tools.length ? tools.map(SAFE_LABEL).join(", ") : T("safe.none", "libre")) + "</span>";
+      b.setAttribute("aria-pressed", tools.length ? "true" : "false");
+      b.disabled = !can;
+      b.title = (it.o.label || it.o.id) + " · " + (tools.length ? T("safe.on", "protégé") : T("safe.off", "non protégé"));
+      b.addEventListener("click", () => safePop(b, it));
+      g.appendChild(b);
+    });
+  }
+  function safePop(anchor, it) {
+    closePop();
+    POP = div("ac-pop ctl-dense ac-safe-pop", document.body);
+    div("ac-pop-t", POP, esc((it.o.label || it.o.id) + " · " + T("safe.pop", "Protection au rappel")));
+    const cur = safeOf(it.o.id);
+    const sel = BC().create("buttons", div("", POP), { multiple: true, label: T("safe.tools", "Outils protégés"),
+      options: [{ value: "all", label: SAFE_LABEL("all") }].concat(SAFE_TOOLS.map((t) => ({ value: t, label: SAFE_LABEL(t) }))), value: cur });
+    CTLS.push(sel);
+    sel.on("change", async (v) => {
+      const was = safeOf(it.o.id);
+      let r = null;
+      if (v.indexOf("all") >= 0 && was.indexOf("all") < 0) r = await scnPost("/safe", { id: it.o.id, on: true, tools: "all" });
+      else if (v.indexOf("all") < 0 && was.indexOf("all") >= 0) {
+        r = await scnPost("/safe", { id: it.o.id, on: false, tools: "all" });
+        const keep = v.filter((t) => t !== "all");
+        if (r && keep.length) r = await scnPost("/safe", { id: it.o.id, on: true, tools: keep });
+      } else {
+        const add = v.filter((t) => was.indexOf(t) < 0), rem = was.filter((t) => v.indexOf(t) < 0);
+        if (add.length) r = await scnPost("/safe", { id: it.o.id, on: true, tools: add });
+        if (rem.length) r = await scnPost("/safe", { id: it.o.id, on: false, tools: rem });
+      }
+      if (r) { DOC.safe = Object.assign({}, DOC.safe || {}); if (r.tools.length) DOC.safe[it.o.id] = r.tools; else delete DOC.safe[it.o.id];
+        sel.set(r.tools); scnDecorate(); if (VIEW === "settings") render(); else renderScenes(); }
+    });
+    const r = anchor.getBoundingClientRect(), w = Math.min(440, window.innerWidth - 32);
+    POP.style.width = w + "px";
+    POP.style.left = Math.max(16, Math.min(window.innerWidth - w - 16, r.left)) + "px";
+    POP.style.top = Math.min(window.innerHeight - 60, r.bottom + 6) + "px";
+    document.addEventListener("pointerdown", popAway, true);
+    POP.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closePop(); });
+  }
+  // Visual mark on every protected column (console, detailed view): a badge that names it, never a control.
+  function scnDecorate() {
+    if (!ELV || !DOC) return;
+    ELV.querySelectorAll(".ac-safe-badge").forEach((n) => n.remove());
+    ELV.querySelectorAll(".ac-st[data-id], .ac-col[data-id]").forEach((col) => {
+      const tools = safeOf(col.dataset.id);
+      col.classList.toggle("ac-safe", tools.length > 0);
+      if (!tools.length) return;
+      const b = div("ac-safe-badge", col, esc(tools.indexOf("all") >= 0 ? T("safe.badge", "SAFE") : T("safe.badge_part", "SAFE ·") + " " + tools.length));
+      b.title = T("safe.title", "Protections au rappel (communes)") + " : " + tools.map(SAFE_LABEL).join(", ");
+      b.setAttribute("aria-label", b.title);
+    });
+  }
+  // /state.scenes (every poll): current scene and fade progress in the panel header; the list reloads on change.
+  function scnState(s) {
+    const sc = s && s.scenes;
+    if (!sc || PUBLIC) return;
+    const sig = [sc.current, sc.count].join("|");
+    if (SCN.data) { SCN.data.current = sc.current; SCN.data.fading = sc.fading; }
+    if (SCN.curEl) SCN.curEl.textContent = scnFadeText(SCN.data);
+    if (sig !== SCN.sig) { SCN.sig = sig; if (SCN.open || VIEW === "settings") scnLoad().then(() => { if (SCN.open) renderScenes(); }); }
+  }
+  // Settings › Scènes: defaults of a new scene, and the overview of the common protections (editing: console.build).
+  function renderSceneSettings(host) {
+    const D = SCN.data || { defaults: { fade_ms: 0, switch_at: "end" } };
+    if (!SCN.data) scnLoad().then(() => { if (VIEW === "settings" && CFGP.tab === "scenes") render(); });
+    const sec = div("ac-mon-sec", host);
+    div("ac-sec", sec, esc(T("scn.defaults", "Nouvelle scène : réglages par défaut")));
+    const l = div("ac-scn-field", sec);
+    div("ac-scn-flab", l, esc(T("scn.fade", "Fondu (s)")));
+    const i = document.createElement("input");
+    i.type = "number"; i.min = "0"; i.max = "600"; i.step = "0.1"; i.className = "ac-zinput"; i.value = (D.defaults.fade_ms || 0) / 1000;
+    i.setAttribute("aria-label", T("scn.fade", "Fondu (s)"));
+    i.addEventListener("change", () => scnPost("/scenes/defaults", { fade_ms: Math.max(0, Math.round(Number(i.value || 0) * 1000)) }));
+    l.appendChild(i);
+    const at = mk("buttons", div("ac-scn-field", sec), { label: T("scn.switch_at", "Commutateurs (mutes, A/B…)"), value: D.defaults.switch_at || "end",
+      options: [{ value: "end", label: T("scn.at_end", "à la fin") }, { value: "start", label: T("scn.at_start", "au début") }] });
+    at.on("change", (v) => scnPost("/scenes/defaults", { switch_at: v }));
+    const sf = div("ac-mon-sec", host);
+    div("ac-sec", sf, esc(T("safe.title", "Protections au rappel (communes)")));
+    div("ac-scn-note", sf, esc(T("safe.note", "Un élément protégé ne bouge pas quand une scène est rappelée, quel que soit l'opérateur. Par outil (le fader du présentateur reste, son EQ suit) ou en entier.")));
+    safeGrid(sf);
+  }
+
   function mount(el, vmid, ctx) {
     EL = el; VMID = vmid; BASE = (ctx && ctx.base) || null; PUBLIC = !!BASE;
     WIN = (ctx && ctx.window) || null;
@@ -6726,6 +7020,7 @@
     try { const v = localStorage.getItem("ac_view2"); if (v === "console" || v === "detail" || v === "chain" || v === "config" || v === "io" || v === "synoptic") VIEW = v; } catch (e) { /* ignored */ }
     el.classList.add("ac-mounted");
     ME = { restricted: false, zones: [] }; ZUI.open = false; ZUI.grants = null; LBL.names = null;
+    SCN.open = false; SCN.data = null; SCN.form = null; SCN.edit = null; SCN.report = null; SCN.sig = "";
     shell();
     fetchMe();
     ttsCheck();

@@ -2200,10 +2200,38 @@ class Plan:
             self.__dict__.clear()
 
     # ------------------------------------------------------------------ réglages à chaud
-    def set(self, path, value):
-        """Réglage par chemin (console_model.param_paths). Retourne la valeur acceptée. Les gains
-        montent en rampe sur le bloc suivant ; un paramètre qui change une latence lève
-        StructureChange. Valeur hors bornes : ValueError."""
+    def param_spec(self, path):
+        """Spec of a HOT-settable path (what `set` would accept), or None: unknown path, latency or structure
+        parameter. Reads nothing in the audio path; used by scenes (capture / recall) to know what can glide."""
+        try:
+            ctl, rest, spec = self._resolve(path)
+        except ValueError:
+            return None
+        if (ctl.latency_param and rest[0] == ctl.latency_param) or (isinstance(spec, dict) and spec.get("structure")):
+            return None
+        return spec
+
+    def param_value(self, path):
+        """Live value of a hot path (the node `set` writes), or raises ValueError (unknown path)."""
+        ctl, rest, _ = self._resolve(path)
+        node = ctl.params
+        try:
+            for k in rest[:-1]:
+                node = node[k]
+            return node[rest[-1]]
+        except (KeyError, IndexError, TypeError):
+            raise _unknown_path(path)
+
+    def _resolve(self, path):
+        # memo per plan: the réglage points (self.ctl) are fixed once compiled; a scene fade resolves the same paths
+        # 50 times a second (measured 2026-10-17: 30 µs each, 4 ms per step at 144 paths, without the memo)
+        memo = self.__dict__.setdefault("_rmemo", {})
+        r = memo.get(path)
+        if r is None:
+            r = memo[path] = self._resolve_raw(path)
+        return r
+
+    def _resolve_raw(self, path):
         parts = path.split(".")
         for n in range(len(parts) - 1, -1, -1):          # n = 0 : la racine du document (clé "")
             ctl = self.ctl.get(".".join(parts[:n]))
@@ -2227,6 +2255,13 @@ class Plan:
                 spec = s[rest[-1]]
         except (KeyError, IndexError, TypeError, AttributeError):
             raise _unknown_path(path)
+        return ctl, rest, spec
+
+    def set(self, path, value):
+        """Réglage par chemin (console_model.param_paths). Retourne la valeur acceptée. Les gains
+        montent en rampe sur le bloc suivant ; un paramètre qui change une latence lève
+        StructureChange. Valeur hors bornes : ValueError."""
+        ctl, rest, spec = self._resolve(path)
         errs = []
         cm._check_value(spec, value, path, errs)
         if errs:
@@ -2246,6 +2281,35 @@ class Plan:
             node[rest[-1]] = value
             ctl.refresh()
         return value
+
+    def set_many(self, items):
+        """[(path, value)] -> [(path, accepted value | None if refused)], each réglage point refreshed ONCE: a scene fade
+        step writes the 4 bands of an EQ, that is one coefficient design, not four. The lock is held per point (as
+        `set` does), never for the whole lot: the Python audio loop takes it every block."""
+        out, groups = [], {}
+        for path, value in items:
+            try:
+                ctl, rest, spec = self._resolve(path)
+            except ValueError:
+                out.append((path, None))
+                continue
+            errs = []
+            cm._check_value(spec, value, path, errs)
+            if errs or (ctl.latency_param and rest[0] == ctl.latency_param) or (isinstance(spec, dict) and spec.get("structure")):
+                out.append((path, None))
+                continue
+            value = float(value) if spec["type"] == "float" else int(value) if spec["type"] == "int" else value
+            groups.setdefault(id(ctl), (ctl, []))[1].append((rest, value))
+            out.append((path, value))
+        for ctl, writes in groups.values():
+            with self.lock:
+                for rest, value in writes:
+                    node = ctl.params
+                    for k in rest[:-1]:
+                        node = node[k]
+                    node[rest[-1]] = value
+                ctl.refresh()
+        return out
 
     # ------------------------------------------------------------------ mesures
     def meters(self, reset=True, snap=None):

@@ -100,6 +100,11 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
              ouverts) ; un membre inactif descend au plus de `range_db`. Niveau mesuré AVANT le fader (point du PFL),
              gain appliqué juste après le fader (et le mute, s'il le suit) : cf. `automix_tap` et engine.py.
              Membres : tranches à fader seulement ; tous les réglages du groupe et le poids sont À CHAUD (macros).
+  scenes   : SCÈNES (2026-10-17) [{id q_*, number, name, fade_ms, switch_at "end"|"start", scope null|[ids], values, sends,
+             labels}] (forme et contenu : src/scenes.py) ; scene_current = id | null ; scene_defaults = {fade_ms, switch_at} ;
+             safe = {id tranche|bus|VCA: ["all"] | [outils SAFE_TOOLS]} (protection COMMUNE au rappel). Rien de tout ça n'est
+             structure : écrit en place par les endpoints /scenes/* et /safe, gardé tel quel par une édition de structure
+             (carry_scenes) ; un document sans ces champs reçoit des valeurs vides (migration douce).
 """
 import copy
 import json
@@ -116,8 +121,21 @@ PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE = "m_", "x_", "z_"
 PREFIX_OUTPUT, PREFIX_INPUT, PREFIX_DIRECT, PREFIX_ALIGN = "o_", "i_", "d_", "g_"
 PREFIX_VCA = "v_"
 PREFIX_AUTOMIX = "a_"
+PREFIX_SCENE = "q_"
 PREFIXES = (PREFIX_STRIP, PREFIX_BUS, PREFIX_ELEMENT, PREFIX_MODULE, PREFIX_SEND, PREFIX_ZONE, PREFIX_OUTPUT, PREFIX_INPUT,
-            PREFIX_DIRECT, PREFIX_ALIGN, PREFIX_VCA, PREFIX_AUTOMIX)
+            PREFIX_DIRECT, PREFIX_ALIGN, PREFIX_VCA, PREFIX_AUTOMIX, PREFIX_SCENE)
+# SCENES (2026-10-17, docs/chantiers/CONSOLE_MEMOIRES.md): the console's VALUES, recalled live with a fade. They live
+# in the document (persisted with it) but are NOT structure: no recompile, no version bump; a structure edit always
+# keeps the live ones (cf. carry_scenes). `safe` = recall protection per strip / bus / VCA, whole or by tool.
+SCENE_SWITCH_AT = ("end", "start")
+SCENE_MAX = 500
+SCENE_FADE_MAX_MS = 600000
+SCENE_NAME_MAX = 80
+SCENE_NUMBER_MAX = 100000
+SAFE_ALL = "all"
+SAFE_TOOLS = ("fader", "mute", "pan", "trim", "input", "eq", "dyn", "filter", "gain", "plugins", "inserts", "sends",
+              "gen", "automix", "outs", "name")
+SCENE_FIELDS = ("scenes", "safe", "scene_current", "scene_defaults")
 # Mixage automatique (2026-10-16) : réglages d'un groupe (champs `automix_group.<f>` de la bibliothèque), tous à chaud
 AUTOMIX_FIELDS = ("on", "range_db", "attack_ms", "release_ms", "threshold_dbfs")
 # VCA (0.4.36, docs/chantiers/CONSOLE_VCA.md) : groupes de COMMANDE, aucun signal. Membres : tranches, groupes, aux,
@@ -891,6 +909,7 @@ def validate(doc, library):
 
     _check_automix(doc, strips, buses, library, errs, seen)
     _check_afv(doc, strips, buses, library, errs)
+    _check_scenes(doc, errs)
 
     for n, z in enumerate(doc.get("zones", [])):
         p = "zones.%d" % n
@@ -1283,7 +1302,120 @@ def canonicalize(doc, library):
         if isinstance(b, dict) and b.get("kind") in VCA_MEMBER_KINDS:
             b.setdefault("vca", None)
     _canon_automix(d, library, taken)
+    _canon_scenes(d, taken)
     return d
+
+
+def scene_number(v):
+    """Scene number: finite decimal in ]0, SCENE_NUMBER_MAX[, rounded to 3 decimals (1, 2, 2.5…); None if invalid."""
+    if not _is_num(v) or not math.isfinite(float(v)) or not 0 < float(v) < SCENE_NUMBER_MAX:
+        return None
+    r = round(float(v), 3)
+    return int(r) if r.is_integer() else r
+
+
+def _canon_scenes(d, taken):
+    """Scenes / safe: defaults, SOFT migration (a document without them gets empty ones), protections of removed
+    elements dropped, unknown `scene_current` cleared. Malformed objects are left to validate."""
+    nodes = {o.get("id") for k in ("strips", "buses", "vcas") for o in d.get(k) or [] if isinstance(o, dict)}
+    df = d.setdefault("scene_defaults", {})
+    if isinstance(df, dict):
+        df.setdefault("fade_ms", 0)
+        df.setdefault("switch_at", "end")
+    if isinstance(d.setdefault("scenes", []), list):
+        for sc in d["scenes"]:
+            if not isinstance(sc, dict):
+                continue
+            sc.setdefault("id", new_id(PREFIX_SCENE, taken))
+            sc.setdefault("name", "")
+            sc.setdefault("fade_ms", 0)
+            sc.setdefault("switch_at", "end")
+            sc.setdefault("scope", None)
+            for k in ("values", "sends", "labels"):
+                sc.setdefault(k, {})
+            n = scene_number(sc.get("number"))
+            if n is not None:
+                sc["number"] = n
+        d["scenes"].sort(key=lambda x: x["number"] if isinstance(x, dict) and _is_num(x.get("number")) else 0)
+    sf = d.setdefault("safe", {})
+    if isinstance(sf, dict):
+        for k in list(sf):
+            if k not in nodes:
+                del sf[k]
+            elif isinstance(sf[k], list):
+                sf[k] = [SAFE_ALL] if SAFE_ALL in sf[k] else [t for t in SAFE_TOOLS if t in sf[k]]
+                if not sf[k]:
+                    del sf[k]
+    if d.get("scene_current") is not None and isinstance(d.get("scenes"), list) \
+            and d["scene_current"] not in {x.get("id") for x in d["scenes"] if isinstance(x, dict)}:
+        d["scene_current"] = None
+    d.setdefault("scene_current", None)
+
+
+def _is_int_in(v, lo, hi):
+    return isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi
+
+
+def _check_scenes(doc, errs):
+    """Codes : bad_scene, scene_number_duplicate, bad_safe, bad_scene_defaults."""
+    df = doc.get("scene_defaults", {})
+    if not isinstance(df, dict) or not _is_int_in(df.get("fade_ms", 0), 0, SCENE_FADE_MAX_MS) \
+            or df.get("switch_at", "end") not in SCENE_SWITCH_AT:
+        _err(errs, "bad_scene_defaults", "scene_defaults", "{fade_ms 0..%d, switch_at end|start} attendu", SCENE_FADE_MAX_MS)
+    sc = doc.get("scenes", [])
+    if not isinstance(sc, list) or len(sc) > SCENE_MAX:
+        _err(errs, "bad_scene", "scenes", "liste d'au plus %d scènes attendue", SCENE_MAX)
+        sc = []
+    numbers, ids = set(), set()
+    for n, x in enumerate(sc):
+        p = "scenes.%d" % n
+        if not isinstance(x, dict):
+            _err(errs, "bad_scene", p, "objet attendu")
+            continue
+        sid = x.get("id")
+        if not (isinstance(sid, str) and sid.startswith(PREFIX_SCENE) and _ID_RE.match(sid[2:] or "-")) or sid in ids:
+            _err(errs, "bad_scene", p + ".id", "id q_… unique attendu")
+        ids.add(sid)
+        num = scene_number(x.get("number"))
+        if num is None:
+            _err(errs, "bad_scene", p + ".number", "numéro décimal dans ]0, %d[ attendu", SCENE_NUMBER_MAX)
+        elif num in numbers:
+            _err(errs, "scene_number_duplicate", p + ".number", "numéro %s déjà pris", num)
+        numbers.add(num)
+        if not isinstance(x.get("name", ""), str) or len(x.get("name", "")) > SCENE_NAME_MAX:
+            _err(errs, "bad_scene", p + ".name", "texte de %d caractères au plus attendu", SCENE_NAME_MAX)
+        if not _is_int_in(x.get("fade_ms", 0), 0, SCENE_FADE_MAX_MS):
+            _err(errs, "bad_scene", p + ".fade_ms", "entier dans [0, %d] attendu", SCENE_FADE_MAX_MS)
+        if x.get("switch_at", "end") not in SCENE_SWITCH_AT:
+            _err(errs, "bad_scene", p + ".switch_at", "end | start attendu")
+        scope = x.get("scope")
+        if scope is not None and not (isinstance(scope, list) and all(isinstance(i, str) for i in scope)):
+            _err(errs, "bad_scene", p + ".scope", "null ou liste d'ids attendue")
+        for k in ("values", "sends", "labels"):
+            if not isinstance(x.get(k, {}), dict):
+                _err(errs, "bad_scene", "%s.%s" % (p, k), "objet attendu")
+    cur = doc.get("scene_current")
+    if cur is not None and cur not in ids:
+        _err(errs, "bad_scene", "scene_current", "scène %r inconnue", cur)
+    sf = doc.get("safe", {})
+    if not isinstance(sf, dict):
+        _err(errs, "bad_safe", "safe", "objet {id: [outils]} attendu")
+        return
+    for k, v in sf.items():
+        if not isinstance(v, list) or not v or any(t != SAFE_ALL and t not in SAFE_TOOLS for t in v):
+            _err(errs, "bad_safe", "safe." + str(k), "liste d'outils (%s) ou [\"all\"] attendue", ", ".join(SAFE_TOOLS))
+
+
+def carry_scenes(new, old):
+    """`new` (document entrant d'une édition de structure) reprend scènes, protections, scène courante et réglages de
+    scène de `old` (le document VIVANT) : ils ne s'écrivent que par leurs endpoints, jamais par une structure (une copie
+    périmée de l'interface les aurait sinon défaits). Modifie et rend `new`."""
+    for k in SCENE_FIELDS:
+        if k in old:
+            new[k] = copy.deepcopy(old[k])
+        else:
+            new.pop(k, None)
+    return new
 
 
 def _canon_automix(d, library, taken):

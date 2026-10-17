@@ -859,3 +859,50 @@ button.ac-hist { cursor: pointer; }
 .ac-arr-chip { display: inline-flex; align-items: center; gap: 2px; padding-left: 8px; border: 1px solid var(--border-soft); border-radius: var(--radius-small); background: var(--bg); }
 .ac-arr-chip-n { min-width: 6rem; }
 .ac-st--master { border-left: 2px solid var(--accent); }
+
+/* ── SCENES / SAFE (2026-10-17) : panneau de conduite, protections au rappel. Mise en page seulement, jetons du thème. */
+.ac-scn { display: flex; flex-direction: column; gap: var(--space-3, 0.75rem); padding: var(--space-3, 0.75rem); background: var(--bg-elev);
+  border: 1px solid var(--border-soft); border-radius: var(--radius); }
+.ac-scn-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2, 0.5rem) var(--space-3, 0.75rem); }
+.ac-scn-title { font-weight: 600; color: var(--text-strong); }
+.ac-scn-cur { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.ac-scn-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); }
+.ac-scn-bw { min-height: 44px; display: inline-flex; align-items: center; }
+.ac-scn-note { color: var(--text-muted); font-size: 0.85em; }
+.ac-scn-extra { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding: var(--space-2, 0.5rem); border: 1px dashed var(--status-warning-fg);
+  border-radius: var(--radius-small); }
+.ac-scn-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2, 0.5rem) var(--space-3, 0.75rem); padding: var(--space-2, 0.5rem);
+  border: 1px solid var(--border-soft); border-radius: var(--radius-small); }
+.ac-scn-form--edit { margin: 0 0 var(--space-2, 0.5rem) var(--space-4, 1rem); }
+.ac-scn-field { display: flex; flex-direction: column; gap: 0.2rem; }
+.ac-scn-field .ac-zinput { min-height: 44px; box-sizing: border-box; min-width: 6rem; }
+.ac-scn-flab { font-size: 0.8em; color: var(--text-muted); }
+.ac-scn-confirm { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); padding: var(--space-2, 0.5rem);
+  border: 1px solid var(--status-warning-fg); border-radius: var(--radius-small); }
+.ac-scn-rep { display: flex; flex-direction: column; gap: 0.25rem; padding: var(--space-2, 0.5rem); border-left: 4px solid var(--accent);
+  background: var(--bg); border-radius: var(--radius-small); }
+.ac-scn-rep-t { font-weight: 600; }
+.ac-scn-rep-l { color: var(--status-warning-fg); font-size: 0.9em; }
+.ac-scn-list { display: flex; flex-direction: column; gap: 4px; max-height: 50vh; overflow: auto; }
+.ac-scn-row { display: flex; align-items: stretch; gap: var(--space-2, 0.5rem); }
+.ac-scn-go { flex: 1 1 auto; min-height: 44px; min-width: 0; display: grid; grid-template-columns: 4.5rem 1fr auto; align-items: center; gap: var(--space-2, 0.5rem);
+  padding: 0 var(--space-3, 0.75rem); cursor: pointer; font: inherit; text-align: left; color: var(--text); background: var(--bg);
+  border: 1px solid var(--border); border-radius: var(--radius-small); }
+.ac-scn-go:hover, .ac-scn-go:focus-visible { border-color: var(--accent); }
+.ac-scn-row.on .ac-scn-go { border-color: var(--accent); background: var(--accent-soft); color: var(--text-strong); }
+.ac-scn-num { font-family: var(--font-mono); font-weight: 700; font-variant-numeric: tabular-nums; }
+.ac-scn-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-scn-meta { color: var(--text-muted); font-size: 0.8em; white-space: nowrap; }
+.ac-safe-grid { display: flex; flex-wrap: wrap; gap: var(--space-2, 0.5rem); }
+.ac-safe-chip { min-height: 44px; min-width: 6rem; max-width: 14rem; display: inline-flex; flex-direction: column; justify-content: center; gap: 1px;
+  padding: 0.2rem var(--space-2, 0.5rem); cursor: pointer; font: inherit; text-align: left; color: var(--text); background: var(--bg);
+  border: 1px solid var(--border); border-radius: var(--radius-small); }
+.ac-safe-chip:disabled { cursor: default; }
+.ac-safe-chip.on { border-color: var(--status-warning-fg); border-width: 2px; }
+.ac-safe-n { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-safe-t { font-size: 0.75em; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-safe-chip.on .ac-safe-t { color: var(--status-warning-fg); }
+/* colonne protégée : un liseré et un badge qui la nomme (jamais une commande) */
+.ac-st.ac-safe, .ac-col.ac-safe { position: relative; box-shadow: inset 0 3px 0 var(--status-warning-fg); }
+.ac-safe-badge { position: absolute; top: 4px; right: 4px; pointer-events: none; font-size: 0.62em; font-weight: 700; letter-spacing: .06em;
+  padding: 1px 5px; border-radius: 3px; color: var(--status-warning-fg); border: 1px solid var(--status-warning-fg); background: var(--bg-elev); }
