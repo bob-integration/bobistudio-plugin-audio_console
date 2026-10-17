@@ -5088,6 +5088,43 @@
     if (!keepErr) LST.err = "";
     if (MON.syncLst) MON.syncLst();
   }
+  // The listening STAYS ON across a reload or a change of page (2026-10-17): the operator's intent (the Écouter
+  // button) is remembered per console and replayed at mount. A browser — Safari on iPad first — refuses to start
+  // audio without a gesture after a load: the stream is opened anyway and the FIRST touch anywhere resumes it
+  // (said on screen), instead of hunting for the button again.
+  const listenKey = () => "ac.listen.on." + VMID;
+  function listenRemember(on) { try { localStorage.setItem(listenKey(), on ? "1" : "0"); } catch (e) { /* private window */ } }
+  function listenAutoResume() {
+    let want = false;
+    try { want = localStorage.getItem(listenKey()) === "1"; const v = parseFloat(localStorage.getItem("ac.listen.vol"));
+      if (isFinite(v) || v === -Infinity) LST.vol = v; } catch (e) { /* private window */ }
+    if (!want || PUBLIC) return;
+    let tries = 0;
+    const go = () => {
+      if (!alive) return;
+      if (!DOC && ++tries < 50) { setTimeout(go, 300); return; }     // listenBus() needs the document
+      listenStart();
+      let waits = 0;
+      const check = () => {
+        if (!alive || !LST.on) return;
+        if (!LST.ctx) { if (++waits < 25) setTimeout(check, 200); return; }   // WebRTC: created after the probe
+        const blocked = LST.ctx.state === "suspended";
+        if (!blocked) return;
+        LST.err = T("lst.tap_resume", "Touchez la page pour reprendre l'écoute");
+        if (MON.syncLst) MON.syncLst();
+        const once = () => {
+          document.removeEventListener("pointerdown", once, true);
+          if (LST.ctx) LST.ctx.resume().catch(() => {});
+          if (LST.el) LST.el.play().catch(() => {});
+          if (LST.err === T("lst.tap_resume", "Touchez la page pour reprendre l'écoute")) LST.err = "";
+          if (MON.syncLst) MON.syncLst();
+        };
+        document.addEventListener("pointerdown", once, true);
+      };
+      setTimeout(check, 400);
+    };
+    go();
+  }
   function applyListenGain() { if (LST.gain) LST.gain.gain.value = LST.muted ? 0 : dbToGain(LST.vol); }
   const listenLatencyMs = () => LST.ctx ? LST.bufMs + 1000 * ((LST.ctx.baseLatency || 0) + (LST.ctx.outputLatency || 0)) : 0;
 
@@ -5286,9 +5323,10 @@
       const row = div("ac-mon-row", bl);
       const bt = BC().create("toggle", div("", row), { label: T("mon.listen_btn", "Écouter"), value: LST.on, tone: "ok" });
       CTLS.push(bt);
-      bt.on("change", (on) => { if (on) listenStart(); else listenStop(); });
+      bt.on("change", (on) => { listenRemember(on); if (on) listenStart(); else listenStop(); });
       const vol = BC().create("fader", div("ac-mon-vol", row), { orientation: "horizontal", min: -Infinity, max: 6, scale: "db", unit: "dB", default: 0, value: LST.vol, label: T("mon.volume", "Volume"), ticks: [] });
-      CTLS.push(vol); vol.on("input", (v) => { LST.vol = v; applyListenGain(); });
+      CTLS.push(vol); vol.on("input", (v) => { LST.vol = v; applyListenGain();
+        try { localStorage.setItem("ac.listen.vol", String(v)); } catch (e) { /* private window */ } });
       const mu = BC().create("toggle", div("", row), { label: T("mon.mute", "MUTE"), tone: "danger", size: "small", value: LST.muted });
       CTLS.push(mu); mu.on("change", (v) => { LST.muted = !!v; applyListenGain(); });
       const st = div("ac-mon-stats", bl);
@@ -5457,6 +5495,7 @@
     window.addEventListener("resize", onResize);
     fwOpen();
     poll();
+    listenAutoResume();
   }
   // « auto » layout: a new screen width can pick another layout (debounced, never during a drag)
   let resizeT = null, lastLayId = null;

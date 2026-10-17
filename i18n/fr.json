@@ -878,5 +878,6 @@
   "plugin.audio_console.plug.err.no_host": "Hôte de plugins indisponible",
   "plugin.audio_console.plug.err.no_plugin": "Aucun plugin choisi",
   "plugin.audio_console.verr.bad_map_key": "symbole attendu ([A-Za-z0-9_], 47 caractères au plus)",
-  "plugin.audio_console.verr.too_many_entries": "{0} entrées au plus"
+  "plugin.audio_console.verr.too_many_entries": "{0} entrées au plus",
+  "plugin.audio_console.lst.tap_resume": "Touchez la page pour reprendre l'écoute"
 }

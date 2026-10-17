@@ -879,5 +879,6 @@
   "plugin.audio_console.plug.err.no_host": "Plugin host unavailable",
   "plugin.audio_console.plug.err.no_plugin": "No plugin chosen",
   "plugin.audio_console.verr.bad_map_key": "symbol expected ([A-Za-z0-9_], 47 characters at most)",
-  "plugin.audio_console.verr.too_many_entries": "{0} entries at most"
+  "plugin.audio_console.verr.too_many_entries": "{0} entries at most",
+  "plugin.audio_console.lst.tap_resume": "Touch the page to resume listening"
 }
