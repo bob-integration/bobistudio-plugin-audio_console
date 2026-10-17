@@ -777,12 +777,15 @@
         "/structure/apply": {"mode": "structure", "category": "structure"},
         "/structure/validate": false,
         "/plugins/save_state": false,
-        "/scenes/recall": {"mode": "fields", "target": "id", "fields": {"id": "Rappel de scène"}, "category": "command"},
-        "/scenes/store": {"mode": "fields", "target": "id", "fields": {"name": "Scène enregistrée", "id": "Scène réenregistrée"}, "category": "command"},
-        "/scenes/edit": {"mode": "fields", "target": "id", "fields": {"name": "nouveau nom", "switch_at": "bascule"}, "category": "command"},
-        "/scenes/delete": {"mode": "fields", "target": "id", "fields": {"id": "Scène supprimée"}, "category": "command"},
+        "/scenes/recall": {"mode": "action", "label": "Rappel de scène", "category": "command", "fields": {"id": "scène", "number": "scène"}, "value_ref": {"id": "scenes", "number": {"collection": "scenes", "match": "number"}}},
+        "/scenes/store": {"mode": "action", "label": "Scène enregistrée", "category": "command", "fields": {"id": "scène", "name": "nom"}, "value_ref": {"id": "scenes"}},
+        "/scenes/edit": {"mode": "action", "label": "Scène modifiée", "category": "command", "fields": {"id": "scène", "name": "nom"}, "value_ref": {"id": "scenes"}},
+        "/scenes/delete": {"mode": "action", "label": "Scène supprimée", "category": "command", "fields": {"id": "scène"}, "value_ref": {"id": "scenes"}},
         "/scenes/defaults": {"mode": "fields", "fields": {"switch_at": "Scènes · bascule par défaut"}, "category": "setting"},
-        "/safe": {"mode": "fields", "target": "id", "fields": {"on": "Protection au rappel"}, "category": "setting"}
+        "/safe": {"mode": "fields", "target": "id", "fields": {"on": "Protection au rappel"}, "category": "setting"},
+        "/scenes/next": {"mode": "action", "label": "Scène suivante", "category": "command"},
+        "/scenes/prev": {"mode": "action", "label": "Scène précédente", "category": "command"},
+        "/tools/apply": {"mode": "action", "label": "Outil collé", "category": "command", "fields": {"tool.type": "outil", "tool.uri": "plugin", "targets": "cibles"}, "value_ref": {"targets": {"path": true}}, "skip_when": {"dry_run": true}}
       },
       "events": {"endpoint": "/events", "rev_field": "event_rev"}
     },
