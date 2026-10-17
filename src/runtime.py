@@ -41,6 +41,11 @@ except ImportError:                                  # modules de tête (tests)
 FS = mxl_io.FS
 REANCHOR_S = 0.5                # retard au-delà duquel on saute au présent plutôt que rattraper
 METERS_EVERY_S = 0.1
+# Ordonnancement mesuré (banc du fil audio en C, 2026-10-17) : retard au réveil et fin de bloc, en µs depuis
+# l'échéance, gardés sur SCHED_RING blocs (60 s à B = 240) ; résumés en percentiles par le fil de ménage, jamais
+# par le fil audio (un tri de 12 000 valeurs y coûterait plus que le bloc).
+SCHED_RING = 12000
+SCHED_SUMMARY_S = 5.0
 HISTORY = 16
 RETIRE_AFTER_S = 2.0            # un plan sorti du service est démonté après ce délai (requête en vol)
 FULL_GC_EVERY_S = 3600.0        # collecte COMPLÈTE au plus une fois par heure (elle bloque le fil audio)
@@ -139,6 +144,12 @@ class Console:
         self.gc_stats = {"auto": True, "young": 0, "full": 0, "last_ms": 0.0, "max_ms": 0.0, "retired": 0, "freezes": 0}
         self._frozen = None                         # plan dont les objets ont été gelés (gc.freeze)
         self._win = [0.0, 0, 0.0]                   # somme des temps de calcul, blocs, max
+        import numpy as np
+        self._sched_n = 0
+        self._sched_wake = np.zeros(SCHED_RING)       # µs entre l'échéance et le début du calcul
+        self._sched_done = np.zeros(SCHED_RING)       # µs entre l'échéance et la fin du bloc (sorties en file)
+        self._sched_at = 0.0
+        self.sched = {}
         self.cpu = {"load": 0.0, "load_max": 0.0, "compute_ms": 0.0}
         self.plan = engine.compile_plan(doc, lib, dsp, fast=fast, executor=executor)
         self._installed(self.plan)
@@ -246,6 +257,7 @@ class Console:
         else:
             io.sleep_until_ns(due)
         t0 = time.perf_counter()
+        wake_ns = io.now_ns() - due
         inputs = {}
         for flow in plan.inputs_needed:
             if flow == engine.WEB_FLOW:             # ordre web : tampon de gigue, pas un flux MXL (silence si inactif)
@@ -269,6 +281,10 @@ class Console:
                     hub.push(blk)
         self.pacer.push(self.r0 + B + M, outs, mxl_io.chunk_size(B))
         dt = time.perf_counter() - t0
+        k = self._sched_n % SCHED_RING
+        self._sched_wake[k] = max(0, wake_ns) / 1000.0
+        self._sched_done[k] = wake_ns / 1000.0 + dt * 1e6
+        self._sched_n += 1
         self.r0 += B
         self.blocks += 1
         w = self._win
@@ -344,6 +360,9 @@ class Console:
         génération la plus jeune chaque passe (courte), l'intermédiaire toutes les MID_GC_EVERY_S ; (3) une
         collecte complète au plus toutes les FULL_GC_EVERY_S."""
         now = time.monotonic() if now is None else now
+        if now - self._sched_at >= SCHED_SUMMARY_S:
+            self._sched_at = now
+            self.sched = self.sched_summary()
         with self.cl:
             due = [p for t, p in self._retired if now - t >= RETIRE_AFTER_S]
             self._retired = [(t, p) for t, p in self._retired if now - t < RETIRE_AFTER_S]
@@ -378,6 +397,21 @@ class Console:
         self.gc_stats["last_ms"] = round(ms, 2)
         self.gc_stats["max_ms"] = round(max(self.gc_stats["max_ms"], ms), 2)
         return len(due)
+
+    def sched_summary(self):
+        """Percentiles de l'ordonnancement sur les SCHED_RING derniers blocs (µs depuis l'échéance) : `wake` =
+        retard au début du calcul, `done` = fin du bloc. Le compteur late_blocks ne voit que les retards au-delà
+        d'un demi-bloc ; ceci montre la queue de distribution qui y mène."""
+        import numpy as np
+        n = min(self._sched_n, SCHED_RING)
+        if not n:
+            return {}
+        out = {"blocks": int(n)}
+        for name, arr in (("wake_us", self._sched_wake), ("done_us", self._sched_done)):
+            a = np.sort(arr[:n].copy())
+            out[name] = {"p50": round(float(a[n // 2]), 1), "p99": round(float(a[min(n - 1, n * 99 // 100)]), 1),
+                         "p999": round(float(a[min(n - 1, n * 999 // 1000)]), 1), "max": round(float(a[-1]), 1)}
+        return out
 
     def run_janitor(self, every_s=1.0):
         """Fil d'entretien : priorité basse, ramasse-miettes automatique coupé (objets du démarrage
@@ -565,6 +599,7 @@ class Console:
             "latency": latency,
             "cpu": dict(self.cpu, block_ms=1000.0 * plan.B / FS),
             "blocks": self.blocks, "late_blocks": self.late_blocks, "reanchors": self.reanchors,
+            "sched": self.sched,
             "gc": dict(self.gc_stats, retired_pending=len(self._retired), rss_mb=_rss_mb()),
             "pacer_pending_samples": self.pacer.pending(), "pacer_chunks": self.pacer.chunks,
             "errors": self.errors, "last_error": self.last_error, "last_error_code": self.last_error_code,
