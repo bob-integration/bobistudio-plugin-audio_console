@@ -573,6 +573,12 @@
 .ac-card-src { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.35rem; border: 1px solid var(--border-soft); border-radius: var(--radius-small); }
 .ac-card-src.active { border-color: var(--status-running-fg); }
 .ac-card-chs { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+/* A native list takes the width of its LONGEST option: in a centred card column a long source name
+   ("tg-a_audio_1 · player-banc_audio") overflowed on both sides over the neighbouring strips (iPad,
+   2026-10-17). The list keeps the card's width and ellipsises; the full name stays in the open list. */
+.ac-card .ctl-ui--select, .ac-card-src > div { max-width: 100%; min-width: 0; }
+.ac-card .ctl-select { max-width: 100%; min-width: 0; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-card-src .ctl-ui--select, .ac-card-src .ctl-select { width: 100%; }
 
 /* Patch (0.4.18) : grilles des entrées et des sorties */
 .ac-patch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-block: 0.25rem 0.5rem; }
