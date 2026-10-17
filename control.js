@@ -7315,13 +7315,18 @@
     if (PUBLIC || WIN || !el || !tmToolOf(el)) return;
     const path = base + ".chain." + el.id, dis = !canOperate(it.o.id);
     const bar = div("ac-tm-bar", host);
+    // l'OUTIL visé est nommé (2026-10-17) : une fiche « Filtre · égaliseur » porte deux rangées identiques (filtre, puis
+    // EQ) — sans nom, on copiait le filtre en croyant copier l'EQ, et le collage sur un EQ était refusé
+    const tname = tmToolLabel(tmToolOf(el));
+    div("ac-tm-name", bar, esc(tname));
+    bar.setAttribute("aria-label", tname);
     const btn = (txt, fn, off, pressed) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-fiche-btn ac-fiche-btn--wide";
       b.textContent = txt; b.disabled = !!off; if (pressed !== undefined) b.setAttribute("aria-pressed", pressed ? "true" : "false");
       b.addEventListener("click", fn); bar.appendChild(b); return b; };
     const open = TM.open === path;
     btn(T("tm.memories", "Mémoires…"), () => tmToggle(path, "mem", it, base, el), false, open && TM.mode === "mem");
-    btn(T("tm.copy", "Copier"), () => tmCopy(path));
-    btn(T("tm.paste", "Coller"), () => tmToggle(path, "paste", it, base, el), dis, open && TM.mode === "paste");
+    btn(fmt(T("tm.copy_tool", "Copier {t}"), { t: tname }), () => tmCopy(path));
+    btn(fmt(T("tm.paste_tool", "Coller sur {t}"), { t: tname }), () => tmToggle(path, "paste", it, base, el), dis, open && TM.mode === "paste");
     const box = div("ac-tm-box", host);
     box.hidden = true;
     if (open) { TM.box = box; TM.ctx = { it, base, el, path }; tmDraw(); }

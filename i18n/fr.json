@@ -1214,6 +1214,8 @@
   "plugin.audio_console.tm.confirm": "Coller quand même",
   "plugin.audio_console.tm.copied": "Copié : {what} (presse-papier personnel, toutes consoles)",
   "plugin.audio_console.tm.copy": "Copier",
+  "plugin.audio_console.tm.copy_tool": "Copier {t}",
+  "plugin.audio_console.tm.paste_tool": "Coller sur {t}",
   "plugin.audio_console.tm.delete": "Supprimer",
   "plugin.audio_console.tm.delete_q": "Supprimer la mémoire « {n} » ?",
   "plugin.audio_console.tm.edit": "Renommer ou supprimer",

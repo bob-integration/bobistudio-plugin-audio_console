@@ -1214,6 +1214,8 @@
   "plugin.audio_console.tm.confirm": "Paste anyway",
   "plugin.audio_console.tm.copied": "Copied: {what} (your clipboard, every console)",
   "plugin.audio_console.tm.copy": "Copy",
+  "plugin.audio_console.tm.copy_tool": "Copy {t}",
+  "plugin.audio_console.tm.paste_tool": "Paste on {t}",
   "plugin.audio_console.tm.delete": "Delete",
   "plugin.audio_console.tm.delete_q": "Delete the memory « {n} »?",
   "plugin.audio_console.tm.edit": "Rename or delete",
