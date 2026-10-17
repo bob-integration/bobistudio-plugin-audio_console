@@ -83,7 +83,7 @@ WEB_FLOW = "@web_talkback"                      # flux d'entrée fictif de l'ord
 VOICE_PREFIX = "@voice:"                        # flux fictif de l'identification vocale d'un nœud (runtime : clip en boucle)
 GEN_SEL = {"tone": 0.0, "pink": 1.0, "voice": 2.0}
 MONO_K = float(np.float32(2.0 ** -0.5))         # moniteur MONO : (L+R)·k, loi −3 dB du moteur
-PLAN_ABI = 10                                    # doit égaler dsp_plan_abi_version() du .so
+PLAN_ABI = 11                                    # doit égaler dsp_plan_abi_version() du .so
 SLOT_N = 16        # slot de mesure : 0 crête, 1 Σ², 2 n, 3 GR comp, 4 gate, 5-6 crête/canal, 7-8 Σ²/canal, 9-10 GR comp/canal,
                    # 11-12 gate/canal, 13 GR limiteur, 14-15 GR limiteur/canal (séparé du compresseur depuis l'ABI 6)
 # Réduction de gain : chaque module de dynamique écrit dans SON slot (mêmes indices) ; meters() les replie
@@ -93,7 +93,8 @@ OP_DTYPE = np.dtype([("i", np.int32, 8), ("d", np.float64, 2), ("p", np.uint64, 
 (OP_INPUT, OP_GEN_TONE, OP_GEN_PINK, OP_GAIN, OP_PAN, OP_BIQUAD, OP_EQ4, OP_COMP, OP_GATE,
  OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER,
  OP_BP_SAVE, OP_BP_MIX, OP_MIXF, OP_MONO,
- OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS, OP_R128) = range(1, 27)
+ OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS, OP_R128,
+ OP_FADE, OP_AFV_STEP, OP_AFV_APPLY, OP_INS_GATE, OP_DEADLINE) = range(1, 32)
 OP_AM_DETECT, OP_AUTOMIX = 40, 41               # mixage automatique de micros (ABI 8), cf. Plan._automix_ops
 OP_PLUGIN = 60                                  # plugin tiers en co-processus (ABI 9), cf. Plan._plugin_ops
 # Échéance COMMUNE des inserts plugins d'un bloc (début du bloc + ce budget) : deux plugins ne cumulent pas leurs
@@ -325,9 +326,8 @@ class Plan:
         if executor == "c" and fast is not None:
             raise ValueError("fast= (instrumentation ctypes) n'a pas de sens avec l'exécuteur C")
         self.executor = executor
-        if executor == "c":
-            self.dsp = dsp
-            self._check_c_abi()
+        self.dsp = dsp
+        self._check_c_abi()                      # le préambule du bloc (ABI 11) est du C pour les DEUX exécuteurs
         self.doc, self.lib, self.dsp, self.fs = doc, lib, dsp, sample_rate
         self.B = int(block_samples or doc["block_samples"])
         self.F = fast or shared_fast(dsp)
@@ -355,7 +355,8 @@ class Plan:
         self.outputs = {}                        # oid -> (Buf)
         self.latency = {}                        # oid -> latence de traitement (échantillons)
         self.inputs_needed = set()
-        self._insert_sends, self._insert_gates = [], []          # inserts (cf. _insert_ops)
+        self._insert_sends = []                                  # inserts (cf. _insert_ops)
+        self._pre = {"fade": [], "afv": [], "gate": []}         # préambule du bloc : générateurs d'enregistrements C (cf. _build_pre)
         self._spawn_hosts = hosts
         self._hosts = {}                                          # eid -> PluginHost (cf. _plugin_host)
         self._plugin_meta = {}                                    # eid -> {path, uri, latency_doc}
@@ -364,11 +365,11 @@ class Plan:
         self._inputs = {}
         self._keep = []                          # tableaux auxiliaires pointés par la table
         self._ab_tokens = {}                     # fondu A/B en cours, par poids (une bascule interrompt la précédente)
-        self._fades = {}                         # id(poids) -> (Gain, valeur finale, pas par bloc) : cf. _block_fade
+        self._fade_slots = {}                    # id(poids) -> commande double[5] du fondu (cf. _block_fade, OP_FADE)
         self.voice_feeds = {}                    # flux fictif VOICE_PREFIX + id -> réglages `gen` du nœud (runtime)
         self._afv = {}                           # id du nœud -> {o, coll, t: float64[1], refresh: [...]} (AFV)
-        self._afv_moving = {}                    # nœuds AFV en cours de fondu (avancés par _run_block)
         self._build()
+        self._build_pre()
         if executor == "c":
             self._build_table()
 
@@ -598,9 +599,16 @@ class Plan:
     # ------------------------------------------------------------------ audio suit la vidéo (AFV)
     # Une POSITION t ∈ [0, 1] par nœud (0 fermé, 1 ouvert), état réutilisé d'un plan à l'autre (une édition de
     # structure ne coupe pas un fondu). Le facteur cm.afv_gain(nœud, t) multiplie la cible du FADER (comme le
-    # VCA : `gain_db` du fader jamais écrit). t avance d'un pas PAR BLOC dans _run_block, AVANT l'exécuteur : le
-    # noyau fait la rampe intra-bloc cur → cible. Compté en blocs, pas en temps : Python et C, ou deux exécutions,
-    # entendent le même fondu au même bloc — aucune opération C nouvelle (ABI inchangée).
+    # VCA : `gain_db` du fader jamais écrit). t avance d'un pas PAR BLOC, AVANT les tranches : le noyau fait la
+    # rampe intra-bloc cur → cible. Compté en blocs, pas en temps : Python et C, ou deux exécutions, entendent
+    # le même fondu au même bloc.
+    # Depuis l'ABI 11 (0.4.54) ce pas est une opération du plan (OP_AFV_STEP puis OP_AFV_APPLY), plus du Python :
+    #   - commande par nœud `st["cmd"]` double[6] {séquence, cible, pas, niveau fermé linéaire, -, bougé} ;
+    #     Python écrit cible / pas / niveau fermé (verrou de séquence : cf. audio_plan.c, cmd_read), le C
+    #     avance `t` tant que t ≠ cible et pose `bougé` ;
+    #   - par fader `fb` double[3] {base, génération, appliquée} : Python écrit la base (fader × VCA, sans AFV)
+    #     et incrémente la génération ; le C pose cible = base × cm.afv_gain(t) quand le nœud a bougé OU qu'une
+    #     génération n'est pas encore appliquée (« appliquée » n'est écrite que par le C).
     def _afv_owner(self, path):
         """La tranche / le groupe / l'aux dont `path` est la chaîne PROPRE, s'il porte un objet `afv`."""
         parts = path.split(".")
@@ -615,8 +623,20 @@ class Plan:
         st = self._afv.get(o["id"])
         if st is None:
             t = self._st("afv:" + o["id"], ("afv",), lambda: np.array([cm.afv_target(self.doc, o)], np.float64))
-            st = self._afv[o["id"]] = {"o": o, "coll": coll, "t": t, "refresh": []}
+            st = self._afv[o["id"]] = {"o": o, "coll": coll, "t": t, "refresh": [], "cmd": np.zeros(6, np.float64),
+                                       "faders": []}
+            self._afv_sync(st)
+            self._pre["afv"].append(lambda st=st: [_row(OP_AFV_STEP, (), (), (_addr(st["t"]), _addr(st["cmd"])))]
+                                    + [_row(OP_AFV_APPLY, (), (), (_addr(st["cmd"]), _addr(st["t"]), _addr(g.a), _addr(fb)))
+                                       for g, fb in st["faders"]])
         return st
+
+    def _afv_sync(self, st):
+        """Écrit la commande du nœud (cible, pas, niveau fermé) selon le document ; verrou de séquence."""
+        c, o = st["cmd"], st["o"]
+        c[0] += 1.0
+        c[1], c[2], c[3] = cm.afv_target(self.doc, o), self._afv_step(o), cm.afv_closed(o)
+        c[0] += 1.0
 
     def _afv_step(self, o):
         a = o["afv"]
@@ -624,27 +644,13 @@ class Plan:
         return 1.0 / max(1, int(round(ms * self.fs / 1000.0 / self.B)))
 
     def _afv_kick(self, oid):
-        """Après un réglage (`open`, `on`, niveau fermé, interrupteur général) : met le nœud en mouvement s'il
-        n'est pas à sa position visée, et applique tout de suite un niveau fermé changé (rampe d'un bloc)."""
+        """Après un réglage (`open`, `on`, niveau fermé, interrupteur général) : republie la commande du nœud (le
+        C le met en mouvement s'il n'est pas à sa position visée) et applique tout de suite un niveau fermé changé
+        (rampe d'un bloc)."""
         st = self._afv[oid]
-        if st["t"][0] != cm.afv_target(self.doc, st["o"]):
-            self._afv_moving[oid] = st
+        self._afv_sync(st)
         for r in st["refresh"]:
             r()
-
-    def _afv_advance(self):
-        """Un pas de fondu par nœud en mouvement ; appelé sous self.lock par _run_block, avant l'exécuteur."""
-        for oid, st in list(self._afv_moving.items()):
-            o, tv = st["o"], st["t"]
-            tgt, step, t = cm.afv_target(self.doc, o), self._afv_step(o), float(tv[0])
-            t = min(tgt, t + step) if tgt > t else max(tgt, t - step)
-            if abs(t - tgt) < 1e-9:              # 1 − 10 × 0,1 ≠ 0 en flottant : sans cela, un bloc de trop
-                t = tgt
-            tv[0] = t
-            for r in st["refresh"]:
-                r()
-            if t == tgt:
-                del self._afv_moving[oid]
 
     def _afv_controls(self, d):
         """Chemins à chaud : `<coll>.<id>.afv.<champ>` (nœuds à fader) et `afv.<champ>` (document)."""
@@ -653,8 +659,7 @@ class Plan:
         for oid, st in self._afv.items():
             self.ctl["%s.%s.afv" % (st["coll"], oid)] = _Ctl(st["o"]["afv"], specs,
                                                              lambda oid=oid: self._afv_kick(oid), strip_params=False)
-            if st["t"][0] != cm.afv_target(d, st["o"]):   # état repris en plein fondu : le fondu continue
-                self._afv_moving[oid] = st
+            # état repris en plein fondu (t ≠ cible) : le C continue de lui-même, rien à armer
         if isinstance(d.get("afv"), dict):
             self.ctl["afv"] = _Ctl(d["afv"], {k: lib["fields"]["afv." + k] for k in cm.AFV_DOC_FIELDS},
                                    lambda: [self._afv_kick(oid) for oid in self._afv], strip_params=False)
@@ -673,7 +678,7 @@ class Plan:
             g = cm.afv_gain(o, float(st["t"][0]))
             nodes[oid] = {"kind": st["coll"][:-1], "on": bool(n.get("on")), "open": bool(n.get("open")),
                           "t": round(float(st["t"][0]), 4), "gain_db": _dbfs(g) if g < 1.0 else 0.0,
-                          "moving": oid in self._afv_moving, "sources": len(n.get("sources") or [])}
+                          "moving": float(st["t"][0]) != float(st["cmd"][1]), "sources": len(n.get("sources") or [])}
         return {"enabled": bool(a.get("enabled", True)), "mode": a.get("mode", "pgm"),
                 "follow_transition": bool(a.get("follow_transition", True)), "nodes": nodes}
 
@@ -711,11 +716,22 @@ class Plan:
                 else:
                     tgt = lambda p=p: db_lin(p["gain_db"])
                 afv = self._afv_owner(path) if kind == "fader" else None
+                base = tgt
                 if afv is not None:                      # AFV : couche de gain pliée ICI, fader du nœud jamais écrit
                     st = self._afv_entry(afv, path.split(".", 1)[0])
                     tgt = lambda base=tgt, o=afv, st=st: base() * cm.afv_gain(o, st["t"][0])
                 g = self._st(eid, ("gain",), lambda tgt=tgt: Gain(tgt()))
-                refresh = lambda g=g, tgt=tgt: setattr(g, "target", tgt())
+                if afv is not None:
+                    fb = np.zeros(3, np.float64)         # {base, génération, appliquée} : cf. OP_AFV_APPLY
+                    st["faders"].append((g, fb))
+                    self._keep.append(fb)
+
+                    def refresh(g=g, tgt=tgt, base=base, fb=fb):
+                        fb[0] = base()
+                        fb[1] += 1.0                     # le C réapplique base × couche AFV(t) au bloc suivant
+                        g.target = tgt()
+                else:
+                    refresh = lambda g=g, tgt=tgt: setattr(g, "target", tgt())
                 refresh()
                 if owner is not None:
                     self._vca_refresh.append(refresh)
@@ -1058,7 +1074,7 @@ class Plan:
         """Insert : ENVOI = copie du signal ici (signal « <sid>/<eid> », publié par le patch, au plus tôt) ;
         RETOUR lu sur sa prise au même index que les entrées, donc revenu avec L = bloc + marge + traitement
         externe ; le sec traverse une ligne à retard de L (alimentée en continu) et le fondu enchaîné
-        retour ↔ sec suit `on` ET la présence du retour, décidée par bloc (`_insert_gates`, avant le calcul).
+        retour ↔ sec suit `on` ET la présence du retour, décidée par bloc (OP_INS_GATE, en tête de table).
         Inactif ou retour absent : le sec passe, à la même latence — jamais de silence à l'antenne."""
         eid, p, nch, B = el["id"], el["params"], cur.nch, self.B
         sid = path.split(".")[1]
@@ -1071,10 +1087,16 @@ class Plan:
         miss = self._st("missing_ins:" + sid + "/" + eid, ("cnt",), lambda: np.zeros(1, np.int64))
         wet = self._st(eid + "/ins", ("gain",), lambda: Gain(0.0))
         read = self._input_op({"id": sid, "input": ret}, cur, miss, inp=ret, key=sid + "/" + eid, path=key + ".return")
-        self._insert_gates.append((wet, p, ret.get("flow") or "", max(ret.get("channels") or [0]) + 1))
+        flow, need = ret.get("flow") or "", max(ret.get("channels") or [0]) + 1
+        on_w = np.array([1.0 if p.get("on", True) else 0.0], np.float64)   # « on » lu par OP_INS_GATE (mot aligné)
+        if flow:
+            self.inputs_needed.add(flow)                 # la porte lit sa présence dans le même tableau que la lecture
+        self._keep.append(on_w)
+        self._pre["gate"].append(lambda: [_row(OP_INS_GATE, (self._flow_idx.get(flow, -1), need), (), (_addr(wet.a), _addr(on_w)))])
         self._insert_miss[sid + "/" + eid] = miss
         self._insert_wet[sid + "/" + eid] = wet
-        self.ctl[key] = _Ctl(p, self.lib["elements"][cm.INSERT]["params"], lambda: None,
+        self.ctl[key] = _Ctl(p, self.lib["elements"][cm.INSERT]["params"],
+                             lambda: on_w.__setitem__(0, 1.0 if p.get("on", True) else 0.0),
                              latency_param="ext_latency_ms")
         return ops + self._bypass_ops([read], key, eid, cur, wet, L)
 
@@ -1576,6 +1598,7 @@ class Plan:
         amp = self._st("gen_lvl:" + nid, ("lvl",), lambda: np.zeros(1, np.float64))
         sel = self._st("gen_sel:" + nid, ("sel",), lambda: np.zeros(1, np.float64))
         last = {"on": g["on"]}
+        self._fade_slot(w)
 
         def refresh():
             amp[0] = db_lin(g["level_dbfs"])
@@ -1628,12 +1651,23 @@ class Plan:
                 Op("gen_mix", mix, nch, path + ".gen.on",
                    lambda: [_row(OP_BP_MIX, (nch,), (), (buf.p[0], gbuf.p[0], _addr(w.a)))])]
 
+    def _fade_slot(self, w):
+        """Commande double[5] {séquence, génération, final, pas, fait} du fondu du poids `w` + son OP_FADE."""
+        c = self._fade_slots[id(w)] = np.zeros(5, np.float64)
+        self._keep.append(c)
+        self._pre["fade"].append(lambda: [_row(OP_FADE, (), (), (_addr(w.a), _addr(c)))])
+        return c
+
     def _block_fade(self, w, final):
-        """Amène le poids `w` à `final` en AB_FADE_S, un pas PAR BLOC (avancé par _run_block avant chaque bloc :
-        le noyau fait la rampe intra-bloc cur → cible). Compté en blocs et non en temps : Python et C, ou deux
+        """Amène le poids `w` à `final` en AB_FADE_S, un pas PAR BLOC (OP_FADE, en tête de table, avant chaque
+        bloc : le noyau fait la rampe intra-bloc cur → cible). Compté en blocs et non en temps : Python et C, ou deux
         exécutions, entendent le même fondu au même bloc. Une nouvelle commande remplace la précédente."""
         steps = max(1, int(round(self.AB_FADE_S * self.fs / self.B)))
-        self._fades[id(w)] = (w, final, 1.0 / steps)
+        c = self._fade_slots[id(w)]                  # alloué à la compilation (_fade_slot) : aucune allocation ici
+        c[0] += 1.0                                  # verrou de séquence : cf. audio_plan.c, cmd_read
+        c[2], c[3] = final, 1.0 / steps
+        c[1] += 1.0                                  # nouvelle génération : le C la prend au bloc suivant, l'accuse dans c[4]
+        c[0] += 1.0
 
     def _ab_fade(self, w, final):
         """Amène le poids A/B à `final` en AB_FADE_S : la cible avance d'un pas par bloc (le noyau fait la
@@ -2023,16 +2057,35 @@ class Plan:
         run_fn.restype = _I
         run_fn.argtypes = [_VP, _I, _VP, ctypes.c_int64, _VP, ctypes.c_int64, _I, _VP, _VP, _I]
         self._run_fn = run_fn
+        try:
+            exec_fn = lib.dsp_plan_exec
+        except AttributeError:
+            raise RuntimeError("noyau sans dsp_plan_exec (ABI 11) : rebuild de tools/build_dsp.sh")
+        exec_fn.restype = _I
+        exec_fn.argtypes = [_VP, _I, _I, _VP, _VP]
+        self._exec_fn = exec_fn
 
-    def _build_table(self):
-        """Table plate des opérations pour dsp_plan_run (immuable ensuite)."""
+    def _build_pre(self):
+        """Préambule du bloc (ABI 11) : fondus, AFV, portes des inserts, échéance des plugins — en TÊTE de la table
+        du plan C. Ordre = celui de l'ancien `_run_block` Python. L'exécuteur Python (référence) exécute ces mêmes
+        enregistrements par `dsp_plan_exec`, le MÊME code C : cf. _run_block pour le choix."""
         self._flow_names = sorted(self.inputs_needed)
         self._flow_idx = {f: i for i, f in enumerate(self._flow_names)}
         rows = []
-        for o in self.ops:
-            if o.emit is None:
-                raise RuntimeError("opération %s (%s) sans enregistrement C" % (o.kind, o.path))
-            rows += o.emit()
+        for key in ("fade", "afv", "gate"):
+            for gen in self._pre[key]:
+                rows += gen()
+        if self._hosts:                                   # échéance commune posée EN C (CLOCK_MONOTONIC) + budget compilé
+            rows.append(_row(OP_DEADLINE, (PLUGIN_BLOCK_BUDGET_NS,), (), (_addr(self._plug_deadline),)))
+        self._pre_rows = rows
+        self._pre_tab = self._rows_to_table(rows)
+        self._pre_p = _addr(self._pre_tab)
+        self._fp = np.zeros(max(len(self._flow_names), 1), np.uint64)
+        self._fr = np.zeros(max(len(self._flow_names), 1), np.int32)
+        self._fp_p, self._fr_p = _addr(self._fp), _addr(self._fr)
+
+    @staticmethod
+    def _rows_to_table(rows):
         tab = np.zeros(max(len(rows), 1), OP_DTYPE)
         for k, (code, i, d, p) in enumerate(rows):
             if len(i) > 7 or len(d) > 2 or len(p) > 6:
@@ -2041,14 +2094,23 @@ class Plan:
             tab["i"][k, 1:1 + len(i)] = i
             tab["d"][k, :len(d)] = d
             tab["p"][k, :len(p)] = p
+        return tab
+
+    def _build_table(self):
+        """Table plate des opérations pour dsp_plan_run (immuable ensuite) : préambule, puis les opérations."""
+        rows = list(self._pre_rows)
+        for o in self.ops:
+            if o.emit is None:
+                raise RuntimeError("opération %s (%s) sans enregistrement C" % (o.kind, o.path))
+            rows += o.emit()
+        tab = self._rows_to_table(rows)
         self.table, self.nrows = tab, len(rows)
-        self._fp = np.zeros(max(len(self._flow_names), 1), np.uint64)
-        self._fr = np.zeros(max(len(self._flow_names), 1), np.int32)
         self._tab_p, self._pool_p = _addr(tab), _addr(self._pool.mem)
         self._pool64_p = _addr(self._pool64.mem)
-        self._fp_p, self._fr_p = _addr(self._fp), _addr(self._fr)
 
-    def _process_c(self, inputs):
+    def _stage_inputs(self, inputs):
+        """Pointeurs des flux d'entrée (fp/fr) pour le bloc : la SEULE préparation Python du bloc. Retourne les
+        tableaux à garder en vie pendant l'appel C."""
         B, fp, fr, keep = self.B, self._fp, self._fr, []
         for i, f in enumerate(self._flow_names):
             arr = inputs.get(f)
@@ -2058,9 +2120,15 @@ class Plan:
                 if arr.ndim == 2 and arr.shape[1] == B:
                     keep.append(arr)
                     fp[i], fr[i] = arr.ctypes.data, arr.shape[0]
+        return keep
+
+    def _process_c(self, inputs):
+        B = self.B
+        keep = self._stage_inputs(inputs)
         rc = self._run_fn(self._tab_p, self.nrows, self._pool_p, self._pool.mem.size,
                           self._pool64_p, self._pool64.mem.size, B,
                           self._fp_p, self._fr_p, len(self._flow_names))
+        del keep
         if rc:
             raise RuntimeError("dsp_plan_run : opération %d inconnue" % (-rc - 1))
 
@@ -2079,25 +2147,19 @@ class Plan:
             return {fid: b.arr.copy() for fid, b in self.flows_out.items()}
 
     def _run_block(self, inputs):
-        """Un bloc, appelé sous self.lock."""
+        """Un bloc, appelé sous self.lock. Exécuteur C : UN appel (le préambule — fondus, AFV, portes des inserts,
+        échéance des plugins — est en tête de la table, ABI 11) ; Python ne prépare que les pointeurs d'entrée.
+        Exécuteur Python (RÉFÉRENCE des tests) : exécute le préambule par `dsp_plan_exec`, c'est-à-dire les MÊMES
+        fonctions C — comme le R128 (ABI 10) et pour la même raison : un second code Python à tenir identique
+        n'aurait prouvé qu'un accord entre deux copies ; l'identité à la norme est prouvée par des modèles
+        indépendants dans tests/verif_console_plan_c.py (fondu, AFV, porte, échéance)."""
         B = self.B
-        for k, (w, final, step) in list(self._fades.items()):   # fondus comptés EN BLOCS (déterministes)
-            t = w.target
-            t = min(final, t + step) if final > t else max(final, t - step)
-            w.target = t
-            if t == final:
-                del self._fades[k]
-        if self._afv_moving:                                # AFV : un pas de fondu par bloc (cf. _afv_advance)
-            self._afv_advance()
-        for wet, p, flow, need in self._insert_gates:      # insert : retour si actif ET présent, sinon sec
-            a = inputs.get(flow) if flow else None
-            ok = a is not None and getattr(a, "ndim", 0) == 2 and a.shape[1] == B and a.shape[0] >= need
-            wet.target = 1.0 if (ok and p.get("on", True)) else 0.0
-        if self._hosts:
-            self._plug_deadline[0] = time.monotonic_ns() + PLUGIN_BLOCK_BUDGET_NS
         if self.executor == "c":
             self._process_c(inputs)
             return
+        keep = self._stage_inputs(inputs)
+        self._exec_fn(self._pre_p, len(self._pre_rows), B, self._fp_p, self._fr_p)
+        del keep
         self._inputs = inputs
         self._pool.mem.fill(0.0)
         self._pool64.mem.fill(0.0)

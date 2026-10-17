@@ -21,7 +21,7 @@
 #include "audio_dsp.h"
 #include "plugin_shm.h"
 
-#define PLAN_ABI 10   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
+#define PLAN_ABI 11   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
                         3 : slots de mesure à 13 doubles (par canal), OP_BP_SAVE/OP_BP_MIX (bypass),
                             OP_MIXF (ordre vers une sortie N-1), canal et drapeau bypass dans OP_COMP/GATE/LIMITER ;
                         4 : OP_MONO (moniteur d'écoute) ;
@@ -30,7 +30,10 @@
                         7 : OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS (lien stéréo, key, mode d'entrée M/S — 0.4.42) ;
                         8 : mixage automatique de micros, OP_AM_DETECT / OP_AUTOMIX + dsp_automix (codes à partir de 40) ;
                         9 : plugins tiers, OP_PLUGIN + dsp_plugin_run (co-processus, tools/plugin_shm.h) ;
-                        10 : sonie R128 accumulée par le plan, OP_R128 + dsp_r128_* (état en mémoire partagée, 0.4.53) */
+                        10 : sonie R128 accumulée par le plan, OP_R128 + dsp_r128_* (état en mémoire partagée, 0.4.53) ;
+                        11 : préambule du bloc dans le plan — OP_FADE (fondus comptés en blocs), OP_AFV_STEP / OP_AFV_APPLY
+                            (position AFV et gain du fader), OP_INS_GATE (porte de retour d'un insert), OP_DEADLINE
+                            (échéance commune des plugins), dsp_plan_exec ; 0.4.54 */
 /* Slot de mesure (double[16]) : 0 crête, 1 Σ², 2 n, 3 GR compresseur max, 4 gate max,
  * 5..6 crête par canal, 7..8 Σ² par canal, 9..10 GR compresseur par canal, 11..12 gate par canal,
  * 13 GR limiteur max, 14..15 GR limiteur par canal. */
@@ -40,6 +43,7 @@ enum {
     OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER,
     OP_BP_SAVE, OP_BP_MIX, OP_MIXF, OP_MONO,
     OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS, OP_R128,
+    OP_FADE, OP_AFV_STEP, OP_AFV_APPLY, OP_INS_GATE, OP_DEADLINE,
     OP_AM_DETECT = 40, OP_AUTOMIX = 41,
     OP_PLUGIN = 60
 };
@@ -356,6 +360,22 @@ void dsp_r128_read(void *mem, double *out) {
     r128_unlock(h);
 }
 
+/* PROTOCOLE DES COMMANDES À CHAUD (ABI 11). Python écrit une commande dans un petit tableau double[] dont le mot 0
+ * est une SÉQUENCE (verrou de séquence, UN seul écrivain, sous le verrou du plan) : séquence +1 (impaire), champs,
+ * séquence +1 (paire). Aucune allocation, aucun verrou que ce fil attendrait. Ici : lecture cohérente de
+ * slot[1..n-1] dans out[1..n-1]. Retourne 0 si une écriture est en cours ou a eu lieu pendant la lecture : l'appelant
+ * saute CE bloc et reprend au suivant (au pire un bloc de retard, jamais une valeur mélangée, jamais d'attente).
+ * Mots aligned de 64 bits : atomiques sur x86-64 (ordre des écritures conservé, TSO) ; les accès C sont atomiques. */
+static int cmd_read(const double *slot, int n, double *out) {
+    double s1, s2;
+    __atomic_load(&slot[0], &s1, __ATOMIC_ACQUIRE);
+    if (fmod(s1, 2.0) != 0.0) return 0;
+    for (int k = 1; k < n; k++) __atomic_load(&slot[k], &out[k], __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    __atomic_load(&slot[0], &s2, __ATOMIC_RELAXED);
+    return s1 == s2;
+}
+
 int dsp_plan_run(const void *ops_, int nops, float *pool, int64_t pool_floats,
                  double *pool64, int64_t pool64_doubles, int B,
                  const uint64_t *flow_ptr, const int32_t *flow_rows, int nflows) {
@@ -366,6 +386,12 @@ int dsp_plan_run(const void *ops_, int nops, float *pool, int64_t pool_floats,
     int rc = plan_run((const PlanOp *)ops_, nops, B, flow_ptr, flow_rows);
     dsp_ftz_leave(csr);
     return rc;
+}
+
+/* Exécute une table SANS remettre les pools à zéro : le préambule seul, pour l'exécuteur Python de référence
+ * (même code C que dans le plan, donc mêmes bits). */
+int dsp_plan_exec(const void *ops_, int nops, int B, const uint64_t *flow_ptr, const int32_t *flow_rows) {
+    return plan_run((const PlanOp *)ops_, nops, B, flow_ptr, flow_rows);
 }
 
 static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr, const int32_t *flow_rows) {
@@ -579,6 +605,52 @@ static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr
         case OP_R128:                          /* i1 nb canaux ; p0 état R128 (int64[]), p1 énergies K du bloc (écrites par OP_METER) */
             dsp_r128_add((void *)(uintptr_t)o->p[0], PD(1), o->i[1]);
             break;
+        /* ---- préambule du bloc (ABI 11) : ce que Python faisait avant dsp_plan_run, rangé en tête de table.
+         * Les mots de commande sont écrits par Python (UN seul écrivain, sous le verrou du plan), les mots d'accusé
+         * ("fait", "appliqué", "bougé") par ce code SEUL : jamais deux écrivains sur le même mot. */
+        case OP_FADE: {                        /* p0 gain {cur,cible}, p1 commande double[5] {seq, gen, final, pas, fait} */
+            double *slot = PD(1), c[4];
+            if (!cmd_read(slot, 4, c) || c[1] == slot[4]) break;       /* en cours d'écriture (repris au bloc suivant) / inactif */
+            double *g = PD(0), t = g[1], fin = c[2];
+            t = fin > t ? (t + c[3] < fin ? t + c[3] : fin) : (t - c[3] > fin ? t - c[3] : fin);
+            g[1] = t;
+            if (t == fin) slot[4] = c[1];                              /* accusé : cette génération de commande est finie */
+            break;
+        }
+        case OP_AFV_STEP: {                    /* p0 position t (double), p1 commande double[6] {seq, cible, pas, fermé, -, bougé} */
+            double *tv = PD(0), *slot = PD(1), c[4];
+            if (!cmd_read(slot, 4, c)) break;                          /* écriture en cours : on garde la position, bougé inchangé */
+            double t = *tv, tgt = c[1];
+            if (t == tgt) { slot[5] = 0.0; break; }
+            t = tgt > t ? (t + c[2] < tgt ? t + c[2] : tgt) : (t - c[2] > tgt ? t - c[2] : tgt);
+            if (fabs(t - tgt) < 1e-9) t = tgt;                         /* 1 − 10 × 0,1 ≠ 0 en flottant : sans cela, un bloc de trop */
+            *tv = t;
+            slot[5] = 1.0;
+            break;
+        }
+        case OP_AFV_APPLY: {                   /* p0 commande AFV, p1 position, p2 gain du fader, p3 double[3] {base, génération, appliquée} */
+            const double *slot = PD(0), *fb = PD(3);
+            double *g = PD(2), *ap = PD(3) + 2, t = *PD(1), c[4];
+            double gen;
+            __atomic_load(&fb[1], &gen, __ATOMIC_ACQUIRE);
+            if (!(slot[5] != 0.0 || gen != *ap) || !cmd_read(slot, 4, c)) break;
+            double lay = t >= 1.0 ? 1.0 : c[3] + (1.0 - c[3]) * t * t;  /* miroir de console_model.afv_gain */
+            g[1] = fb[0] * lay;
+            *ap = gen;
+            break;
+        }
+        case OP_INS_GATE: {                    /* i1 flux (-1 = aucun), i2 canaux requis ; p0 poids {cur,cible}, p1 « on » (double) */
+            int f = o->i[1];
+            int ok = f >= 0 && flow_ptr[f] && flow_rows[f] >= o->i[2];
+            PD(0)[1] = (ok && *PD(1) != 0.0) ? 1.0 : 0.0;
+            break;
+        }
+        case OP_DEADLINE: {                    /* i1 budget (ns) ; p0 int64 échéance commune */
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            *(int64_t *)(uintptr_t)o->p[0] = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec + o->i[1];
+            break;
+        }
         case OP_AM_DETECT: {                   /* i1 nb canaux ; p0 tampon, p1 énergie du membre (double) */
             double e = 0.0;
             for (int c = 0; c < o->i[1]; c++) e += dsp_sumsq(PF(0) + (size_t)c * B, B);

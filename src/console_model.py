@@ -492,10 +492,16 @@ def afv_gain(node, t):
     fonction pour le moteur, l'interface et les tests."""
     if t >= 1.0:
         return 1.0
+    c = afv_closed(node)
+    return c + (1.0 - c) * t * t
+
+
+def afv_closed(node):
+    """Niveau fermé linéaire d'un nœud AFV (0 sous −120 dB). Lu par le moteur pour la commande du noyau C
+    (OP_AFV_APPLY recalcule `afv_gain` avec ce nombre) : UNE définition."""
     a = node.get("afv") or {}
     cdb = float(a.get("closed_db", -120.0))
-    c = 0.0 if cdb <= -120.0 else 10.0 ** (cdb / 20.0)
-    return c + (1.0 - c) * t * t
+    return 0.0 if cdb <= -120.0 else 10.0 ** (cdb / 20.0)
 
 
 def afv_target(doc, node):
