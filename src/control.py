@@ -53,7 +53,7 @@ except ImportError:
     import plugin_host
 
 APPLY_WAIT_S = 2.0
-SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/meters")
+SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/meters", "/history")
 # flux binaires : déclarés dans `control.streams` du manifeste (pas dans `control.endpoints`, qui sont du JSON)
 STREAMS = ("/listen.pcm", "/talk.pcm")
 LISTEN_CONTENT_TYPE = "audio/L16;rate=48000;channels=2"
@@ -129,6 +129,34 @@ def meters_compact(console, query=""):
     return {"seq": console.meter_seq(), "every_ms": getattr(console, "meters_every_ms", 100), "m": rows}
 
 
+def history_view(console, query=""):
+    """`GET /history[?ids=a,b][&res=100|1000][&span=<s>][&step=0.5]` — historique de niveau gardé PAR LA CONSOLE (il
+    survit au rechargement de la page) : `res=100` = une valeur par relève (60 s au plus), `res=1000` = la crête max
+    de chaque seconde (10 min au plus). Par id : [crêtes…, ] et [rms…] en dBFS au pas `step`, plancher -120, de la
+    plus ancienne à la plus récente ; `t` = instant (ms, horloge murale) de la DERNIÈRE valeur."""
+    q = dict(kv.split("=", 1) for kv in (query or "").split("&") if "=" in kv)
+    ids = set(x for x in q.get("ids", "").split(",") if x) or None
+    coarse = q.get("res") == "1000"
+    try:
+        step = max(0.01, min(10.0, float(q.get("step", "0.5"))))
+        span = max(0.0, float(q.get("span", "0")))
+    except ValueError:
+        step, span = 0.5, 0.0
+    n = int(span * (1 if coarse else 1000.0 / getattr(console, "meters_every_ms", 100))) if span else 0
+
+    def qz(v):
+        if not isinstance(v, (int, float)) or v != v or v < -120:
+            return -120
+        r = round(v / step) * step
+        return int(r) if float(r).is_integer() else round(r, 2)
+    hist = getattr(console, "level_history", None)
+    if hist is None:
+        return {"t": 0, "res_ms": 1000 if coarse else 100, "h": {}}
+    t, data = hist.get(ids, coarse, n)
+    return {"t": t, "res_ms": 1000 if coarse else getattr(console, "meters_every_ms", 100),
+            "h": {mid: [[qz(p) for p, _ in vals], [qz(r) for _, r in vals]] for mid, vals in data.items()}}
+
+
 def fader_view(d):
     """`GET /doc?faders=1` — what the orchestrator's FADER START triggers poll (~10 Hz): per strip/bus
     carrying a `fader` element, its gain (dB, -120 = -inf), its `mute` element, its VCA and Mute Safe,
@@ -169,6 +197,7 @@ class Control:
         s.update({"type": "audio_console", "plugin_version": self.version, "hostname": self.hostname})
         s.update(self.extra_state())
         s["caps"] = {"plugin_ports": self._plugin_caps()}
+        s["meter_seq"] = self.c.meter_seq()           # numéro de relève : l'interface n'ajoute à l'historique que du nouveau
         return s
 
     def _plugin_caps(self):
@@ -233,6 +262,8 @@ class Control:
             if h is None:
                 return 404, {"error": "no_plugin_host", "id": eid}
             return 200, {"id": eid, "ready": h.ready(), "params": h.params, "values": h.values()}
+        if path == "/history":                        # historique de niveau gardé par la console (2026-10-17)
+            return 200, history_view(self.c, query)
         if path == "/meters":                         # vu-mètres COMPACTS (surfaces de contrôle, 2026-10-17)
             return 200, meters_compact(self.c, query)
         if path == "/plugins/catalog":                # plugins LV2 installés, listés DANS le bac à sable de l'hôte

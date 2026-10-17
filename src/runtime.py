@@ -54,6 +54,60 @@ METERS_EVERY_S = 0.1
 # l'échéance, gardés sur SCHED_RING blocs (60 s à B = 240) ; résumés en percentiles par le fil de ménage, jamais
 # par le fil audio (un tri de 12 000 valeurs y coûterait plus que le bloc).
 SCHED_RING = 12000
+# Historique de niveau (2026-10-17) : gardé DANS la console (survit au rechargement de la page) — 60 s en détail (une
+# valeur par relève, 10 par seconde) et 10 min résumées (crête max de chaque seconde), par tranche et par bus.
+HIST_FINE_N = 600
+HIST_COARSE_N = 600
+
+
+class LevelHistory:
+    """Crête et RMS (max des canaux, dBFS) par élément. `fine` : une entrée par relève ; `coarse` : une par seconde
+    (max de la seconde). Les anneaux sont alignés sur leur FIN (la dernière valeur = l'instant `t_*`)."""
+
+    def __init__(self):
+        import collections
+        self._dq = collections.deque
+        self.lock = threading.Lock()
+        self.fine, self.coarse, self.acc = {}, {}, {}
+        self.t_fine = self.t_coarse = 0
+        self.sec = None
+
+    def add(self, meters, now_ms):
+        def mx(v, alt):
+            vals = [x for x in (v or [alt]) if isinstance(x, (int, float))]
+            return max(vals) if vals else -120.0
+        with self.lock:
+            for key in ("strips", "buses"):
+                for mid, g in (meters.get(key) or {}).items():
+                    pk, rm = mx(g.get("peak_db_ch"), g.get("peak_db")), mx(g.get("rms_db_ch"), g.get("rms_db"))
+                    f = self.fine.get(mid)
+                    if f is None:
+                        f = self.fine[mid] = self._dq(maxlen=HIST_FINE_N)
+                    f.append((pk, rm))
+                    a = self.acc.setdefault(mid, [-120.0, -120.0])
+                    a[0], a[1] = max(a[0], pk), max(a[1], rm)
+            sec = int(now_ms // 1000)
+            if self.sec is None:
+                self.sec = sec
+            if sec != self.sec:
+                for mid, a in self.acc.items():
+                    c = self.coarse.get(mid)
+                    if c is None:
+                        c = self.coarse[mid] = self._dq(maxlen=HIST_COARSE_N)
+                    c.append((a[0], a[1]))
+                self.acc, self.sec, self.t_coarse = {}, sec, int(now_ms)
+            self.t_fine = int(now_ms)
+
+    def get(self, ids, coarse, span_n):
+        with self.lock:
+            src = self.coarse if coarse else self.fine
+            out = {}
+            for mid, ring in src.items():
+                if ids is not None and mid not in ids:
+                    continue
+                vals = list(ring)[-span_n:] if span_n else list(ring)
+                out[mid] = vals
+            return (self.t_coarse if coarse else self.t_fine), out
 SCHED_SUMMARY_S = 5.0
 HISTORY = 16
 RETIRE_AFTER_S = 2.0            # un plan sorti du service est démonté après ce délai (requête en vol)
@@ -158,6 +212,7 @@ class Console:
         self.meters = {"strips": {}, "buses": {}, "outputs": {}}
         self._meter_seq = 0                         # numéro de la relève des vu-mètres (boucle Python) — GET /meters
         self.meters_every_ms = int(round(METERS_EVERY_S * 1000))
+        self.level_history = LevelHistory()            # (self.history = versions du document : autre chose)
         self._meters_at = 0
         self.blocks = self.late_blocks = self.reanchors = self.errors = 0
         self.last_error = None
@@ -583,6 +638,28 @@ class Console:
             out[name] = {"p50": round(float(a[n // 2]), 1), "p99": round(float(a[min(n - 1, n * 99 // 100)]), 1),
                          "p999": round(float(a[min(n - 1, n * 999 // 1000)]), 1), "max": round(float(a[-1]), 1)}
         return out
+
+    def run_history(self, poll_s=0.05):
+        """Enregistreur de l'historique de niveau : une entrée par relève publiée (fil C ou boucle Python), hors du fil
+        audio. Priorité basse, comme le ménage."""
+        try:
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)
+        except (OSError, AttributeError):
+            pass
+        last = None
+        while not self._stop.wait(poll_s):
+            try:
+                if not self.running:
+                    continue
+                m = self.meters_now()           # en fil C, c'est CETTE lecture qui fait avancer meter_seq (cache sinon)
+                seq = self.meter_seq()
+                if seq == last:
+                    continue
+                last = seq
+                self.level_history.add(m, time.time() * 1000.0)
+            except Exception as e:
+                self.errors += 1
+                self.last_error, self.last_error_code = "%s: %s" % (type(e).__name__, e), "history"
 
     def run_janitor(self, every_s=1.0):
         """Fil d'entretien : priorité basse, ramasse-miettes automatique coupé (objets du démarrage

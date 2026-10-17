@@ -461,6 +461,72 @@
     return "";
   }
 
+  // ═══ Historique de niveau (2026-10-17) ═══════════════════════════════════════════════════════════
+  // Gardé PAR LA CONSOLE (GET /history : il survit au rechargement de la page) ; l'interface s'en sert pour amorcer
+  // une mémoire locale (60 s, une valeur par relève), puis l'allonge à chaque relève nouvelle (`meter_seq` de /state).
+  // Toutes les vues (fiche, vue d'ensemble, encart d'écoute) y lisent.
+  const HISTC = { d: {}, seeded: false, loading: false, seq: null };
+  function histSeed() {
+    if (HISTC.seeded || HISTC.loading) return;
+    HISTC.loading = true;
+    getJSON("/history?res=100&step=1").then((r) => {
+      Object.entries((r && r.h) || {}).forEach(([id, v]) => { HISTC.d[id] = { pk: (v[0] || []).slice(-HIST_FINE), rm: (v[1] || []).slice(-HIST_FINE) }; });
+      HISTC.seeded = true;
+    }).catch(() => { HISTC.seeded = true; })                  // console sans /history (pas encore redéployée) : mémoire locale seule,
+      .finally(() => { HISTC.loading = false; });           // jamais une requête retentée à chaque relève
+  }
+  const HIST_FINE = 600;
+  function histAppend(s) {
+    if (!HISTC.seeded) { histSeed(); return; }
+    if (s.meter_seq == null || s.meter_seq === HISTC.seq) return;
+    HISTC.seq = s.meter_seq;
+    const M = s.meters || {};
+    const mx = (a, b) => { const v = (a || [b]).filter((x) => typeof x === "number"); return v.length ? Math.max(-120, Math.max.apply(null, v)) : -120; };
+    ["strips", "buses"].forEach((k) => Object.entries(M[k] || {}).forEach(([id, g]) => {
+      const h = HISTC.d[id] || (HISTC.d[id] = { pk: [], rm: [] });
+      h.pk.push(Math.round(mx(g.peak_db_ch, g.peak_db))); h.rm.push(Math.round(mx(g.rms_db_ch, g.rms_db)));
+      if (h.pk.length > HIST_FINE) { h.pk.shift(); h.rm.shift(); }
+    }));
+  }
+  // SVG d'un historique : aire RMS + ligne de crête, échelle -60…0 dBFS, repères à -6 et -18 dBFS
+  function histSvg(pk, rm, n) {
+    const N = n || HIST_FINE, y = (v) => (50 - Math.max(0, Math.min(1, (v + 60) / 60)) * 50).toFixed(1);
+    const x = (i, len) => ((N - len + i) * 200 / (N - 1)).toFixed(1);
+    const line = (a) => a.map((v, i) => x(i, a.length) + " " + y(v)).join(" L");
+    const area = rm.length ? "M" + x(0, rm.length) + " 50 L" + line(rm) + " L" + x(rm.length - 1, rm.length) + " 50 Z" : "";
+    return '<svg viewBox="0 0 200 50" preserveAspectRatio="none" aria-hidden="true">'
+      + '<path class="ac-hist-grid" d="M0 ' + y(-6) + 'H200M0 ' + y(-18) + 'H200"/>'
+      + (area ? '<path class="ac-hist-rms" d="' + area + '"/>' : "")
+      + (pk.length ? '<path class="ac-hist-pk" d="M' + line(pk) + '"/>' : "") + "</svg>";
+  }
+  // Grand historique (popup) : 1 min en détail (mémoire locale) ou 10 min résumées (demandées à la console).
+  function histPanel(host, id) {
+    const bar = div("ac-frow", host);
+    const span = mk("buttons", div("", bar), { label: "", value: TOOL.hspan || "60", options: [{ value: "60", label: "1 min" }, { value: "600", label: "10 min" }] });
+    const g = div("ac-hist ac-hist--big", host);
+    const legend = div("ac-hist-legend", host, esc(T("hist.legend", "Ligne : crête · aire : rms · repères -6 et -18 dBFS")));
+    legend.setAttribute("aria-hidden", "true");
+    let coarse = null, at = 0;
+    const draw = () => {
+      if ((TOOL.hspan || "60") === "600") {
+        if (!coarse || Date.now() - at > 5000) { at = Date.now(); getJSON("/history?res=1000&step=1&ids=" + encodeURIComponent(id)).then((r) => {
+          const v = ((r && r.h) || {})[id]; coarse = v ? { pk: v[0], rm: v[1] } : { pk: [], rm: [] }; g.innerHTML = histSvg(coarse.pk, coarse.rm, 600); }).catch(() => {}); }
+        else g.innerHTML = histSvg(coarse.pk, coarse.rm, 600);
+      } else { const h = HISTC.d[id]; g.innerHTML = histSvg(h ? h.pk : [], h ? h.rm : []); }
+    };
+    span.on("change", (v) => { TOOL.hspan = v; coarse = null; draw(); });
+    draw(); GRAPHS.push(draw);
+  }
+  function histCell(host, id, onTap, label) {
+    const b = document.createElement(onTap ? "button" : "div");
+    if (onTap) { b.type = "button"; b.addEventListener("click", () => onTap(b)); }
+    b.className = "ac-hist"; b.setAttribute("aria-label", label || T("hist.title", "Historique du niveau"));
+    host.appendChild(b);
+    const draw = () => { const h = HISTC.d[id]; b.innerHTML = histSvg(h ? h.pk : [], h ? h.rm : []); };
+    draw(); GRAPHS.push(draw);
+    return b;
+  }
+
   // ═══ Saturation (2026-10-17) ══════════════════════════════════════════════════════════════════
   // Une crête à 0 dBFS ou plus sur une tranche ou un bus est RETENUE : alerte « CLIP » dans la barre du haut (nombre,
   // liste au toucher, acquittement) et témoin de chaque vu-mètre. Durée au choix de l'opérateur (page Réglages ›
@@ -985,7 +1051,7 @@
     const lg = div("ac-st ac-st--legend", grid);
     const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau"), pfl: "PFL",
       talk: T("legend.talk", "Ordre"), gen: T("legend.gen", "Générateur"), input: T("legend.input", "Entrée"), eq: T("legend.eq", "EQ"), dyn: T("legend.dyn", "Dynamique"),
-      assign: T("legend.assign", "Affect."), ins: T("legend.ins", "Inserts"), auxbars: T("legend.auxbars", "Aux"), dout: T("legend.dout", "Direct out") };
+      assign: T("legend.assign", "Affect."), ins: T("legend.ins", "Inserts"), auxbars: T("legend.auxbars", "Aux"), dout: T("legend.dout", "Direct out"), lvlhist: T("legend.hist", "Historique") };
     const CLG = { c_do: "Direct Out", c_nm: T("asg.nm", "N-1") };
     rows.forEach((r) => {
       if (r.k === "c_aux") { const c = div("ac-cell ac-lg", lg); plusBtn(c, T("cons.aux", "Aux"), "k-aux", () => (CONS.batch ? build("Aux", (nd) => { addBusTo(nd, "aux", 2); }) : addBus("aux", 2))); return; }
@@ -1016,7 +1082,7 @@
     else if (CUR && findItem(CUR) && DOCK_OPEN && !FW.detached) renderFiche(div("ac-cw-side", wrap));
   }
   const CELL_CLS = { c_do: "ac-cell--cons", c_nm: "ac-cell--cons", name: "ac-cell--label", eq: "ac-cell--chip", dyn: "ac-cell--chip", fader: "ac-cell--fader", num: "ac-cell--num",
-    ins: "ac-cell--chip", auxbars: "ac-cell--chip", dout: "ac-cell--cons" };
+    ins: "ac-cell--chip", auxbars: "ac-cell--chip", dout: "ac-cell--cons", lvlhist: "ac-cell--chip" };
   // Selecting = touching the strip's NUMBER (at the bottom, under the thumb) or its name.
   function selectStrip(id) { CUR = id; DOCK_OPEN = true; SEL = null; render(); }
   function compactCell(c, r, it, n, list, lbus) {
@@ -1062,6 +1128,7 @@
         return; }
       case "c_aux": return;
       case "ins": insPlugCell(c, it, base); return;
+      case "lvlhist": histCell(c, o.id, (b) => toolOpen(b, it, "hist")); return;
       case "auxbars": auxBars(c, it, base); return;
       case "dout":
         if (it.t !== "strip") return;
@@ -1191,7 +1258,7 @@
     { id: "overview", builtin: true, width: "wide", auto_min: null, auto_max: null, rows: [
       { k: "name" }, { k: "gen" }, { k: "trim" }, { k: "eq", items: [{ el: "curve" }] },
       { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.hist" }, { el: "gate.on" }, { el: "gate.gr" }] },
-      { k: "ins" }, { k: "auxbars" }, { k: "talk" }, { k: "dout" }, { k: "pan" }, { k: "assign" }, { k: "mute" }, { k: "pfl" }, { k: "fader" }, { k: "num" }] },
+      { k: "ins" }, { k: "auxbars" }, { k: "talk" }, { k: "dout" }, { k: "pan" }, { k: "assign" }, { k: "mute" }, { k: "pfl" }, { k: "lvlhist" }, { k: "fader" }, { k: "num" }] },
     { id: "stage", builtin: true, width: "normal", auto_min: null, auto_max: null, rows: [
       { k: "name" }, { k: "input" },
       { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "comp.threshold", form: "knob" }] },
@@ -1212,10 +1279,11 @@
       def: [{ el: "comp.on" }, { el: "comp.gr" }] },
     assign: {}, auxes: {}, send: { bus: true }, pan: {}, mute: {}, pfl: {}, talk: {}, gen: {}, fader: { fixed: true }, num: { fixed: true },
     ins: {}, auxbars: {}, dout: {},          // vue d'ensemble (2026-10-17) : inserts / plugins, départs aux en barres, sorties directes
+    lvlhist: {},                             // historique de niveau (gardé par la console)
   };
   const ROW_LABEL = (k) => T("lay.row." + k, ({ name: "Nom", input: "Entrée A / B", trim: "Trim", hpf: "Filtre", eq: "Égaliseur", assign: "Affectations",
     dyn: "Dynamique", auxes: "Départs aux", send: "Départ", pan: "Pan", mute: "Mute", pfl: "PFL", talk: "Ordre",
-    gen: "Générateur", fader: "Niveau", num: "Numéro", ins: "Inserts · plugins", auxbars: "Départs aux (barres)", dout: "Sorties directes" })[k] || k);
+    gen: "Générateur", fader: "Niveau", num: "Numéro", ins: "Inserts · plugins", auxbars: "Départs aux (barres)", dout: "Sorties directes", lvlhist: "Historique du niveau" })[k] || k);
   const MODKEY = { comp: "comp", gate: "gate", lim: "limiter", hpf: "filter" };
   const elLabel = (el) => {
     const [a, b] = el.split(".");
@@ -1921,7 +1989,7 @@
       readout: true, holdMs: 1500, orientation: "horizontal", label: T("meter", "Niveau") });
     METERS.push({ inst: mt, kind: "bus", id: lb.id });
     div("ac-fsec-k", box, esc(T("syn.history", "Historique (crête, 8 s)")));
-    const hist = div("ac-syn-lbox-hist", box), H = [];
+    const hist = div("ac-syn-lbox-hist", box);
     const paint = () => {
       const l = listenState(), ids = l ? (l.pfl_strips || []).concat(l.pfl_buses || []) : [];
       const on = ids.length > 0 || (lb.solo && Object.keys(lb.solo).some((k) => lb.solo[k]));
@@ -1935,13 +2003,8 @@
       paint();
       SYN.lst.forEach((f) => f());
       if (box.hidden) return;
-      const g = ((st.meters || {}).buses || {})[lb.id];
-      const pk = g ? Math.max.apply(null, (g.peak_db_ch || [g.peak_db]).map((v) => (typeof v === "number" && isFinite(v) ? v : -120))) : -120;
-      H.push(pk); if (H.length > HIST_N) H.shift();
-      const pts = H.map((v, i) => (i * 200 / (HIST_N - 1)).toFixed(1) + " " + (50 - Math.max(0, Math.min(1, (v + 60) / 60)) * 50).toFixed(1));
-      hist.innerHTML = '<svg viewBox="0 0 200 50" preserveAspectRatio="none" aria-hidden="true">'
-        + '<path class="ac-syn-lbox-grid" d="M0 10H200M0 30H200"/>'
-        + '<path class="ac-syn-lbox-line" d="M' + pts.join(" L") + '"/></svg>';
+      const h = HISTC.d[lb.id];                         // historique gardé par la console (survit au rechargement)
+      hist.innerHTML = histSvg(h ? h.pk.slice(-HIST_N) : [], h ? h.rm.slice(-HIST_N) : [], HIST_N);
     });
     paint();
   }
@@ -2511,6 +2574,7 @@
     if (sec === "plug") return pluginName(((m || {}).params || {}).uri);
     if (sec === "sends") return T("fiche.sends", "Départs");
     if (sec === "outs") return T("fiche.outs", "Sorties");
+    if (sec === "hist") return T("hist.title", "Historique du niveau");
     return m ? MOD_LABEL(m.type) : "";
   }
   function toolBuild() {
@@ -2543,6 +2607,7 @@
         if (pair) ficheEq(body, it, base, pair[0], pair[1]);
       } else if (c.sec === "plug" && m) fichePlugin(body, it, base, m);
       else if (c.sec === "outs") ficheOutputs(body, it, base);
+      else if (c.sec === "hist") histPanel(body, o.id);
       else if (c.sec === "sends") {
         const r = div("ac-frow ac-frow--wrap", body);
         (o.sends || []).filter((q) => !isAssign(q) && !q.mirror).forEach((q) => bindSend(div("", r), base, q, busLabel(q.bus)));
@@ -2832,6 +2897,9 @@
     const title = div("ac-fiche-title", f);
     title.innerHTML = '<span class="ac-fiche-name">' + esc((it.t === "strip" ? (idx + 1) + " · " : "") + (o.label || o.id)) + "</span>"
       + '<span class="ac-fiche-sub">' + esc(it.t === "strip" ? ((o.width === 2 ? T("stereo", "stéréo") : T("mono", "mono"))) : busKindLabel(o.kind)) + "</span>";
+    const hs = div("ac-fiche-hist", f);                 // historique de niveau (60 s), gardé par la console
+    div("ac-fsec-k", hs, esc(T("hist.title60", "Niveau · 60 s (crête, rms)")));
+    histCell(hs, o.id, (b) => toolOpen(b, it, "hist"));
     const eqs = (o.chain || []).filter((e) => e.kind === "module" && (e.type === "eq4" || e.type === "filter"));
     const dyns = (o.chain || []).filter((e) => e.kind === "module" && GR_FIELD[e.type]);
     const plugs = (o.chain || []).filter((e) => e.kind === "module" && e.type === "plugin");
@@ -6164,6 +6232,7 @@
       stx.title = T("st.cpu", "CPU") + " · " + T("st.late", "Blocs en retard") + " · " + T("st.latency", "Latence D");
     }
     const M = s.meters || {};
+    histAppend(s);
     clipTrack(M);
     METERS.forEach((m) => {
       const g = (M[m.kind === "bus" ? "buses" : "strips"] || {})[m.id];

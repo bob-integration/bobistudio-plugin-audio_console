@@ -827,3 +827,13 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .ac-clip-row { display: flex; justify-content: space-between; gap: var(--space-2, 0.5rem); }
 .ac-clip-n { font-weight: 600; }
 .ac-clip-t, .ac-clip-mode { font-size: 0.82em; color: var(--text-muted); }
+/* Historique de niveau : aire rms, ligne de crête, repères -6 / -18 dBFS */
+.ac-hist { display: block; width: 100%; height: 34px; padding: 0; box-sizing: border-box; border: 1px solid var(--border-soft); border-radius: var(--radius-small); background: var(--bg); }
+button.ac-hist { cursor: pointer; }
+.ac-hist svg { display: block; width: 100%; height: 100%; }
+.ac-hist--big { height: 180px; }
+.ac-fiche-hist .ac-hist { height: 60px; }
+.ac-hist-grid { stroke: var(--border-soft); stroke-width: 0.5; fill: none; vector-effect: non-scaling-stroke; }
+.ac-hist-rms { fill: color-mix(in oklab, var(--status-running-fg) 35%, transparent); stroke: none; }
+.ac-hist-pk { stroke: var(--status-running-fg); stroke-width: 1.2; fill: none; vector-effect: non-scaling-stroke; }
+.ac-hist-legend { font-size: 0.78em; color: var(--text-muted); }
