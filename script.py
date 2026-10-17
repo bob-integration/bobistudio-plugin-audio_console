@@ -156,8 +156,8 @@ def main(block=True):
         io = mxl_io.Io(bobimxl, os.environ.get("MXL_DOMAIN") or "/dev/shm/mxl", log=log)
         # fil audio : "python" (défaut) ou "c" (tools/audio_rt.c) — réglage caché, refus du C = repli dit
         cons = runtime.Console(io, dsp_obj, lib, doc, HOSTNAME, kernel=info, log=log,
-                               audio_thread=str(CONFIG.get("audio_thread") or "python"))
-        cons.set_rt_priority(int(CONFIG.get("rt_priority", 0) or 0))      # fil audio temps réel (0 = normal)
+                               audio_thread=str(CONFIG.get("audio_thread") or "c"))
+        cons.set_rt_priority(int(CONFIG.get("rt_priority", 10) or 0))     # fil audio temps réel (0 = normal ; 10 par défaut, banc A/B 2026-10-17)
         # Intervalle de bascule du verrou global de Python (5 ms par défaut) : plus court, le fil audio récupère
         # le verrou plus vite quand un fil de requête le tient (mesure 2026-10-17)
         sw_ms = float(CONFIG.get("gil_switch_ms", 5) or 5)

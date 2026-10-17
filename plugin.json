@@ -4,7 +4,7 @@
   "label": "Console audio",
   "runtime": "docker",
   "lv2_volume": true,
-  "version": "0.4.56",
+  "version": "0.4.57",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -623,7 +623,7 @@
       "key": "rt_priority",
       "type": "number",
       "label": "Fil audio temps réel (priorité, 0 = normal)",
-      "default": 0,
+      "default": 10,
       "min": 0,
       "max": 20,
       "hidden": true
@@ -641,7 +641,7 @@
       "key": "audio_thread",
       "type": "select",
       "label": "Fil audio (python | c)",
-      "default": "python",
+      "default": "c",
       "options": [
         {
           "value": "python",
