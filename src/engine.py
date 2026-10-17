@@ -2197,6 +2197,12 @@ class Plan:
                 h.plans -= 1
                 if h.plans <= 0:
                     h.close()
+            # entrées AFV : st["refresh"] → refresh → lambda tgt → st, un cycle PAR TRANCHE qui retenait le sous-arbre du
+            # document (≈ 1 800 objets, 1,3 Mo par modification à 64 tranches, mesuré 2026-10-17 : RSS 59 → 207 Mo en
+            # 145 applications) — et que `housekeeping` gèle avec le plan, donc qu'aucune collecte ne reprenait. Le
+            # tableau `t` partagé avec le plan suivant (état repris) n'est pas touché : seul le dict d'ici est vidé.
+            for st in getattr(self, "_afv", {}).values():
+                st.clear()
             self.__dict__.clear()
 
     # ------------------------------------------------------------------ réglages à chaud

@@ -755,6 +755,7 @@ class Console:
         with self.cl:
             live = self.plan
         if live is not self._frozen:
+            gc.collect(0)                            # les temporaires de compilation d'abord : ne pas les geler
             gc.freeze()
             self._frozen = live
             self.gc_stats["freezes"] += 1
