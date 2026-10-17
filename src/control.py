@@ -137,7 +137,19 @@ class Control:
         s = self.c.state()
         s.update({"type": "audio_console", "plugin_version": self.version, "hostname": self.hostname})
         s.update(self.extra_state())
+        s["caps"] = {"plugin_ports": self._plugin_caps()}
         return s
+
+    def _plugin_caps(self):
+        """Bornes des réglages des inserts plugins (Plan.plugin_caps), avec le NOM du plugin quand le catalogue est
+        déjà en cache — jamais de `bobi_plugin_host list` lancé depuis /state."""
+        plan = self.c.plan
+        caps = plan.plugin_caps() if plan is not None else {}
+        cat = _CATALOG["data"] or {}
+        names = {x["uri"]: x["name"] for x in cat.get("plugins") or [] if x.get("name")}
+        for v in caps.values():
+            v["label"] = names.get(v["uri"]) or v["uri"].rstrip("/#").rsplit("/", 1)[-1].rsplit("#", 1)[-1]
+        return caps
 
     def metrics(self):
         s = self.c.state()

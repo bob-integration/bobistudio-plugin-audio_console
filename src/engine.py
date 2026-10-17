@@ -1016,6 +1016,38 @@ class Plan:
     def plugin_host(self, eid):
         return self._hosts.get(eid)
 
+    def plugin_caps(self):
+        """{eid: {uri, params: {symbol: {type, label, min, max, default, step}}}} — BORNES des réglages d'entrée de
+        chaque insert, telles que le plugin les a décrites à son hôte (assainies par plugin_host). Publié dans
+        /state.caps.plugin_ports : l'arbre des macros (param_tree_id, `map_caps`) en tire les feuilles
+        `…params.values.<symbole>`. Hôte absent ou pas encore décrit : l'insert n'y figure pas (on ne devine rien).
+        Un interrupteur (toggled) reste un NOMBRE 0/1 : la map `values` n'accepte que des nombres."""
+        out = {}
+        for eid, m in self._plugin_meta.items():
+            h = self._hosts.get(eid)
+            if h is None or not h.params:
+                continue
+            ps = {}
+            for p in h.params:
+                if p["output"]:
+                    continue
+                f = p["flags"]
+                if f & plugin_host.PLUG_PF_TOGGLED:
+                    ps[p["symbol"]] = {"type": "int", "label": p["name"], "min": 0, "max": 1,
+                                       "default": 1 if p["default"] >= 0.5 else 0, "step": 1}
+                elif f & (plugin_host.PLUG_PF_INTEGER | plugin_host.PLUG_PF_ENUM):
+                    lo, hi = math.ceil(p["min"]), math.floor(p["max"])
+                    if lo > hi:
+                        continue
+                    ps[p["symbol"]] = {"type": "int", "label": p["name"], "min": lo, "max": hi,
+                                       "default": min(max(round(p["default"]), lo), hi), "step": 1}
+                else:
+                    span = p["max"] - p["min"]
+                    ps[p["symbol"]] = {"type": "float", "label": p["name"], "min": p["min"], "max": p["max"],
+                                       "default": p["default"], "step": float("%.3g" % (span / 1000.0)) if span > 0 else 0.01}
+            out[eid] = {"uri": m["uri"], "params": ps}
+        return out
+
     def _insert_ops(self, el, key, cur, path, lat):
         """Insert : ENVOI = copie du signal ici (signal « <sid>/<eid> », publié par le patch, au plus tôt) ;
         RETOUR lu sur sa prise au même index que les entrées, donc revenu avec L = bloc + marge + traitement
