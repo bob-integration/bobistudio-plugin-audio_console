@@ -658,7 +658,7 @@
         }
       ],
       "hidden": true,
-      "help": "Fil audio : boucle Python (défaut) ou fil C du noyau (sans GIL). Refus du C : repli Python publié dans /state.audio_thread."
+      "help": "Fil audio : fil C du noyau (défaut, sans GIL, avec la priorité temps réel) ou boucle Python (secours : sujette aux blocs en retard sous charge). Refus du C : repli Python publié dans /state.audio_thread."
     }
   ],
   "wiring": {
