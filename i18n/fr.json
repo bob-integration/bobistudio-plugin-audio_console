@@ -874,6 +874,7 @@
   "plugin.audio_console.plug.lat_mismatch": "Latence du plugin : {n} échantillons, la console en compense {c}. ",
   "plugin.audio_console.plug.lat_too_long": "Latence du plugin : {n} échantillons, au-delà de ce que la console compense ({max}). Ce plugin ne peut pas être calé : à éviter à l'antenne. ",
   "plugin.audio_console.plug.lat_unverified": "Latence non vérifiée : le plugin n'a pas répondu à l'impulsion de contrôle et n'en déclare aucune. ",
+  "plugin.audio_console.clip.log": "Journal · 24 h · {n} événement(s)",
   "plugin.audio_console.hist.title": "Historique du niveau",
   "plugin.audio_console.hist.title60": "Niveau · 60 s (crête, rms)",
   "plugin.audio_console.hist.legend": "Ligne : crête · aire : rms · repères -6 et -18 dBFS",

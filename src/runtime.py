@@ -60,6 +60,73 @@ HIST_FINE_N = 600
 HIST_COARSE_N = 600
 
 
+CLIP_KEEP_S = 86400        # journal des saturations : 24 h glissantes (décision de l'exploitant, 2026-10-17)
+CLIP_GAP_MS = 1000         # une saturation reprise moins d'une seconde après la précédente = le MÊME événement
+CLIP_MAX = 20000           # garde-fou mémoire / disque
+CLIP_FILE = "/var/lib/bobi/clips.json"   # volume d'état du conteneur (manifeste : state_volume) ; absent = mémoire seule
+
+
+class ClipLog:
+    """Journal des saturations (crête ≥ 0 dBFS) par tranche et par bus : début et fin à la milliseconde (horloge
+    murale), crête maximale, nombre de relèves. 24 h glissantes, écrit sur le volume d'état s'il existe (survit à un
+    redéploiement) — sinon en mémoire seulement."""
+
+    def __init__(self, path=CLIP_FILE):
+        self.lock = threading.Lock()
+        self.path, self.ev, self.open, self.rev, self._saved_at, self._dirty = path, [], {}, 0, 0.0, False
+        try:
+            with open(path) as f:
+                raw = json.load(f)
+            cut = time.time() * 1000.0 - CLIP_KEEP_S * 1000.0
+            self.ev = [e for e in raw.get("events", []) if isinstance(e, dict) and e.get("end", 0) >= cut][-CLIP_MAX:]
+            self.rev = int(raw.get("rev", 0)) + 1
+        except (OSError, ValueError, TypeError):
+            pass
+
+    def feed(self, meters, now_ms, labels):
+        changed = False
+        with self.lock:
+            for key in ("strips", "buses"):
+                for mid, g in (meters.get(key) or {}).items():
+                    vals = [x for x in (g.get("peak_db_ch") or [g.get("peak_db")]) if isinstance(x, (int, float))]
+                    pk = max(vals) if vals else -120.0
+                    if pk < 0.0:
+                        continue
+                    e = self.open.get(mid)
+                    if e is not None and now_ms - e["end"] <= CLIP_GAP_MS:
+                        e["end"], e["max"], e["n"] = int(now_ms), round(max(e["max"], pk), 2), e["n"] + 1
+                    else:
+                        e = {"id": mid, "label": labels.get(mid, mid), "start": int(now_ms), "end": int(now_ms), "max": round(pk, 2), "n": 1}
+                        self.ev.append(e)
+                        self.open[mid] = e
+                    changed = True
+            if changed:
+                cut = now_ms - CLIP_KEEP_S * 1000.0
+                if self.ev and self.ev[0]["end"] < cut:
+                    self.ev = [e for e in self.ev if e["end"] >= cut]
+                self.ev = self.ev[-CLIP_MAX:]
+                self.rev += 1
+                self._dirty = True
+            if self._dirty and time.monotonic() - self._saved_at > 2.0:
+                self._save()
+
+    def _save(self):
+        self._saved_at, self._dirty = time.monotonic(), False
+        if not os.path.isdir(os.path.dirname(self.path)):
+            return
+        try:
+            tmp = self.path + ".part"
+            with open(tmp, "w") as f:
+                json.dump({"rev": self.rev, "events": self.ev}, f)
+            os.replace(tmp, self.path)
+        except OSError:
+            pass
+
+    def get(self, since_ms=0):
+        with self.lock:
+            return self.rev, [dict(e) for e in self.ev if e["end"] >= since_ms]
+
+
 class LevelHistory:
     """Crête et RMS (max des canaux, dBFS) par élément. `fine` : une entrée par relève ; `coarse` : une par seconde
     (max de la seconde). Les anneaux sont alignés sur leur FIN (la dernière valeur = l'instant `t_*`)."""
@@ -214,6 +281,7 @@ class Console:
         self.meters_every_ms = int(round(METERS_EVERY_S * 1000))
         self.level_history = LevelHistory()            # (self.history = versions du document : autre chose)
         self.rev = 0                                  # compteur d'écritures (toute écriture acceptée, structure comprise)
+        self.clips = ClipLog()                        # journal des saturations, 24 h
         self._meters_at = 0
         self.blocks = self.late_blocks = self.reanchors = self.errors = 0
         self.last_error = None
@@ -657,7 +725,12 @@ class Console:
                 if seq == last:
                     continue
                 last = seq
-                self.level_history.add(m, time.time() * 1000.0)
+                now = time.time() * 1000.0
+                self.level_history.add(m, now)
+                with self.cl:
+                    d = self._latest().doc
+                labels = {x["id"]: x.get("label") or x["id"] for x in (d.get("strips") or []) + (d.get("buses") or [])}
+                self.clips.feed(m, now, labels)
             except Exception as e:
                 self.errors += 1
                 self.last_error, self.last_error_code = "%s: %s" % (type(e).__name__, e), "history"

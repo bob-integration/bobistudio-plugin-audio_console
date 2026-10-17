@@ -53,7 +53,7 @@ except ImportError:
     import plugin_host
 
 APPLY_WAIT_S = 2.0
-SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/meters", "/history")
+SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/meters", "/history", "/clips")
 # flux binaires : déclarés dans `control.streams` du manifeste (pas dans `control.endpoints`, qui sont du JSON)
 STREAMS = ("/listen.pcm", "/talk.pcm")
 LISTEN_CONTENT_TYPE = "audio/L16;rate=48000;channels=2"
@@ -198,6 +198,7 @@ class Control:
         s.update(self.extra_state())
         s["caps"] = {"plugin_ports": self._plugin_caps()}
         s["meter_seq"] = self.c.meter_seq()           # numéro de relève : l'interface n'ajoute à l'historique que du nouveau
+        s["clip_rev"] = self.c.clips.rev              # journal des saturations : l'interface relit /clips quand il change
         return s
 
     def _plugin_caps(self):
@@ -264,6 +265,14 @@ class Control:
             if h is None:
                 return 404, {"error": "no_plugin_host", "id": eid}
             return 200, {"id": eid, "ready": h.ready(), "params": h.params, "values": h.values()}
+        if path == "/clips":                          # journal des saturations, 24 h (2026-10-17)
+            q = dict(kv.split("=", 1) for kv in query.split("&") if "=" in kv)
+            try:
+                since = float(q.get("since", "0"))
+            except ValueError:
+                since = 0.0
+            rev, ev = self.c.clips.get(since)
+            return 200, {"now": int(time.time() * 1000), "rev": rev, "keep_s": 86400, "events": ev}
         if path == "/history":                        # historique de niveau gardé par la console (2026-10-17)
             return 200, history_view(self.c, query)
         if path == "/meters":                         # vu-mètres COMPACTS (surfaces de contrôle, 2026-10-17)

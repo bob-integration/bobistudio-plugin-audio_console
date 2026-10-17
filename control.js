@@ -532,10 +532,31 @@
   // liste au toucher, acquittement) et témoin de chaque vu-mètre. Durée au choix de l'opérateur (page Réglages ›
   // Affichage) : quelques secondes, ou jusqu'à acquittement. 10 relèves par seconde suffisent : chaque relève porte
   // la crête MAXIMALE de sa fenêtre, aucune saturation brève n'est perdue.
-  const CLIP = { items: {}, pop: null };
+  const CLIP = { items: {}, pop: null, server: null, rev: null, ev: [], loading: false };
+  // Journal de la CONSOLE (GET /clips, 24 h, date et heure à la ms) : relu quand /state annonce un nouveau `clip_rev`.
+  // L'alerte se déduit du journal (mode secondes : fin récente ; mode acquittement : postérieure au dernier
+  // acquittement, retenu par console et par navigateur). Console sans /clips : suivi local d'avant.
+  const clipAckKey = () => "ac.clip_ack_at." + VMID;
+  const clipAckAt = () => { try { return parseFloat(localStorage.getItem(clipAckKey())) || 0; } catch (e) { return 0; } };
+  function clipSync(s) {
+    if (CLIP.server === false || s.clip_rev == null || s.clip_rev === CLIP.rev || CLIP.loading) return;
+    CLIP.loading = true;
+    const want = s.clip_rev;
+    getJSON("/clips?since=" + Math.floor(Date.now() - 86400000)).then((r) => {
+      CLIP.server = true; CLIP.rev = want; CLIP.ev = (r && r.events) || []; CLIP.skew = r && r.now ? Date.now() - r.now : 0; clipRecompute();
+    }).catch(() => { CLIP.server = false; }).finally(() => { CLIP.loading = false; });
+  }
+  function clipRecompute() {
+    const now = Date.now() - (CLIP.skew || 0), lim = clipMode() === "ack" ? clipAckAt() - (CLIP.skew || 0) : now - clipSecs() * 1000;
+    const items = {};
+    CLIP.ev.forEach((e) => { if (e.end > lim) { const it = items[e.id]; if (!it || e.end > it.last) items[e.id] = { id: e.id, label: e.label, first: e.start, last: e.end, max: e.max }; } });
+    CLIP.items = items;
+    clipPaint();
+  }
   const clipMode = () => { try { return localStorage.getItem("ac.clip_mode") === "ack" ? "ack" : "secs"; } catch (e) { return "secs"; } };
   const clipSecs = () => { try { const v = parseFloat(localStorage.getItem("ac.clip_secs")); return v >= 1 && v <= 60 ? v : 3; } catch (e) { return 3; } };
   function clipTrack(M) {
+    if (CLIP.server) { clipRecompute(); return; }          // le journal de la console fait foi
     const now = Date.now();
     [["strips", DOC.strips], ["buses", DOC.buses]].forEach(([k, list]) => {
       Object.entries(M[k] || {}).forEach(([id, g]) => {
@@ -553,7 +574,10 @@
     }
     clipPaint();
   }
-  function clipAck() { CLIP.items = {}; METERS.forEach((m) => { if (m.inst.resetClip) m.inst.resetClip(); }); clipPaint(); clipPopClose(); }
+  function clipAck() {
+    try { localStorage.setItem(clipAckKey(), String(Date.now())); } catch (e) { /* private window */ }
+    CLIP.items = {}; METERS.forEach((m) => { if (m.inst.resetClip) m.inst.resetClip(); }); clipPaint(); clipPopClose();
+  }
   function clipPaint() {
     const b = shell.clipBtn; if (!b) return;
     const ids = Object.keys(CLIP.items);
@@ -564,16 +588,30 @@
   }
   function clipPopClose() { if (CLIP.pop) { CLIP.pop.remove(); CLIP.pop = null; document.removeEventListener("pointerdown", clipAway, true); } }
   function clipAway(ev) { if (CLIP.pop && !CLIP.pop.contains(ev.target) && ev.target !== shell.clipBtn) clipPopClose(); }
+  // date et heure précises (à la milliseconde) d'un instant du journal, dans l'heure locale du poste
+  const clipWhen = (ms) => { const d = new Date(ms + (CLIP.skew || 0)), p2 = (n) => String(n).padStart(2, "0");
+    return p2(d.getDate()) + "/" + p2(d.getMonth() + 1) + " " + p2(d.getHours()) + ":" + p2(d.getMinutes()) + ":" + p2(d.getSeconds()) + "." + String(d.getMilliseconds()).padStart(3, "0"); };
   function clipPopFill() {
     const P = CLIP.pop; P.innerHTML = "";
     div("ac-pop-t", P, esc(T("clip.title", "Saturation atteinte")));
-    const now = Date.now(), list = Object.values(CLIP.items).sort((a, b) => b.last - a.last);
+    const now = Date.now() - (CLIP.skew || 0), list = Object.values(CLIP.items).sort((a, b) => b.last - a.last);
     if (!list.length) div("ac-empty", P, esc(T("clip.none", "Plus aucune saturation retenue.")));
     list.forEach((it) => {
       const r = div("ac-clip-row", P);
       div("ac-clip-n", r, esc(it.label));
       div("ac-clip-t", r, esc(fmt(T("clip.ago", "il y a {s} s · max {m} dBFS"), { s: Math.round((now - it.last) / 1000), m: (it.max || 0).toFixed(1) })));
     });
+    if (CLIP.server && CLIP.ev.length) {                  // le journal des 24 h, le plus récent d'abord
+      div("ac-fsec-k", P, esc(fmt(T("clip.log", "Journal · 24 h · {n} événement(s)"), { n: CLIP.ev.length })));
+      const lg = div("ac-clip-log", P);
+      CLIP.ev.slice().sort((a, b) => b.start - a.start).forEach((e) => {
+        const r = div("ac-clip-lrow", lg);
+        div("ac-clip-lt", r, esc(clipWhen(e.start)));
+        div("ac-clip-ln", r, esc(e.label || e.id));
+        const dur = Math.max(0, e.end - e.start);
+        div("ac-clip-lv", r, esc((e.max >= 0 ? "+" : "") + Number(e.max).toFixed(1) + " dBFS" + (dur ? " · " + (dur / 1000).toFixed(1) + " s" : "")));
+      });
+    }
     const a = document.createElement("button");
     a.type = "button"; a.className = "ac-fiche-btn ac-fiche-btn--wide"; a.textContent = T("clip.ack", "Acquitter");
     a.addEventListener("click", clipAck);
@@ -585,7 +623,7 @@
     if (CLIP.pop) { clipPopClose(); return; }
     CLIP.pop = div("ac-pop ctl-dense ac-clip-pop", document.body);
     clipPopFill();
-    const r = shell.clipBtn.getBoundingClientRect(), w = Math.min(340, window.innerWidth - 32);
+    const r = shell.clipBtn.getBoundingClientRect(), w = Math.min(440, window.innerWidth - 32);
     CLIP.pop.style.width = w + "px";
     CLIP.pop.style.left = Math.max(16, Math.min(window.innerWidth - w - 16, r.right - w)) + "px";
     CLIP.pop.style.top = (r.bottom + 6) + "px";
@@ -6233,6 +6271,7 @@
     }
     const M = s.meters || {};
     histAppend(s);
+    clipSync(s);
     clipTrack(M);
     METERS.forEach((m) => {
       const g = (M[m.kind === "bus" ? "buses" : "strips"] || {})[m.id];
