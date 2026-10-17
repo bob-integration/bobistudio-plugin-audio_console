@@ -766,3 +766,5 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .ac-cfgp-tab { min-height: 44px; padding: 0 var(--space-3, 0.75rem); cursor: pointer; font: inherit; font-weight: 600; color: var(--text-muted);
   border: 0; border-bottom: 2px solid transparent; background: transparent; }
 .ac-cfgp-tab.on { color: var(--accent); border-bottom-color: var(--accent); }
+.ac-cfgp { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); }
+.ac-cfgp-title { font-size: 1.2em; font-weight: 700; }

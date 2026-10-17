@@ -524,7 +524,11 @@
       // monitoring (listen, talkback) is operators' business: never on a public page
       // RÉGLAGES de la console (2026-10-17) : le panneau s'ouvre sur l'onglet Monitoring (écoute, ordre) ; d'autres
       // onglets (préférences de l'opérateur…) viendront s'y ranger. Icône + mot : l'icône seule ne se comprenait pas.
-      const mb = iconBtn(right, "settings", T("cfgp.title", "Réglages de la console"), () => { MON.open = !MON.open; mb.setAttribute("aria-pressed", MON.open ? "true" : "false"); render(); }, MON.open);
+      // une PAGE à part entière (2026-10-17 : « une nouvelle page qui se charge, pas un élément qui se rajoute en
+      // haut ») : elle remplace la vue courante ; un second appui ramène à la vue d'où l'on venait
+      const mb = iconBtn(right, "settings", T("cfgp.title", "Réglages de la console"), () => {
+        if (VIEW === "settings") setView(shell.prevView || "console"); else { shell.prevView = VIEW; setView("settings"); } }, VIEW === "settings");
+      shell.cfgBtn = mb;
       mb.classList.add("ac-ib--text");
       const ml = document.createElement("span"); ml.textContent = T("cfgp.short", "Réglages"); mb.appendChild(ml);
       // Écouter la console d'un appui, sans passer par le panneau Monitoring (demande du 2026-10-17)
@@ -552,6 +556,7 @@
     root.insertBefore(MEL, ELV);
   }
   function segSync() {
+    if (shell.cfgBtn) shell.cfgBtn.setAttribute("aria-pressed", VIEW === "settings" ? "true" : "false");
     if (!shell.seg) return;
     shell.seg.querySelectorAll(".ac-seg-b").forEach((b) => { const on = b.dataset.v === VIEW; b.setAttribute("aria-selected", on ? "true" : "false"); b.classList.toggle("on", on); });
   }
@@ -582,12 +587,13 @@
     ELV.innerHTML = "";
     if (shell.tools) shell.tools.innerHTML = "";
     CURDIS = false;
-    if ((VIEW === "config" || VIEW === "io") && PUBLIC) VIEW = "console";
+    if ((VIEW === "config" || VIEW === "io" || VIEW === "settings") && PUBLIC) VIEW = "console";
     if (WIN) renderFicheWin();
     else if (VIEW === "chain") renderChain(ELV); else if (VIEW === "detail") renderDetail();
-    else if (VIEW === "config" || VIEW === "io") renderConfig(); else if (VIEW === "synoptic") renderSynoptic(); else renderCompact();
+    else if (VIEW === "settings") renderSettings(); else if (VIEW === "config" || VIEW === "io") renderConfig(); else if (VIEW === "synoptic") renderSynoptic(); else renderCompact();
     if (FW.ch) { if (WIN) { if (FW.sent !== CUR && !FW.locked) { FW.sent = CUR; fwPost({ t: "sel", id: CUR }); } } else fwSendSel(false); }
     renderZones();
+    if (VIEW !== "settings") SETHOST = null;
     renderMonitor();
     syncAll();
     if (STATE) applyState(STATE);
@@ -5578,20 +5584,31 @@
 
   // ═══ Monitoring panel (button in the top bar) ═════════════════════════════════════════════════
   const PFL_KINDS = ["group", "master", "aux", "matrix"];
-  function renderMonitor() {
-    MON.micMeter = MON.lstMeter = null; MON.syncLst = MON.syncMic = null;
-    if (!MEL) return;
-    MEL.innerHTML = "";
-    MEL.hidden = !MON.open || PUBLIC;
-    if (MEL.hidden) return;
-    const tabs = div("ac-cfgp-tabs", MEL);            // onglets des réglages de la console ; Monitoring en premier
+  // Page RÉGLAGES de la console : des onglets, Monitoring en premier ; les préférences de l'opérateur viendront s'y
+  // ranger. renderMonitor dessine l'onglet Monitoring dans SETHOST (posé par cette page, null ailleurs).
+  let SETHOST = null;
+  const CFGP = { tab: "monitor" };
+  function renderSettings() {
+    const page = div("ac-cfgp", ELV);
+    const head = div("ac-cfgp-head", page);
+    div("ac-cfgp-title", head, esc(T("cfgp.title", "Réglages de la console")));
+    const tabs = div("ac-cfgp-tabs", page);
     tabs.setAttribute("role", "tablist");
     [["monitor", T("cfgp.monitor", "Monitoring")]].forEach(([k, lab]) => {
       const t = document.createElement("button");
-      t.type = "button"; t.className = "ac-cfgp-tab on"; t.setAttribute("role", "tab"); t.setAttribute("aria-selected", "true"); t.textContent = lab; t.dataset.k = k;
+      t.type = "button"; t.className = "ac-cfgp-tab" + (CFGP.tab === k ? " on" : ""); t.setAttribute("role", "tab");
+      t.setAttribute("aria-selected", CFGP.tab === k ? "true" : "false"); t.textContent = lab;
+      t.addEventListener("click", () => { CFGP.tab = k; render(); });
       tabs.appendChild(t);
     });
-    const box = div("ac-mon", MEL);
+    SETHOST = div("ac-cfgp-body", page);
+  }
+  function renderMonitor() {
+    MON.micMeter = MON.lstMeter = null; MON.syncLst = MON.syncMic = null;
+    if (MEL) { MEL.innerHTML = ""; MEL.hidden = true; }  // l'ancien panneau au-dessus de la vue : remplacé par la page Réglages
+    const host = SETHOST;
+    if (!host || PUBLIC) return;
+    const box = div("ac-mon", host);
     const lb = listenBus(), tb = DOC.talkback;
     // ── Écoute ──
     const L = div("ac-mon-sec", box);
