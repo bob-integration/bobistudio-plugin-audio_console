@@ -678,14 +678,19 @@
       "/mute",
       "/loudness",
       "/structure/validate",
-      "/structure/apply"
+      "/structure/apply",
+      "/plugins/catalog",
+      "/plugins/params",
+      "/plugins/save_state"
     ],
     "read_endpoints": [
       "/state",
       "/doc",
       "/mutables",
       "/solos",
-      "/loudness"
+      "/loudness",
+      "/plugins/catalog",
+      "/plugins/params"
     ],
     "fader_start": {
       "endpoint": "/doc?faders=1"

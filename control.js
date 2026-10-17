@@ -114,10 +114,11 @@
       { k: "release_ms", min: 5, max: 1000, step: 1, unit: "ms", def: 50 }] },
     delay: { params: [
       { k: "ms", min: 0, max: 1000, step: 0.1, unit: "ms", def: 0, structural: true }] },
+    plugin: { params: [] },   // third-party plugin: its settings come from the plugin itself (/plugins/params)
   };
   const MOD_ORDER = ["filter", "eq4", "comp", "gate", "limiter", "delay", "gain"];
   const MOD_LABEL = (t) => T("mod." + t, ({ filter: "Filtre", eq4: "EQ 4 bandes", comp: "Compresseur",
-    gate: "Gate", limiter: "Limiteur", delay: "Retard", gain: "Gain / polarité" })[t] || t);
+    gate: "Gate", limiter: "Limiteur", delay: "Retard", gain: "Gain / polarité", plugin: "Plugin" })[t] || t);
   const FIXED_LABEL = (k) => ({ trim: T("el.trim", "Trim"), mute: T("el.mute", "Mute"),
     fader: T("el.fader", "Fader"), pan: T("el.pan", "Pan"), insert: T("el.insert", "Insert") })[k] || k;
   const SP_TRIM = { k: "gain_db", min: -24, max: 24, step: 0.1, unit: "dB", def: 0 };
@@ -125,8 +126,10 @@
   const SP_FADER = { k: "gain_db", min: -Infinity, max: 10, scale: "db", unit: "dB", def: 0, inf: true };
   const SP_SEND = { k: "level_db", min: -Infinity, max: 10, scale: "db", unit: "dB", def: 0, inf: true };
   const WIRE_FLOOR = -120;
-  const toWire = (v, sp) => (sp && sp.inv ? !v : (sp && sp.inf && v === -Infinity ? WIRE_FLOOR : v));
-  const fromWire = (v, sp) => (sp && sp.inv ? !v : (sp && sp.inf && typeof v === "number" && v <= WIRE_FLOOR ? -Infinity : v));
+  // sp.num : a toggle whose wire value is a NUMBER (plugin "toggled" port: max when on, min when off)
+  const toWire = (v, sp) => (sp && sp.num ? (v ? sp.max : sp.min) : sp && sp.inv ? !v : (sp && sp.inf && v === -Infinity ? WIRE_FLOOR : v));
+  const fromWire = (v, sp) => (sp && sp.num ? Number(v) > (sp.min + sp.max) / 2 : sp && sp.inv ? !v
+    : (sp && sp.inf && typeof v === "number" && v <= WIRE_FLOOR ? -Infinity : v));
   const SP_IN = { k: "bypass", type: "bool", inv: true };      // module "in" = NOT bypass
 
   // ─── HTTP ───────────────────────────────────────────────────────────────────────────────────
@@ -427,6 +430,7 @@
       case "limiter": return num(p.ceiling_db, { unit: "dBTP", precision: 1 });
       case "delay": return num(p.ms, { unit: "ms", precision: 1 });
       case "gain": return num(p.gain_db, { unit: "dB", precision: 1 }) + (p.invert ? " ⌀" : "");
+      case "plugin": return pluginName(p.uri);
       default: return "";
     }
   }
@@ -1682,6 +1686,63 @@
     host.appendChild(b);
     return b;
   }
+  // ─── Third-party plugins: installed catalogue (listed by the sandboxed host), picker, new element ────────
+  let CATALOG = null;
+  function pluginName(uri) {
+    const c = CATALOG && CATALOG.find((x) => x.uri === uri);
+    if (c && c.name) return c.name;
+    const tail = String(uri || "").replace(/[#/]+$/, "").split(/[/#:]/).pop();
+    return tail || T("mod.plugin", "Plugin");
+  }
+  async function loadCatalog(refresh) {
+    try {
+      const r = await getJSON("/plugins/catalog" + (refresh ? "?refresh=1" : ""));
+      if (r && Array.isArray(r.plugins)) CATALOG = r.plugins;
+      return r;
+    } catch (e) { return { plugins: [], error: "unreachable" }; }
+  }
+  const newPluginEl = (p) => ({ id: rid("m"), kind: "module", type: "plugin",
+    params: { uri: p.uri, values: {}, state: "", latency_samples: 0, bypass: false } });
+  // Searchable list of the INSTALLED plugins usable as an insert (audio in and out, features we provide).
+  function pluginPicker(anchor, title, onPick) {
+    closePop();
+    POP = div("ac-pop ctl-dense ac-plugpick", document.body);
+    div("ac-pop-t", POP, esc(title));
+    const q = document.createElement("input");
+    q.type = "search"; q.className = "ac-zinput ac-plug-q"; q.placeholder = T("plug.search", "Rechercher un plugin");
+    q.setAttribute("aria-label", q.placeholder);
+    POP.appendChild(q);
+    const msg = div("ac-out-sub", POP, esc(T("plug.loading", "Lecture des plugins installés…")));
+    const list = div("ac-plug-list", POP);
+    const paint = () => {
+      list.innerHTML = "";
+      const f = q.value.trim().toLowerCase();
+      const items = (CATALOG || []).filter((x) => x.usable && (!f || (x.name + " " + x.uri).toLowerCase().indexOf(f) >= 0)).slice(0, 200);
+      items.forEach((x) => {
+        const b = document.createElement("button"); b.type = "button"; b.className = "ac-plug-item";
+        b.innerHTML = '<span class="ac-plug-name">' + esc(x.name || x.uri) + '</span><span class="ac-plug-io">'
+          + esc((x.audio_in === 1 ? T("mono", "mono") : x.audio_in + " → " + x.audio_out) + " · " + fmt(T("plug.n_ctl", "{n} réglage(s)"), { n: x.controls })) + "</span>";
+        b.title = x.uri;
+        b.addEventListener("click", () => { closePop(); onPick(x); });
+        list.appendChild(b);
+      });
+      if (CATALOG) msg.textContent = items.length ? "" : (CATALOG.some((x) => x.usable)
+        ? T("plug.no_match", "Aucun plugin ne correspond.")
+        : T("plug.none", "Aucun plugin installé. La bibliothèque se gère dans Réglages → Plugins audio."));
+    };
+    q.addEventListener("input", paint);
+    const r = anchor.getBoundingClientRect(), w = Math.min(440, window.innerWidth - 32);
+    POP.style.width = w + "px";
+    POP.style.left = Math.max(16, Math.min(window.innerWidth - w - 16, r.left)) + "px";
+    POP.style.top = Math.min(window.innerHeight - 120, r.bottom + 6) + "px";
+    document.addEventListener("pointerdown", popAway, true);
+    loadCatalog(false).then((res) => {
+      if (res && res.error && !(res.plugins || []).length) msg.textContent = T("plug.err." + res.error, T("plug.err", "Catalogue indisponible ({e})")).replace("{e}", res.error);
+      paint();
+    });
+    if (!COARSE()) setTimeout(() => q.focus(), 0);   // touch: no keyboard thrown in the operator's face
+  }
+
   // a small menu under an anchor (same pop-over as the assignments)
   function popMenu(anchor, title, items) {
     closePop();
@@ -1707,7 +1768,13 @@
         else spec.params.forEach((sp) => { params[sp.k] = sp.def; });
         const c = n.chain = n.chain || [], fi = c.findIndex((e) => e.kind === "mute" || e.kind === "fader");   // before mute / fader: pre-fader processing
         c.splice(fi >= 0 ? fi : c.length, 0, { id: rid("m"), kind: "module", type: t, params });
-      }) })));
+      }) })).concat([{ label: T("mod.plugin_add", "Plugin…"), fn: () =>
+      pluginPicker(anchor, (o.label || o.id) + " · " + T("mod.plugin_add", "Plugin…"), (pl) =>
+        build(pluginName(pl.uri) + " → " + (o.short || o.label || o.id), (nd) => {
+          const n = findIn(nd, o.id); if (!n) return false;
+          const c = n.chain = n.chain || [], fi = c.findIndex((e) => e.kind === "mute" || e.kind === "fader");
+          c.splice(fi >= 0 ? fi : c.length, 0, newPluginEl(pl));
+        })) }]));
   }
   function consAddSend(it, bus) {
     const o = it.o;
@@ -1979,7 +2046,7 @@
   // ─── One row's cell for one strip / bus ──────────────────────────────────────────────────────
   const modOf = (o, type) => (o.chain || []).find((e) => e.kind === "module" && e.type === type);
   const GR_FIELD = { comp: "comp_db", gate: "gate_db", limiter: "lim_db" };
-  const CHIP = { eq4: "EQ", comp: "COMP", gate: "GATE", limiter: "LIM", filter: "HPF" };
+  const CHIP = { eq4: "EQ", comp: "COMP", gate: "GATE", limiter: "LIM", filter: "HPF", plugin: "PLUG" };
   function chipOf(host, it, base, m, section) {
     const bp = base + ".chain." + m.id + ".params.bypass";
     const ch = bindParam("toggle", div("", host), { label: T("chip." + m.type, CHIP[m.type]), size: "small", tone: "ok" }, bp, SP_IN);
@@ -2181,10 +2248,12 @@
       + '<span class="ac-fiche-sub">' + esc(it.t === "strip" ? ((o.width === 2 ? T("stereo", "stéréo") : T("mono", "mono"))) : busKindLabel(o.kind)) + "</span>";
     const eqs = (o.chain || []).filter((e) => e.kind === "module" && (e.type === "eq4" || e.type === "filter"));
     const dyns = (o.chain || []).filter((e) => e.kind === "module" && GR_FIELD[e.type]);
+    const plugs = (o.chain || []).filter((e) => e.kind === "module" && e.type === "plugin");
     const secs = [];
     if (it.t === "strip" && o.input) secs.push(["in", T("fiche.tab.in", "ENTRÉE")]);
     if (eqs.length) secs.push(["eq", T("fiche.tab.eq", "EQ")]);
     if (dyns.length) secs.push(["dyn", T("fiche.tab.dyn", "DYN")]);
+    if (plugs.length) secs.push(["plug", T("fiche.tab.plug", "PLUGINS")]);
     const hasAsg = assignTargets(it).length > 0;
     if (hasAsg) secs.push(["assign", o.kind === "matrix" ? T("fiche.tab.sources", "SOURCES") : T("fiche.tab.assign", "AFFECT.")]);
     if (it.t === "strip") secs.push(["outs", T("fiche.tab.outs", "SORTIES")]);
@@ -2210,6 +2279,7 @@
       : T("fiche.eq", "Filtre · égaliseur")), it, base, m, fl));
     dyns.forEach((m) => { const same = dyns.filter((x) => x.type === m.type);
       ficheDyn(section("dyn", MOD_LABEL(m.type) + (same.length > 1 ? " " + (same.indexOf(m) + 1) : "")), it, base, m); });
+    plugs.forEach((m) => fichePlugin(section("plug", pluginName((m.params || {}).uri)), it, base, m));
     if (it.t === "strip" && canBuild() && (DOC.strips || []).length > 1) {
       const ds = section("dyn", T("ducker.title", "Ducker"));
       div("ac-out-sub", ds, esc(T("ducker.hint", "Baisser cette tranche quand une autre parle (compresseur dont le key est l'autre tranche).")));
@@ -2337,6 +2407,72 @@
       syncAll();
     };
     paintBand();
+  }
+  // Third-party plugin: state (ready, error, blocks that passed dry), the latency the plugin declares vs the one
+  // the console compensates (Compensate = a structure change: the latency jump is confirmed), then ITS settings,
+  // generated from the description the sandboxed host gives (bounds re-checked by the engine and the host).
+  const PLUG_ERR = { sandbox: "Bac à sable incomplet : plugin refusé", lilv: "Chargeur LV2 absent de l'image",
+    not_found: "Plugin non installé sur ce nœud", feature: "Le plugin exige une fonction que l'hôte ne fournit pas",
+    instantiate: "Le plugin a refusé de démarrer", ports: "Entrées / sorties du plugin inutilisables", state: "État enregistré illisible",
+    shm: "Échange avec l'hôte invalide", timeout: "Le plugin ne répond pas au chargement", exited: "Le plugin s'est arrêté",
+    no_host: "Hôte de plugins indisponible", no_plugin: "Aucun plugin choisi" };
+  function fichePlugin(s, it, base, m) {
+    const path = base + ".chain." + m.id;
+    const head = div("ac-frow ac-frow--wrap", s);
+    chipOf(head, it, base, m, "plug");
+    const st = div("ac-plug-state", s), lat = div("ac-plug-lat", s);
+    const comp = document.createElement("button"); comp.type = "button"; comp.className = "ac-fiche-btn"; comp.hidden = true;
+    comp.textContent = T("plug.compensate", "Compenser");
+    lat.appendChild(comp);
+    let want = null;
+    comp.addEventListener("click", () => { if (want == null || !canBuild()) return;
+      editStructure((nd) => { const e = getAt(nd, path); if (!e) return false; e.params.latency_samples = want; }); });
+    GRAPHS.push((stt) => {
+      const i = ((stt.plugins || {})[m.id]) || {};
+      const c = i.counts || {}, dry = (c.dry_late || 0) + (c.dry_busy || 0) + (c.dry_nan || 0) + (c.dry_nohost || 0);
+      st.className = "ac-plug-state" + (i.ready ? " ok" : (i.error ? " err" : ""));
+      st.textContent = i.ready
+        ? fmt(T("plug.ready", "Prêt · {us} µs par bloc (qualification) · {d} bloc(s) passé(s) sec"), { us: Math.round(i.qual_p999_us || 0), d: dry })
+        : (i.error ? T("plug.err." + i.error, PLUG_ERR[i.error] || i.error) + (i.errmsg ? " — " + i.errmsg : "")
+                   : T("plug.loading_one", "Chargement du plugin…"));
+      const L = i.latency_measured >= 0 ? i.latency_measured : i.latency_declared;
+      want = i.latency_mismatch ? L : null;
+      lat.firstChild && lat.firstChild.nodeType === 3 && lat.removeChild(lat.firstChild);
+      lat.insertBefore(document.createTextNode(i.latency_mismatch
+        ? fmt(T("plug.lat_mismatch", "Latence du plugin : {n} échantillons, la console en compense {c}. "), { n: L, c: i.latency_doc })
+        : (i.latency_doc ? fmt(T("plug.lat_ok", "Latence compensée : {n} échantillons. "), { n: i.latency_doc }) : "")), comp);
+      lat.classList.toggle("warn", !!i.latency_mismatch);
+      comp.hidden = !i.latency_mismatch || !canBuild();
+    });
+    const ctl = div("ac-frow ac-frow--wrap ac-plug-params", s);
+    const loadParams = (tries) => getJSON("/plugins/params?id=" + encodeURIComponent(m.id)).then((r) => {
+      if (!r.ready && tries > 0) { setTimeout(() => loadParams(tries - 1), 1000); return; }
+      ctl.innerHTML = "";
+      (r.params || []).filter((x) => !x.output).forEach((x) => {
+        const sp = { k: x.symbol, min: x.min, max: x.max, def: x.default, step: (x.flags & 4) ? 1 : (x.max - x.min) / 200 };
+        if (x.flags & 2) sp.type = "bool";
+        if (x.flags & 16 && x.min > 0) sp.scale = "log";
+        const vp = path + ".params.values." + x.symbol;
+        if (getAt(DOC, vp) === undefined) { const vals = getAt(DOC, path + ".params.values"); if (vals) vals[x.symbol] = (r.values || {})[x.symbol]; }
+        const label = x.name || x.symbol;
+        if (sp.type === "bool") bindParam("toggle", div("", ctl), { label, size: "small" }, vp, { k: x.symbol, type: "bool", num: true, min: x.min, max: x.max });
+        else bindParam("knob", div("", ctl), knobOpts(sp, { label }), vp, sp);
+      });
+      if (!(r.params || []).some((x) => !x.output)) div("ac-out-sub", ctl, esc(T("plug.no_params", "Ce plugin n'a pas de réglage.")));
+    }).catch(() => { if (tries > 0) setTimeout(() => loadParams(tries - 1), 1000); });
+    loadParams(20);
+    if (canBuild()) {
+      const foot = div("ac-frow", s);
+      const save = document.createElement("button"); save.type = "button"; save.className = "ac-fiche-btn";
+      save.textContent = T("plug.save_state", "Enregistrer l'état du plugin");
+      save.title = T("plug.save_state_hint", "Garde dans la console l'état interne du plugin (ce que ses réglages ne disent pas), restauré au prochain chargement.");
+      save.addEventListener("click", async () => {
+        const r = await post("/plugins/save_state", { id: m.id });
+        if (!r.ok) { toastErr(T("plug.save_failed", "État du plugin indisponible")); return; }
+        editStructure((nd) => { const e = getAt(nd, path); if (!e) return false; e.params.state = r.body.state; });
+      });
+      foot.appendChild(save);
+    }
   }
   // Dynamics module: transfer curve (the engine's law, live with the settings), gain reduction now
   // and its last seconds, the module's knobs.
@@ -2548,6 +2684,8 @@
         if (COARSE()) pointerDraggable(b, "mod:" + type, MOD_LABEL(type));
         b.addEventListener("click", () => { pb.set([]); insertModule(type, null); });
       });
+      plusBtn(div("ac-frow", pal), T("mod.plugin_add", "Plugin…"), "", (ev, b) =>
+        pluginPicker(b, T("mod.plugin_add", "Plugin…"), (pl) => insertElement(newPluginEl(pl), null)));
       if (it.t === "strip") {
         const adds = (DOC.buses || []).filter((b) => ["master", "group", "aux", "mixminus"].includes(b.kind));
         if (adds.length) {
@@ -2885,6 +3023,15 @@
       const el = c.splice(i, 1)[0];
       c.splice(idx > i ? idx - 1 : idx, 0, el);
       if (JSON.stringify(c.map((e) => e.id)) === JSON.stringify(curOf(DOC).chain.map((e) => e.id))) return false;
+    });
+  }
+  function insertElement(e, idx) {
+    editStructure((nd) => {
+      const c = curOf(nd).chain;
+      let at = idx;
+      if (at == null) { const s = SEL && SEL.kind === "block" ? c.findIndex((x) => x.id === SEL.id) : -1; at = s >= 0 ? s + 1 : c.length; }
+      c.splice(at, 0, e);
+      SEL = { kind: "block", id: e.id };
     });
   }
   function insertModule(type, idx) {

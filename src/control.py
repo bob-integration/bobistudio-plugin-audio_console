@@ -183,6 +183,13 @@ class Control:
             return 200, {"options": [{"value": "*", "label": "Tous les masters", "label_key": "plugin.audio_console.loudness.all"}] +
                                     [{"value": b, "label": labels.get(b, b)} for b in lm],
                          "buses": {b: r.integ_info() for b, r in lm.items()}}
+        if path == "/plugins/params":                 # description assainie des réglages d'un insert + valeurs courantes
+            eid = dict(kv.split("=", 1) for kv in query.split("&") if "=" in kv).get("id", "")
+            with self.c.cl:
+                h = self.c._latest().plugin_host(eid)
+            if h is None:
+                return 404, {"error": "no_plugin_host", "id": eid}
+            return 200, {"id": eid, "ready": h.ready(), "params": h.params, "values": h.values()}
         if path == "/plugins/catalog":                # plugins LV2 installés, listés DANS le bac à sable de l'hôte
             return 200, plugin_catalog(refresh="refresh=1" in query.split("&"))
         return 404, {"error": "inconnu"}
