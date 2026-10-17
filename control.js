@@ -1125,6 +1125,7 @@
     // ne prennent plus de bandeau ici (bouton casque + panneau Monitoring)
     const bar = shell.tools || div("ac-laybar", ELV);
     layMenu(bar, L);
+    if (!PUBLIC) scrMenu(bar);                // what this screen shows: whole console / an arrangement (ARRANGEMENT EDITOR)
     if (!PUBLIC) {
       multiBar(bar);
       consBar(bar);
@@ -4525,6 +4526,7 @@
     const box = div("ac-cfg", ELV);
     const head = div("ac-cfg-top", box);
     const io = VIEW === "io";                       // vue I/O : patch et flux ; vue Tranches et bus : la forme
+    if (!PUBLIC && !io && areConfig(box, head)) return;   // ARRANGEMENT EDITOR: mode « Répartition »
     const opts = io ? [
       { value: "patch", label: T("cfg.patch", "Patch") },
       { value: "flows", label: T("cfg.flows", "Flux") + " · " + ((DOC.inputs || []).length + (DOC.outputs || []).length) }] : [
@@ -6328,7 +6330,8 @@
     const s = screenChoice(), all = arrAll();
     if (s.mode === "surface") { const id = surfaceArr(); return (id && all.find((a) => a.id === id)) || null; }
     if (s.mode !== "mine") return null;
-    return all.find((a) => a.id === s.arrangement) || all[0] || null;
+    // a chosen arrangement deleted since (or no longer offered): back to the whole console, never an empty screen
+    return s.arrangement ? all.find((a) => a.id === s.arrangement) || null : all[0] || null;
   }
   // the rows layout the active arrangement carries (null = the operator's own layout choice)
   function arrRowsLayout() {
@@ -6367,6 +6370,7 @@
     const a = activeArrangement();
     if (!a || !DOC) return null;
     const R = arrResolve(a);
+    if (!R.pages.length && !R.master) return null;        // nothing to show: the whole console instead of an empty screen
     if (ARR.page >= R.pages.length) ARR.page = Math.max(0, R.pages.length - 1);
     const pg = R.pages[ARR.page];
     const list = pg ? pg.items.slice() : [];
@@ -6382,7 +6386,8 @@
       if (on) b.setAttribute("aria-current", "page");
       b.addEventListener("click", fn); w.appendChild(b); };
     btn("◀", T("arr.prev", "Page précédente"), false, ARR.page <= 0, () => { ARR.page--; render(); });
-    AV.pages.forEach((p, k) => btn(arrPageName(p), arrPageName(p), k === ARR.page, false, () => { ARR.page = k; render(); }));
+    if (AV.pages.length > 5) { const p = AV.pages[ARR.page]; btn(arrPageName(p) + " · " + (ARR.page + 1) + "/" + AV.pages.length, arrPageName(p), true, false, () => {}); }
+    else AV.pages.forEach((p, k) => btn(arrPageName(p), arrPageName(p), k === ARR.page, false, () => { ARR.page = k; render(); }));
     btn("▶", T("arr.next", "Page suivante"), false, ARR.page >= AV.pages.length - 1, () => { ARR.page++; render(); });
   }
 
@@ -6426,11 +6431,12 @@
     if (!e) return it.id + " · " + T("arr.gone", "absent");
     return (e.o.label || e.o.id) + (e.t === "vca" ? " · VCA" : e.t === "bus" ? " · " + busKindLabel(e.o.kind) : "");
   }
+  // The list only: an arrangement is BUILT in the « Tranches et bus » view, mode Répartition (ARRANGEMENT EDITOR
+  // below) — by dragging the miniatures onto slots, never by picking strips one by one in a menu (2026-10-17).
   function renderArrangementsTab(host) {
-    if (ARR.edit) { renderArrEditor(host); return; }
     const sec = div("ac-mon-sec", host);
     div("ac-zones-title", sec, esc(T("arr.title", "Répartitions")));
-    div("ac-zones-note", sec, esc(T("arr.note", "Une répartition présente les tranches, bus et VCA dans l'ordre voulu, par pages. Ce qui n'est rangé nulle part tombe dans la page « Reste ». Le choix de la vue se fait dans l'onglet Affichage.")));
+    div("ac-zones-note", sec, esc(T("arr.note2", "Une répartition présente les tranches, bus et VCA dans l'ordre voulu, par pages. Elle se construit dans la vue Tranches et bus, en glissant les miniatures sur des emplacements. Ce qui n'est rangé nulle part tombe dans la page « Reste ». Le choix de la vue se fait dans l'onglet Affichage.")));
     const cur = activeArrangement();
     const group = (title, arr, which) => {
       div("ac-sec", sec, esc(title));
@@ -6440,96 +6446,14 @@
         const n = (a.pages || []).reduce((t, p) => t + (p.items || []).length, 0);
         div("ac-lay-item" + (cur && cur.id === a.id ? " sel" : ""), line, '<span class="ac-lay-name">' + esc(a.name) + '</span><span class="ac-lay-desc">'
           + esc(fmt(T("arr.desc", "{p} page(s) de {s} · {n} élément(s)"), { p: (a.pages || []).length, s: a.page_size, n })) + "</span>");
-        cfgBtn(line, T("arr.use", "Afficher"), () => setScreen("mine", a.id), "ok");
-        if (which === "mine" || ARR.canShare) cfgBtn(line, T("arr.edit", "Modifier"), () => { ARR.edit = { which, arr: clone(a), dirty: false }; render(); });
-        else cfgBtn(line, T("arr.copy_mine", "Copier dans les miennes"), () => { ARR.edit = { which: "mine", arr: Object.assign(clone(a), { id: rid("r"), for_user: null }), dirty: true }; render(); });
+        if (which === "mine" || arrOffered(a)) cfgBtn(line, T("arr.use", "Afficher"), () => setScreen("mine", a.id), "ok");
+        cfgBtn(line, which === "mine" || ARR.canShare ? T("are.edit_in", "Modifier dans Tranches et bus") : T("are.view_in", "Voir dans Tranches et bus"),
+          () => areOpen(which, a.id));
       });
     };
     group(T("arr.mine", "Mes répartitions"), ARR.mine, "mine");
     group(T("arr.shared", "Partagées"), ARR.canShare ? ARR.shared : ARR.shared.filter(arrOffered), "shared");
-    if (!PUBLIC) cfgBtn(div("ac-mon-row", sec), "+ " + T("arr.create", "Nouvelle répartition"), () => { ARR.edit = { which: "mine", arr: arrNew(), dirty: true }; render(); }, "ok");
-  }
-  function renderArrEditor(host) {
-    const E = ARR.edit, A = E.arr;
-    const box = div("ac-mon-sec ac-arr-ed", host);
-    const head = div("ac-frow ac-frow--wrap", box);
-    div("ac-zones-title", head, esc(T("arr.editor", "Répartition")) + (E.which === "shared" ? " · " + esc(T("arr.shared_short", "partagée")) : ""));
-    const dirty = () => { E.dirty = true; };
-    // name, page size, rows layout, master
-    const top = div("ac-frow ac-frow--wrap", box);
-    const nm = document.createElement("input"); nm.type = "text"; nm.maxLength = 60; nm.className = "ac-zinput"; nm.value = A.name || "";
-    nm.placeholder = T("arr.name", "Nom"); nm.setAttribute("aria-label", T("arr.name", "Nom"));
-    nm.addEventListener("input", () => { A.name = nm.value; dirty(); });
-    div("", top).appendChild(nm);
-    const sz = mk("buttons", div("", top), { label: T("arr.page_size", "Tranches par page"), value: String(A.page_size),
-      options: ARR_SIZES.concat(ARR_SIZES.indexOf(A.page_size) < 0 ? [A.page_size] : []).map((n) => ({ value: String(n), label: String(n) })) });
-    sz.on("change", (v) => { if (v) { A.page_size = parseInt(v, 10) || 8; dirty(); render(); } });
-    const rl = mk("select", div("", top), { label: T("arr.rows_layout", "Disposition des rangées"), value: A.rows_layout || "",
-      options: [{ value: "", label: T("arr.rows_mine", "— celle de l'opérateur") }].concat(layAll().map((l) => ({ value: l.id, label: layName(l) }))) });
-    rl.on("change", (v) => { A.rows_layout = v || null; dirty(); });
-    const elOpts = arrElems().map((e) => ({ value: arrKey(e.t, e.o.id), label: arrElemLabel({ kind: e.t, id: e.o.id }) }));
-    const mv = !A.master ? "" : A.master.kind === "monitor" ? "monitor" : arrKey(A.master.kind, A.master.id);
-    const ms = mk("select", div("", top), { label: T("arr.master", "Master (fader fixe)"), value: mv,
-      options: [{ value: "", label: T("arr.master_none", "— aucun") }, { value: "monitor", label: T("arr.master_monitor", "Mon monitoring") }].concat(elOpts) });
-    ms.on("change", (v) => { if (!v) A.master = null; else if (v === "monitor") A.master = { kind: "monitor", id: null };
-      else { const i = v.indexOf(":"); A.master = { kind: v.slice(0, i), id: v.slice(i + 1) }; } dirty(); });
-    // pages
-    const small = (host_, txt, aria, fn, dis) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-fiche-btn";
-      b.textContent = txt; b.setAttribute("aria-label", aria); b.title = aria; b.disabled = !!dis; b.addEventListener("click", fn); host_.appendChild(b); return b; };
-    const pagesBox = div("ac-arr-pages", box);
-    A.pages.forEach((p, pi) => {
-      const pg = div("ac-arr-page", pagesBox);
-      const ph = div("ac-frow ac-frow--wrap", pg);
-      const pn = document.createElement("input"); pn.type = "text"; pn.maxLength = 40; pn.className = "ac-zinput"; pn.value = p.name || "";
-      pn.placeholder = fmt(T("arr.page_n", "Page {n}"), { n: pi + 1 }); pn.setAttribute("aria-label", T("arr.page_name", "Nom de la page"));
-      pn.addEventListener("input", () => { p.name = pn.value.trim() || null; dirty(); });
-      ph.appendChild(pn);
-      if (p.items.length > A.page_size) div("ac-lay-warn", ph, esc(fmt(T("arr.overflow", "{n} éléments : la page sera coupée en {k}"), { n: p.items.length, k: Math.ceil(p.items.length / A.page_size) })));
-      small(ph, "▲", T("arr.page_up", "Monter la page"), () => { A.pages.splice(pi - 1, 0, A.pages.splice(pi, 1)[0]); dirty(); render(); }, pi === 0);
-      small(ph, "▼", T("arr.page_down", "Descendre la page"), () => { A.pages.splice(pi + 1, 0, A.pages.splice(pi, 1)[0]); dirty(); render(); }, pi === A.pages.length - 1);
-      small(ph, "✕", T("arr.page_remove", "Retirer la page (ses éléments vont dans « Reste »)"), () => { A.pages.splice(pi, 1); dirty(); render(); });
-      const chips = div("ac-arr-chips", pg);
-      p.items.forEach((it, k) => {
-        const c = div("ac-arr-chip" + (canOperate(it.id) ? "" : " ac-st--dim"), chips);
-        div("ac-arr-chip-n", c, esc(arrElemLabel(it)));
-        if (!canOperate(it.id)) c.title = T("arr.out_of_zone", "Hors de vos zones : visible, pas pilotable");
-        small(c, "◀", T("arr.left", "Avancer"), () => { p.items.splice(k - 1, 0, p.items.splice(k, 1)[0]); dirty(); render(); }, k === 0);
-        small(c, "▶", T("arr.right", "Reculer"), () => { p.items.splice(k + 1, 0, p.items.splice(k, 1)[0]); dirty(); render(); }, k === p.items.length - 1);
-        small(c, "✕", T("arr.remove", "Retirer"), () => { p.items.splice(k, 1); dirty(); render(); });
-      });
-      const have = new Set(p.items.map((it) => arrKey(it.kind, it.id)));
-      const avail = elOpts.filter((o) => !have.has(o.value));
-      if (avail.length) {
-        const ad = mk("select", div("ac-arr-add", pg), { label: T("arr.add", "Ajouter à la page"), value: "",
-          options: [{ value: "", label: "+ …" }].concat(avail) });
-        ad.on("change", (v) => { if (!v) return; const i = v.indexOf(":"); p.items.push({ kind: v.slice(0, i), id: v.slice(i + 1) }); dirty(); render(); });
-      }
-    });
-    cfgBtn(div("ac-mon-row", box), "+ " + T("arr.add_page", "Page"), () => { A.pages.push({ name: null, items: [] }); dirty(); render(); }, "ok");
-    const R = arrResolve(A);
-    div("ac-zones-note", box, esc(fmt(T("arr.rest_note", "Page « Reste » automatique : {n} élément(s) rangé(s) nulle part."), { n: R.unplaced })));
-    // actions
-    const acts = div("ac-lay-acts", box);
-    const canWrite = E.which === "mine" || ARR.canShare;
-    const inList = () => ARR[E.which].some((x) => x.id === A.id);
-    if (canWrite) cfgBtn(acts, T("arr.save", "Enregistrer"), async () => {
-      if (!(A.name || "").trim()) { toastErr(T("arr.err.no_name", "Donnez un nom à la répartition")); return; }
-      const list = clone(ARR[E.which]), i = list.findIndex((x) => x.id === A.id);
-      if (i >= 0) list[i] = A; else list.push(A);
-      if (await saveArrangements(E.which, list)) { E.dirty = false; render(); }
-    }, "ok");
-    if (E.which === "mine" && ARR.canShare) cfgBtn(acts, T("arr.share", "Partager à tous"), async () => {
-      const c = Object.assign(clone(A), { id: rid("r"), for_user: null });
-      if (await saveArrangements("shared", ARR.shared.concat([c]))) { toastOk(T("arr.shared_ok", "Répartition partagée")); render(); }
-    });
-    if (E.which === "shared") cfgBtn(acts, T("arr.copy_mine", "Copier dans les miennes"), async () => {
-      const c = Object.assign(clone(A), { id: rid("r"), for_user: null });
-      if (await saveArrangements("mine", ARR.mine.concat([c]))) { ARR.edit = { which: "mine", arr: c, dirty: false }; render(); }
-    });
-    if (canWrite && inList()) cfgBtn(acts, T("arr.delete", "Supprimer"), async () => {
-      if (await saveArrangements(E.which, ARR[E.which].filter((x) => x.id !== A.id))) { ARR.edit = null; render(); }
-    }, "danger");
-    cfgBtn(acts, E.dirty ? T("arr.close_discard", "Fermer sans enregistrer") : T("close", "Fermer"), () => { ARR.edit = null; render(); });
+    if (!PUBLIC) cfgBtn(div("ac-mon-row", sec), "+ " + T("arr.create", "Nouvelle répartition"), () => { areOpen("mine", null); areCreate(); }, "ok");
   }
   const toastOk = (m) => TOAST(m, "success");
 
@@ -6588,6 +6512,535 @@
         options: [{ value: "", label: T("ops.for_all", "Tous les opérateurs") }].concat((ARR.users || []).map((u) => ({ value: String(u.id), label: u.label || ("#" + u.id) }))) });
       s.on("change", (v) => { const list = clone(ARR.shared); const x = list.find((y) => y.id === a.id); if (!x) return;
         x.for_user = v === "" ? null : parseInt(v, 10); saveArrangements("shared", list).then(() => render()); });
+    });
+  }
+
+  // ═══ ARRANGEMENT EDITOR — view « Tranches et bus », mode « Répartition » ═══════════════════════════════════════
+  // Asked by the operator (2026-10-17): « il faut que ça se fasse en glisser-déposer depuis une vue globale, et pas
+  // en sélectionnant une par une les tranches dans un menu ». The global view shows every strip, bus and VCA as a
+  // miniature; the editor beside it shows the PAGES as grids of `page_size` SLOTS.
+  // The model has no holes (a page is a list of items, app/console_layouts.py): an empty slot past the last item
+  // means « at the end of the page », and removing an item closes the gap.
+  // Gestures, mouse AND finger (the iPad is the reference): DRAG with pointer events (mouse: 6 px; finger: long
+  // press), or TAP-TAP (tap a miniature, then a slot — the cart machine's gesture). From the global view a drop
+  // OVERWRITES from the slot aimed at (a group fills the next slots, past the end it extends the page); slot onto
+  // slot MOVES (SWAPS when the target is taken); a slot dropped outside the pages is REMOVED. Every gesture is
+  // saved at once (PUT /arrangements) and can be undone for a few seconds from a banner in the page.
+  const ARE = { on: false, which: "mine", id: null, sel: [], multi: false, arm: null, confirm: false, renaming: false,
+    undo: null, undoT: null, hint: null, q: Promise.resolve(), last: {} };
+  const ARE_MAX = 128;                                     // MAX_PAGE_ITEMS (app/console_layouts.py)
+  const areKey = (it) => it.kind + ":" + it.id;
+  const areItem = (key) => { const i = key.indexOf(":"); return { kind: key.slice(0, i), id: key.slice(i + 1) }; };
+  const areCopy = (it) => ({ kind: it.kind, id: it.id });
+
+  // ── the gestures, on one arrangement (pure: the node guard calls them) ── false = nothing changed
+  function arePlace(A, items, pi, idx) {                   // from the global view: overwrite from the slot aimed at
+    const p = A.pages[pi];
+    if (!p || !items.length) return false;
+    let k = Math.min(idx, p.items.length), done = 0;
+    items.forEach((it) => {
+      if (k < p.items.length) { p.items[k] = areCopy(it); done++; } else if (p.items.length < ARE_MAX) { p.items.push(areCopy(it)); done++; }
+      k++;
+    });
+    return done > 0;
+  }
+  function areMove(A, from, to) {                          // slot -> slot: move, or swap when the target is taken
+    const ps = A.pages[from.page], pt = A.pages[to.page];
+    if (!ps || !pt || from.idx >= ps.items.length) return false;
+    const n = pt.items.length;
+    if (to.idx < n) {
+      if (ps === pt && from.idx === to.idx) return false;
+      const t = pt.items[to.idx]; pt.items[to.idx] = ps.items[from.idx]; ps.items[from.idx] = t;
+      return true;
+    }
+    if (ps === pt && from.idx === n - 1) return false;     // already the last one
+    if (ps !== pt && n >= ARE_MAX) return false;
+    pt.items.push(ps.items.splice(from.idx, 1)[0]);
+    return true;
+  }
+  function areRemove(A, pi, idx) {
+    const p = A.pages[pi];
+    if (!p || idx >= p.items.length) return false;
+    p.items.splice(idx, 1);
+    return true;
+  }
+  function areFill(A, pi, items) {                         // « Remplir la page avec la sélection »: the page = the selection
+    const p = A.pages[pi];
+    if (!p || !items.length) return false;
+    p.items = items.slice(0, ARE_MAX).map(areCopy);
+    return true;
+  }
+  function areClear(A, pi) {
+    const p = A.pages[pi];
+    if (!p || !p.items.length) return false;
+    p.items = [];
+    return true;
+  }
+  // where a drag would land: info from the DOM ({slot:[pi, idx]} | {master} | {inside} | {out}) → {kind, ok, page, idx}
+  function areResolve(A, src, n, info) {
+    if (!A || !info) return null;
+    if (info.slot) {
+      const pi = info.slot[0], p = A.pages[pi];
+      if (!p) return null;
+      const idx = Math.min(info.slot[1], p.items.length);
+      if (src.from === "slot") {
+        const same = src.page === pi && (idx === src.idx || (idx === p.items.length && src.idx === p.items.length - 1));
+        if (same) return null;
+        return { kind: "slot", page: pi, idx, ok: idx < p.items.length || src.page === pi || p.items.length < ARE_MAX };
+      }
+      return { kind: "slot", page: pi, idx, ok: idx < p.items.length || p.items.length < ARE_MAX };
+    }
+    if (info.master) return { kind: "master", ok: n === 1 };
+    if (info.out && src.from === "slot") return { kind: "out", ok: true };
+    return null;
+  }
+
+  // ── the arrangement being edited, the selection, saving ──
+  function areLists() {                                    // [{which, a, ro}]: mine, then the shared ones
+    const sh = ARR.canShare ? ARR.shared : ARR.shared.filter(arrOffered);
+    return ARR.mine.map((a) => ({ which: "mine", a, ro: false })).concat(sh.map((a) => ({ which: "shared", a, ro: !ARR.canShare })));
+  }
+  function areCur() {
+    const L = areLists();
+    const c = L.find((x) => x.which === ARE.which && x.a.id === ARE.id) || L[0] || null;
+    if (c) { ARE.which = c.which; ARE.id = c.a.id; }
+    return c;
+  }
+  function areSelItems() {                                 // the selection, in the console's order
+    return arrElems().filter((e) => ARE.sel.indexOf(arrKey(e.t, e.o.id)) >= 0).map((e) => ({ kind: e.t, id: e.o.id }));
+  }
+  function areUndoShow(text, fn) {
+    ARE.undo = { text, fn };
+    clearTimeout(ARE.undoT);
+    ARE.undoT = setTimeout(() => { ARE.undo = null; if (alive && ARE.on && VIEW === "config") render(); }, 8000);
+  }
+  // fn(list) edits a copy of ARR[which]; shown at once, then PUT. Gestures are queued: their PUTs leave in order.
+  function areSave(which, label, fn) {
+    const prev = clone(ARR[which] || []), list = clone(prev);
+    if (fn(list) === false) { render(); return false; }
+    ARR[which] = list; ARE.last[which] = list; ARE.arm = null; ARE.hint = null;
+    render();
+    ARE.q = ARE.q.then(() => saveArrangements(which, list)).then((ok) => {
+      if (!ok) ARR[which] = prev;                          // the toast said why
+      else {
+        if (ARE.last[which] !== list) ARR[which] = ARE.last[which];   // a newer gesture is on its way: keep showing it
+        if (label) areUndoShow(label, () => { ARE.undo = null; areSave(which, null, (l) => { l.splice(0, l.length, ...clone(prev)); }); });
+      }
+      render();
+      return ok;
+    });
+    return true;
+  }
+  function areEdit(label, fn) {                            // a gesture on the current arrangement
+    const C = areCur();
+    if (!C || C.ro) return false;
+    return areSave(C.which, label, (list) => { const A = list.find((x) => x.id === C.a.id); return A ? fn(A, list) : false; });
+  }
+  function areOpen(which, id) {                            // from Réglages › Répartitions: straight into the mode
+    ARE.on = true; ARE.which = which; ARE.id = id; ARE.sel = []; ARE.arm = null; ARE.confirm = false; ARE.renaming = false;
+    CFG.page = "strips";
+    setView("config");
+  }
+  function areCreate() {
+    const a = arrNew();
+    a.name = T("arr.new_name", "Ma répartition") + (ARR.mine.length ? " " + (ARR.mine.length + 1) : "");
+    ARE.which = "mine"; ARE.id = a.id; ARE.renaming = true;
+    areSave("mine", T("are.u_create", "Répartition créée"), (l) => { l.push(a); });
+  }
+
+  // ── tap-tap: tap a miniature (or a slot), then a slot ──
+  function areTapMini(key, e) {
+    ARE.arm = null; ARE.hint = null;
+    const i = ARE.sel.indexOf(key);
+    if (ARE.multi || (e && (e.shiftKey || e.ctrlKey || e.metaKey))) { if (i >= 0) ARE.sel.splice(i, 1); else ARE.sel.push(key); }
+    else ARE.sel = i >= 0 && ARE.sel.length === 1 ? [] : [key];
+    render();
+  }
+  function areTapSlot(pi, idx) {
+    const C = areCur();
+    if (!C || C.ro) return false;
+    const p = C.a.pages[pi];
+    if (!p) return false;
+    if (ARE.arm) {
+      const f = ARE.arm;
+      ARE.arm = null;
+      if (f.page === pi && f.idx === idx) { render(); return false; }
+      if (!areResolve(C.a, { from: "slot", page: f.page, idx: f.idx }, 1, { slot: [pi, idx] })) { render(); return false; }
+      return areEdit(idx < p.items.length ? T("are.u_swap", "Emplacements échangés") : T("are.u_move", "Élément déplacé"), (A) => areMove(A, f, { page: pi, idx }));
+    }
+    if (ARE.sel.length) {
+      const items = areSelItems();
+      ARE.sel = [];
+      return areEdit(fmt(T("are.u_place", "{n} élément(s) placé(s)"), { n: items.length }), (A) => arePlace(A, items, pi, idx));
+    }
+    if (idx < p.items.length) { ARE.arm = { page: pi, idx }; render(); return true; }
+    ARE.hint = "pick"; render();
+    return false;
+  }
+  function areTapMaster() {
+    const C = areCur();
+    if (!C || C.ro) return false;
+    let it = null;
+    if (ARE.arm) { const p = C.a.pages[ARE.arm.page]; it = p && p.items[ARE.arm.idx]; }
+    else if (ARE.sel.length === 1) it = areSelItems()[0];
+    else { ARE.hint = ARE.sel.length ? "one" : "pick"; render(); return false; }
+    ARE.arm = null; ARE.sel = [];
+    return !!it && areEdit(T("are.u_master", "Master changé"), (A) => { A.master = areCopy(it); });
+  }
+
+  // ── drag (pointer events: mouse, pen, finger after a long press) ──
+  let ADR = null;
+  function areHit(x, y) {
+    const h = document.elementFromPoint(x, y);
+    if (!h || !h.closest) return { out: true };
+    const s = h.closest("[data-are-slot]");
+    if (s) { const v = s.dataset.areSlot.split(":"); return { slot: [Number(v[0]), Number(v[1])] }; }
+    if (h.closest("[data-are-master]")) return { master: true };
+    if (h.closest(".ac-are-pages")) return { inside: true };
+    return { out: true };
+  }
+  function areDraggable(el, src, onTap) {
+    el.classList.add("ac-pdrag");
+    el.addEventListener("touchmove", (ev) => { if (ADR) ev.preventDefault(); }, { passive: false });
+    el.addEventListener("keydown", (ev) => { if (ev.target === el && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); onTap(ev); } });
+    el.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0 || ADR || PD || DRAG) return;
+      if (ev.target !== el && ev.target.closest && ev.target.closest("button")) return;   // the ✕ of a slot
+      const x0 = ev.clientX, y0 = ev.clientY, touch = ev.pointerType !== "mouse";
+      let timer = src && touch ? setTimeout(() => begin(ev), 350) : null, moved = false;
+      const begin = (e) => { timer = null; areDragStart(el, src, e); };
+      const move = (e) => {
+        if (!ADR) {
+          const d = Math.hypot(e.clientX - x0, e.clientY - y0);
+          if (!touch && src && d > 6) begin(e);
+          else if (touch && d > 10) { if (timer) clearTimeout(timer); timer = null; moved = true; }
+          return;
+        }
+        e.preventDefault(); areDragMove(e);
+      };
+      const end = (e, cancel) => {
+        window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", cc);
+        if (timer) clearTimeout(timer);
+        if (ADR) { areDragEnd(cancel); el.addEventListener("click", (c) => { c.stopPropagation(); c.preventDefault(); }, { capture: true, once: true }); }
+        else if (!cancel && !moved) onTap(e);
+      };
+      const up = (e) => end(e, false), cc = (e) => end(e, true);
+      window.addEventListener("pointermove", move, { passive: false });
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", cc);
+    });
+  }
+  function areDragStart(el, src, e) {
+    const C = areCur();
+    if (!C || C.ro) return;
+    let items;
+    if (src.from === "pal") items = ARE.sel.indexOf(src.key) >= 0 ? areSelItems() : [areItem(src.key)];
+    else { const it = (C.a.pages[src.page] || { items: [] }).items[src.idx]; items = it ? [it] : []; }
+    if (!items.length) return;
+    const names = items.map(areShort);
+    const ghost = div("ac-ghost ctl-dragging ac-are-ghost", document.body);
+    ghost.textContent = names.slice(0, 4).join(", ") + (names.length > 4 ? " … (" + names.length + ")" : "");
+    const esc_ = (ev) => { if (ev.key === "Escape") areDragEnd(true); };
+    window.addEventListener("keydown", esc_);
+    ADR = { src, items, ghost, el, esc: esc_, tgt: null, names };
+    el.classList.add("ac-pdrag--lift");
+    areDragMove(e);
+  }
+  function areDragMark(t) {
+    if (!ELV) return;
+    ELV.querySelectorAll(".ac-are-over, .ac-are-bad").forEach((x) => x.classList.remove("ac-are-over", "ac-are-bad"));
+    let n = null;
+    if (t && t.kind === "slot") n = ELV.querySelector('[data-are-slot="' + t.page + ":" + t.idx + '"]');
+    else if (t && t.kind === "master") n = ELV.querySelector("[data-are-master]");
+    if (n) n.classList.add(t.ok ? "ac-are-over" : "ac-are-bad");
+    ADR.ghost.classList.toggle("ac-are-ghost--bad", !!t && !t.ok);
+    ADR.ghost.classList.toggle("ac-are-ghost--out", !!t && t.kind === "out");
+  }
+  function areDragMove(e) {
+    if (!ADR) return;
+    ADR.ghost.style.left = (e.clientX + 14) + "px"; ADR.ghost.style.top = (e.clientY + 10) + "px";
+    const C = areCur();
+    ADR.tgt = C ? areResolve(C.a, ADR.src, ADR.items.length, areHit(e.clientX, e.clientY)) : null;
+    areDragMark(ADR.tgt);
+    const base = ADR.names.slice(0, 4).join(", ") + (ADR.names.length > 4 ? " … (" + ADR.names.length + ")" : "");
+    ADR.ghost.textContent = ADR.tgt && ADR.tgt.kind === "out" ? T("are.drop_remove", "Retirer de la page") + " · " + base
+      : ADR.tgt && !ADR.tgt.ok ? T("are.drop_bad", "Impossible ici") + " · " + base : base;
+  }
+  function areDragEnd(cancel) {
+    if (!ADR) return;
+    const d = ADR;
+    areDragMark(null);
+    ADR = null;
+    window.removeEventListener("keydown", d.esc);
+    d.ghost.remove(); d.el.classList.remove("ac-pdrag--lift");
+    const t = d.tgt;
+    if (cancel || !t || !t.ok) { if (t && !t.ok) { ARE.hint = t.kind === "master" ? "one" : "full"; render(); } return; }
+    if (t.kind === "out") { areEdit(T("are.u_remove", "Élément retiré"), (A) => areRemove(A, d.src.page, d.src.idx)); return; }
+    if (t.kind === "master") { areEdit(T("are.u_master", "Master changé"), (A) => { A.master = areCopy(d.items[0]); }); return; }
+    if (d.src.from === "slot") {
+      const C = areCur(), taken = C && t.idx < C.a.pages[t.page].items.length;
+      areEdit(taken ? T("are.u_swap", "Emplacements échangés") : T("are.u_move", "Élément déplacé"), (A) => areMove(A, { page: d.src.page, idx: d.src.idx }, { page: t.page, idx: t.idx }));
+      return;
+    }
+    if (ARE.sel.length && d.items.length > 1) ARE.sel = [];
+    areEdit(fmt(T("are.u_place", "{n} élément(s) placé(s)"), { n: d.items.length }), (A) => arePlace(A, d.items, t.page, t.idx));
+  }
+
+  // ── drawing ──
+  function areElem(it) { return arrElems().find((x) => x.t === it.kind && x.o.id === it.id) || null; }
+  function areShort(it) {
+    const e = areElem(it);
+    if (!e) return it.id;
+    return e.t === "vca" ? (e.o.label || e.o.id) : shortOf(e.o);
+  }
+  function areTag(e) {                                     // what sits above the name: number / bus kind / VCA
+    if (e.t === "strip") return String((DOC.strips || []).indexOf(e.o) + 1);
+    return e.t === "bus" ? busKindLabel(e.o.kind) : "VCA";
+  }
+  function areBtn(host, txt, fn, opts) {
+    opts = opts || {};
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-arr-opt" + (opts.on ? " on" : "") + (opts.cls ? " " + opts.cls : "");
+    b.textContent = txt; b.disabled = !!opts.dis;
+    if (opts.aria) { b.setAttribute("aria-label", opts.aria); b.title = opts.aria; }
+    if (opts.on !== undefined) b.setAttribute("aria-pressed", opts.on ? "true" : "false");
+    b.addEventListener("click", fn);
+    host.appendChild(b);
+    return b;
+  }
+  // hook from renderConfig: the toggle in the toolbar; true = the mode drew the view
+  function areConfig(box, head) {
+    areBtn(head, T("are.mode", "Répartition"), () => { ARE.on = !ARE.on; ARE.sel = []; ARE.arm = null; ARE.confirm = false; render(); },
+      { on: ARE.on, cls: "ac-are-toggle", aria: T("are.mode_t", "Construire une répartition en glissant les miniatures sur des emplacements") });
+    if (!ARE.on) return false;
+    const wrap = div("ac-are", box);
+    const C = areCur();
+    arePalette(div("ac-are-pal", wrap), C);
+    areEditor(div("ac-are-ed", wrap), C);
+    return true;
+  }
+  function arePalette(host, C) {
+    const placed = {};                                     // key -> ["1", "3", "M"]
+    if (C) {
+      C.a.pages.forEach((p, pi) => p.items.forEach((it) => { const k = areKey(it), l = placed[k] = placed[k] || []; if (l.indexOf(String(pi + 1)) < 0) l.push(String(pi + 1)); }));
+      if (C.a.master && C.a.master.kind !== "monitor") { const k = areKey(C.a.master); (placed[k] = placed[k] || []).push("M"); }
+    }
+    const tools = div("ac-are-tools", host);
+    iconBtn(tools, "multi", T("are.multi", "Sélection multiple"), () => { ARE.multi = !ARE.multi; if (!ARE.multi && ARE.sel.length > 1) ARE.sel = []; render(); }, ARE.multi);
+    if (ARE.sel.length) {
+      div("ac-are-count", tools, esc(fmt(T("multi.count", "{n} sélectionnée(s)"), { n: ARE.sel.length })));
+      areBtn(tools, T("cfg.unselect", "Désélectionner"), () => { ARE.sel = []; render(); });
+    }
+    div("ac-cfg-hint", tools, esc(ARE.multi ? T("are.multi_hint", "Touchez les miniatures à ajouter, puis glissez-en une, ou touchez un emplacement.")
+      : T("are.pal_hint", "Glissez une miniature sur un emplacement, ou touchez-la puis touchez l'emplacement. Maj+clic : plusieurs.")));
+    const groups = [[T("cfg.strips", "Tranches"), "strip", DOC.strips || []],
+      [T("cfg.buses", "Bus"), "bus", BUS_ORDER.reduce((o, k) => o.concat((DOC.buses || []).filter((b) => b.kind === k)), [])
+        .concat((DOC.buses || []).filter((b) => BUS_ORDER.indexOf(b.kind) < 0))],
+      ["VCA", "vca", DOC.vcas || []]];
+    groups.forEach(([title, t, list]) => {
+      if (!list.length) return;
+      div("ac-sec", host, esc(title + " · " + list.length));
+      const row = div("ac-are-row", host);
+      list.forEach((o) => {
+        const key = arrKey(t, o.id), e = { t, o }, sel = ARE.sel.indexOf(key) >= 0, where = placed[key];
+        const m = div("ac-mini ac-are-mini ac-are-mini--" + t + (o.width === 2 ? " ac-mini--st" : "") + (sel ? " sel" : "")
+          + (where ? " ac-are-mini--placed" : "") + (canOperate(o.id) ? "" : " ac-st--dim"), row);
+        if (t !== "vca") m.dataset.id = o.id;
+        m.dataset.areKey = key; m.tabIndex = 0; m.setAttribute("role", "button");
+        m.setAttribute("aria-pressed", sel ? "true" : "false");
+        const lab = (o.label || o.id) + (where ? " · " + fmt(T("are.placed_on", "placée : {p}"), { p: where.join(", ") }) : "");
+        m.setAttribute("aria-label", lab); m.title = lab;
+        div("ac-mini-n", m, esc(areTag(e)));
+        if (t !== "vca") meterInto(m, t, o);
+        div("ac-mini-name", m).textContent = t === "vca" ? (o.label || o.id) : shortOf(o);
+        if (t === "strip") stateBar(m, () => stripKey(o)); else if (t === "bus") stateBar(m, () => busKey(o));
+        if (where) div("ac-are-badge", m, esc(where.join("·")));
+        areDraggable(m, C && !C.ro ? { from: "pal", key } : null, (ev) => areTapMini(key, ev));
+      });
+    });
+  }
+  function areEditor(host, C) {
+    const top = div("ac-are-head", host);
+    div("ac-zones-title", top, esc(T("arr.editor", "Répartition")));
+    const L = areLists();
+    if (L.length) {
+      const sel = mk("select", div("", top), { label: T("arr.which", "Répartition"), value: C ? C.which + "|" + C.a.id : "",
+        options: L.map((x) => ({ value: x.which + "|" + x.a.id, label: x.a.name + (x.which === "shared" ? " · " + T("arr.shared_short", "partagée") : "") })) });
+      sel.on("change", (v) => { if (!v) return; const i = v.indexOf("|"); ARE.which = v.slice(0, i); ARE.id = v.slice(i + 1);
+        ARE.arm = null; ARE.confirm = false; ARE.renaming = false; render(); });
+    }
+    const acts = div("ac-are-acts", host);
+    areBtn(acts, "+ " + T("are.new", "Nouvelle"), areCreate);
+    if (C && !C.ro) {
+      areBtn(acts, T("are.rename", "Renommer"), () => { ARE.renaming = !ARE.renaming; ARE.confirm = false; render(); }, { on: ARE.renaming });
+      areBtn(acts, T("arr.delete", "Supprimer"), () => { ARE.confirm = !ARE.confirm; ARE.renaming = false; render(); }, { cls: "ac-are-danger" });
+    }
+    if (C && C.which === "mine" && ARR.canShare) areBtn(acts, T("arr.share", "Partager à tous"), async () => {
+      const c = Object.assign(clone(C.a), { id: rid("r"), for_user: null });
+      if (await saveArrangements("shared", ARR.shared.concat([c]))) { toastOk(T("arr.shared_ok", "Répartition partagée")); render(); }
+    });
+    if (C && C.ro) areBtn(acts, T("arr.copy_mine", "Copier dans les miennes"), () => {
+      const c = Object.assign(clone(C.a), { id: rid("r"), for_user: null });
+      ARE.which = "mine"; ARE.id = c.id;
+      areSave("mine", T("are.u_copy", "Répartition copiée dans les vôtres"), (l) => { l.push(c); });
+    });
+    if (C && (C.which === "mine" || arrOffered(C.a))) areBtn(acts, T("are.show", "Afficher à l'écran"), () => setScreen("mine", C.a.id));
+    areBtn(acts, T("close", "Fermer"), () => { ARE.on = false; ARE.sel = []; ARE.arm = null; render(); });
+    if (ARE.undo) {
+      const u = div("ac-are-undo", host);
+      u.setAttribute("role", "status"); u.setAttribute("aria-live", "polite");
+      div("ac-are-undo-txt", u, esc(ARE.undo.text));
+      const fn = ARE.undo.fn;
+      areBtn(u, T("are.undo", "Annuler"), () => { clearTimeout(ARE.undoT); fn(); });
+    }
+    if (!C) { div("ac-zones-note", host, esc(T("are.none", "Aucune répartition : créez-en une avec « Nouvelle »."))); return; }
+    const A = C.a;
+    if (ARE.renaming && !C.ro) {
+      const f = div("ac-are-form", host);
+      const nm = document.createElement("input"); nm.type = "text"; nm.maxLength = 60; nm.className = "ac-zinput"; nm.value = A.name || "";
+      nm.setAttribute("aria-label", T("arr.name", "Nom"));
+      f.appendChild(nm);
+      const go = () => { const v = nm.value.trim(); if (!v) { toastErr(T("arr.err.no_name", "Donnez un nom à la répartition")); return; }
+        ARE.renaming = false; areEdit(T("are.u_rename", "Répartition renommée"), (X) => { if (X.name === v) return false; X.name = v; }); };
+      nm.addEventListener("keydown", (ev) => { if (ev.key === "Enter") go(); else if (ev.key === "Escape") { ARE.renaming = false; render(); } });
+      areBtn(f, T("are.ok", "Valider"), go, { cls: "ac-are-ok" });
+      areBtn(f, T("cancel", "Annuler"), () => { ARE.renaming = false; render(); });
+      setTimeout(() => { try { nm.focus(); nm.select(); } catch (e) { /* gone */ } }, 0);
+    }
+    if (ARE.confirm && !C.ro) {
+      const f = div("ac-are-form ac-are-confirm", host);
+      f.setAttribute("role", "alertdialog");
+      div("", f, esc(fmt(T("are.confirm_del", "Supprimer « {n} » ? Un écran qui l'affiche revient à toute la console."), { n: A.name })));
+      areBtn(f, T("arr.delete", "Supprimer"), () => { ARE.confirm = false; const which = C.which, id = A.id;
+        areSave(which, fmt(T("are.u_delete", "« {n} » supprimée"), { n: A.name }), (l) => { const i = l.findIndex((x) => x.id === id); if (i < 0) return false; l.splice(i, 1); }); }, { cls: "ac-are-danger" });
+      areBtn(f, T("cancel", "Annuler"), () => { ARE.confirm = false; render(); });
+    }
+    if (C.ro) div("ac-zones-note", host, esc(fmt(T("are.ro", "Répartition partagée : modifiable avec le droit {p}. Copiez-la dans les vôtres pour l'adapter."), { p: "console.build" })));
+    // page size, rows layout, master (the same controls as before)
+    const set = div("ac-are-set", host);
+    const sz = mk("buttons", div("", set), { label: T("arr.page_size", "Tranches par page"), value: String(A.page_size),
+      options: ARR_SIZES.concat(ARR_SIZES.indexOf(A.page_size) < 0 ? [A.page_size] : []).map((n) => ({ value: String(n), label: String(n) })) });
+    sz.on("change", (v) => { const n = parseInt(v, 10); if (n) areEdit(T("are.u_size", "Taille de page changée"), (X) => { if (X.page_size === n) return false; X.page_size = n; }); });
+    const rl = mk("select", div("", set), { label: T("arr.rows_layout", "Disposition des rangées"), value: A.rows_layout || "",
+      options: [{ value: "", label: T("arr.rows_mine", "— celle de l'opérateur") }].concat(layAll().map((l) => ({ value: l.id, label: layName(l) }))) });
+    rl.on("change", (v) => areEdit(T("are.u_rows", "Disposition changée"), (X) => { if ((X.rows_layout || null) === (v || null)) return false; X.rows_layout = v || null; }));
+    const mv = !A.master ? "" : A.master.kind === "monitor" ? "monitor" : arrKey(A.master.kind, A.master.id);
+    const ms = mk("select", div("", set), { label: T("arr.master", "Master (fader fixe)"), value: mv,
+      options: [{ value: "", label: T("arr.master_none", "— aucun") }, { value: "monitor", label: T("arr.master_monitor", "Mon monitoring") }]
+        .concat(arrElems().map((e) => ({ value: arrKey(e.t, e.o.id), label: arrElemLabel({ kind: e.t, id: e.o.id }) }))) });
+    ms.on("change", (v) => areEdit(T("are.u_master", "Master changé"), (X) => {
+      if (!v) X.master = null; else if (v === "monitor") X.master = { kind: "monitor", id: null }; else X.master = areItem(v); }));
+    if (C.ro) { sz.setDisabled(true); rl.setDisabled(true); ms.setDisabled(true); }
+    const mc = div("ac-are-slot ac-are-master" + (A.master ? " full" : ""), set);
+    mc.dataset.areMaster = "1"; mc.tabIndex = 0; mc.setAttribute("role", "button");
+    mc.setAttribute("aria-label", T("are.master_slot", "Emplacement du master : déposez-y un élément"));
+    div("ac-are-slot-n", mc, "M");
+    div("ac-are-slot-name", mc).textContent = !A.master ? "—" : A.master.kind === "monitor" ? T("arr.master_monitor", "Mon monitoring") : areShort(A.master);
+    if (!C.ro) areDraggable(mc, null, areTapMaster);
+    // what is armed / what to do next
+    if (ARE.arm || ARE.sel.length || ARE.hint) {
+      const h = div("ac-are-armed", host);
+      h.setAttribute("role", "status");
+      let txt;
+      if (ARE.arm) { const it = (A.pages[ARE.arm.page] || { items: [] }).items[ARE.arm.idx]; txt = fmt(T("are.armed_slot", "« {n} » pris : touchez un autre emplacement (échange s'il est occupé)."), { n: it ? areShort(it) : "" }); }
+      else if (ARE.sel.length) txt = fmt(T("are.armed_sel", "{n} élément(s) en main : touchez l'emplacement de départ."), { n: ARE.sel.length });
+      else txt = ARE.hint === "one" ? T("are.hint_one", "Le master reçoit un seul élément.") : ARE.hint === "full" ? T("are.hint_full", "Page pleine (128 éléments).")
+        : T("are.hint_pick", "Touchez d'abord une miniature, ou un emplacement occupé.");
+      div("ac-are-armed-txt", h, esc(txt));
+      if (ARE.arm || ARE.sel.length) areBtn(h, T("cfg.unselect", "Désélectionner"), () => { ARE.arm = null; ARE.sel = []; render(); });
+    }
+    // the pages, as grids of slots
+    const ps = A.page_size || 8, pagesBox = div("ac-are-pages", host);
+    A.pages.forEach((p, pi) => {
+      const pg = div("ac-are-page", pagesBox);
+      const ph = div("ac-are-phead", pg);
+      const pn = document.createElement("input"); pn.type = "text"; pn.maxLength = 40; pn.className = "ac-zinput"; pn.value = p.name || "";
+      pn.placeholder = fmt(T("arr.page_n", "Page {n}"), { n: pi + 1 }); pn.setAttribute("aria-label", T("arr.page_name", "Nom de la page")); pn.disabled = C.ro;
+      pn.addEventListener("change", () => { const v = pn.value.trim() || null;
+        areEdit(T("are.u_page_name", "Page renommée"), (X) => { if ((X.pages[pi].name || null) === v) return false; X.pages[pi].name = v; }); });
+      ph.appendChild(pn);
+      if (!C.ro) {
+        areBtn(ph, "▲", () => areEdit(T("are.u_page_move", "Page déplacée"), (X) => { X.pages.splice(pi - 1, 0, X.pages.splice(pi, 1)[0]); }), { dis: pi === 0, aria: T("arr.page_up", "Monter la page") });
+        areBtn(ph, "▼", () => areEdit(T("are.u_page_move", "Page déplacée"), (X) => { X.pages.splice(pi + 1, 0, X.pages.splice(pi, 1)[0]); }), { dis: pi === A.pages.length - 1, aria: T("arr.page_down", "Descendre la page") });
+        areBtn(ph, "✕", () => areEdit(T("are.u_page_remove", "Page retirée"), (X) => { X.pages.splice(pi, 1); }), { aria: T("arr.page_remove", "Retirer la page (ses éléments vont dans « Reste »)") });
+      }
+      if (p.items.length > ps) div("ac-lay-warn", ph, esc(fmt(T("arr.overflow", "{n} éléments : la page sera coupée en {k}"), { n: p.items.length, k: Math.ceil(p.items.length / ps) })));
+      if (!C.ro) {
+        const pt = div("ac-are-ptools", pg);
+        if (ARE.sel.length) areBtn(pt, T("are.fill", "Remplir la page avec la sélection"), () => { const items = areSelItems(); ARE.sel = [];
+          areEdit(fmt(T("are.u_fill", "Page remplie : {n} élément(s)"), { n: items.length }), (X) => areFill(X, pi, items)); });
+        if (p.items.length) areBtn(pt, T("are.clear", "Vider la page"), () => areEdit(T("are.u_clear", "Page vidée"), (X) => areClear(X, pi)));
+      }
+      const grid = div("ac-are-grid", pg);
+      grid.style.setProperty("--are-cols", String(Math.min(ps, 8)));
+      const cells = Math.max(ps, Math.ceil(p.items.length / ps) * ps);
+      for (let k = 0; k < cells; k++) {
+        const it = p.items[k], e = it ? areElem(it) : null;
+        const armed = ARE.arm && ARE.arm.page === pi && ARE.arm.idx === k;
+        const c = div("ac-are-slot" + (it ? " full" : "") + (armed ? " armed" : "") + (k && k % ps === 0 ? " ac-are-slot--cut" : "")
+          + (it && !e ? " ac-are-slot--gone" : "") + (e && !canOperate(e.o.id) ? " ac-st--dim" : ""), grid);
+        c.dataset.areSlot = pi + ":" + k; c.tabIndex = 0; c.setAttribute("role", "button");
+        div("ac-are-slot-n", c, esc(e ? areTag(e) : it ? "?" : String(k + 1)));
+        if (it) {
+          if (e && e.t !== "vca") c.dataset.id = e.o.id;
+          div("ac-are-slot-name", c).textContent = e ? areShort(it) : it.id + " · " + T("arr.gone", "absent");
+          c.setAttribute("aria-label", fmt(T("are.slot_full", "Emplacement {k} : {n}"), { k: k + 1, n: arrElemLabel(it) }));
+          if (e && !canOperate(e.o.id)) c.title = T("arr.out_of_zone", "Hors de vos zones : visible, pas pilotable");
+          if (!C.ro) {
+            const x = document.createElement("button"); x.type = "button"; x.className = "ac-are-x"; x.textContent = "✕";
+            x.setAttribute("aria-label", T("arr.remove", "Retirer")); x.title = T("arr.remove", "Retirer");
+            x.addEventListener("click", (ev) => { ev.stopPropagation(); areEdit(T("are.u_remove", "Élément retiré"), (X) => areRemove(X, pi, k)); });
+            c.appendChild(x);
+          }
+        } else c.setAttribute("aria-label", fmt(T("are.slot_empty", "Emplacement {k}, libre"), { k: k + 1 }));
+        if (!C.ro) areDraggable(c, it ? { from: "slot", page: pi, idx: k } : null, () => areTapSlot(pi, k));
+      }
+    });
+    if (!C.ro) areBtn(div("ac-are-ptools", host), "+ " + T("arr.add_page", "Page"),
+      () => areEdit(T("are.u_page_add", "Page ajoutée"), (X) => { if (X.pages.length >= 32) return false; X.pages.push({ name: null, items: [] }); }), { cls: "ac-are-ok" });
+    const R = arrResolve(A);
+    div("ac-zones-note", host, esc(fmt(T("arr.rest_note", "Page « Reste » automatique : {n} élément(s) rangé(s) nulle part."), { n: R.unplaced })));
+    if (!C.ro) div("ac-cfg-hint", host, esc(T("are.legend", "Glisser une miniature sur un emplacement : elle s'y place (une sélection remplit les suivants). Glisser un emplacement sur un autre : déplacement, ou échange s'il est occupé ; hors des pages : retiré. Au doigt : appui long, ou toucher puis toucher. Chaque geste est enregistré ; « Annuler » pendant quelques secondes.")));
+  }
+
+  // ── the screen selector in the Console view's bar (asked by the operator, 2026-10-17): the everyday gesture; the
+  // setting of Réglages › Affichage stays. Same mechanism (setScreen: PUT /screen, or « propre à cet écran »).
+  function scrOptions() {                                  // [{mode, id, label, on}]
+    const cur = activeArrangement(), s = screenChoice(), surf = surfaceArr();
+    const out = [{ mode: "all", id: null, label: T("arr.mode_all", "Toute la console"), on: !cur }];
+    arrAll().forEach((a) => out.push({ mode: "mine", id: a.id, label: a.name + (ARR.mine.indexOf(a) < 0 ? " · " + T("arr.shared_short", "partagée") : ""),
+      on: !!cur && s.mode === "mine" && cur.id === a.id }));
+    if (surf) out.push({ mode: "surface", id: null, label: T("arr.mode_surface", "Celle de ma surface"), on: !!cur && s.mode === "surface" });
+    return out;
+  }
+  function scrMenu(bar) {
+    const opts = scrOptions(), cur = opts.find((o) => o.on) || opts[0];
+    const w = div("ac-laym", bar);
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-laym-b"; b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false");
+    b.innerHTML = esc(cur.label) + (ICON.chev || "");
+    b.setAttribute("aria-label", T("arr.screen_title", "Vue à l'écran") + " : " + cur.label); b.title = T("arr.screen_title", "Vue à l'écran");
+    w.appendChild(b);
+    let pop = null;
+    const close = () => { if (pop) { pop.remove(); pop = null; b.setAttribute("aria-expanded", "false"); document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", esc_); } };
+    const outside = (e) => { if (pop && !w.contains(e.target)) close(); };
+    const esc_ = (e) => { if (e.key === "Escape") close(); };
+    const item = (label, on, fn, cls, role) => {
+      const it = document.createElement("button");
+      it.type = "button"; it.className = "ac-laym-i" + (on ? " on" : "") + (cls ? " " + cls : ""); it.setAttribute("role", role || "menuitemradio");
+      if (!role) it.setAttribute("aria-checked", on ? "true" : "false");
+      it.textContent = label;
+      it.addEventListener("click", () => { close(); fn(); });
+      pop.appendChild(it);
+    };
+    b.addEventListener("click", () => {
+      if (pop) { close(); return; }
+      pop = div("ac-laym-pop", w); pop.setAttribute("role", "menu");
+      opts.forEach((o) => item(o.label, o.on, () => setScreen(o.mode, o.id)));
+      div("ac-laym-sep", pop);
+      item(T("are.manage", "Répartitions…"), false, () => { const c = areCur(); areOpen(c ? c.which : "mine", c ? c.a.id : null); }, "ac-laym-i--manage", "menuitem");
+      b.setAttribute("aria-expanded", "true");
+      document.addEventListener("pointerdown", outside, true); document.addEventListener("keydown", esc_);
     });
   }
 
@@ -8030,7 +8483,7 @@
     fetchMe();
     ttsCheck();
     loadLayouts().then(() => { if (alive) render(); });
-    ARR.edit = null; ARR.page = 0; ARR.monAdmin = null; ARR.users = null; MONLOCAL = false;
+    ARR.edit = null; ARE.on = false; ARE.sel = []; ARE.arm = null; ARR.page = 0; ARR.monAdmin = null; ARR.users = null; MONLOCAL = false;
     loadArrangements().then(() => { if (alive && activeArrangement()) render(); });
     loadSelections().then(() => { if (alive && MULTI.on) render(); });
     window.addEventListener("resize", onResize);
