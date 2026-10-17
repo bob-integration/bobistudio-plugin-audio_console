@@ -1315,7 +1315,7 @@
     const auto = layChoice() === "auto";
     const cur = (auto ? T("lay.auto_short", "Auto") + " · " : "") + layName(L);
     b.innerHTML = esc(cur) + ICON.chev;
-    b.setAttribute("aria-label", T("lay.layout", "Disposition") + " : " + cur); b.title = T("lay.layout", "Disposition");
+    b.setAttribute("aria-label", T("lay.layout", "Vue des tranches") + " : " + cur); b.title = T("lay.layout", "Vue des tranches");
     w.appendChild(b);
     let pop = null;
     const close = () => { if (pop) { pop.remove(); pop = null; b.setAttribute("aria-expanded", "false"); document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", esc_); } };
@@ -1333,7 +1333,7 @@
       pop = div("ac-laym-pop", w); pop.setAttribute("role", "menu");
       item(T("lay.auto_short", "Auto") + " · " + layName(L), auto, () => setLayChoice("auto"));
       layAll().forEach((l) => item(layName(l), !auto && l.id === L.id, () => setLayChoice(l.id)));
-      if (!PUBLIC) { div("ac-laym-sep", pop); item(T("lay.edit", "Dispositions…"), false, () => openLayoutEditor(), "ac-laym-i--manage"); pop.lastChild.setAttribute("role", "menuitem"); pop.lastChild.removeAttribute("aria-checked"); }
+      if (!PUBLIC) { div("ac-laym-sep", pop); item(T("lay.edit", "Vues des tranches…"), false, () => openLayoutEditor(), "ac-laym-i--manage"); pop.lastChild.setAttribute("role", "menuitem"); pop.lastChild.removeAttribute("aria-checked"); }
       b.setAttribute("aria-expanded", "true");
       document.addEventListener("pointerdown", outside, true); document.addEventListener("keydown", esc_);
     });
@@ -1428,7 +1428,7 @@
     const r = await fetch(orch("/layouts"), { method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ which, layouts: list.map((l) => { const c = clone(l); delete c.builtin; return c; }) }) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) { toastErr(T("lay.err." + (j.error_code || "save"), T("lay.err.save", "Disposition non enregistrée"))); return false; }
+    if (!r.ok) { toastErr(T("lay.err." + (j.error_code || "save"), T("lay.err.save", "Vue des tranches non enregistrée"))); return false; }
     LAY[which] = j.layouts || [];
     return true;
   }
@@ -3444,7 +3444,7 @@
     const E = LAY.edit, L = E.lay;
     const ov = div("ac-lay", host);
     const head = div("ac-lay-head", ov);
-    div("ac-lay-title", head, esc(T("lay.title", "Dispositions de la vue Console")));
+    div("ac-lay-title", head, esc(T("lay.title", "Vues des tranches (vue Console)")));
     const close = document.createElement("button"); close.type = "button"; close.className = "ac-fiche-btn"; close.textContent = "✕";
     close.setAttribute("aria-label", T("close", "Fermer")); close.addEventListener("click", () => { LAY.edit = null; render(); }); head.appendChild(close);
     const cols = div("ac-lay-cols", ov);
@@ -3462,7 +3462,7 @@
         left.appendChild(b);
       });
     };
-    group(T("lay.mine", "Mes dispositions"), LAY.mine, "mine");
+    group(T("lay.mine", "Mes vues des tranches"), LAY.mine, "mine");
     group(T("lay.shared", "Partagées par la console"), LAY.shared, "shared");
     group(T("lay.builtin", "Fournies (copier pour modifier)"), BUILTIN_LAYOUTS, "builtin");
     const auto = mk("toggle", div("ac-lay-auto", left), { label: T("lay.auto", "Choisir selon la largeur de l'écran"), value: layChoice() === "auto" });
@@ -3549,7 +3549,7 @@
     const act = (txt, fn, tone) => { const b = mk("toggle", div("", acts), { label: txt, mode: "momentary", tone }); b.on("change", (on) => { if (on) fn(); }); };
     const canWrite = E.which === "mine" || LAY.canShare;
     if (canWrite) act(T("lay.save", "Enregistrer"), async () => {
-      if (!(L.name || "").trim()) { toastErr(T("lay.err.no_name", "Donnez un nom à la disposition")); return; }
+      if (!(L.name || "").trim()) { toastErr(T("lay.err.no_name", "Donnez un nom à la vue des tranches")); return; }
       const list = clone(LAY[E.which]), i = list.findIndex((x) => x.id === L.id);
       if (i >= 0) list[i] = L; else list.push(L);
       if (await saveLayouts(E.which, list)) { E.dirty = false; setLayChoice(L.id); }
@@ -3558,7 +3558,7 @@
       const c = clone(L); c.id = rid("l");
       if (await saveLayouts("shared", LAY.shared.concat([c]))) render();
     });
-    if (E.which === "shared") act(T("lay.copy_mine", "Copier dans mes dispositions"), async () => {
+    if (E.which === "shared") act(T("lay.copy_mine", "Copier dans mes vues des tranches"), async () => {
       const c = clone(L); c.id = rid("l");
       if (await saveLayouts("mine", LAY.mine.concat([c]))) { LAY.edit = { which: "mine", lay: c, row: 0, dirty: false }; render(); }
     });
@@ -6945,9 +6945,9 @@
     const sz = mk("buttons", div("", set), { label: T("arr.page_size", "Tranches par page"), value: String(A.page_size),
       options: ARR_SIZES.concat(ARR_SIZES.indexOf(A.page_size) < 0 ? [A.page_size] : []).map((n) => ({ value: String(n), label: String(n) })) });
     sz.on("change", (v) => { const n = parseInt(v, 10); if (n) areEdit(T("are.u_size", "Taille de page changée"), (X) => { if (X.page_size === n) return false; X.page_size = n; }); });
-    const rl = mk("select", div("", set), { label: T("arr.rows_layout", "Disposition des rangées"), value: A.rows_layout || "",
+    const rl = mk("select", div("", set), { label: T("arr.rows_layout", "Vue des tranches"), value: A.rows_layout || "",
       options: [{ value: "", label: T("arr.rows_mine", "— celle de l'opérateur") }].concat(layAll().map((l) => ({ value: l.id, label: layName(l) }))) });
-    rl.on("change", (v) => areEdit(T("are.u_rows", "Disposition changée"), (X) => { if ((X.rows_layout || null) === (v || null)) return false; X.rows_layout = v || null; }));
+    rl.on("change", (v) => areEdit(T("are.u_rows", "Vue des tranches changée"), (X) => { if ((X.rows_layout || null) === (v || null)) return false; X.rows_layout = v || null; }));
     // pas de « master / fader fixe » ici (2026-10-17) : c'est une propriété de la SURFACE (une surface à 8 + 1 faders),
     // réglée dans le service des surfaces quand on lui affecte une répartition — pas de la répartition
     if (C.ro) { sz.setDisabled(true); rl.setDisabled(true); }
@@ -7106,7 +7106,7 @@
     const lgw = mk("buttons", div("", ur), { label: T("legend.set", "Noms des rangées (vue Console)"), value: legendShown() ? "1" : "0", options: [
       { value: "1", label: T("legend.show", "Affichés") }, { value: "0", label: T("legend.hide", "Masqués") }] });
     lgw.on("change", (v) => { try { localStorage.setItem("ac.legend", v === "0" ? "0" : "1"); } catch (e) { /* private window */ } });
-    if (!PUBLIC) cfgBtn(ur, T("lay.edit", "Dispositions…"), () => openLayoutEditor());
+    if (!PUBLIC) cfgBtn(ur, T("lay.edit", "Vues des tranches…"), () => openLayoutEditor());
     const sec = div("ac-mon-sec", host);
     div("ac-zones-title", sec, esc(T("clip.set_title", "Témoin de saturation")));
     div("ac-zones-note", sec, esc(T("clip.set_note", "Une crête à 0 dBFS ou plus allume l'alerte CLIP de la barre du haut et le témoin du vu-mètre concerné.")));
@@ -8348,7 +8348,7 @@
   const LIB = { kind: "tool_memory", sort: "name", desc: "", q: "", tag: "", folder: "*", fav: false, data: null, err: null,
     busy: false, edit: null, share: null, recips: null, pick: "" };
   const LIB_KINDS = () => [["tool_memory", T("lib.k.tool_memory", "Mémoires d'outils")], ["scene", T("lib.k.scene", "Scènes")],
-    ["show", T("lib.k.show", "Shows")], ["arrangement", T("lib.k.arrangement", "Répartitions")], ["layout", T("lib.k.layout", "Dispositions des rangées")]];
+    ["show", T("lib.k.show", "Shows")], ["arrangement", T("lib.k.arrangement", "Répartitions")], ["layout", T("lib.k.layout", "Vues des tranches")]];
   const LIB_SORTS = () => [["name", T("lib.s.name", "Nom")], ["date", T("lib.s.date", "Date")], ["author", T("lib.s.author", "Auteur")],
     ["last_used", T("lib.s.last_used", "Dernière utilisation")], ["use_count", T("lib.s.use_count", "Nombre d'utilisations")]];
   const libUrl = (p) => (BASE ? null : "/api/console-library" + p);
@@ -8438,7 +8438,7 @@
       div("ac-zones-note", row, esc(T("lib.x_scene", "Les scènes voyagent avec le show de la console (onglet Shows). Partage : sans objet, une scène appartient à la console et tous ses opérateurs la voient.")));
     } else {
       div("ac-zones-note", row, esc(LIB.kind === "arrangement" ? T("lib.x_arr", "Une répartition se partage depuis l'onglet Répartitions (pour tous, ou pour un opérateur), avec le droit de configurer la console. Pas d'export de fichier.")
-        : T("lib.x_layout", "Une disposition se partage depuis l'éditeur des dispositions (onglet Affichage). Pas d'export de fichier.")));
+        : T("lib.x_layout", "Une vue des tranches se partage depuis son éditeur (onglet Affichage). Pas d'export de fichier.")));
     }
   }
   const LIB_ORIGIN = () => ({ shared: T("tm.o_shared", "Commune"), mine: T("tm.o_mine", "La mienne"), shared_with_me: T("tm.o_with_me", "Partagée avec moi"),
