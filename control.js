@@ -1148,7 +1148,7 @@
     const grid = div("ac-cm ac-cm--" + (L.width || "normal") + (CONS.on ? " ac-cm--build" : "") + (showLegend ? "" : " ac-cm--nolegend") + " ctl-dense ctl-tight", scroll);
     grid.style.setProperty("--ac-rows", rows.length);
     const lg = showLegend ? div("ac-st ac-st--legend", grid) : document.createElement("div");
-    const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau"), pfl: "PFL",
+    const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau"), pfl: (((lbus && lbus.mode) || "auto") === "auto" ? "PFL · AFL" : ((lbus && lbus.mode) || "pfl").toUpperCase()),
       talk: T("legend.talk", "Ordre"), gen: T("legend.gen", "Générateur"), input: T("legend.input", "Entrée"), eq: T("legend.eq", "EQ"), dyn: T("legend.dyn", "Dynamique"),
       assign: T("legend.assign", "Affect."), src: T("legend.src", "Source"), ins: T("legend.ins", "Inserts"), auxbars: T("legend.auxbars", "Aux"), dout: T("legend.dout", "Direct out"), lvlhist: T("legend.hist", "Historique") };
     const CLG = { c_do: "Direct Out", c_nm: T("asg.nm", "N-1") };
@@ -1265,7 +1265,7 @@
         return; }
       case "pfl":
         if (it.t === "strip" || ["group", "master", "aux", "matrix"].indexOf(o.kind) >= 0)
-          bindSolo(div("", c), lbus, o.id, { label: "PFL", tone: "warn", size: "small" });
+          bindSolo(div("", c), lbus, o.id, { label: synTap(lbus, it.t === "strip"), tone: "warn", size: "small" });   // PFL ou AFL selon le mode
         return;
       case "talk":
         if (o.mixminus_out) bindMomentary(div("", c), base + ".mixminus_out.talk", { label: T("talkback", "ORDRE"), tone: "warn", size: "small", needsTalk: true });
@@ -3143,7 +3143,7 @@
       SYNC.push(() => { if (Date.now() - (mutePending[o.id] || 0) < 800) return; const v = getAt(DOC, mp); if (v !== undefined) m.set(!!v); });
     }
     const lb = listenBus();
-    if (lb && (it.t === "strip" || ["group", "master", "aux", "matrix"].indexOf(o.kind) >= 0)) bindSolo(div("", foot), lb, o.id, { label: "PFL", tone: "warn" });
+    if (lb && (it.t === "strip" || ["group", "master", "aux", "matrix"].indexOf(o.kind) >= 0)) bindSolo(div("", foot), lb, o.id, { label: synTap(lb, it.t === "strip"), tone: "warn" });
     if (o.mixminus_out) bindMomentary(div("", foot), base + ".mixminus_out.talk", { label: T("talkback", "ORDRE"), tone: "warn", needsTalk: true });
     if (FICHE.jump && anchors[FICHE.jump]) { const a = anchors[FICHE.jump]; requestAnimationFrame(() => { body.scrollTop = a.offsetTop - body.offsetTop; }); }
     FICHE.jump = null;
