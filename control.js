@@ -466,6 +466,9 @@
       listen: sv(22, '<path d="M3.5 12v-1.5a6.5 6.5 0 0 1 13 0V12" ' + st + '/><rect x="2.5" y="11.2" width="3.6" height="5.6" rx="1.4" fill="currentColor"/><rect x="13.9" y="11.2" width="3.6" height="5.6" rx="1.4" fill="currentColor"/>'),
       multi: sv(18, '<rect x="2.5" y="2.5" width="6" height="6" rx="1.2" ' + st + '/><rect x="11.5" y="2.5" width="6" height="6" rx="1.2" fill="currentColor"/><rect x="2.5" y="11.5" width="6" height="6" rx="1.2" fill="currentColor"/><rect x="11.5" y="11.5" width="6" height="6" rx="1.2" ' + st + '/>'),
       build: sv(18, '<path d="M3.5 16.5 13 7M11 4.5l4.5 4.5-2.3 2.3-4.5-4.5z" ' + st + '/>'),
+      strips: sv(20, '<rect x="2.5" y="3" width="4" height="14" rx="1" ' + st + '/><rect x="8" y="3" width="4" height="14" rx="1" ' + st + '/><rect x="13.5" y="3" width="4" height="14" rx="1" ' + st + '/><path d="M3.5 7h2M9 11h2M14.5 9h2" ' + st + '/>'),
+      io: sv(20, '<path d="M2 7h7M6 4l3 3-3 3" ' + st + '/><path d="M18 13h-7M14 10l-3 3 3 3" ' + st + '/>'),
+      settings: sv(20, '<path d="M3 5h8M15 5h2M3 10h2M9 10h8M3 15h10M17 15h0" ' + st + '/><circle cx="13" cy="5" r="2" ' + st + '/><circle cx="7" cy="10" r="2" ' + st + '/><circle cx="15" cy="15" r="2" ' + st + '/>'),
       chev: '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
     };
   })();
@@ -484,7 +487,10 @@
     { value: "detail", label: T("view.detail", "Vue détaillée") },
     { value: "chain", label: T("view.chain", "Ordre du signal") },
     { value: "synoptic", label: T("view.synoptic", "Synoptique") }].concat(PUBLIC ? [] : [
-    { value: "config", label: T("view.config", "Configuration") }]);
+    // l'ancienne « Configuration » scindée (2026-10-17) : la FORME de la console (tranches, bus) et ses I/O (patch,
+    // flux) ; « Configuration » est réservé aux réglages de la console (bouton Réglages, à droite)
+    { value: "config", label: T("view.strips", "Tranches et bus"), icon: "strips" },
+    { value: "io", label: T("view.io", "I/O"), icon: "io" }]);
   let ELV = null;   // view host
   function shell() {
     EL.innerHTML = "";
@@ -505,7 +511,7 @@
     const nm = div("ac-name", top); nm.id = "ac-name"; nm.textContent = (STATE && STATE.hostname) || "";
     const seg = div("ac-seg", top);
     seg.setAttribute("role", "tablist"); seg.setAttribute("aria-label", T("view.label", "Vue"));
-    VIEWS().forEach((v) => { const b = iconBtn(seg, v.value, v.label, () => setView(v.value)); b.classList.add("ac-seg-b"); b.setAttribute("role", "tab"); b.dataset.v = v.value; });
+    VIEWS().forEach((v) => { const b = iconBtn(seg, v.icon || v.value, v.label, () => setView(v.value)); b.classList.add("ac-seg-b"); b.setAttribute("role", "tab"); b.dataset.v = v.value; });
     shell.seg = seg; segSync();
     shell.tools = div("ac-top-tools", top);            // outils de la vue courante, reconstruits à chaque rendu
     div("ac-top-sp", top);
@@ -516,7 +522,11 @@
       const zb = iconBtn(right, "zones", T("zones", "Zones"), () => { ZUI.open = !ZUI.open; zb.setAttribute("aria-pressed", ZUI.open ? "true" : "false");
         if (ZUI.open) loadZoneData().then(render); else render(); }, ZUI.open);
       // monitoring (listen, talkback) is operators' business: never on a public page
-      const mb = iconBtn(right, "monitor", T("monitoring", "Monitoring"), () => { MON.open = !MON.open; mb.setAttribute("aria-pressed", MON.open ? "true" : "false"); render(); }, MON.open);
+      // RÉGLAGES de la console (2026-10-17) : le panneau s'ouvre sur l'onglet Monitoring (écoute, ordre) ; d'autres
+      // onglets (préférences de l'opérateur…) viendront s'y ranger. Icône + mot : l'icône seule ne se comprenait pas.
+      const mb = iconBtn(right, "settings", T("cfgp.title", "Réglages de la console"), () => { MON.open = !MON.open; mb.setAttribute("aria-pressed", MON.open ? "true" : "false"); render(); }, MON.open);
+      mb.classList.add("ac-ib--text");
+      const ml = document.createElement("span"); ml.textContent = T("cfgp.short", "Réglages"); mb.appendChild(ml);
       // Écouter la console d'un appui, sans passer par le panneau Monitoring (demande du 2026-10-17)
       // Au retour sur la page, le navigateur (Safari sur iPad d'abord) bloque l'audio jusqu'au premier toucher : ce
       // toucher, s'il tombe sur le casque, REPREND l'écoute — il la coupait aussitôt (le pointerdown la reprenait, le
@@ -572,10 +582,10 @@
     ELV.innerHTML = "";
     if (shell.tools) shell.tools.innerHTML = "";
     CURDIS = false;
-    if (VIEW === "config" && PUBLIC) VIEW = "console";
+    if ((VIEW === "config" || VIEW === "io") && PUBLIC) VIEW = "console";
     if (WIN) renderFicheWin();
     else if (VIEW === "chain") renderChain(ELV); else if (VIEW === "detail") renderDetail();
-    else if (VIEW === "config") renderConfig(); else if (VIEW === "synoptic") renderSynoptic(); else renderCompact();
+    else if (VIEW === "config" || VIEW === "io") renderConfig(); else if (VIEW === "synoptic") renderSynoptic(); else renderCompact();
     if (FW.ch) { if (WIN) { if (FW.sent !== CUR && !FW.locked) { FW.sent = CUR; fwPost({ t: "sel", id: CUR }); } } else fwSendSel(false); }
     renderZones();
     renderMonitor();
@@ -3903,14 +3913,17 @@
   function renderConfig() {
     const box = div("ac-cfg", ELV);
     const head = div("ac-cfg-top", box);
-    const pg = BC().create("buttons", div("", head), { value: CFG.page, options: [
+    const io = VIEW === "io";                       // vue I/O : patch et flux ; vue Tranches et bus : la forme
+    const opts = io ? [
+      { value: "patch", label: T("cfg.patch", "Patch") },
+      { value: "flows", label: T("cfg.flows", "Flux") + " · " + ((DOC.inputs || []).length + (DOC.outputs || []).length) }] : [
       { value: "strips", label: T("cfg.strips", "Tranches") + " · " + DOC.strips.length },
-      { value: "buses", label: T("cfg.buses", "Bus") + " · " + DOC.buses.length },
-      { value: "flows", label: T("cfg.flows", "Flux") + " · " + ((DOC.inputs || []).length + (DOC.outputs || []).length) },
-      { value: "patch", label: T("cfg.patch", "Patch") }] });
+      { value: "buses", label: T("cfg.buses", "Bus") + " · " + DOC.buses.length }];
+    if (!opts.some((o) => o.value === CFG.page)) CFG.page = opts[0].value;
+    const pg = BC().create("buttons", div("", head), { value: CFG.page, options: opts });
     CTLS.push(pg);
     pg.on("change", (v) => { if (v && v !== CFG.page) { CFG.page = v; render(); } });
-    if (!PUBLIC) renderLabelLinks(head);
+    if (!PUBLIC && !io) renderLabelLinks(head);
     if (CFG.page === "buses") renderBusPage(box, head);
     else if (CFG.page === "flows") renderFlowsPage(box);
     else if (CFG.page === "patch") renderPatchPage(box);
@@ -5571,6 +5584,13 @@
     MEL.innerHTML = "";
     MEL.hidden = !MON.open || PUBLIC;
     if (MEL.hidden) return;
+    const tabs = div("ac-cfgp-tabs", MEL);            // onglets des réglages de la console ; Monitoring en premier
+    tabs.setAttribute("role", "tablist");
+    [["monitor", T("cfgp.monitor", "Monitoring")]].forEach(([k, lab]) => {
+      const t = document.createElement("button");
+      t.type = "button"; t.className = "ac-cfgp-tab on"; t.setAttribute("role", "tab"); t.setAttribute("aria-selected", "true"); t.textContent = lab; t.dataset.k = k;
+      tabs.appendChild(t);
+    });
     const box = div("ac-mon", MEL);
     const lb = listenBus(), tb = DOC.talkback;
     // ── Écoute ──
@@ -5838,7 +5858,7 @@
     WIN = (ctx && ctx.window) || null;
     TOAST = (ctx && ctx.toast) || (() => {});
     DOC = null; STATE = null; SEL = null; CUR = null; alive = true; polling = false; docBusy = false;
-    try { const v = localStorage.getItem("ac_view2"); if (v === "console" || v === "detail" || v === "chain" || v === "config" || v === "synoptic") VIEW = v; } catch (e) { /* ignored */ }
+    try { const v = localStorage.getItem("ac_view2"); if (v === "console" || v === "detail" || v === "chain" || v === "config" || v === "io" || v === "synoptic") VIEW = v; } catch (e) { /* ignored */ }
     el.classList.add("ac-mounted");
     ME = { restricted: false, zones: [] }; ZUI.open = false; ZUI.grants = null; LBL.names = null;
     shell();
