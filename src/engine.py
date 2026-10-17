@@ -349,6 +349,7 @@ class Plan:
         self._listens = []                       # bus d'écoute (monitorings), ordre du document
         self._listen_refresh = {}                # id du bus d'écoute -> rafraîchit ses gains PFL/AFL + son repli
         self._solo_gains = {}                    # id du bus d'écoute -> [(nœud, prise, prises confondues, Gain)]
+        self._strip_ids = {s_["id"] for s_ in (doc.get("strips") or [])}      # mode d'écoute « auto » : tranche = PFL
         self.listen_outs = {}                    # id du bus d'écoute -> tampon de sortie (après contrôles de moniteur)
         self.listen_out = None                   # tampon de sortie du bus d'écoute (après contrôles de moniteur)
         self.talk_web = False                    # l'ordre vient du navigateur (flux fictif WEB_FLOW)
@@ -1887,7 +1888,10 @@ class Plan:
         ET prise choisie par SON `mode`. Prises confondues (`same`) : un seul départ, indifférent au mode."""
         if not lb["solo"].get(owner):
             return 0.0
-        return 1.0 if same or lb["mode"] == tap else 0.0
+        mode = lb["mode"]
+        if mode == "auto":                       # selon le type (2026-10-17) : tranche → PFL, bus → AFL (console de diffusion)
+            mode = "pfl" if owner in self._strip_ids else "afl"
+        return 1.0 if same or mode == tap else 0.0
 
     def _pfl_op(self, node, path, cur, lat, afl=False):
         """Départs d'écoute permanents de `node` (tranche ou bus) : prise PFL (avant le premier mute/fader) ou,

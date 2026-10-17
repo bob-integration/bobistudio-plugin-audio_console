@@ -1681,7 +1681,9 @@
     zl.classList.add("ac-syn-zl");
     zb("+", T("syn.zoom_in", "Zoomer"), () => synSetZoom(SYN.zoom + 0.1));
     zb("⤢", T("syn.zoom_fit", "Ajuster à l'écran"), () => { if (SYN.fit) synSetZoom(SYN.fit()); });
-    const host = div("ac-syn-host", wrap);
+    const row = div("ac-syn-row", wrap);
+    const host = div("ac-syn-host", row);
+    synListenBox(div("ac-syn-lbox", row));
     // vu-mètres des nœuds : UNE entrée GRAPHS pour la vue, qui parcourt la liste du DERNIER dessin (la recherche
     // redessine le schéma sans repasser par les registres du rendu : sinon les anciens nœuds s'accumuleraient)
     SYN.vu = [];
@@ -1700,7 +1702,7 @@
     });
     const draw = () => {
     host.innerHTML = "";
-    SYN.vu = [];
+    SYN.vu = []; SYN.lst = [];
     synFit(!!(selNode && !(DOC.strips || []).some((x) => x.id === SYN.sel)));
     const E = synEdges(), F = synFilter(E), shown = synKeep(E).filter((e) => F.keep.has(e.from) && F.keep.has(e.to));
     const touched = new Set(); shown.forEach((e) => { touched.add(e.from); touched.add(e.to); });
@@ -1774,6 +1776,7 @@
         SYN.sel = SYN.sel === o.id ? null : o.id; if (!SYN.sel) SYN.only = false; render();
       });
       n.appendChild(b);
+      synListenBtn(n, o, isStrip);
       const vu = div("ac-syn-vu", n);                   // un trait VERTICAL par canal, à gauche du nœud (la droite porte la pastille)
       vu.setAttribute("aria-hidden", "true");
       const bars = Array.from({ length: (o.width || 1) >= 2 ? 2 : 1 }, () => div("ac-syn-vu-b", div("ac-syn-vu-t", vu)));
@@ -1792,6 +1795,72 @@
     if (!strips.length && !mid.length && !right.length) div("ac-empty", host, esc(T("syn.none", "Rien ne correspond à la recherche ou aux filtres.")));
     };
     draw();
+  }
+  // Écoute depuis le synoptique (2026-10-17) : un bouton par tranche et par bus, PFL ou AFL selon le mode du monitoring
+  // de l'opérateur (« auto » : PFL sur les tranches, AFL sur les bus). L'état est relu du document à chaque relève.
+  function synTap(lb, isStrip) {
+    const m = (lb && lb.mode) || "auto";
+    return m === "auto" ? (isStrip ? "PFL" : "AFL") : m.toUpperCase();
+  }
+  function synListenBtn(n, o, isStrip) {
+    const lb = listenBus();
+    if (!lb || PUBLIC || (!isStrip && PFL_KINDS.indexOf(o.kind) < 0)) return;
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-syn-lst";
+    const path = soloPath(lb, o.id), tap = synTap(lb, isStrip);
+    b.textContent = tap;
+    const paint = () => { const on = !!getAt(DOC, path); b.setAttribute("aria-pressed", on ? "true" : "false");
+      b.setAttribute("aria-label", tap + " · " + (o.label || o.id) + (on ? " · " + T("state.on", "actif") : "")); };
+    paint();
+    b.addEventListener("click", (ev) => { ev.stopPropagation(); const on = !getAt(DOC, path); setAt(DOC, path, on); sendSet(path, on); paint(); if (SYN.lboxPaint) SYN.lboxPaint(); });
+    SYN.lst.push(paint);
+    n.appendChild(b);
+  }
+  // Encart d'écoute, à droite du schéma : visible dès qu'une tranche ou un bus est écouté. Ce qu'on écoute, un
+  // vu-mètre complet du monitoring et l'historique de son niveau (crête, ~8 s). Construit une fois par rendu (hors
+  // de la zone que la recherche redessine) ; mis à jour à chaque relève.
+  function synListenBox(box) {
+    const lb = listenBus();
+    SYN.lboxPaint = null;
+    if (!lb || PUBLIC) { box.hidden = true; return; }
+    const head = div("ac-syn-lbox-h", box);
+    div("ac-syn-lbox-t", head, esc(T("syn.listening", "Écoute")) + " · " + esc(lb.label || lb.id));
+    const clr = document.createElement("button");
+    clr.type = "button"; clr.className = "ac-fiche-btn"; clr.textContent = T("syn.clear", "Effacer");
+    clr.addEventListener("click", () => {
+      const l = listenState(); if (!l) return;
+      (l.pfl_strips || []).concat(l.pfl_buses || []).forEach((i) => { setAt(DOC, soloPath(lb, i), false); sendSet(soloPath(lb, i), false); });
+      SYN.lst.forEach((f) => f()); paint();
+    });
+    head.appendChild(clr);
+    const who = div("ac-syn-lbox-who", box);
+    const mt = mk("meter", div("ac-syn-lbox-m", box), { channels: (lb.width || 2) >= 2 ? 2 : 1, floor: -60, ceil: 0, warnAt: -12, errAt: -3,
+      readout: true, holdMs: 1500, orientation: "horizontal", label: T("meter", "Niveau") });
+    METERS.push({ inst: mt, kind: "bus", id: lb.id });
+    div("ac-fsec-k", box, esc(T("syn.history", "Historique (crête, 8 s)")));
+    const hist = div("ac-syn-lbox-hist", box), H = [];
+    const paint = () => {
+      const l = listenState(), ids = l ? (l.pfl_strips || []).concat(l.pfl_buses || []) : [];
+      const on = ids.length > 0 || (lb.solo && Object.keys(lb.solo).some((k) => lb.solo[k]));
+      box.hidden = !on;
+      const name = (id) => { const x = (DOC.strips || []).find((q) => q.id === id), y = x || (DOC.buses || []).find((q) => q.id === id);
+        return (y ? (y.label || y.id) : id) + " · " + synTap(lb, !!x); };
+      who.textContent = ids.map(name).join(", ");
+    };
+    SYN.lboxPaint = paint;
+    GRAPHS.push((st) => {
+      paint();
+      SYN.lst.forEach((f) => f());
+      if (box.hidden) return;
+      const g = ((st.meters || {}).buses || {})[lb.id];
+      const pk = g ? Math.max.apply(null, (g.peak_db_ch || [g.peak_db]).map((v) => (typeof v === "number" && isFinite(v) ? v : -120))) : -120;
+      H.push(pk); if (H.length > HIST_N) H.shift();
+      const pts = H.map((v, i) => (i * 200 / (HIST_N - 1)).toFixed(1) + " " + (50 - Math.max(0, Math.min(1, (v + 60) / 60)) * 50).toFixed(1));
+      hist.innerHTML = '<svg viewBox="0 0 200 50" preserveAspectRatio="none" aria-hidden="true">'
+        + '<path class="ac-syn-lbox-grid" d="M0 10H200M0 30H200"/>'
+        + '<path class="ac-syn-lbox-line" d="M' + pts.join(" L") + '"/></svg>';
+    });
+    paint();
   }
   // Pincement à deux doigts sur le synoptique : zoom autour du geste (iPad = référence). Un doigt fait défiler.
   function synPinch(sc) {
@@ -5757,8 +5826,10 @@
       clr.on("change", (on) => { if (!on) return;
         const l = listenState(); if (!l) return;
         (l.pfl_strips || []).concat(l.pfl_buses || []).forEach((i) => sendSet(soloPath(lb, i), false)); });
-      bindParam("buttons", div("", g1), { label: T("mon.mode", "Mode"), value: "pfl",
-        options: [{ value: "pfl", label: "PFL" }, { value: "afl", label: "AFL" }] }, "buses." + lb.id + ".mode", { k: "mode", type: "enum" });
+      // AUTO (2026-10-17, logique d'une console de diffusion) : PFL sur les tranches, AFL sur les bus — le défaut
+      bindParam("buttons", div("", g1), { label: T("mon.mode", "Mode"), value: "auto",
+        options: [{ value: "auto", label: T("mon.mode_auto", "AUTO · PFL tranches, AFL bus") }, { value: "pfl", label: "PFL" }, { value: "afl", label: "AFL" }] },
+        "buses." + lb.id + ".mode", { k: "mode", type: "enum" });
       const fbs = (DOC.buses || []).filter((b) => PFL_KINDS.indexOf(b.kind) >= 0);
       const fb = mk("select", div("", g1), { label: T("mon.fallback", "Repli (sans PFL)"),
         options: [{ value: "", label: "—" }].concat(fbs.map((b) => ({ value: b.id, label: b.label || b.id })),

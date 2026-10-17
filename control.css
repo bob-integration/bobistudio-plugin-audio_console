@@ -794,3 +794,18 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .ac-syn-vu-b.warn { background: var(--status-warning-fg); }
 .ac-syn-vu-b.err { background: var(--status-error-fg); }
 .ac-syn-main { padding-left: 18px; }
+/* Synoptique : bouton d'écoute par nœud (PFL / AFL) et encart d'écoute à droite (vu-mètre complet, historique) */
+.ac-syn-lst { align-self: center; min-width: 40px; height: 32px; margin-right: 4px; padding: 0 6px; cursor: pointer; font: inherit; font-size: 0.68em; font-weight: 700;
+  letter-spacing: 0.04em; color: var(--text-muted); border: 1px solid var(--border); border-radius: var(--radius-small); background: transparent; }
+.ac-syn-lst[aria-pressed="true"] { color: var(--status-warning-fg); border-color: var(--status-warning-fg); }
+.ac-syn-row { display: flex; gap: var(--space-3, 0.75rem); align-items: flex-start; }
+.ac-syn-host { flex: 1 1 0; min-width: 0; }
+.ac-syn-lbox { flex: 0 0 280px; display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding: var(--space-3, 0.75rem);
+  border: 1px solid var(--status-warning-fg); border-radius: var(--radius-small); background: var(--bg-elev); }
+.ac-syn-lbox-h { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2, 0.5rem); }
+.ac-syn-lbox-t { font-weight: 700; }
+.ac-syn-lbox-who { font-size: 0.85em; color: var(--status-warning-fg); }
+.ac-syn-lbox-hist { height: 80px; border: 1px solid var(--border-soft); border-radius: var(--radius-small); background: var(--bg); }
+.ac-syn-lbox-hist svg { display: block; width: 100%; height: 100%; }
+.ac-syn-lbox-grid { stroke: var(--border-soft); stroke-width: 0.5; fill: none; }
+.ac-syn-lbox-line { stroke: var(--status-running-fg); stroke-width: 1.2; fill: none; vector-effect: non-scaling-stroke; }

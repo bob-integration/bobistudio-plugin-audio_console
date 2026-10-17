@@ -206,9 +206,10 @@
    "type": "enum",
    "options": [
     "pfl",
-    "afl"
+    "afl",
+    "auto"
    ],
-   "default": "pfl"
+   "default": "auto"
   },
   "strip_meter": {
    "type": "enum",
