@@ -500,8 +500,9 @@
       root.classList.add("ac-root--win"); ZEL = div("ac-zhost", root); ZEL.hidden = true; MEL = div("ac-zhost", root); MEL.hidden = true;
       root.insertBefore(ZEL, ELV); root.insertBefore(MEL, ELV); return;
     }
-    // place laissée au sélecteur d'instances COMMUN à tous les plugins (gabarit plugin_section, autre session)
-    div("ac-top-slot", top);
+    // le NOM de la console en tête (2026-10-17) : le sélecteur d'instances commun a retiré la colonne de gauche,
+    // c'est ici que l'opérateur lit sur quelle console il agit
+    const nm = div("ac-name", top); nm.id = "ac-name"; nm.textContent = (STATE && STATE.hostname) || "";
     const seg = div("ac-seg", top);
     seg.setAttribute("role", "tablist"); seg.setAttribute("aria-label", T("view.label", "Vue"));
     VIEWS().forEach((v) => { const b = iconBtn(seg, v.value, v.label, () => setView(v.value)); b.classList.add("ac-seg-b"); b.setAttribute("role", "tab"); b.dataset.v = v.value; });
@@ -5585,6 +5586,7 @@
       showNotice("error", [T("start." + s.error_code, s.error_code), s.error || ""].concat((s.errors || []).map((e) => errText(e))));
     }
     set("#ac-ver", "v" + (DOC ? DOC.version : (s.structure || {}).applied_version));
+    if (s.hostname) { set("#ac-name", s.hostname); const ne = EL && EL.querySelector("#ac-name"); if (ne) ne.title = s.hostname + " · #" + VMID; }
     const stx = EL && EL.querySelector("#ac-st-txt");
     if (stx) {                                       // état en texte court sur la ligne de la barre (plus de rangée à part)
       const cpu = (((s.cpu || {}).load || 0) * 100).toFixed(1), late = s.late_blocks || 0;

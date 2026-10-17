@@ -6,9 +6,10 @@
 .ac-root { display: flex; flex-direction: column; gap: var(--space-3, 0.75rem); color: var(--text); font-size: 0.9em; }
 /* Barre du haut sur UNE ligne (maquette B, 2026-10-17) : vues en icônes, outils de la vue, état en texte court,
    bascules en boutons-icônes de 44 px. Elle passe à la ligne si l'écran est étroit, sans rien masquer. */
-.ac-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); padding-right: 72px; }
-.ac-root--win .ac-top { padding-right: 0; }    /* le lien public et les réglages du gabarit commun sont posés dans ce coin */
-.ac-top-slot:empty { display: none; }
+.ac-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); }
+.ac-name { font-weight: 700; font-size: 1.1em; color: var(--text-strong, var(--text)); max-width: 14em; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; padding-right: var(--space-2, 0.5rem); }
+.ac-name:empty { display: none; }
 .ac-top-sp { flex: 1 1 0; min-width: 0; }
 .ac-top-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); }
 .ac-top-tools:empty { display: none; }
