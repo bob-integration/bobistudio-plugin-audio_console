@@ -768,3 +768,20 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .ac-cfgp-tab.on { color: var(--accent); border-bottom-color: var(--accent); }
 .ac-cfgp { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); }
 .ac-cfgp-title { font-size: 1.2em; font-weight: 700; }
+
+/* Synoptique : recherche, filtres rapides, zoom (2026-10-17) */
+.ac-syn-fbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); margin-bottom: var(--space-2, 0.5rem); }
+.ac-syn-q { min-height: 44px; box-sizing: border-box; width: 18rem; max-width: 100%; padding: 0 var(--space-3, 0.75rem); font: inherit; color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--bg-input, var(--bg)); }
+.ac-syn-q:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ac-syn-chip { min-height: 44px; padding: 0 var(--space-3, 0.75rem); cursor: pointer; font: inherit; font-size: 0.9em; color: var(--text-muted);
+  border: 1px solid var(--border); border-radius: 22px; background: transparent; }
+.ac-syn-chip[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.ac-syn-sep { width: 1px; align-self: stretch; background: var(--border-soft); }
+.ac-syn-count { font-family: var(--font-mono); font-size: 0.82em; color: var(--text-muted); }
+.ac-syn-zoom { display: flex; gap: 4px; }
+.ac-syn-zoom .ac-ib { font: inherit; font-size: 1.1em; font-weight: 600; }
+.ac-syn-zoom .ac-syn-zl { width: auto; padding: 0 10px; font-family: var(--font-mono); font-size: 0.85em; }
+.ac-syn-sizer { position: relative; }
+.ac-syn-canvas { transform-origin: 0 0; }
+.ac-syn-node.hit { box-shadow: 0 0 0 2px var(--accent); }

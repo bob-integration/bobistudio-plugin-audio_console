@@ -467,7 +467,8 @@
       multi: sv(18, '<rect x="2.5" y="2.5" width="6" height="6" rx="1.2" ' + st + '/><rect x="11.5" y="2.5" width="6" height="6" rx="1.2" fill="currentColor"/><rect x="2.5" y="11.5" width="6" height="6" rx="1.2" fill="currentColor"/><rect x="11.5" y="11.5" width="6" height="6" rx="1.2" ' + st + '/>'),
       build: sv(18, '<path d="M3.5 16.5 13 7M11 4.5l4.5 4.5-2.3 2.3-4.5-4.5z" ' + st + '/>'),
       strips: sv(20, '<rect x="2.5" y="3" width="4" height="14" rx="1" ' + st + '/><rect x="8" y="3" width="4" height="14" rx="1" ' + st + '/><rect x="13.5" y="3" width="4" height="14" rx="1" ' + st + '/><path d="M3.5 7h2M9 11h2M14.5 9h2" ' + st + '/>'),
-      io: sv(20, '<path d="M2 7h7M6 4l3 3-3 3" ' + st + '/><path d="M18 13h-7M14 10l-3 3 3 3" ' + st + '/>'),
+      // grille de routage (proposition 5, retenue le 2026-10-17) : la page Patch est une matrice de points de croisement
+      io: sv(20, '<path d="M6 2.5v15M10 2.5v15M14 2.5v15M2.5 6h15M2.5 10h15M2.5 14h15" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="6" cy="10" r="1.8" fill="currentColor"/><circle cx="10" cy="6" r="1.8" fill="currentColor"/><circle cx="14" cy="14" r="1.8" fill="currentColor"/>'),
       settings: sv(20, '<path d="M3 5h8M15 5h2M3 10h2M9 10h8M3 15h10M17 15h0" ' + st + '/><circle cx="13" cy="5" r="2" ' + st + '/><circle cx="7" cy="10" r="2" ' + st + '/><circle cx="15" cy="15" r="2" ' + st + '/>'),
       chev: '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
     };
@@ -1563,7 +1564,43 @@
   // with the finger (drag from a node's port to a destination) or by touch-touch (port, then
   // destination): strip → group/master = assignment, strip → aux = send at −∞, group → master = route,
   // bus → matrix = source. Creating needs the right to configure; switching an existing one off is live.
-  const SYN = { sel: null, only: false, arm: null };
+  const SYN = { sel: null, only: false, arm: null, q: "", f: new Set(), hide: new Set(), zoom: 1 };
+  try { const z = parseFloat(localStorage.getItem("ac.syn.zoom")); if (z >= 0.3 && z <= 2) SYN.zoom = z; } catch (e) { /* private window */ }
+  const SYN_KINDS = [["group", "syn.k_group", "Groupes"], ["aux", "syn.k_aux", "Aux"], ["mixminus", "syn.k_nm", "N-1"], ["master", "syn.k_master", "Masters"], ["matrix", "syn.k_matrix", "Matrices"]];
+  const synNorm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  // Filtres du synoptique (2026-10-17 : 120 voies et 30 bus deviennent illisibles sans eux). `keep` : ce qui reste
+  // affiché ; `hits` : ce qui répond à la recherche — on garde aussi ce qui y est RELIÉ, sinon les câbles n'auraient
+  // plus de sens.
+  function synFilter(E) {
+    const all = (DOC.strips || []).map((o) => ({ o, strip: true })).concat((DOC.buses || []).map((o) => ({ o, strip: false })));
+    const nb = {};
+    E.forEach((e) => { (nb[e.from] = nb[e.from] || new Set()).add(e.to); (nb[e.to] = nb[e.to] || new Set()).add(e.from); });
+    const M = (STATE && STATE.meters) || {};
+    const muted = (o) => { const m = elOf(o, "mute"); return !!(m && (m.params || {}).on); };
+    const pass = (x) => {
+      const o = x.o;
+      if (!x.strip && SYN.hide.has(o.kind)) return false;
+      if (SYN.f.has("orphan") && (!x.strip || (nb[o.id] && nb[o.id].size))) return false;
+      if (SYN.f.has("muted") && !muted(o)) return false;
+      if (SYN.f.has("signal")) { const g = (M[x.strip ? "strips" : "buses"] || {})[o.id]; if (!g || !(g.peak_db > -60)) return false; }
+      return true;
+    };
+    let keep = new Set(all.filter(pass).map((x) => x.o.id)), hits = null;
+    const q = synNorm(SYN.q).trim();
+    if (q) {
+      hits = new Set(all.filter((x) => keep.has(x.o.id) && synNorm([x.o.label, x.o.id, x.o.short, x.o.input && x.o.input.flow,
+        x.strip ? "" : busKindLabel(x.o.kind)].filter(Boolean).join(" ")).indexOf(q) >= 0).map((x) => x.o.id));
+      const k2 = new Set(hits);
+      hits.forEach((id) => (nb[id] || new Set()).forEach((n) => { if (keep.has(n)) k2.add(n); }));
+      keep = k2;
+    }
+    return { keep, hits, n: all.length };
+  }
+  function synSetZoom(z, live) {
+    SYN.zoom = Math.max(0.3, Math.min(2, Math.round(z * 100) / 100));
+    if (!live) try { localStorage.setItem("ac.syn.zoom", String(SYN.zoom)); } catch (e) { /* private window */ }
+    if (SYN.apply) SYN.apply();
+  }
   const SYN_ROW = 60, SYN_PAD = 40;
   let SYN_W = 200, SYN_X = [0, 300, 600];
   // columns sized to the room actually there (iPad: the side panel takes ~19rem)
@@ -1614,11 +1651,44 @@
       const a = mk("toggle", div("", bar), { label: T("syn.all", "Tout réafficher"), mode: "momentary", size: "small" });
       a.on("change", (on) => { if (on) { SYN.sel = null; SYN.only = false; render(); } });
     }
+    // recherche, filtres rapides, zoom : la barre reste en place pendant la frappe (clavier de l'iPad ouvert) ; seul
+    // le schéma est redessiné
+    const fb = div("ac-syn-fbar", wrap);
+    const q = document.createElement("input");
+    q.type = "search"; q.className = "ac-syn-q"; q.value = SYN.q; q.placeholder = T("syn.search", "Rechercher une tranche, un bus, un flux…");
+    q.setAttribute("aria-label", T("syn.search", "Rechercher une tranche, un bus, un flux…"));
+    let qt = null;
+    q.addEventListener("input", () => { clearTimeout(qt); qt = setTimeout(() => { SYN.q = q.value; draw(); }, 120); });
+    fb.appendChild(q);
+    const chip = (label, on, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-syn-chip";
+      b.textContent = label; b.setAttribute("aria-pressed", on ? "true" : "false");
+      b.addEventListener("click", () => { fn(); b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") === "true" ? "false" : "true"); draw(); });
+      fb.appendChild(b); return b; };
+    const flt = (k, label) => chip(label, SYN.f.has(k), () => { if (SYN.f.has(k)) SYN.f.delete(k); else SYN.f.add(k); });
+    flt("orphan", T("syn.f_orphan", "Non routées"));
+    flt("muted", T("syn.f_muted", "Coupées"));
+    flt("signal", T("syn.f_signal", "Avec signal"));
+    div("ac-syn-sep", fb);
+    const present = new Set((DOC.buses || []).map((b) => b.kind));
+    SYN_KINDS.filter(([k]) => present.has(k)).forEach(([k, key, def]) => chip(T(key, def), !SYN.hide.has(k), () => { if (SYN.hide.has(k)) SYN.hide.delete(k); else SYN.hide.add(k); }));
+    const cnt = div("ac-syn-count", fb);
+    div("ac-top-sp", fb);
+    const zm = div("ac-syn-zoom", fb);
+    const zb = (txt, aria, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-ib"; b.textContent = txt;
+      b.setAttribute("aria-label", aria); b.title = aria; b.addEventListener("click", fn); zm.appendChild(b); return b; };
+    zb("−", T("syn.zoom_out", "Dézoomer"), () => synSetZoom(SYN.zoom - 0.1));
+    const zl = zb("100 %", T("syn.zoom_reset", "Taille réelle"), () => synSetZoom(1));
+    zl.classList.add("ac-syn-zl");
+    zb("+", T("syn.zoom_in", "Zoomer"), () => synSetZoom(SYN.zoom + 0.1));
+    zb("⤢", T("syn.zoom_fit", "Ajuster à l'écran"), () => { if (SYN.fit) synSetZoom(SYN.fit()); });
+    const host = div("ac-syn-host", wrap);
+    const draw = () => {
+    host.innerHTML = "";
     synFit(!!(selNode && !(DOC.strips || []).some((x) => x.id === SYN.sel)));
-    const E = synEdges(), shown = synKeep(E);
+    const E = synEdges(), F = synFilter(E), shown = synKeep(E).filter((e) => F.keep.has(e.from) && F.keep.has(e.to));
     const touched = new Set(); shown.forEach((e) => { touched.add(e.from); touched.add(e.to); });
     if (SYN.sel) touched.add(SYN.sel);
-    const vis = (id) => !SYN.only || !SYN.sel || touched.has(id);
+    const vis = (id) => (!SYN.only || !SYN.sel || touched.has(id)) && F.keep.has(id);
     const strips = (DOC.strips || []).filter((x) => vis(x.id));
     const mid = (DOC.buses || []).filter((b) => ["group", "aux", "mixminus"].indexOf(b.kind) >= 0 && vis(b.id));
     const right = (DOC.buses || []).filter((b) => ["master", "matrix"].indexOf(b.kind) >= 0 && vis(b.id));
@@ -1627,10 +1697,21 @@
     strips.forEach((x, i) => { pos[x.id] = { x: SYN_X[0], y: SYN_PAD + i * SYN_ROW }; });
     mid.forEach((x, i) => { pos[x.id] = { x: SYN_X[1], y: SYN_PAD + i * SYN_ROW }; });
     right.forEach((x, i) => { pos[x.id] = { x: SYN_X[2], y: SYN_PAD + i * SYN_ROW }; });
-    const body = div("ac-syn-body", wrap);
+    const body = div("ac-syn-body", host);
     const sc = div("ac-syn-scroll", body);
-    const cv = div("ac-syn-canvas", sc);
-    cv.style.width = (SYN_X[2] + SYN_W + 20) + "px"; cv.style.height = (H + 10) + "px";
+    const sizer = div("ac-syn-sizer", sc);
+    const cv = div("ac-syn-canvas", sizer);
+    const CW = SYN_X[2] + SYN_W + 20, CH = H + 10;
+    cv.style.width = CW + "px"; cv.style.height = CH + "px";
+    // zoom : le canevas est mis à l'échelle, son conteneur garde les dimensions zoomées (le défilement suit)
+    SYN.apply = () => { const z = SYN.zoom; cv.style.transform = "scale(" + z + ")"; sizer.style.width = Math.ceil(CW * z) + "px"; sizer.style.height = Math.ceil(CH * z) + "px";
+      zl.textContent = Math.round(z * 100) + " %"; };
+    SYN.fit = () => Math.min(1, Math.max(0.3, Math.min((sc.clientWidth - 20) / CW, (sc.clientHeight - 20) / CH)));
+    SYN.apply();
+    synPinch(sc);
+    const SHOWN_KINDS = ["group", "aux", "mixminus", "master", "matrix"];        // les bus que le synoptique dessine
+    const ns = strips.length, nb2 = mid.length + right.length, NS0 = (DOC.strips || []).length, NB0 = (DOC.buses || []).filter((x) => SHOWN_KINDS.indexOf(x.kind) >= 0).length;
+    cnt.textContent = fmt(T("syn.count", "{s} / {S} tranches · {b} / {B} bus"), { s: ns, S: NS0, b: nb2, B: NB0 });
     ["syn.c_strips", "syn.c_mid", "syn.c_right"].forEach((k, i) => { const h = div("ac-syn-ch", cv, esc(T(k, ["TRANCHES", "GROUPES · AUX · N-1", "MASTERS · MATRICES"][i])));
       h.style.left = SYN_X[i] + "px"; });
     // cables
@@ -1665,6 +1746,7 @@
       const p = pos[o.id]; if (!p) return;
       const n = document.createElement("div");
       n.className = "ac-syn-node" + (isStrip ? "" : " " + KIND_CLS[o.kind]) + (SYN.sel === o.id ? " sel" : "") + (SYN.sel && !touched.has(o.id) ? " dim" : "")
+        + (F.hits && F.hits.has(o.id) ? " hit" : "")
         + (armed && armed.has(o.id) ? " target" : "") + (SYN.arm === o.id ? " armed" : "");
       n.style.left = p.x + "px"; n.style.top = p.y + "px"; n.style.width = SYN_W + "px"; n.dataset.id = o.id;
       const b = document.createElement("button"); b.type = "button"; b.className = "ac-syn-main";
@@ -1686,6 +1768,21 @@
     strips.forEach((x) => node(x, true)); mid.forEach((x) => node(x, false)); right.forEach((x) => node(x, false));
     if (SYN.arm) div("ac-syn-arm", bar, esc(T("syn.arm", "Touchez la destination (ou la même pastille pour annuler)")));
     if (selNode && !(DOC.strips || []).some((x) => x.id === SYN.sel)) synPanel(div("ac-syn-side", body), selNode, E);
+    if (!strips.length && !mid.length && !right.length) div("ac-empty", host, esc(T("syn.none", "Rien ne correspond à la recherche ou aux filtres.")));
+    };
+    draw();
+  }
+  // Pincement à deux doigts sur le synoptique : zoom autour du geste (iPad = référence). Un doigt fait défiler.
+  function synPinch(sc) {
+    const pts = new Map(); let d0 = 0, z0 = 1;
+    sc.style.touchAction = "pan-x pan-y";
+    const dist = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+    sc.addEventListener("pointerdown", (e) => { if (e.pointerType !== "touch") return; pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 2) { d0 = dist(); z0 = SYN.zoom; } });
+    sc.addEventListener("pointermove", (e) => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 2 && d0 > 20) { e.preventDefault(); synSetZoom(z0 * dist() / d0, true); } });
+    const up = (e) => { if (!pts.delete(e.pointerId)) return; if (pts.size < 2 && d0) { d0 = 0; synSetZoom(SYN.zoom); } };
+    sc.addEventListener("pointerup", up); sc.addEventListener("pointercancel", up);
   }
   // pointer drag from a port: finger and mouse alike (no HTML5 drag: iPad)
   function synDrag(port, from, p, ghost, cv) {
@@ -1696,7 +1793,7 @@
     });
     port.addEventListener("pointermove", (ev) => {
       if (!drag || ev.pointerId !== drag.id) return;
-      const r = cv.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+      const r = cv.getBoundingClientRect(), x = (ev.clientX - r.left) / SYN.zoom, y = (ev.clientY - r.top) / SYN.zoom;   // canevas zoomé
       drag.moved = true;
       const x1 = p.x + SYN_W, y1 = p.y + 22, m = (x1 + x) / 2;
       ghost.setAttribute("d", "M" + x1 + " " + y1 + " C" + m + " " + y1 + " " + m + " " + y + " " + x + " " + y); ghost.style.display = "";
