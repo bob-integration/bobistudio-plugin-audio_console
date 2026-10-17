@@ -20,13 +20,14 @@
 #define M_PI 3.14159265358979323846
 #endif
 #define DSP_FS 48000.0
-#define DSP_ABI 7   /* 2 : + dsp_plan_run ; 3 : + accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ;
+#define DSP_ABI 8   /* 2 : + dsp_plan_run ; 3 : + accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ;
                        4 : + dsp_xfade (bypass de module), mesures par canal, PFL/écoute, ordre (talkback) ;
                        5 : + dsp_mono_xfade (contrôle MONO du moniteur d'écoute) ;
                        6 : + détecteurs séparés dsp_comp_det / dsp_gate_det, dsp_absmax2, dsp_mulg, dsp_ms_decode
                            (lien stéréo des dynamiques, key / sidechain, mode d'entrée M/S — 0.4.42) ;
                        7 : + fil audio en C dans la même bibliothèque (audio_rt_*, mxl_rt_*, talk_jitter_*, rt_*),
-                           R128 sans verrou (boîte aux lettres dsp_r128_post / dsp_r128_acked, lecture seqlock) — 0.4.55 */
+                           R128 sans verrou (boîte aux lettres dsp_r128_post / dsp_r128_acked, lecture seqlock) — 0.4.55 ;
+                       8 : + dsp_duck_det (ducker : profondeur fixe pilotée par un key — 0.4.70) */
 #define LOG2_10_OVER_20 0.16609640474436813 /* 10^(x/20) = 2^(x * ce facteur) */
 #define DB_PER_LOG2 6.020599913279624       /* 20*log10(v) = 6.0206 * log2(v) */
 
@@ -247,6 +248,37 @@ void dsp_gate_det(const float *key, float *gout, int n, const double *p, double 
     }
     st[0] = flush_tiny(env);
     st[1] = g;
+    st[2] = hold;
+    st[3] = gmin;
+}
+
+/* Ducker (0.4.70) : l'INVERSE d'un gate. Quand le KEY dépasse le seuil (ou pendant le maintien qui suit), le gain
+ * descend vers −profondeur ; sinon il remonte vers 0 dB. Ce n'est pas un compresseur : l'atténuation est FIXE, elle
+ * ne dépend pas de l'excès du key sur le seuil. Le gain est lissé dans le domaine dB : `attaque` pour descendre
+ * (le key arrive), `relâche` pour remonter (le key s'est tu et le maintien est écoulé).
+ * p = {seuil_dB, profondeur_dB (> 0), attaque_ms, maintien_ms, relâche_ms, relâche_détecteur_ms}
+ * st = {enveloppe, gain_dB (<= 0), compteur_de_maintien, atténuation_min_du_bloc_dB}
+ * Init : tout à 0 (pas d'atténuation au départ — un ducker ne doit pas couper la musique en démarrant). */
+void dsp_duck_det(const float *key, float *gout, int n, const double *p, double *st) {
+    const float thr = (float)p[0];
+    const double depth = p[1], ca = tau_coef(p[2]), cr = tau_coef(p[4]), cd = tau_coef(p[5]);
+    const double hold_n = p[3] * 1e-3 * DSP_FS;
+    double env = st[0], g = st[1], hold = st[2], gmin = 0.0;
+    for (int i = 0; i < n; i++) {
+        double ax = fabs((double)key[i]);
+        env = (ax > env) ? ax : env * cd;
+        float lvl = lin_to_db((float)env);
+        double target;
+        if (lvl > thr) { hold = hold_n; target = -depth; }
+        else if (hold > 0.0) { hold -= 1.0; target = -depth; }
+        else target = 0.0;
+        double c = (target < g) ? ca : cr;
+        g = c * g + (1.0 - c) * target;
+        if (g < gmin) gmin = g;
+        gout[i] = db_to_lin((float)g);
+    }
+    st[0] = flush_tiny(env);
+    st[1] = flush_tiny(g);             /* remonte vers 0 : la queue de l'exponentielle serait dénormale */
     st[2] = hold;
     st[3] = gmin;
 }

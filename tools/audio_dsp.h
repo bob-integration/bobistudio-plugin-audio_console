@@ -22,6 +22,7 @@ void dsp_comp(const float *in, float *out, int n, const double *p, double *st);
 void dsp_gate(const float *in, float *out, int n, const double *p, double *st);
 void dsp_comp_det(const float *key, float *g, int n, const double *p, double *st);
 void dsp_gate_det(const float *key, float *gout, int n, const double *p, double *st);
+void dsp_duck_det(const float *key, float *gout, int n, const double *p, double *st);
 void dsp_absmax2(const float *a, const float *b, float *out, int n);
 void dsp_mulg(float *x, const float *g, int n);
 void dsp_ms_decode(float *l, float *r, int n, float k);

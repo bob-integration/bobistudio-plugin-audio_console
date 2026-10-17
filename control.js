@@ -108,6 +108,13 @@
       { k: "release_ms", min: 5, max: 2000, step: 1, unit: "ms", def: 150 },
       { k: "key_hpf", min: 0, max: 1000, step: 1, unit: "Hz", def: 0 },
       { k: "link", type: "bool", def: true, structural: true, stereo: true }] },
+    duck: { params: [        // ducker (0.4.70) : key OBLIGATOIRE (jamais « propre »), lié par construction — pas de `link`
+      { k: "threshold", min: -60, max: 0, step: 0.5, unit: "dB", def: -30 },
+      { k: "range_db", min: 1, max: 40, step: 0.5, unit: "dB", def: 15 },
+      { k: "attack_ms", min: 0.1, max: 500, step: 0.1, unit: "ms", def: 10 },
+      { k: "hold_ms", min: 0, max: 5000, step: 10, unit: "ms", def: 300 },
+      { k: "release_ms", min: 10, max: 5000, step: 10, unit: "ms", def: 500 },
+      { k: "key_hpf", min: 0, max: 1000, step: 1, unit: "Hz", def: 0 }] },
     limiter: { params: [
       { k: "ceiling_db", min: -24, max: 0, step: 0.1, unit: "dB", def: -1 },
       { k: "lookahead_ms", min: 0, max: 20, step: 0.1, unit: "ms", def: 1, structural: true },
@@ -118,7 +125,7 @@
   };
   const MOD_ORDER = ["filter", "eq4", "comp", "gate", "limiter", "delay", "gain"];
   const MOD_LABEL = (t) => T("mod." + t, ({ filter: "Filtre", eq4: "EQ 4 bandes", comp: "Compresseur",
-    gate: "Gate", limiter: "Limiteur", delay: "Retard", gain: "Gain / polarité", plugin: "Plugin" })[t] || t);
+    gate: "Gate", duck: "Ducker", limiter: "Limiteur", delay: "Retard", gain: "Gain / polarité", plugin: "Plugin" })[t] || t);
   const FIXED_LABEL = (k) => ({ trim: T("el.trim", "Trim"), mute: T("el.mute", "Mute"),
     fader: T("el.fader", "Fader"), pan: T("el.pan", "Pan"), insert: T("el.insert", "Insert") })[k] || k;
   const SP_TRIM = { k: "gain_db", min: -24, max: 24, step: 0.1, unit: "dB", def: 0 };
@@ -459,6 +466,7 @@
         return fmt(T("sum.bands", "{n} bande(s) actives"), { n }); }
       case "comp": return num(p.ratio, { precision: 1 }) + ":1 · " + num(p.threshold, { unit: "dB", precision: 0 });
       case "gate": return num(p.threshold, { unit: "dB", precision: 0 });
+      case "duck": return "−" + num(p.range_db, { unit: "dB", precision: 0 }) + " · " + num(p.threshold, { unit: "dB", precision: 0 });
       case "limiter": return num(p.ceiling_db, { unit: "dBTP", precision: 1 });
       case "delay": return num(p.ms, { unit: "ms", precision: 1 });
       case "gain": return num(p.gain_db, { unit: "dB", precision: 1 }) + (p.invert ? " ⌀" : "");
@@ -977,10 +985,10 @@
         row.appendChild(b);
         const sumEl = b.querySelector(".ac-mod-sum");
         TEXTS.push(() => { const cur = getAt(DOC, base + ".chain." + e.id); if (cur) sumEl.textContent = summary(cur); });
-        if (e.type === "comp" || e.type === "gate") {
+        if (e.type === "comp" || e.type === "gate" || e.type === "duck") {
           const g = mk("grmeter", div("ac-mod-gr", row), { orientation: "horizontal", max: 20, readout: false, ticks: [0, 6, 12, 20],
             label: T("gr", "Réduction") });
-          METERS.push({ inst: g, kind: it.t, id: o.id, field: e.type === "gate" ? "gate_db" : "gr_db", gr: true, mod: e.id });
+          METERS.push({ inst: g, kind: it.t, id: o.id, field: e.type === "comp" ? "gr_db" : e.type + "_db", gr: true, mod: e.id });
         }
       } else {
         const row = div("ac-fixed ac-fixed--" + e.kind, chain);
@@ -2167,7 +2175,7 @@
     const o = it.o, k = m.key || { kind: "self" };
     const cur = k.kind === "signal" ? "s:" + k.src : k.kind === "flow" ? "flow" : "self";
     const row = div("ac-frow", host);
-    const sel = mk("select", div("", row), { label: T("key.label", "Key"), value: cur, options: [{ value: "self", label: T("key.self", "Propre") }]
+    const sel = mk("select", div("", row), { label: T("key.label", "Key"), value: cur, options: (m.type === "duck" ? [] : [{ value: "self", label: T("key.self", "Propre") }])
       .concat(keyTargets(o)).concat([{ value: "flow", label: T("key.flow", "Prise (grille de patch)") }]) });
     if (!canBuild()) sel.setDisabled(true);
     sel.on("change", (v) => { if (!v || v === cur) return;
@@ -2185,8 +2193,10 @@
       label: x.label || x.id, fn: () => build(T("ducker.title", "Ducker") + " " + (o.short || o.label || o.id) + " ← " + (x.short || x.label || x.id), (nd) => {
         const n = nd.strips.find((q) => q.id === o.id); if (!n) return false;
         const c = n.chain = n.chain || [], fi = c.findIndex((e) => e.kind === "mute" || e.kind === "fader");
-        c.splice(fi >= 0 ? fi : c.length, 0, { id: rid("m"), kind: "module", type: "comp", key: { kind: "signal", src: x.id },
-          params: { threshold: -40, ratio: 4, knee_db: 6, attack_ms: 5, release_ms: 500, makeup_db: 0, key_hpf: 120, link: true } });
+        const params = {};             // vrai ducker (0.4.70) : profondeur fixe ; coupe-bas du key à 120 Hz (la voix)
+        MODS.duck.params.forEach((sp) => { params[sp.k] = sp.def; });
+        params.key_hpf = 120;
+        c.splice(fi >= 0 ? fi : c.length, 0, { id: rid("m"), kind: "module", type: "duck", key: { kind: "signal", src: x.id }, params });
       }) })));
   }
 
@@ -2595,8 +2605,8 @@
 
   // ─── One row's cell for one strip / bus ──────────────────────────────────────────────────────
   const modOf = (o, type) => (o.chain || []).find((e) => e.kind === "module" && e.type === type);
-  const GR_FIELD = { comp: "comp_db", gate: "gate_db", limiter: "lim_db" };
-  const CHIP = { eq4: "EQ", comp: "COMP", gate: "GATE", limiter: "LIM", filter: "HPF", plugin: "PLUG" };
+  const GR_FIELD = { comp: "comp_db", gate: "gate_db", duck: "duck_db", limiter: "lim_db" };
+  const CHIP = { eq4: "EQ", comp: "COMP", gate: "GATE", duck: "DUCK", limiter: "LIM", filter: "HPF", plugin: "PLUG" };
   // Puce d'un module. DANS UNE TRANCHE (`fromStrip`) en mode popup : un toucher ouvre l'outil dans un popup (l'état
   // marche / arrêt se règle dedans). Dans un panneau (fiche, popup) : l'interrupteur marche / arrêt du module.
   function chipOf(host, it, base, m, section, fromStrip) {
@@ -2907,6 +2917,7 @@
       return x - red + (p.makeup_db || 0);
     }
     if (type === "gate") return x > p.threshold ? x : x - (p.range_db || 0);
+    if (type === "duck") return x > p.threshold ? x - (p.range_db || 0) : x;   // axe horizontal = niveau du KEY, pas de l'entrée
     if (type === "limiter") return Math.min(x, p.ceiling_db);
     return x;
   }
@@ -2919,7 +2930,7 @@
     return '<svg viewBox="0 0 ' + S + " " + S + '" class="ac-dyn-svg" aria-hidden="true">' + g
       + '<line class="ac-g-diag" x1="0" y1="' + S + '" x2="' + S + '" y2="0"/><line class="ac-g-thr" x1="' + dx(thr) + '" y1="0" x2="' + dx(thr) + '" y2="' + S + '"/>'
       + '<path class="ac-eq-line" d="M' + pts.join(" L") + '"/>'
-      + '<text class="ac-g-txt" x="3" y="10">' + esc(T("fiche.out", "sortie")) + '</text><text class="ac-g-txt" x="' + (S - 3) + '" y="' + (S - 4) + '" text-anchor="end">' + esc(T("fiche.in", "entrée")) + "</text></svg>";
+      + '<text class="ac-g-txt" x="3" y="10">' + esc(T("fiche.out", "sortie")) + '</text><text class="ac-g-txt" x="' + (S - 3) + '" y="' + (S - 4) + '" text-anchor="end">' + esc(type === "duck" ? T("fiche.key_in", "key") : T("fiche.in", "entrée")) + "</text></svg>";
   }
 
   // ─── Strip panel (« fiche ») : the side panel of the Console view ────────────────────────────
@@ -3000,7 +3011,7 @@
     plugs.forEach((m) => fichePlugin(section("plug", pluginName((m.params || {}).uri)), it, base, m));
     if (it.t === "strip" && canBuild() && (DOC.strips || []).length > 1) {
       const ds = section("dyn", T("ducker.title", "Ducker"));
-      div("ac-out-sub", ds, esc(T("ducker.hint", "Baisser cette tranche quand une autre parle (compresseur dont le key est l'autre tranche).")));
+      div("ac-out-sub", ds, esc(T("ducker.hint", "Baisser cette tranche d'une profondeur fixe quand une autre parle (le key est l'autre tranche).")));
       plusBtn(div("ac-frow", ds), T("ducker.add", "Ducker…"), "", (ev, b) => duckerMenu(b, it));
     }
     if (hasAsg && o.kind !== "matrix") assignControls(section("assign", T("fiche.assign", "Affectations")), it);
@@ -3238,7 +3249,7 @@
     const draw = () => { const cur = getAt(DOC, path); if (cur) cv.innerHTML = dynSvg(m.type, cur.params || {}, 150); };
     draw(); SYNC.push(draw);
     const side = div("ac-dyn-side", row);
-    div("ac-fsec-k", side, esc(m.type === "gate" ? T("fiche.atten", "Atténuation") : T("fiche.gr", "Réduction de gain")));
+    div("ac-fsec-k", side, esc(m.type === "gate" || m.type === "duck" ? T("fiche.atten", "Atténuation") : T("fiche.gr", "Réduction de gain")));
     const g = mk("grmeter", div("", side), { orientation: "horizontal", max: 20, readout: true, ticks: [0, 6, 12, 20], label: "" });
     METERS.push({ inst: g, kind: it.t, id: o.id, field: GR_FIELD[m.type], gr: true, mod: m.id });
     const hist = div("ac-dyn-hist", side), field = GR_FIELD[m.type];
@@ -3248,7 +3259,7 @@
       const pts = a.map((v, i) => (i * 200 / (HIST_N - 1)).toFixed(1) + " " + (Math.min(20, v) * 2.5).toFixed(1));
       hist.innerHTML = '<svg viewBox="0 0 200 50" preserveAspectRatio="none" aria-hidden="true"><path class="ac-gr-hist" d="M0 0 L' + pts.join(" L") + " L" + ((n - 1) * 200 / (HIST_N - 1)).toFixed(1) + ' 0 Z"/></svg>';
     });
-    if (m.type === "comp" || m.type === "gate") keySelector(s, it, m);
+    if (m.type === "comp" || m.type === "gate" || m.type === "duck") keySelector(s, it, m);
     const r = div("ac-frow ac-frow--wrap", s);
     (MODS[m.type].params || []).forEach((sp) => {
       if (sp.stereo && (o.width || 1) !== 2) return;   // stereo link: only on a stereo strip / bus

@@ -30,7 +30,7 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
                   (après fader et pan), "pre" = avant le premier mute/fader (comme le PFL : on voit le niveau d'une
                   tranche coupée). Le général se change À CHAUD (le moteur mesure aux deux points, cf. engine.py)
   mixminus_out  : {bus, chain[], compensation, talk}   (chaîne APRÈS la soustraction ; talk = ORDRE, momentané)
-  key (élément comp / gate, 0.4.43, structure) : {kind: "self"} | {kind: "signal", src: <tranche | groupe | master | aux |
+  key (élément comp / gate / duck, 0.4.43, structure ; OBLIGATOIRE et jamais self sur un duck, 0.4.70) : {kind: "self"} | {kind: "signal", src: <tranche | groupe | master | aux |
              matrice>} (pris en FIN de chaîne de la source ; un bloc de retard si la source est calculée après) |
              {kind: "flow", src: <prise>, flow, channels[1|2]} (patché dans la grille) ; params.key_hpf : coupe-bas du key
   input_mode : tranche stéréo, après la bascule A/B (0.4.42, structure) : normal | swap (G↔D) | left (G sur les deux) |
@@ -126,7 +126,10 @@ VCA_MEMBER_KINDS = ("group", "aux")
 # Mode d'entrée d'une tranche STÉRÉO (0.4.42), appliqué juste après la bascule A/B : structure.
 INPUT_MODES = ("normal", "swap", "left", "right", "mono", "ms")
 # Key / sidechain (0.4.43) : ce qu'écoute le détecteur d'un compresseur / gate (`key` de l'élément de chaîne).
-KEY_MODULES = ("comp", "gate")
+KEY_MODULES = ("comp", "gate", "duck")
+# Ducker (0.4.70) : écouter son propre signal n'a pas de sens (il se baisserait lui-même) — le key est OBLIGATOIRE et
+# n'est jamais « self ». Pas de défaut implicite : l'interface choisit la source au moment de l'ajout.
+KEY_REQUIRED = ("duck",)
 KEY_KINDS = ("self", "signal", "flow")
 KEY_SIGNAL_KINDS = ("group", "master", "aux", "matrix")      # bus utilisables comme key (+ toute tranche)
 VCA_MAX_DEPTH = 3
@@ -535,7 +538,7 @@ def validate(doc, library):
     bad_output, output_channels, patch_channel, patch_duplicate, patch_source_unknown, expose_not_allowed,
     bad_input_port, input_src_unknown, assign_shape, mixminus_follow_kind, send_mirror_unknown,
     bad_vca, vca_unknown, vca_member_kind, vca_member_no_fader, vca_cycle, vca_too_deep, bad_input_mode,
-    bad_key, key_src_unknown, bad_automix_group, automix_unknown, automix_member_kind, automix_member_no_fader
+    bad_key, key_src_unknown, key_required, bad_automix_group, automix_unknown, automix_member_kind, automix_member_no_fader
     bad_afv, afv_not_allowed, afv_no_fader, bad_afv_source, afv_source_duplicate
     (poids `automix_weight` : bad_param_type / param_out_of_range).
     (entrée B : mêmes codes que l'entrée A, chemin `.input_b` ; input_active : bad_enum)
@@ -850,11 +853,17 @@ def validate(doc, library):
     for coll, items in (("strips", strips), ("buses", buses)):
         for n, o in enumerate(items):
             for k, e in enumerate(o.get("chain") or []):
+                if isinstance(e, dict) and e.get("kind") == "module" and e.get("type") in KEY_REQUIRED:
+                    kq = e.get("key")
+                    if not isinstance(kq, dict) or kq.get("kind", "self") == "self":
+                        _err(errs, "key_required", "%s.%d.chain.%d.key" % (coll, n, k),
+                             "un ducker écoute une AUTRE source : tranche, bus ou prise (key signal | flow, jamais self)")
+                        continue
                 if not (isinstance(e, dict) and e.get("kind") == "module" and "key" in e):
                     continue
                 kp, key = "%s.%d.chain.%d.key" % (coll, n, k), e.get("key")
                 if e.get("type") not in KEY_MODULES or not isinstance(key, dict) or key.get("kind") not in KEY_KINDS:
-                    _err(errs, "bad_key", kp, "key : self | signal | flow, sur un compresseur ou un gate")
+                    _err(errs, "bad_key", kp, "key : self | signal | flow, sur un compresseur, un gate ou un ducker")
                 elif key["kind"] == "signal" and (key.get("src") not in sig_ok or key.get("src") == o.get("id")):
                     _err(errs, "key_src_unknown", kp + ".src", "signal %r inconnu (tranche, groupe, master, aux, matrice)", key.get("src"))
                 elif key["kind"] == "flow":
@@ -1183,7 +1192,7 @@ def canonicalize(doc, library):
     for o in d["strips"] + d["buses"]:                     # key / sidechain lu sur une prise (grille de patch)
         for e in o.get("chain") or []:
             if isinstance(e, dict) and e.get("kind") == "module" and e.get("type") in KEY_MODULES:
-                k = e.setdefault("key", {"kind": "self"})
+                k = e.get("key") if e.get("type") in KEY_REQUIRED else e.setdefault("key", {"kind": "self"})
                 if isinstance(k, dict) and k.get("kind") == "flow":
                     k.setdefault("src", ""); k.setdefault("flow", ""); k.setdefault("channels", [0])
                     flow_ins.append(k)

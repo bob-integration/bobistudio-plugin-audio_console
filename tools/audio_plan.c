@@ -22,7 +22,7 @@
 #include "audio_dsp.h"
 #include "plugin_shm.h"
 
-#define PLAN_ABI 11   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
+#define PLAN_ABI 12   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
                         3 : slots de mesure à 13 doubles (par canal), OP_BP_SAVE/OP_BP_MIX (bypass),
                             OP_MIXF (ordre vers une sortie N-1), canal et drapeau bypass dans OP_COMP/GATE/LIMITER ;
                         4 : OP_MONO (moniteur d'écoute) ;
@@ -34,7 +34,9 @@
                         10 : sonie R128 accumulée par le plan, OP_R128 + dsp_r128_* (état en mémoire partagée, 0.4.53) ;
                         11 : préambule du bloc dans le plan — OP_FADE (fondus comptés en blocs), OP_AFV_STEP / OP_AFV_APPLY
                             (position AFV et gain du fader), OP_INS_GATE (porte de retour d'un insert), OP_DEADLINE
-                            (échéance commune des plugins), dsp_plan_exec ; 0.4.54 */
+                            (échéance commune des plugins), dsp_plan_exec ; 0.4.54 ;
+                        12 : OP_DYN_DET i1 = 2 : ducker (dsp_duck_det, réduction dans les cases du gate du slot du module) ;
+                            0.4.70 */
 /* Slot de mesure (double[16]) : 0 crête, 1 Σ², 2 n, 3 GR compresseur max, 4 gate max,
  * 5..6 crête par canal, 7..8 Σ² par canal, 9..10 GR compresseur par canal, 11..12 gate par canal,
  * 13 GR limiteur max, 14..15 GR limiteur par canal. */
@@ -580,7 +582,7 @@ static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr
         case OP_ABSMAX2:                       /* p0 a, p1 b, p2 sortie (1 rangée) */
             dsp_absmax2(PF(0), PF(1), PF(2), B);
             break;
-        case OP_DYN_DET: {                     /* i1 0 = comp | 1 = gate, i2 nb canaux à créditer, i3 1er canal ; p0 commande, p1 params,
+        case OP_DYN_DET: {                     /* i1 0 = comp | 1 = gate | 2 = ducker, i2 nb canaux à créditer, i3 1er canal ; p0 commande, p1 params,
                                                   p2 état, p3 slot (0 = aucun), p4 poids bypass (0 = aucun), p5 gain (1 rangée) */
             double *st = PD(2), *slot = PD(3), *wet = PD(4);
             int live = !(wet && wet[1] == 0.0);
@@ -591,7 +593,8 @@ static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr
                     for (int c = o->i[3]; c < o->i[3] + o->i[2]; c++) if (st[2] > slot[9 + c]) slot[9 + c] = st[2];
                 }
             } else {
-                dsp_gate_det(PF(0), PF(5), B, PD(1), st);
+                if (o->i[1] == 2) dsp_duck_det(PF(0), PF(5), B, PD(1), st);
+                else dsp_gate_det(PF(0), PF(5), B, PD(1), st);
                 if (slot && live) {
                     if (-st[3] > slot[4]) slot[4] = -st[3];
                     for (int c = o->i[3]; c < o->i[3] + o->i[2]; c++) if (-st[3] > slot[11 + c]) slot[11 + c] = -st[3];

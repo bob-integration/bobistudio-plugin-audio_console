@@ -83,12 +83,14 @@ WEB_FLOW = "@web_talkback"                      # flux d'entrée fictif de l'ord
 VOICE_PREFIX = "@voice:"                        # flux fictif de l'identification vocale d'un nœud (runtime : clip en boucle)
 GEN_SEL = {"tone": 0.0, "pink": 1.0, "voice": 2.0}
 MONO_K = float(np.float32(2.0 ** -0.5))         # moniteur MONO : (L+R)·k, loi −3 dB du moteur
-PLAN_ABI = 11                                    # doit égaler dsp_plan_abi_version() du .so
+PLAN_ABI = 12                                   # doit égaler dsp_plan_abi_version() du .so
 SLOT_N = 16        # slot de mesure : 0 crête, 1 Σ², 2 n, 3 GR comp, 4 gate, 5-6 crête/canal, 7-8 Σ²/canal, 9-10 GR comp/canal,
                    # 11-12 gate/canal, 13 GR limiteur, 14-15 GR limiteur/canal (séparé du compresseur depuis l'ABI 6)
 # Réduction de gain : chaque module de dynamique écrit dans SON slot (mêmes indices) ; meters() les replie
 # dans celui de la tranche ou du bus (champs historiques = max) et les publie aussi un par un (0.4.28).
-GR_IDX = {"comp": (3, 9), "gate": (4, 11), "limiter": (13, 14)}   # type -> (total, 1er canal)
+GR_IDX = {"comp": (3, 9), "gate": (4, 11), "limiter": (13, 14),   # type -> (total, 1er canal)
+          "duck": (4, 11)}         # ducker : cases du gate de SON slot ; replié à part (duck_db), jamais dans gate_db
+DYN_KIND = {"comp": 0, "gate": 1, "duck": 2}     # OP_DYN_DET i1 (PLAN_ABI 12 pour le ducker)
 OP_DTYPE = np.dtype([("i", np.int32, 8), ("d", np.float64, 2), ("p", np.uint64, 6)])   # 96 octets
 (OP_INPUT, OP_GEN_TONE, OP_GEN_PINK, OP_GAIN, OP_PAN, OP_BIQUAD, OP_EQ4, OP_COMP, OP_GATE,
  OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER,
@@ -118,6 +120,7 @@ _SIGS = {
     "comp": (None, [_VP, _VP, _I, _VP, _VP]),
     "comp_det": (None, [_VP, _VP, _I, _VP, _VP]),
     "gate_det": (None, [_VP, _VP, _I, _VP, _VP]),
+    "duck_det": (None, [_VP, _VP, _I, _VP, _VP]),
     "absmax2": (None, [_VP, _VP, _VP, _I]),
     "mulg": (None, [_VP, _VP, _I]),
     "ms_decode": (None, [_VP, _VP, _I, _F]),
@@ -851,6 +854,15 @@ class Plan:
                         bc(cur.p[c], cur.p[c], B, cp, zp[c], 4)
             ops.append(Op("eq4", run, nch, key,
                           lambda: [_row(OP_EQ4, (), (), (cur.p[c], cp, zp[c], _addr(act))) for c in range(nch)]))
+        elif t == "duck":                         # ducker : TOUJOURS sur un key (validé : jamais self), cf. _keyed_dyn
+            prm = np.zeros(6, np.float64)
+            mk = lambda: [dm.duck_state() for _ in range(nch)]
+
+            def refresh():
+                prm[:] = dm.duck_params(p["threshold"], p["range_db"], p["attack_ms"], p["hold_ms"], p["release_ms"])
+            kspec = el.get("key") if isinstance(el.get("key"), dict) else {"kind": "self"}
+            return self._keyed_dyn(t, el, p, kspec, cur=cur, nch=nch, slot=slot, live=live, wet=wet,
+                                   wet_p=wet_p, prm=prm, mk=mk, refresh=refresh, reg=reg)
         elif t in ("comp", "gate"):
             prm = np.zeros(7 if t == "comp" else 6, np.float64)
             if t == "comp":
@@ -1462,10 +1474,10 @@ class Plan:
         return ops
 
     def _keyed_dyn(self, t, el, p, key, cur, nch, slot, live, wet, wet_p, prm, mk, refresh, reg):
-        """Compresseur / gate dont le détecteur écoute un KEY (autre tranche / bus, prise patchée) ou son propre signal
+        """Compresseur / gate / ducker dont le détecteur écoute un KEY (autre tranche / bus, prise patchée) ou son propre signal
         FILTRÉ (coupe-bas `key_hpf`) : détecteurs séparés (OP_DYN_DET) puis gain appliqué (OP_MULG)."""
         eid, F, B, dm, fs = el["id"], self.F, self.B, self.dsp_mod, self.fs
-        kind = 0 if t == "comp" else 1
+        kind = DYN_KIND[t]
         refresh()
         ops, groups = [], []                      # [(lignes de commande, premier canal ciblé, nb canaux ciblés)]
         if key.get("kind") == "signal":
@@ -1509,7 +1521,7 @@ class Plan:
                 mul(cur.p[c0], gb.p[0], B) if cn == 1 else [mul(cur.p[c0 + c], gb.p[0], B) for c in range(cn)]
                 if slot is not None and live():
                     v = st[2] if t == "comp" else -st[3]
-                    i0, ic = (3, 9) if t == "comp" else (4, 11)
+                    i0, ic = GR_IDX[t]
                     slot[i0] = max(slot[i0], v)
                     for c in range(c0, c0 + cn):
                         slot[ic + c] = max(slot[ic + c], v)
@@ -2262,11 +2274,16 @@ class Plan:
                 rm = [_dbfs(math.sqrt(lv[7 + c] / n) if n else 0.0) for c in range(lnch)]
                 chs = range(nch)                          # réduction de gain : toujours le slot de la tranche
                 mods = {}
+                duck = None                               # ducker : son propre champ (le gate_db reste celui des gates)
                 for mid, mt, ms0 in self._mod_slots.get(id(sl0), ()):
                     ms = V(ms0)
                     i0, ic = GR_IDX[mt]
-                    for i in (i0, ic, ic + 1):
-                        sl[i] = max(sl[i], ms[i])
+                    if mt == "duck":
+                        d0 = duck or [0.0, [0.0 for _ in chs]]
+                        duck = [max(d0[0], float(ms[i0])), [max(d0[1][c], float(ms[ic + c])) for c in chs]]
+                    else:
+                        for i in (i0, ic, ic + 1):
+                            sl[i] = max(sl[i], ms[i])
                     mods[mid] = {"type": mt, "gr_db": float(ms[i0]), "gr_db_ch": [float(ms[ic + c]) for c in chs]}
                     if reset:
                         ms[:] = 0.0
@@ -2278,6 +2295,8 @@ class Plan:
                      "gate_db": sl[4], "gate_db_ch": [float(sl[11 + c]) for c in chs]}
                 if mods:
                     m["modules"] = mods                   # réduction PAR module (id d'élément de chaîne)
+                if duck is not None:
+                    m["duck_db"], m["duck_db_ch"] = duck  # atténuation des duckers de la tranche / du bus (max)
                 if kind == "talkback":
                     out["talkback"] = dict(m, missing_blocks=int(V(self.states["missing:talkback"][1])[0]))
                 elif kind == "strip":

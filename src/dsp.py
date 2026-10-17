@@ -13,7 +13,7 @@ import math
 import numpy as np
 
 FS = 48000
-ABI = 7          # 7 : fil audio en C dans le noyau (audio_rt), R128 sans verrou (boîte aux lettres + seqlock, 0.4.55) ; 6 : détecteurs séparés, absmax2, mulg, ms_decode (0.4.42) ; 3 : accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ; 4 : dsp_xfade (bypass), mesures par canal, PFL, ordre ; 5 : dsp_mono_xfade (moniteur d'écoute)
+ABI = 8          # 8 : dsp_duck_det (ducker, 0.4.70) ; 7 : fil audio en C dans le noyau (audio_rt), R128 sans verrou (boîte aux lettres + seqlock, 0.4.55) ; 6 : détecteurs séparés, absmax2, mulg, ms_decode (0.4.42) ; 3 : accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ; 4 : dsp_xfade (bypass), mesures par canal, PFL, ordre ; 5 : dsp_mono_xfade (moniteur d'écoute)
 _VP = ctypes.c_void_p
 _I = ctypes.c_int
 _F = ctypes.c_float
@@ -156,6 +156,14 @@ class Dsp:
                           _p(_chk(st, np.float64, "st")))
         return out
 
+    def duck_det(self, key, p, st, out=None):
+        """Ducker : gain linéaire par échantillon (float32) commandé par `key`. p = duck_params(...), st = duck_state().
+        Atténuation la plus forte du bloc : -st[3] (dB)."""
+        out = self._out(key, out)
+        self.lib.dsp_duck_det(_p(key), _p(out), _I(key.size), _p(_chk(p, np.float64, "p")),
+                              _p(_chk(st, np.float64, "st")))
+        return out
+
     def limiter(self, x, lookahead, p, st, out=None):
         """Latence = `lookahead` échantillons. p = limiter_params(...), st = limiter_state(L)."""
         out = self._out(x, out)
@@ -242,6 +250,15 @@ def gate_state(range_db=60.0):
     st = np.zeros(4, np.float64)
     st[1] = -range_db          # porte fermée au départ
     return st
+
+
+def duck_params(thr_db, range_db=15.0, attack_ms=10.0, hold_ms=300.0, release_ms=500.0, det_release_ms=20.0):
+    """Ducker : seuil du KEY, profondeur (dB, > 0), attaque (descente), maintien, relâche (remontée)."""
+    return np.array([thr_db, range_db, attack_ms, hold_ms, release_ms, det_release_ms], np.float64)
+
+
+def duck_state():
+    return np.zeros(4, np.float64)       # gain 0 dB au départ : rien n'est baissé tant que le key n'a pas parlé
 
 
 def limiter_params(ceiling_lin=1.0, release_ms=50.0):
