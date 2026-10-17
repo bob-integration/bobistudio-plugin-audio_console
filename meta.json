@@ -1,6 +1,11 @@
 {
-  "version": "0.4.44",
+  "version": "0.4.45",
   "changelog": [
+    {
+      "version": "0.4.45",
+      "date": "2026-10-17",
+      "notes": "AUDIO SUIT LA VIDÉO (AFV) : par tranche / groupe / aux, `afv` = {on, open, fade_ms, closed_db, sources[{mixer, input}]} — l'orchestrateur (app/afv.py) suit le PGM des mélangeurs (et le keyer actif ; option « et en préparation » ; fondu calé sur la transition automatique) et ouvre / ferme les nœuds associés. Couche de gain pliée dans le fader comme les VCA (fader jamais écrit), fondu compté en blocs, aucune opération C. Document : afv.enabled / mode / follow_transition. Interface : carte de tranche / groupe / aux (« Suit la vidéo », sources, fondu, niveau fermé), règles en page Tranches, pastille « AFV · fermée » en vue Console ; macros. Codes : bad_afv, afv_not_allowed, afv_no_fader, bad_afv_source, afv_source_duplicate."
+    },
     {
       "version": "0.4.44",
       "date": "2026-10-17",

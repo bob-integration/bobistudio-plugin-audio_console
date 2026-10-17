@@ -78,6 +78,17 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
              fader ; bus : remplace sa sortie, après sa chaîne (niveau fixe). Fondu de 20 ms ; coupé, rien
              n'est calculé. Le câblage reste en place : on identifie une tranche ou un départ sans rien débrancher.
   strip_meter : "post" | "pre" — point de mesure des tranches dont `meter_after` est null (réglage à chaud)
+  afv      : AUDIO SUIT LA VIDÉO (2026-10-16). Tranche, groupe, aux : {on, open, fade_ms, closed_db, ramp_ms, sources[]}.
+             `sources` = [{mixer, input}] : `mixer` = référence OPAQUE d'un mélangeur vidéo pour l'orchestrateur
+             ("role:<clé d'emplacement>" ou "uuid:<instance_uuid>"), `input` = son entrée 1..64 ; la console ne
+             l'interprète pas (c'est l'orchestrateur, app/afv.py, qui suit le PGM et pousse `open`). Une tranche
+             suit plusieurs sources (ouverte si L'UNE est à l'antenne), une source ouvre plusieurs tranches.
+             `on` : la tranche suit (sinon AFV sans effet) ; `open` (MOMENTANÉ) : ouverte / fermée ; `closed_db` :
+             niveau fermé (−120 = −∞) ; `fade_ms` : durée du fondu ; `ramp_ms` (MOMENTANÉ, 0 = fade_ms) : durée du
+             mouvement EN COURS (l'orchestrateur y met la durée d'un fondu enchaîné vidéo). Le gain se plie dans le
+             fader comme un VCA (fader jamais écrit), compté en blocs (cf. engine.py). Exige un fader.
+             Document : afv = {enabled, mode "pgm"|"pgm_pvw", follow_transition} ; enabled=false rouvre tout
+             (en fondu) ; mode / follow_transition sont lus par l'orchestrateur.
   align_groups : [{id g_*, label}] — GROUPES DE CALAGE (2026-10-15), au moins un ; tranche `align` = id d'un
              groupe ou "free" (Libre). La phase est gardée DANS un groupe, aucun retard n'est ajouté ENTRE
              groupes (cf. latency_plan). Défaut : un groupe « g_main » (libellé "" = « Principal » à l'écran),
@@ -118,6 +129,13 @@ KEY_MODULES = ("comp", "gate")
 KEY_KINDS = ("self", "signal", "flow")
 KEY_SIGNAL_KINDS = ("group", "master", "aux", "matrix")      # bus utilisables comme key (+ toute tranche)
 VCA_MAX_DEPTH = 3
+# AUDIO SUIT LA VIDÉO (AFV, 2026-10-16) : une COUCHE DE GAIN par tranche / groupe / aux, pliée dans le fader comme
+# les VCA (le fader du membre n'est jamais écrit). Cf. `afv_gain` et engine.py (_afv_*).
+AFV_KINDS = ("group", "aux")                               # bus qui peuvent suivre la vidéo (et toutes les tranches)
+AFV_LIVE = ("on", "open", "fade_ms", "closed_db", "ramp_ms")   # réglables à chaud (`sources` = structure)
+AFV_MOMENTARY = ("open", "ramp_ms")                        # pilotés par l'orchestrateur, jamais persistés
+AFV_DOC_FIELDS = ("enabled", "mode", "follow_transition")  # document : interrupteur général + règles du suivi
+AFV_MAX_SOURCES = 32
 FREE = "free"                                              # tranche Libre : un groupe de calage à elle seule
 DEFAULT_ALIGN = "g_main"                                   # id du groupe de calage créé par défaut (déterministe)
 OUT_CHANNELS = 8                                           # tout flux de sortie : 8 canaux (2026-10-15)
@@ -404,6 +422,84 @@ def _check_gen(g, p, library, errs):
     _check_params({k: library["fields"]["gen." + k] for k in GEN_FIELDS}, g, p + ".gen", errs)
 
 
+def _afv_specs(library, names):
+    return {k: library["fields"]["afv." + k] for k in names}
+
+
+def _check_afv(doc, strips, buses, library, errs):
+    """AFV : document (`afv` racine) et nœuds (tranches, groupes, aux). Cf. docstring du module."""
+    if "afv" in doc:
+        a = doc["afv"]
+        if not isinstance(a, dict):
+            _err(errs, "bad_afv", "afv", "objet attendu")
+        else:
+            _check_params(_afv_specs(library, AFV_DOC_FIELDS), a, "afv", errs)
+    for coll, items in (("strips", strips), ("buses", buses)):
+        for n, o in enumerate(items):
+            if "afv" not in o:
+                continue
+            p = "%s.%d.afv" % (coll, n)
+            if coll == "buses" and o.get("kind") not in AFV_KINDS:
+                _err(errs, "afv_not_allowed", p, "%s ne suit pas la vidéo (tranches, groupes et aux)", o.get("kind"))
+                continue
+            a = o["afv"]
+            if not isinstance(a, dict):
+                _err(errs, "bad_afv", p, "objet attendu")
+                continue
+            _check_params(_afv_specs(library, AFV_LIVE), {k: v for k, v in a.items() if k != "sources"}, p, errs)
+            src = a.get("sources", [])
+            if not isinstance(src, list) or len(src) > AFV_MAX_SOURCES:
+                _err(errs, "bad_afv", p + ".sources", "liste de %d sources au plus attendue", AFV_MAX_SOURCES)
+                src = []
+            seen_src = set()
+            for k, x in enumerate(src):
+                xp = "%s.sources.%d" % (p, k)
+                if not (isinstance(x, dict) and set(x) == {"mixer", "input"} and isinstance(x["mixer"], str)
+                        and 0 < len(x["mixer"]) <= 200 and isinstance(x["input"], int) and not isinstance(x["input"], bool)):
+                    _err(errs, "bad_afv_source", xp, "{mixer: référence, input: 1..64} attendu")
+                    continue
+                e0 = len(errs)
+                _check_value(library["fields"]["afv.input"], x["input"], xp + ".input", errs)
+                if len(errs) > e0:
+                    continue
+                key = (x["mixer"], x["input"])
+                if key in seen_src:
+                    _err(errs, "afv_source_duplicate", xp, "source %s · %d en double", x["mixer"], x["input"])
+                seen_src.add(key)
+            if (a.get("on") is True or src) and \
+                    not any(isinstance(e, dict) and e.get("kind") == "fader" for e in o.get("chain") or []):
+                _err(errs, "afv_no_fader", p, "le suivi vidéo agit sur le fader : il en faut un")
+
+
+def afv_gain(node, t):
+    """Facteur linéaire de la couche AFV d'un nœud à la position `t` (0 = fermé, 1 = ouvert) : niveau fermé +
+    (1 − niveau fermé) · t² — courbe en amplitude proche d'un fondu perceptif, exacte aux deux bouts. UNE
+    fonction pour le moteur, l'interface et les tests."""
+    if t >= 1.0:
+        return 1.0
+    a = node.get("afv") or {}
+    cdb = float(a.get("closed_db", -120.0))
+    c = 0.0 if cdb <= -120.0 else 10.0 ** (cdb / 20.0)
+    return c + (1.0 - c) * t * t
+
+
+def afv_target(doc, node):
+    """Position visée (1.0 ouvert / 0.0 fermé) : fermée seulement si l'AFV général est en service, que le nœud
+    suit (`on`) et que l'orchestrateur ne l'a pas ouvert."""
+    a = node.get("afv") or {}
+    if not (doc.get("afv") or {}).get("enabled", True) or not a.get("on") or a.get("open"):
+        return 1.0
+    return 0.0
+
+
+def afv_nodes(doc):
+    """[(collection, nœud)] des tranches / groupes / aux qui portent un objet `afv`."""
+    out = [("strips", s) for s in doc.get("strips", []) if isinstance(s, dict) and isinstance(s.get("afv"), dict)]
+    out += [("buses", b) for b in doc.get("buses", []) if isinstance(b, dict) and b.get("kind") in AFV_KINDS
+            and isinstance(b.get("afv"), dict)]
+    return out
+
+
 def validate(doc, library):
     """Valide un document ; retourne une liste d'erreurs {code, path, message} (vide = valide).
 
@@ -419,6 +515,7 @@ def validate(doc, library):
     bad_input_port, input_src_unknown, assign_shape, mixminus_follow_kind, send_mirror_unknown,
     bad_vca, vca_unknown, vca_member_kind, vca_member_no_fader, vca_cycle, vca_too_deep, bad_input_mode,
     bad_key, key_src_unknown, bad_automix_group, automix_unknown, automix_member_kind, automix_member_no_fader
+    bad_afv, afv_not_allowed, afv_no_fader, bad_afv_source, afv_source_duplicate
     (poids `automix_weight` : bad_param_type / param_out_of_range).
     (entrée B : mêmes codes que l'entrée A, chemin `.input_b` ; input_active : bad_enum)
     La topologie est acyclique par construction (étages fixes) : seules les règles de genre
@@ -763,6 +860,7 @@ def validate(doc, library):
                 _err(errs, "vca_member_no_fader", p, "membre sans fader")
 
     _check_automix(doc, strips, buses, library, errs, seen)
+    _check_afv(doc, strips, buses, library, errs)
 
     for n, z in enumerate(doc.get("zones", [])):
         p = "zones.%d" % n
@@ -1132,6 +1230,7 @@ def canonicalize(doc, library):
                           for x in o.get("patch", []) if isinstance(x, dict)]
             outs.append(o)
         d["outputs"] = outs
+    _canon_afv(d, library)
     _canon_follow(d, taken)
     if not isinstance(d.setdefault("vcas", []), list):
         return d                                   # validate le dira (bad_vca)
@@ -1173,6 +1272,20 @@ def _canon_automix(d, library, taken):
             s.setdefault("automix", None)
             if s["automix"]:
                 s.setdefault("automix_weight", library["fields"]["automix_weight"]["default"])
+def _canon_afv(d, library):
+    """AFV : défauts du document et de chaque tranche / groupe / aux (forme fixe : un objet n'est jamais absent,
+    pour que `on` se pilote à chaud sans édition de structure). Un objet malformé est laissé à validate."""
+    if isinstance(d.setdefault("afv", {}), dict):
+        for k in AFV_DOC_FIELDS:
+            d["afv"].setdefault(k, library["fields"]["afv." + k]["default"])
+    nodes = [s for s in d.get("strips", []) if isinstance(s, dict)]
+    nodes += [b for b in d.get("buses", []) if isinstance(b, dict) and b.get("kind") in AFV_KINDS]
+    for o in nodes:
+        a = o.setdefault("afv", {})
+        if isinstance(a, dict):
+            for k in AFV_LIVE:
+                a.setdefault(k, library["fields"]["afv." + k]["default"])
+            a.setdefault("sources", [])
 
 
 def vca_effect(doc, vid):
@@ -1284,8 +1397,11 @@ def carry_momentary(new, old):
             continue
         if isinstance(s.get("mixminus_out"), dict) and (o.get("mixminus_out") or {}).get("talk") is True:
             s["mixminus_out"]["talk"] = True
+        _carry_afv(s, o)
     for b in new.get("buses", []):
         o = live_b.get(b.get("id"))
+        if o is not None and b.get("kind") in AFV_KINDS:
+            _carry_afv(b, o)
         if b.get("kind") == LISTEN and o is not None and o.get("kind") == LISTEN:
             for f in LISTEN_MOMENTARY:           # dim / cut tenus survivent à une édition de structure
                 if o.get(f) is True:
@@ -1295,11 +1411,24 @@ def carry_momentary(new, old):
     return new
 
 
+def _carry_afv(new_node, old_node):
+    """AFV : ouvert / fermé et durée du mouvement en cours, tels que l'orchestrateur les a posés."""
+    na, oa = new_node.get("afv"), old_node.get("afv")
+    if isinstance(na, dict) and isinstance(oa, dict):
+        for f in AFV_MOMENTARY:
+            if f in oa:
+                na[f] = oa[f]
+
+
 # états MOMENTANÉS : ne se persistent pas (un ORDRE ouvert ne doit pas revenir après un redémarrage)
 def without_momentary(doc):
-    """Copie du document où les sélections PFL (`solo` des bus d'écoute), `mixminus_out.talk` et `dim` / `cut`
-    de l'écoute sont ramenés à vide / faux."""
+    """Copie du document où les sélections PFL (`solo` des bus d'écoute), `mixminus_out.talk`, `dim` / `cut`
+    de l'écoute et l'AFV vivant (`afv.open`, `afv.ramp_ms`) sont ramenés à vide / faux / 0."""
     d = copy.deepcopy(doc)
+    for _, o in afv_nodes(d):                   # AFV : l'orchestrateur repose `open` (resynchronisation périodique)
+        for f in AFV_MOMENTARY:
+            if f in o["afv"]:
+                o["afv"][f] = False if f == "open" else 0.0
     for s in d.get("strips", []):
         s.pop("pfl", None)
         if isinstance(s.get("mixminus_out"), dict) and "talk" in s["mixminus_out"]:
@@ -1581,6 +1710,8 @@ def param_paths(doc):
       buses.<bid>.chain.<eid>.params.<p>         buses.<bid>.sources.<src_bus_id>.level_db | .on
       automix_groups.<aid>.on | range_db | attack_ms | release_ms | threshold_dbfs
       strips.<sid>.automix_weight                (membres d'un mixage automatique)
+      afv.enabled | mode | follow_transition     strips.<sid>.afv.on | open | fade_ms | closed_db | ramp_ms
+      buses.<bid>.afv.…  (groupes, aux)          — AFV : seulement les nœuds qui ont un fader
     Un module à groupes (eq4) donne params.<groupe>.<p>."""
     out = []
     has_listen = any(b.get("kind") == LISTEN for b in doc.get("buses", []))
@@ -1621,4 +1752,8 @@ def param_paths(doc):
     out += ["automix_groups.%s.%s" % (g["id"], f) for g in doc.get("automix_groups", []) if isinstance(g, dict) and g.get("id")
             for f in AUTOMIX_FIELDS]
     out += ["strips.%s.automix_weight" % s["id"] for s in doc.get("strips", []) if s.get("automix")]
+    if isinstance(doc.get("afv"), dict):
+        out += ["afv.%s" % f for f in AFV_DOC_FIELDS]
+    out += ["%s.%s.afv.%s" % (coll, o["id"], f) for coll, o in afv_nodes(doc)
+            if any(e.get("kind") == "fader" for e in o.get("chain") or []) for f in AFV_LIVE]
     return out

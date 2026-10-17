@@ -3,7 +3,7 @@
   "type": "audio_console",
   "label": "Console audio",
   "runtime": "docker",
-  "version": "0.4.44",
+  "version": "0.4.45",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -1057,6 +1057,33 @@
                 }
               },
               "label": "Mixage automatique"
+            },
+            {
+              "object": "afv",
+              "label": "Audio suit la vidéo",
+              "children": [
+                {
+                  "fields": {
+                    "on": {
+                      "field": "afv.on",
+                      "label": "Suit la vidéo"
+                    },
+                    "open": {
+                      "field": "afv.open",
+                      "label": "Ouverte (pilotée par le mélangeur)",
+                      "live": "/doc?live=1"
+                    },
+                    "fade_ms": {
+                      "field": "afv.fade_ms",
+                      "label": "Fondu"
+                    },
+                    "closed_db": {
+                      "field": "afv.closed_db",
+                      "label": "Niveau fermé"
+                    }
+                  }
+                }
+              ]
             }
           ]
         },
@@ -1182,6 +1209,33 @@
                   }
                 }
               ]
+            },
+            {
+              "object": "afv",
+              "label": "Audio suit la vidéo",
+              "children": [
+                {
+                  "fields": {
+                    "on": {
+                      "field": "afv.on",
+                      "label": "Suit la vidéo"
+                    },
+                    "open": {
+                      "field": "afv.open",
+                      "label": "Ouverte (pilotée par le mélangeur)",
+                      "live": "/doc?live=1"
+                    },
+                    "fade_ms": {
+                      "field": "afv.fade_ms",
+                      "label": "Fondu"
+                    },
+                    "closed_db": {
+                      "field": "afv.closed_db",
+                      "label": "Niveau fermé"
+                    }
+                  }
+                }
+              ]
             }
           ]
         },
@@ -1233,6 +1287,29 @@
                 "threshold_dbfs": {
                   "field": "automix_group.threshold_dbfs",
                   "label": "Seuil"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "object": "afv",
+          "kind": "afv",
+          "label": "Audio suit la vidéo (console)",
+          "children": [
+            {
+              "fields": {
+                "enabled": {
+                  "field": "afv.enabled",
+                  "label": "En service"
+                },
+                "mode": {
+                  "field": "afv.mode",
+                  "label": "Ouvrir au programme / et en préparation"
+                },
+                "follow_transition": {
+                  "field": "afv.follow_transition",
+                  "label": "Fondu calé sur la transition vidéo"
                 }
               }
             }

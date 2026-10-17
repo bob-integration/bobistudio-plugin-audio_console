@@ -34,6 +34,11 @@ ordered processing chains), applied live without cutting existing outputs.
   speaks); the gain applies right after it (pre-fader sends do not depend on it); a muted mic or a closed
   fader leaves the sharing. « AUTO −n » under the strip name shows the current attenuation (also in
   `/state`). Everything is live and available to macros (on / off, range, times, threshold, weight).
+- Audio follow video (AFV): in a strip card (or a group's, an aux's), « Follows video » and its sources
+  (video mixer + input). The strip fades open when one of its sources goes to programme and closes when it
+  leaves; the fader never moves (the gain folds into it, like a VCA). Console settings: enabled (off reopens
+  everything), open from preview too, fade matched to the video transition. Macro-controllable (strip,
+  console); live state in /state (`afv`).
 - Listening: transport of your choice — uncompressed (~1.5 Mbit/s) or Opus over WebRTC (~100 kbit/s, ~60 ms more)
   for a weak link; WebRTC needs the WebRTC gateway with its listen relay.
 - Synoptic: cables coloured per kind; touching a node keeps only its cables; drawing a cable from a port (or

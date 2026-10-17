@@ -674,3 +674,11 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .k-am-t { color: var(--k-am); }
 .ac-card--am { border-color: color-mix(in srgb, var(--k-am) 45%, transparent); }
 .ac-am-knobs { display: flex; flex-wrap: wrap; gap: 6px; }
+/* Audio follow video (AFV, 2026-10-16) : bloc de la carte d'une tranche / d'un groupe / d'un aux, réglages console */
+.ac-afv { display: flex; flex-direction: column; gap: 4px; padding: 6px 0 2px; border-top: 1px solid var(--border); }
+.ac-afv-top, .ac-afv-src, .ac-afv-add, .ac-afv-knobs, .ac-afv-cons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ac-afv-src .ac-out-sub { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-afv-st { font-size: 0.75em; font-weight: 700; padding: 0 6px; border-radius: 3px; border: 1px solid var(--border); color: var(--text-muted); }
+.ac-afv-st.is-open { color: var(--text); border-color: color-mix(in srgb, currentColor 40%, transparent); }
+.ac-afv-cons { padding-left: 8px; border-left: 1px solid var(--border); }
+.ac-afv-chip { background: var(--text-muted); }

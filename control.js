@@ -841,6 +841,7 @@
         zoneMarker(c, o.id);
         vcaChip(c, o);
         if (it.t === "strip") amChip(c, o);
+        afvChip(c, it.t === "strip" ? "strips" : "buses", o);
         return;
       }
       case "input":
@@ -3560,6 +3561,7 @@
     const sz = mk("buttons", div("", tools), { label: T("cfg.block_size", "Blocs"), value: CFG.size, options: [8, 16].map((k) => ({ value: k, label: String(k) })) });
     sz.on("change", (v) => { v = Number(v); if (v && v !== CFG.size) { const first = CFG.block * CFG.size; CFG.size = v; CFG.block = Math.floor(first / v); render(); } });
     stripMeterControl(div("", tools), T("cfg.strip_meter", "Vu-mètres"));
+    afvConsoleControls(tools);
     const nOwn = strips.filter((s) => s.meter_after != null).length;
     if (nOwn && !PUBLIC) cfgBtn(tools, fmt(T("cfg.meter_reset", "{n} placé(s) à la main : suivre le réglage"), { n: nOwn }), meterFollowAll);
     cfgBtn(tools, T("align.open", "Calage…"), () => { CFG.alignOpen = !CFG.alignOpen; render(); });
@@ -3939,6 +3941,7 @@
     ms.el.title = T("vca.mute_safe_hint", "Le mute d'un VCA ne coupe jamais cette tranche");
     ms.on("change", (on) => editItem("strips", s.id, (x) => { if (!!x.mute_safe === !!on) return false; x.mute_safe = !!on; }));
     [["input", "a"], ["input_b", "b"]].forEach(([key, ab]) => sourceRow(main, s, key, ab));
+    afvRow(main, "strips", s);
     meterInto(body, "strip", s, "9rem");
     const f = div("ac-card-foot", c);
     const n = DOC.strips.length;
@@ -3946,6 +3949,110 @@
     cfgBtn(f, "▶", () => moveItem("strips", s.id, +1), null, T("cfg.move_right", "Avancer d'un cran")).setDisabled(idx === n - 1);
     cfgBtn(f, "⧉", () => dupStrip(s.id), null, T("cfg.duplicate", "Dupliquer"));
     cfgBtn(f, "✕", () => askRemove("strips", [s.id]), "danger", T("cfg.remove", "Supprimer"));
+  }
+
+  // ── audio follow video (AFV, 2026-10-16) ──
+  // The MAPPING (sources: mixer + input) is structure — editStructure, like every other document field;
+  // `on`, the fade and the closed level are live settings (/set). `open` is driven by the orchestrator
+  // (app/afv.py) and only SHOWN here. Mixers come from the orchestrator (/api/afv/mixers); unavailable (public
+  // page, older orchestrator) → the mapping is shown read-only with the raw reference.
+  const AFV = { mixers: null, loading: false, add: {}, open: {} };
+  const SP_AFV_FADE = { k: "fade_ms", type: "number", min: 0, max: 10000, step: 10, unit: "ms", def: 300 };
+  const SP_AFV_CLOSED = { k: "closed_db", min: -Infinity, max: 0, scale: "db", unit: "dB", def: -Infinity, inf: true };
+  function afvMixers() {
+    if (AFV.mixers || AFV.loading || PUBLIC) return AFV.mixers || [];
+    AFV.loading = true;
+    fetch("/api/afv/mixers", { cache: "no-store" }).then((r) => (r.ok ? r.json() : { mixers: [] }))
+      .then((j) => { AFV.mixers = j.mixers || []; render(); })
+      .catch(() => { AFV.mixers = []; }).finally(() => { AFV.loading = false; });
+    return [];
+  }
+  const afvHasFader = (o) => (o.chain || []).some((e) => e.kind === "fader");
+  function afvSourceLabel(x) {
+    const m = (AFV.mixers || []).find((q) => q.ref === x.mixer);
+    if (!m) return fmt(T("afv.unknown_mixer", "mélangeur introuvable ({r})"), { r: x.mixer }) + " · " + fmt(T("afv.input_n", "Entrée {n}"), { n: x.input });
+    const inp = (m.inputs || [])[x.input - 1];
+    return m.label + " · " + fmt(T("afv.input_n", "Entrée {n}"), { n: x.input }) + (inp && inp.label ? " — " + inp.label : "");
+  }
+  function afvRow(host, coll, o) {
+    if (!o.afv || !afvHasFader(o)) return;
+    const a = o.afv, base = coll + "." + o.id + ".afv", srcs = a.sources || [];
+    const box = div("ac-afv", host);
+    const top = div("ac-afv-top", box);
+    const tg = bindParam("toggle", top, { label: T("afv.follow", "Suit la vidéo"), size: "small", tone: "ok" }, base + ".on", { k: "on", type: "bool" });
+    tg.el.title = T("afv.follow_hint", "La tranche s'ouvre quand une de ses sources passe au programme du mélangeur, et se referme quand elle le quitte. Le fader n'est jamais déplacé.");
+    if (a.on && srcs.length) {
+      const st = div("ac-afv-st", top);
+      const paint = () => { const v = getAt(DOC, base + ".open"); st.textContent = v ? T("afv.state_open", "ouverte") : T("afv.state_closed", "fermée");
+        st.className = "ac-afv-st " + (v ? "is-open" : "is-closed"); };
+      paint(); SYNC.push(paint);
+    }
+    const key = coll + "." + o.id;
+    if (!a.on && !srcs.length && !AFV.open[key]) {   // nothing mapped, not following: keep the card light
+      if (!PUBLIC) cfgBtn(top, T("afv.sources", "Sources vidéo") + "…", () => { AFV.open[key] = true; render(); });
+      return;
+    }
+    const ml = afvMixers();
+    srcs.forEach((x, k) => {
+      const r = div("ac-afv-src", box);
+      div("ac-out-sub", r, esc(afvSourceLabel(x)));
+      if (!PUBLIC) cfgBtn(r, "✕", () => editItem(coll, o.id, (y) => { y.afv.sources = (y.afv.sources || []).filter((_, i) => i !== k); }),
+        "danger", T("afv.remove_source", "Retirer cette source"));
+    });
+    if (!PUBLIC) {
+      if (!ml.length && AFV.mixers) div("ac-out-sub", box, esc(T("afv.no_mixer", "Aucun mélangeur vidéo connu de l'orchestrateur.")));
+      else if (ml.length) {
+        const cur = AFV.add[key] || { mixer: ml[0].ref, input: 1 };
+        AFV.add[key] = cur;
+        const r = div("ac-afv-add", box);
+        const msel = mk("select", div("", r), { label: T("afv.mixer", "Mélangeur"), value: cur.mixer, options: ml.map((m) => ({ value: m.ref, label: m.label })) });
+        msel.on("change", (v) => { cur.mixer = v; cur.input = 1; render(); });
+        const m = ml.find((q) => q.ref === cur.mixer) || ml[0];
+        const isel = mk("select", div("", r), { label: T("afv.input", "Entrée"), value: String(cur.input),
+          options: (m.inputs || []).map((i) => ({ value: String(i.n), label: fmt(T("afv.input_n", "Entrée {n}"), { n: i.n }) + (i.label ? " — " + i.label : "") })) });
+        isel.on("change", (v) => { cur.input = Number(v) || 1; });
+        cfgBtn(r, "+ " + T("afv.add_source", "Ajouter une source"), () => editItem(coll, o.id, (y) => {
+          const l = (y.afv.sources = y.afv.sources || []);
+          if (l.some((q) => q.mixer === cur.mixer && q.input === cur.input)) return false;
+          l.push({ mixer: cur.mixer, input: cur.input });
+        }), "ok");
+      }
+    }
+    const kn = div("ac-afv-knobs", box);
+    bindParam("knob", kn, knobOpts(SP_AFV_FADE, { label: T("afv.fade_ms", "Fondu (ms)") }), base + ".fade_ms", SP_AFV_FADE);
+    bindParam("knob", kn, knobOpts(SP_AFV_CLOSED, { label: T("afv.closed_db", "Niveau fermé (dB)") }), base + ".closed_db", SP_AFV_CLOSED);
+  }
+  // Console view: a chip on a strip that follows video — the fader does not move when AFV closes it, so the
+  // operator must SEE why the strip is silent. Live (paint at each /doc), never a structure change.
+  function afvChip(host, coll, o) {
+    if (!o.afv || !(o.afv.sources || []).length) return;
+    const base = coll + "." + o.id + ".afv";
+    const ch = div("ac-vca-chip ac-afv-chip", host);
+    const paint = () => {
+      const on = !!getAt(DOC, base + ".on"), open = !!getAt(DOC, base + ".open"), en = getAt(DOC, "afv.enabled") !== false;
+      const closed = en && on && !open;
+      ch.hidden = !on;
+      ch.textContent = T("afv.chip", "AFV") + (closed ? " · " + T("afv.state_closed", "fermée") : "");
+      ch.classList.toggle("muted", closed);
+      ch.title = T("afv.title", "Audio suit la vidéo") + " · " + (closed ? T("afv.state_closed", "fermée") : T("afv.state_open", "ouverte"));
+    };
+    paint(); SYNC.push(paint);
+  }
+  // Console-level rules: enabled (off = every following strip reopens), open on preview too, fade matched to the
+  // video transition. Live (/set); shown only when at least one node is mapped.
+  function afvConsoleControls(host) {
+    if (!DOC || !DOC.afv) return;
+    const nodes = (DOC.strips || []).concat(DOC.buses || []).filter((o) => o.afv && (o.afv.sources || []).length);
+    if (!nodes.length) return;
+    const g = div("ac-afv-cons", host);
+    div("ac-sec", g, esc(T("afv.title", "Audio suit la vidéo")));
+    const en = bindParam("toggle", g, { label: T("afv.enabled", "Suivi vidéo en service"), size: "small", tone: "ok" }, "afv.enabled", { k: "enabled", type: "bool" });
+    en.el.title = T("afv.enabled_hint", "Hors service, toutes les tranches qui suivent la vidéo se rouvrent (en fondu) : la console redevient manuelle.");
+    bindParam("buttons", g, { label: T("afv.mode", "Ouvrir"), value: "pgm", options: [
+      { value: "pgm", label: T("afv.mode_pgm", "au programme") }, { value: "pgm_pvw", label: T("afv.mode_pgm_pvw", "au programme et en préparation") }] },
+      "afv.mode", { k: "mode", type: "enum" });
+    const ft = bindParam("toggle", g, { label: T("afv.follow_transition", "Fondu calé sur la transition vidéo"), size: "small" }, "afv.follow_transition", { k: "follow_transition", type: "bool" });
+    ft.el.title = T("afv.follow_transition_hint", "Pendant un fondu enchaîné du mélangeur, l'audio entrant s'ouvre et le sortant se ferme sur la même durée.");
   }
 
   // ── buses page ──
@@ -4506,6 +4613,7 @@
       const vs = mk("select", div("", main), { label: "VCA", options: vcaOpts(), value: b.vca || "" });
       vs.on("change", (v) => { if ((b.vca || "") !== v) editItem("buses", b.id, (x) => { x.vca = v || null; }); });
     }
+    if (b.kind === "group" || b.kind === "aux") afvRow(main, "buses", b);
     if (b.kind === "master" || b.kind === "listen") {
       const ex = mk("toggle", div("", main), { label: T("cfg.expose", "Flux propre (8 canaux)"), size: "small", value: !!b.expose });
       ex.on("change", (on) => editItem("buses", b.id, (x) => { if (!!x.expose === !!on) return false; x.expose = !!on; }));

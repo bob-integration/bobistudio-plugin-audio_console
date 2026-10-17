@@ -36,6 +36,11 @@ chaînes de traitement ordonnées), appliqué à chaud sans couper les sorties e
   (les départs pré-fader n'en dépendent pas) ; un micro coupé ou fader fermé sort du partage. Témoin
   « AUTO −n » sous le nom de la tranche (atténuation courante, aussi dans `/state`). Tout se règle à chaud
   et par macro (marche / arrêt, plage, temps, seuil, poids).
+- Audio suit la vidéo (AFV) : dans la carte d'une tranche (ou d'un groupe, d'un aux), « Suit la vidéo » et ses
+  sources (mélangeur vidéo + entrée). La tranche s'ouvre en fondu quand une de ses sources passe au programme et se
+  referme quand elle le quitte ; le fader ne bouge jamais (le gain se plie dedans, comme un VCA). Réglages de la
+  console : en service (hors service, tout se rouvre), ouvrir dès la préparation, fondu calé sur la transition
+  vidéo. Pilotable par les macros (tranche, console) ; l'état vivant est dans /state (`afv`).
 - Écoute : transport au choix — non compressé (~1,5 Mbit/s) ou Opus en WebRTC (~100 kbit/s, ~60 ms de plus) pour
   une liaison faible ; WebRTC demande la passerelle WebRTC avec son relais d'écoute.
 - Synoptique : câbles colorés par type ; toucher un nœud ne garde que ses câbles ; tirer un câble depuis une
