@@ -5161,6 +5161,22 @@
     };
     go();
   }
+  // What this browser is HEARING, in the top bar on every page (window.BobiListen, layout.html): console, then the
+  // monitoring and what feeds it (the PFL in hand, else the fallback). Several listenings are told apart there.
+  function heardText() {
+    const lb = listenBus(), l = listenState();
+    const ids = l ? (l.pfl_strips || []).concat(l.pfl_buses || []) : [];
+    const what = ids.length ? ((lb && lb.mode) || "pfl").toUpperCase() + " " + ids.map((i) => { const it = findItem(i); return it ? (it.o.label || i) : i; }).join(" · ")
+      : (l && l.source === "fallback" ? busLabel(l.fallback) : T("listen.none", "rien"));
+    return (lb ? (lb.label || lb.id) + " · " : "") + what;
+  }
+  function listenBadge() {
+    const BL = window.BobiListen; if (!BL || PUBLIC || !VMID) return;
+    const id = "audio_console:" + VMID;
+    if (!LST.on) { BL.clear(id); return; }
+    const wait = LST.ctx && LST.ctx.state === "suspended" ? T("lst.tap_resume", "Touchez la page pour reprendre l'écoute") : "";
+    BL.set(id, ((STATE && STATE.hostname) || "Console") + " · " + heardText(), wait);
+  }
   function applyListenGain() { if (LST.gain) LST.gain.gain.value = LST.muted ? 0 : dbToGain(LST.vol); }
   const listenLatencyMs = () => LST.ctx ? LST.bufMs + 1000 * ((LST.ctx.baseLatency || 0) + (LST.ctx.outputLatency || 0)) : 0;
 
@@ -5455,6 +5471,7 @@
   }
   function applyState(s) {
     identRepair(s);
+    try { listenBadge(); } catch (e) { /* the badge never breaks the console */ }
     const set = (id, txt) => { const e = EL && EL.querySelector(id); if (e) e.textContent = txt; };
     set("#ac-conn", s.running ? T("running", "En marche") : s.error_code ? T("start.refused", "Démarrage refusé") : T("stopped", "Arrêtée"));
     const ce = EL && EL.querySelector("#ac-conn");
@@ -5545,6 +5562,7 @@
     window.removeEventListener("resize", onResize);
     fwClose();
     listenStop(); micDisarm();
+    if (window.BobiListen && VMID) window.BobiListen.clear("audio_console:" + VMID);
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
     resetRegistries();
     if (EL) EL.innerHTML = "";
