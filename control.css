@@ -1133,6 +1133,3 @@ button.ac-hist { cursor: pointer; }
 .ac-are-set { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3, 0.75rem); }
 .ac-are-set > div { max-width: 22rem; }
 
-/* « + » de la rangée Inserts : ajouter un plugin sur la tranche (cible de 44 px) */
-.ac-ins-add { min-width: 44px; min-height: 32px; border: 1px dashed var(--border); border-radius: var(--radius-small); background: none; color: var(--text-muted); font: inherit; cursor: pointer; }
-.ac-ins-add:hover, .ac-ins-add:focus-visible { border-color: var(--accent); color: var(--text-strong); }

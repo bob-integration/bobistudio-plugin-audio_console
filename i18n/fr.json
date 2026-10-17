@@ -961,6 +961,7 @@
   "plugin.audio_console.afv.chip": "AFV",
   "plugin.audio_console.mod.plugin": "Plugin",
   "plugin.audio_console.mod.plugin_add": "Plugin…",
+  "plugin.audio_console.mod.plugin_short": "Plugin",
   "plugin.audio_console.chip.plugin": "PLUG",
   "plugin.audio_console.fiche.tab.plug": "PLUGINS",
   "plugin.audio_console.plug.search": "Rechercher un plugin",

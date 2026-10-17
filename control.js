@@ -2828,16 +2828,14 @@
     // ajouter un plugin d'ici (2026-10-17) : la rangée montrait les plugins sans permettre d'en poser un ; il s'insère avant
     // le mute / le fader (traitement pré-fader), comme « + traitement » du mode construction
     if (!PUBLIC && canBuild() && !CURDIS) {
-      const add = document.createElement("button");
-      add.type = "button"; add.className = "ac-plus ac-ins-add"; add.textContent = "+";
-      add.title = T("mod.plugin_add", "Plugin…"); add.setAttribute("aria-label", (o.label || o.id) + " · " + T("mod.plugin_add", "Plugin…"));
-      add.addEventListener("click", () => pluginPicker(add, (o.label || o.id) + " · " + T("mod.plugin_add", "Plugin…"), (pl) =>
+      // emplacement « + » comme dans une station audio : le même bouton en pointillés que le mode construction
+      const add = plusBtn(host, T("mod.plugin_short", "Plugin"), "ac-ins-add", (ev, bt) => pluginPicker(bt, (o.label || o.id) + " · " + T("mod.plugin_add", "Plugin…"), (pl) =>
         build(pluginName(pl.uri) + " → " + (o.short || o.label || o.id), (nd) => {
           const n = findIn(nd, o.id); if (!n) return false;
           const c = n.chain = n.chain || [], fi = c.findIndex((x) => x.kind === "mute" || x.kind === "fader");
           c.splice(fi >= 0 ? fi : c.length, 0, newPluginEl(pl));
         })));
-      host.appendChild(add);
+      add.title = T("mod.plugin_add", "Plugin…");
     }
   }
   // Spec + path of an element bound to a module parameter ("b3.gain", "comp.threshold", "hpf.freq").
