@@ -235,7 +235,9 @@ class Control:
             if "faders=1" in query.split("&"):
                 with self.c.cl:
                     d = self.c._latest().doc
-                return 200, fader_view(d)
+                v = fader_view(d)
+                v["rev"] = getattr(self.c, "rev", 0) + int(d.get("version") or 0) * 1000003   # change à CHAQUE écriture, structure comprise
+                return 200, v
             return 200, self.c.doc(live="live=1" in query.split("&"))
         if path == "/mutables":
             return 200, {"options": [{"value": k, "label": v["label"], "kind": v["kind"]}

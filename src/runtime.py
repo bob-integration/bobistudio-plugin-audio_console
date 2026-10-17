@@ -213,6 +213,7 @@ class Console:
         self._meter_seq = 0                         # numéro de la relève des vu-mètres (boucle Python) — GET /meters
         self.meters_every_ms = int(round(METERS_EVERY_S * 1000))
         self.level_history = LevelHistory()            # (self.history = versions du document : autre chose)
+        self.rev = 0                                  # compteur d'écritures (toute écriture acceptée, structure comprise)
         self._meters_at = 0
         self.blocks = self.late_blocks = self.reanchors = self.errors = 0
         self.last_error = None
@@ -681,7 +682,13 @@ class Console:
 
     # ------------------------------------------------------------------ réglages
     def set(self, path, value):
-        """Valeur ACCEPTÉE (bornée/typée par le plan). ValueError ou engine.StructureChange sinon."""
+        """Valeur ACCEPTÉE (bornée/typée par le plan). ValueError ou engine.StructureChange sinon. Chaque écriture
+        acceptée fait avancer `rev` (publié par /doc?faders=1 : les surfaces de contrôle relisent /doc quand il change)."""
+        v = self._set(path, value)
+        self.rev += 1
+        return v
+
+    def _set(self, path, value):
         with self.cl:
             plan = self._latest()
         crt = self._crt
