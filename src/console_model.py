@@ -14,6 +14,12 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
              automatique — décision de l'exploitant, 2026-10-15)
              short = nom court (afficheurs étroits, pupitres) ; "" = déduit du nom long par l'interface
   input    : {kind:"flow", flow, channels[]}  ou  {kind:"generator", gen:"tone"|"pink", level_dbfs}
+             ou  {kind:"bus", bus: <id>} (2026-10-17) : TRANCHE DE RETOUR, la source est un bus INTERNE de la console
+             (genres INPUT_BUS_KINDS : aux, groupe, master, matrice — jamais un N-1 ni une écoute). Lue dans le MÊME
+             bloc (le bus est calculé avant elle, cf. compute_order), avec la latence du bus (cf. latency_plan).
+             Largeur : celle de la tranche ; bus stéréo → tranche mono = (G+D)·½ (la loi d'un départ stéréo vers un
+             bus mono), bus mono → tranche stéréo = dupliqué (comme un générateur). Une boucle interne (la tranche
+             renvoie, par départ, affectation, groupe, matrice, vers le bus qui l'alimente) est refusée : internal_loop.
   insert   : élément de chaîne de tranche {id e_*, kind:"insert", label, params:{on, ext_latency_ms},
              return:{kind:"flow", src, flow, channels[]}} — autant qu'on veut (2026-10-15). ENVOI = le signal
              juste avant l'insert, signal "<sid>/<eid>" à patcher (sortie « minimale » : au plus tôt) ; RETOUR
@@ -169,6 +175,10 @@ OUT_CHANNELS = 8                                           # tout flux de sortie
 EXPOSE_KINDS = ("master", "listen")                       # bus qui peuvent avoir leur propre flux
 
 BUS_KINDS = ("group", "master", "aux", "matrix", "mixminus", "listen")
+# Source d'une tranche lue sur un BUS de la console (tranche de retour d'effet, 2026-10-17). Permis : tout bus qui porte
+# UN mix et une chaîne. Exclus : le N-1 (pas un signal : une somme différente par tranche, `mixminus_out`) et l'écoute
+# (un contrôle, calculé en dernier, dont les entrées suivent des gestes momentanés — PFL — que la validation ne voit pas).
+INPUT_BUS_KINDS = ("aux", "group", "master", "matrix")
 SEND_TARGETS = ("group", "master", "aux", "mixminus")      # jamais une matrice
 # Vers un groupe ou un master, un départ est une AFFECTATION (décision 2026-10-16) : en fin de chaîne,
 # 0 dB, un seul par bus — seul `on` se règle. Aux et N-1 gardent prise et niveau.
@@ -324,12 +334,22 @@ def _check_compensation(obj, allow_minimal, path, errs):
              "(aux, groupe, sortie directe, sortie N-1)")
 
 
-def _check_input(inp, width, path, lib, errs):
+def _check_input(inp, width, path, lib, errs, buses=None):
+    """`buses` = {id: genre} : seule une entrée de TRANCHE (A, B) le passe — ailleurs une entrée « bus » est refusée."""
     if not isinstance(inp, dict):
         _err(errs, "bad_input", path, "objet attendu")
         return
     kind = inp.get("kind", "flow" if "flow" in inp else None)
-    if kind == "flow":
+    if kind == "bus":
+        b = inp.get("bus")
+        if buses is None:
+            _err(errs, "bad_input", path, "entrée de bus permise sur une tranche seulement")
+        elif not isinstance(b, str) or b not in buses:
+            _err(errs, "input_bus_unknown", path + ".bus", "bus %r inconnu", b)
+        elif buses[b] not in INPUT_BUS_KINDS:
+            _err(errs, "input_bus_kind", path + ".bus", "un %s ne peut pas être la source d'une tranche (%s)",
+                 buses[b], ", ".join(INPUT_BUS_KINDS))
+    elif kind == "flow":
         ch = inp.get("channels")
         # "" = entrée NON CÂBLÉE (débranchée depuis la page Câbles) : silence, sans compteur de
         # blocs manqués — ce n'est pas une panne, c'est un état voulu.
@@ -577,12 +597,15 @@ def validate(doc, library):
     bad_input_port, input_src_unknown, assign_shape, mixminus_follow_kind, send_mirror_unknown,
     bad_vca, vca_unknown, vca_member_kind, vca_member_no_fader, vca_cycle, vca_too_deep, bad_input_mode,
     bad_key, key_src_unknown, key_required, bad_automix_group, automix_unknown, automix_member_kind, automix_member_no_fader
-    bad_afv, afv_not_allowed, afv_no_fader, bad_afv_source, afv_source_duplicate
+    bad_afv, afv_not_allowed, afv_no_fader, bad_afv_source, afv_source_duplicate,
+    input_bus_unknown, input_bus_kind, internal_loop
     (poids `automix_weight` : bad_param_type / param_out_of_range).
     (entrée B : mêmes codes que l'entrée A, chemin `.input_b` ; input_active : bad_enum)
-    La topologie INTERNE est acyclique par construction (étages fixes) : seules les règles de genre
-    sont imposées. Une boucle EXTERNE (une sortie publiée recâblée sur une prise de la même console)
-    échappe au document seul : cf. external_loops (code external_loop), appelée par le runtime."""
+    Sans tranche de retour, la topologie INTERNE est acyclique par les règles de genre. Une tranche dont la source
+    est un bus (2026-10-17) peut fermer une boucle INTERNE : cherchée sur le graphe du signal (signal_loops, code
+    internal_loop), en dernier, quand le reste du document est valide. Une boucle EXTERNE (une sortie publiée
+    recâblée sur une prise de la même console) échappe au document seul : même fonction, code external_loop,
+    appelée par le runtime qui connaît les noms des flux publiés."""
     errs = []
     if not isinstance(doc, dict) or not isinstance(doc.get("strips", []), list) \
             or not isinstance(doc.get("buses", []), list) or not isinstance(doc.get("zones", []), list):
@@ -724,9 +747,9 @@ def validate(doc, library):
         w = s.get("width", 1)
         if w not in (1, 2) or isinstance(w, bool):
             _err(errs, "bad_width", p + ".width", "1 ou 2 attendu")
-        _check_input(s.get("input", {}), w, p + ".input", library, errs)
+        _check_input(s.get("input", {}), w, p + ".input", library, errs, bus_kind)
         if "input_b" in s:
-            _check_input(s["input_b"], w, p + ".input_b", library, errs)
+            _check_input(s["input_b"], w, p + ".input_b", library, errs, bus_kind)
         if "input_active" in s:
             _check_params({"input_active": library["fields"]["input_active"]}, {"input_active": s["input_active"]}, p, errs)
         if "pfl" in s:
@@ -941,11 +964,15 @@ def validate(doc, library):
         for m, mem in enumerate(z.get("members", [])):
             if mem not in known:
                 _err(errs, "zone_member_unknown", "%s.members.%d" % (p, m), "membre %r inconnu", mem)
+    if not errs:                         # boucles INTERNES (tranches de retour) : sur un document valide par ailleurs
+        errs += signal_loops(doc)
     return errs
 
 
-# ───────────────────────── boucle externe (2026-10-17) ─────────────────────────
-# `validate` ne voit que le document : les règles de genre rendent toute boucle INTERNE impossible. Une sortie
+# ───────────────────────── boucles du signal : externe, puis interne (2026-10-17) ─────────────────────────
+# Boucle INTERNE : sans tranche de retour, les règles de genre la rendent impossible ; une tranche dont la source est un
+# bus (entrée {kind: "bus"}) ajoute l'arête bus -> tranche, et la même recherche de cycle la trouve (signal_loops,
+# internal_loop). Boucle EXTERNE : `validate` ne voit que le document. Une sortie
 # publiée (flux `{hostname}_{id}`) peut pourtant revenir sur une prise de la MÊME console par la page Câbles :
 # le document ne connaît pas les noms de ses propres flux, c'est l'appelant (runtime, orchestrateur) qui les donne.
 # Renvoyer une sortie sur sa propre entrée n'est PAS toujours une boucle (aux → tranche de retour qui va au master
@@ -999,7 +1026,12 @@ def signal_graph(doc):
             edge(FLOW_NODE + p["flow"], pid)
 
     def feed(inp, node):
-        """Entrée lue sur une prise (`src`), sinon directement sur un flux (document d'avant les prises)."""
+        """Entrée lue sur une prise (`src`), sinon directement sur un flux (document d'avant les prises) ; entrée
+        de tranche lue sur un BUS de la console (tranche de retour) : arête bus -> tranche."""
+        if isinstance(inp, dict) and inp.get("kind") == "bus":
+            if inp.get("bus") in buses:
+                edge(inp["bus"], node)
+            return
         if not isinstance(inp, dict) or inp.get("kind", "flow") != "flow":
             return
         if inp.get("src") in ports:
@@ -1111,14 +1143,34 @@ def _shortest_cycle(g, start):
     return None
 
 
-def external_loops(doc, own):
-    """Boucles EXTERNES. `own` = {id de sortie ou de bus exposé: nom du flux publié} (cf. own_flows). Une erreur
-    `external_loop` par cycle : {code, path, message, params: [cycle en libellés], cycle: [ids]} — le cycle part
-    de la sortie, passe par la prise (ou l'entrée) qui relit son flux et revient à elle. Liste vide : aucune
-    boucle. Fonction pure ; `own` vide (hostname inconnu, document sans sortie) : rien n'est cherché."""
-    if not isinstance(doc, dict) or not own:
+def signal_loops(doc, own=None):
+    """TOUTES les boucles du signal, sur UN graphe (signal_graph) — 2026-10-17.
+      internal_loop : une tranche de RETOUR (entrée A ou B lue sur un bus de la console) dont le signal revient, par
+                      départ en marche, affectation, route de groupe, source de matrice en marche, à ce bus — le
+                      document seul suffit à la voir (validate l'appelle) ; path = l'entrée de la tranche ;
+      external_loop : une sortie publiée qui revient sur une prise de la même console et se retrouve dans son propre
+                      flux ; il faut les noms des flux publiés : `own` = {id de sortie ou de bus exposé: nom du flux}
+                      (cf. own_flows), donné par le runtime ou l'orchestrateur ; path = la sortie.
+    Deux codes, UN mécanisme (même graphe, même recherche de cycle, mêmes arêtes « en marche ») : le code dit qui
+    peut la voir et où la défaire (la structure du document, ou la page Câbles). Chaque erreur : {code, path,
+    message, params: [cycle en libellés], cycle: [ids]}. Un même cycle n'est rapporté qu'une fois. Fonction pure."""
+    if not isinstance(doc, dict):
         return []
     g = signal_graph(doc)
+    errs, seen = [], set()
+    for n, s in enumerate(doc.get("strips") or []):
+        if not isinstance(s, dict) or not bus_inputs(s):
+            continue
+        cyc = _shortest_cycle(g, s.get("id"))
+        if cyc is None or frozenset(cyc) in seen:
+            continue
+        seen.add(frozenset(cyc))
+        key = next((k for k, b in bus_inputs(s) if b in cyc), bus_inputs(s)[0][0])
+        _err(errs, "internal_loop", "strips.%d.%s" % (n, key), "la tranche renvoie vers le bus qui l'alimente : %s",
+             " → ".join(_node_label(doc, x) for x in cyc))
+        errs[-1]["cycle"] = cyc
+    if not own:
+        return errs
     for oid, fname in own.items():                      # sortie -> son flux publié
         g.setdefault(oid, set()).add(FLOW_NODE + fname)
     where = {}
@@ -1126,7 +1178,6 @@ def external_loops(doc, own):
         for k, o in enumerate(doc.get(coll) or []):
             if isinstance(o, dict) and isinstance(o.get("id"), str):
                 where.setdefault(o["id"], "%s.%d" % (coll, k))
-    errs, seen = [], set()
     for oid in own:
         cyc = _shortest_cycle(g, oid)
         if cyc is None:
@@ -1139,6 +1190,107 @@ def external_loops(doc, own):
              " → ".join(_node_label(doc, x) for x in ids))
         errs[-1]["cycle"] = ids
     return errs
+
+
+def external_loops(doc, own):
+    """Boucles EXTERNES seules (cf. signal_loops, dont c'est le filtre) : une erreur `external_loop` par cycle, qui
+    part de la sortie, passe par la prise (ou l'entrée) qui relit son flux et revient à elle. Liste vide : aucune
+    boucle. `own` vide (hostname inconnu, document sans sortie) : rien n'est cherché."""
+    if not isinstance(doc, dict) or not own:
+        return []
+    return [e for e in signal_loops(doc, own) if e["code"] == "external_loop"]
+
+
+def bus_inputs(strip):
+    """[(clé, id du bus)] des entrées (A, B) d'une tranche lues sur un BUS de la console : non vide = tranche de
+    RETOUR. Les deux entrées comptent, l'active comme le secours (la bascule est à chaud)."""
+    out = []
+    for k in ("input", "input_b"):
+        i = strip.get(k) if isinstance(strip, dict) else None
+        if isinstance(i, dict) and i.get("kind") == "bus":
+            out.append((k, i.get("bus")))
+    return out
+
+
+def _running(s, x):
+    """Départ EN MARCHE (un miroir suit la marche du départ suivi) : seuls ceux-là font un chemin du signal."""
+    if x.get("mirror") is not None:
+        ref = next((y for y in s.get("sends") or [] if isinstance(y, dict) and y.get("id") == x["mirror"]), None)
+        return ref is not None and ref.get("on", True) is not False
+    return x.get("on", True) is not False
+
+
+def compute_order(doc):
+    """Ordre de calcul des BUS et des TRANCHES DE RETOUR, dans le bloc (2026-10-17). Les tranches ordinaires sont
+    calculées d'abord (elles ne dépendent de rien) et l'écoute en dernier (elle lit tout) ; entre les deux, un TRI
+    TOPOLOGIQUE des unités (bus hors écoute, tranches de retour), STABLE sur l'ordre des étages fixes
+    (execution_order : groupes, masters, aux, N-1, matrices, puis les tranches de retour) — sans tranche de retour,
+    c'est exactement l'ordre d'avant, au bit.
+    Contraintes (a avant b) : bus source -> tranche de retour ; groupe -> master (route) ; tranche de retour -> bus
+    où elle envoie, source de matrice -> matrice. Un départ ou une source EN MARCHE est obligatoire ; COUPÉ, il est
+    posé s'il ne ferme pas de cycle, sinon il est « en retard » (`late`) : calculé après son bus, sa contribution
+    (nulle tant qu'il est coupé) est perdue — et le rallumer à chaud est refusé (boucle, cf. Console._loop_guard).
+    Retour {order: [("bus" | "strip", id)], late: {("send", sid, xid) | ("src", matrice, bus)}}.
+    ValueError("internal_loop") si les contraintes obligatoires bouclent (validate l'a refusé avant)."""
+    strips = [s for s in doc.get("strips") or [] if isinstance(s, dict)]
+    buses = {b["id"]: b for b in doc.get("buses") or [] if isinstance(b, dict) and b.get("kind") != LISTEN}
+    rets = [s for s in strips if bus_inputs(s)]
+    stages = execution_order(doc)
+    base = [("bus", b) for st in stages[1:4] for b in st if b in buses] + [("strip", s["id"]) for s in rets]
+    idx = {u: n for n, u in enumerate(base)}
+    succ = {u: set() for u in base}
+    must, may = [], []                                  # (a, b, marque)
+    for bid, b in buses.items():
+        if b.get("kind") == "group":
+            must += [(("bus", bid), ("bus", t), None) for t in b.get("route_to") or [] if t in buses]
+        elif b.get("kind") == "matrix":
+            for x in b.get("sources") or []:
+                if isinstance(x, dict) and x.get("bus") in buses:
+                    (must if x.get("on", True) is not False else may).append(
+                        (("bus", x["bus"]), ("bus", bid), ("src", bid, x["bus"])))
+    for s in rets:
+        u = ("strip", s["id"])
+        must += [(("bus", b), u, None) for _, b in bus_inputs(s) if b in buses]
+        for x in s.get("sends") or []:
+            if isinstance(x, dict) and x.get("bus") in buses:
+                (must if _running(s, x) else may).append((u, ("bus", x["bus"]), ("send", s["id"], x.get("id"))))
+
+    def reaches(a, b):
+        todo, seen = [a], {a}
+        while todo:
+            n = todo.pop()
+            if n == b:
+                return True
+            for m in succ[n]:
+                if m not in seen:
+                    seen.add(m)
+                    todo.append(m)
+        return False
+    for a, b, _ in must:
+        succ[a].add(b)
+    late = set()
+    for a, b, tag in may:
+        if reaches(b, a):
+            late.add(tag)
+        else:
+            succ[a].add(b)
+    indeg = {u: 0 for u in base}
+    for a in base:
+        for b in succ[a]:
+            indeg[b] += 1
+    ready = sorted((idx[u], u) for u in base if indeg[u] == 0)
+    order = []
+    while ready:
+        _, u = ready.pop(0)
+        order.append(u)
+        for v in succ[u]:
+            indeg[v] -= 1
+            if indeg[v] == 0:
+                ready.append((idx[v], v))
+        ready.sort()
+    if len(order) != len(base):
+        raise ValueError("internal_loop")
+    return {"order": order, "late": late}
 
 
 def _check_automix(doc, strips, buses, library, errs, seen):
@@ -1351,6 +1503,8 @@ def canonicalize(doc, library):
             elif inp["kind"] == "generator":
                 inp.setdefault("gen", gen["gen"]["default"])
                 inp.setdefault("level_dbfs", gen["level_dbfs"]["default"])
+            elif inp["kind"] == "bus":                 # tranche de retour : seul l'id du bus (ni prise ni canaux)
+                inp.setdefault("bus", "")
             inp.setdefault("gain_db", g0)
             return inp
         s["input"] = canon_input(s.get("input"), [])
@@ -1934,16 +2088,27 @@ def latency_plan(doc, library, sample_rate=48000, block_samples=None, read_margi
       sortie minimale : groupe G à B + M + chemin_G
     Bus d'écoute : un bus comme les autres (ses entrées : PFL/AFL des tranches et des bus, repli),
     toujours minimal. Bypass d'un module : sans effet (le sec traverse la même ligne à retard).
+    Tranche de RETOUR (entrée lue sur un bus, 2026-10-17) : elle HÉRITE des groupes et de la latence de son bus
+    (bus_out : ses tranches, puis sa chaîne) — `strip_in` ; ses départs, sorties et prises PFL partent de là, puis
+    de sa propre chaîne (la reverb). Son `align` est sans effet. Deux entrées (A, B) : la latence commune est la
+    plus grande, l'autre est retardée d'autant à l'entrée (`input_pad`) ; une entrée de flux ou un générateur est à 0.
+    Calculée DANS le bloc, après son bus (compute_order) : aucun bloc de latence ajouté. Un départ « en retard »
+    (coupé, qui fermerait une boucle) ne compte pas.
 
     Retour : {B, M, group_of {sid: G}, O {G: n}, Z, bus_in {bid: {G: n}}, bus_out {bid: {G: n}},
-              outputs {oid: {mode, paths {G: n}, pad, latency {G: n}}}} (n en échantillons)."""
+              strip_in {sid: {G: n}}, input_pad {sid: {"input" | "input_b": n}}, order, late,
+              outputs {oid: {mode, paths {G: n}, pad, latency {G: n}}}} (n en échantillons).
+    group_of d'une tranche de retour = le premier de ses groupes (référence de ses retards, comme un bus)."""
     B = block_samples or doc.get("block_samples") or library["console"]["block_samples"]["default"]
     M = library["console"]["read_margin_samples"] if read_margin_samples is None else read_margin_samples
     ml = lambda e: module_latency_samples(e, library, sample_rate, B, M)
     lat = lambda chain: sum(ml(e) for e in chain or [])
     buses = {b["id"]: b for b in doc.get("buses", [])}
     strips = doc.get("strips", [])
-    group_of = {s.get("id"): align_key(s, doc) for s in strips}
+    co = compute_order(doc)
+    late = co["late"]
+    rets = {s["id"]: s for s in strips if bus_inputs(s)}
+    group_of = {s.get("id"): align_key(s, doc) for s in strips if s.get("id") not in rets}
     gs = doc.get("align_groups") or []
     default = gs[0].get("id", DEFAULT_ALIGN) if gs and isinstance(gs[0], dict) else DEFAULT_ALIGN
 
@@ -1960,6 +2125,8 @@ def latency_plan(doc, library, sample_rate=48000, block_samples=None, read_margi
     O = {default: 0}
     feeds = {}                      # bus -> {groupe: [latences des départs de tranche]}
     for s in strips:
+        if s.get("id") in rets:     # tranche de retour : départs comptés dans bus_in (latence héritée de son bus)
+            continue
         G = group_of[s.get("id")]
         O.setdefault(G, 0)
         for x in s.get("sends", []):
@@ -1971,6 +2138,8 @@ def latency_plan(doc, library, sample_rate=48000, block_samples=None, read_margi
     listens = [b["id"] for b in doc.get("buses", []) if b.get("kind") == LISTEN]
     for listen in listens:          # PFL / AFL : des départs STATIQUES (prélevés que le PFL soit actif ou non)
         for s in strips:            # vers CHAQUE bus d'écoute (mêmes entrées : ils ont tous la même latence)
+            if s.get("id") in rets:
+                continue
             G = group_of[s.get("id")]
             for tp in (pfl_tap, afl_tap):
                 feeds.setdefault(listen, {}).setdefault(G, []).append(tap(s, tp(s.get("chain"))))
@@ -1979,15 +2148,38 @@ def latency_plan(doc, library, sample_rate=48000, block_samples=None, read_margi
         if b.get("kind") == "group":
             for t in b.get("route_to", []):
                 groups_to.setdefault(t, []).append(b["id"])
-    memo_in, memo_out = {}, {}
+    memo_in, memo_out, memo_sin = {}, {}, {}
+
+    def merge(ins):
+        """Arrivée commune d'entrées {groupe: latence} (cf. la règle des bus d'un ou plusieurs groupes)."""
+        S = sorted(set().union(*ins)) if ins else [default]
+        if len(S) == 1:
+            G = S[0]
+            return {G: max([c[G] for c in ins if G in c], default=0)}
+        Y = max(v - O[G] for c in ins for G, v in c.items())
+        return {G: O[G] + Y for G in S}
+
+    def strip_in(sid):
+        """Latence à l'ENTRÉE d'une tranche : {son groupe: 0}, ou celle de son (ses) bus source (tranche de retour)."""
+        if sid not in rets:
+            return {group_of[sid]: 0}
+        if sid not in memo_sin:
+            memo_sin[sid] = merge([bus_out(b) for _, b in bus_inputs(rets[sid]) if b in buses])
+        return memo_sin[sid]
 
     def bus_in(bid):
         if bid in memo_in:
             return memo_in[bid]
         b = buses[bid]
         ins = [{G: max(v)} for G, v in feeds.get(bid, {}).items()]
+        for r in rets.values():     # départs des tranches de retour (hors départs « en retard »)
+            for x in r.get("sends", []):
+                if x.get("bus") == bid and ("send", r["id"], x.get("id")) not in late:
+                    t = tap(r, x["after"])
+                    ins.append({G: v + t for G, v in strip_in(r["id"]).items()})
         if b["kind"] == "matrix":
-            ins += [bus_out(x["bus"]) for x in b.get("sources", []) if x.get("bus") in buses]
+            ins += [bus_out(x["bus"]) for x in b.get("sources", []) if x.get("bus") in buses
+                    and ("src", bid, x["bus"]) not in late]
         else:
             ins += [bus_out(g) for g in groups_to.get(bid, [])]
         if b["kind"] == LISTEN:     # PFL / AFL des bus (avant fader / fin de chaîne) + repli
@@ -1999,13 +2191,11 @@ def latency_plan(doc, library, sample_rate=48000, block_samples=None, read_margi
             for lb in listens:      # les replis de TOUS les bus d'écoute : une latence commune (départs partagés)
                 if buses[lb].get("fallback") in buses:
                     ins.append(bus_out(buses[lb]["fallback"]))
-        S = sorted(set().union(*ins)) if ins else [default]
-        if len(S) == 1:
-            G = S[0]
-            r = {G: max([c[G] for c in ins if G in c], default=0)}
-        else:
-            Y = max(v - O[G] for c in ins for G, v in c.items())
-            r = {G: O[G] + Y for G in S}
+            for r in rets.values():     # PFL / AFL des tranches de retour
+                for tp in (pfl_tap, afl_tap):
+                    t = tap(r, tp(r.get("chain")))
+                    ins.append({G: v + t for G, v in strip_in(r["id"]).items()})
+        r = merge(ins)
         memo_in[bid] = r
         return r
 
@@ -2016,15 +2206,17 @@ def latency_plan(doc, library, sample_rate=48000, block_samples=None, read_margi
             memo_out[bid] = {G: v + add for G, v in bus_in(bid).items()}
         return memo_out[bid]
 
+    for sid in rets:                # groupe de référence d'une tranche de retour : le premier de ceux qu'elle hérite
+        group_of[sid] = min(strip_in(sid))
     outs = []                       # (id, mode, {groupe: chemin})
     for b in doc.get("buses", []):
         if b.get("output") and b["kind"] != "mixminus":
             outs.append((b["id"], b.get("compensation", "aligned"), bus_out(b["id"])))
     for s in strips:
-        G = group_of[s.get("id")]
+        si = strip_in(s["id"])      # {groupe: 0} pour une tranche ordinaire : le calcul d'avant
         for d in s.get("direct_outs") or []:
             outs.append(("%s/%s" % (s["id"], d["id"]), d.get("compensation", "aligned"),
-                         {G: tap(s, d["after"]) + lat(d.get("chain"))}))
+                         {G: v + tap(s, d["after"]) + lat(d.get("chain")) for G, v in si.items()}))
         mo = s.get("mixminus_out")
         if mo and mo.get("bus") in buses:
             outs.append((s["id"] + "/mixminus_out", mo.get("compensation", "aligned"),
@@ -2032,7 +2224,7 @@ def latency_plan(doc, library, sample_rate=48000, block_samples=None, read_margi
         pre = 0
         for e in s.get("chain", []):                  # envoi d'insert : part au plus tôt (minimale)
             if e.get("kind") == INSERT:
-                outs.append(("%s/%s" % (s["id"], e["id"]), "minimal", {G: pre}))
+                outs.append(("%s/%s" % (s["id"], e["id"]), "minimal", {G: v + pre for G, v in si.items()}))
             pre += ml(e)
     Z = max((p - O[G] for _, m, ps in outs if m == "aligned" for G, p in ps.items()), default=None)
     if Z is None:                   # aucune sortie alignée : D_G n'a pas d'usage, on le pose à B + M + O_G
@@ -2047,9 +2239,23 @@ def latency_plan(doc, library, sample_rate=48000, block_samples=None, read_margi
             pad = 0
             ln = {G: B + M + p for G, p in ps.items()}
         outputs[oid] = {"mode": mode, "paths": ps, "pad": pad, "latency": ln}
+
+    def at(d, G):
+        """Latence de l'entrée `d` ramenée au groupe G (écart commun entre groupes, cf. la règle multi-groupe)."""
+        return d[G] if G in d else max(v - O[H] for H, v in d.items()) + O[G]
+    pads = {}
+    for sid, s in rets.items():     # retard d'entrée : chaque entrée amenée à la latence commune de la tranche
+        G = group_of[sid]
+        top = strip_in(sid)[G]
+        pads[sid] = {}
+        for k in ("input", "input_b"):
+            i = s.get(k) or {}
+            src = i.get("bus") if i.get("kind") == "bus" and i.get("bus") in buses else None
+            pads[sid][k] = max(0, top - (at(bus_out(src), G) if src else 0))
     return {"B": B, "M": M, "group_of": group_of, "O": O, "Z": Z, "default": default,
             "bus_in": {bid: bus_in(bid) for bid in buses}, "bus_out": {bid: bus_out(bid) for bid in buses},
-            "outputs": outputs}
+            "strip_in": {s["id"]: strip_in(s["id"]) for s in strips}, "input_pad": pads,
+            "order": co["order"], "late": late, "outputs": outputs}
 
 
 def latency_report(doc, library, sample_rate=48000, block_samples=None, read_margin_samples=None):

@@ -864,6 +864,8 @@ class Console:
     # Un départ ou une source de matrice RALLUMÉ à chaud ne repasse pas par la validation de structure : rallumer, par
     # macro ou depuis une surface, un départ coupé pouvait fermer une boucle externe que la page Câbles aurait refusée
     # (2026-10-17). Seuls ces deux interrupteurs créent un chemin à chaud ; les éteindre ne peut rien fermer.
+    # Même garde pour une boucle INTERNE (tranche de retour qui renverrait vers son bus source, même jour) : UNE
+    # recherche, cm.signal_loops, codes internal_loop / external_loop.
     _LOOP_SWITCH = re.compile(r"^(strips)\.([^.]+)\.sends\.([^.]+)\.on$|^(buses)\.([^.]+)\.sources\.([^.]+)\.on$")
 
     def _loop_guard(self, path, value):
@@ -882,7 +884,7 @@ class Console:
             return                                   # inconnu (le plan le refusera) ou déjà allumé : rien de neuf
         for x in items:
             x["on"] = True
-        loops = cm.external_loops(d, cm.own_flows(d, self.hostname))
+        loops = cm.signal_loops(d, cm.own_flows(d, self.hostname))
         if loops:
             raise engine.ParamError([dict(e, path=path) for e in loops])
 

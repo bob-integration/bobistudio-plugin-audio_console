@@ -1172,14 +1172,21 @@ class Plan:
                     self._key_sig[e["id"]] = kb
                     self._key_feed.setdefault(k["src"], []).append(kb)
         self._acc = acc
+        self._bus32 = bus32                      # tranches de retour : leur entrée lit la sortie (avant retard) d'un bus
+        rets = {s["id"] for s in d["strips"] if cm.bus_inputs(s)}
+        ret_ops = {}                             # tranche de retour -> ses opérations, posées APRÈS son bus (_lp["order"])
         self._listens = [b for b in d["buses"] if b["kind"] == cm.LISTEN]
         listen = self._listen = self._listens[0] if self._listens else None
         strip_ops, direct_ops = [], []
         self._automix_setup(d)
         self._build_talkback_input(strip_ops)
 
+        normal_ops = strip_ops
         for s in d["strips"]:
             sid, w = s["id"], s["width"]
+            strip_ops = normal_ops
+            if sid in rets:                      # tranche de retour : ses opérations à part, placées après son bus
+                strip_ops = ret_ops.setdefault(sid, [])
             slot = self.slots.setdefault(("strip", sid), np.zeros(SLOT_N))
             miss = self._st("missing:" + sid, ("cnt",), lambda: np.zeros(1, np.int64))
             sp = "strips.%s" % sid
@@ -1224,7 +1231,9 @@ class Plan:
                                   "%s.direct_outs.%s" % (sp, dr["id"]),
                                   lambda src=src, cp=cp: [_row(OP_COPY, (src.nch * B,), (), (src.p[0], cp.p[0]))]))
                     dcopy[dr["id"]] = (cp, lat)
-            ops, cur, lat = self._chain(s["chain"], buf0, sp, slot, tap_cb)
+            # tranche de retour : sa chaîne part de la latence de son bus (latency_plan, strip_in) ; 0 sinon
+            lat0 = self._lp["strip_in"][sid][self._lp["group_of"][sid]] if sid in rets else 0
+            ops, cur, lat = self._chain(s["chain"], buf0, sp, slot, tap_cb, lat0)
             strip_ops += ops
             strip_ops += self._key_feed_ops(sid, cur)        # key / sidechain d'autres modules : fin de chaîne
             if listen and pfl_after != cm.afl_tap(s["chain"]):       # AFL : fin de chaîne (cf. _pfl_op)
@@ -1235,6 +1244,7 @@ class Plan:
                 dslot = self.slots.setdefault(("direct", oid), np.zeros(SLOT_N))
                 ops, dcur, _ = self._chain(dr["chain"], cp, "%s.direct_outs.%s" % (sp, dr["id"]), dslot, None, tl)
                 direct_ops.append((oid, ops, dcur))
+        strip_ops = normal_ops
         self.ops += self._automix_ops() + strip_ops   # le partage est calculé AVANT les tranches (mesures du bloc d'avant)
         vref = list(self._vca_refresh)           # régler un VCA (niveau, mute) : tous les membres, dans le même bloc
         for v in d.get("vcas", []):
@@ -1244,48 +1254,67 @@ class Plan:
             c = self.ctl.get(path)
             if c is not None:
                 c.refresh = (lambda a, b: lambda: (a(), b()))(c.refresh, mref)
+        ret_sends = {}                               # envois d'insert des tranches de retour : posés avec elles
         for oid, snd in self._insert_sends:          # envois d'insert : signaux du patch, au plus tôt
+            if oid.split("/", 1)[0] in rets:
+                ret_sends.setdefault(oid.split("/", 1)[0], []).append((oid, snd))
+                continue
             self._finish_output(oid, snd)
+        ret_direct = {}
         for oid, ops, dcur in direct_ops:
+            if oid.split("/", 1)[0] in rets:
+                ret_direct.setdefault(oid.split("/", 1)[0], []).append((oid, ops, dcur))
+                continue
             self.ops += ops
             self._finish_output(oid, dcur)
 
-        stages = cm.execution_order(d)
-        for gid in stages[1]:                    # groupes : chaîne puis routage ALIGNÉ vers les masters
-            b = buses[gid]
-            self._bus_ops(b, acc[gid], bus32[gid])
-            for mid in b.get("route_to", []):
-                dl = self._bus_route_dl(mid, gid)
-                self._route(gid + ">" + mid, bus32[gid], acc[mid], None, dl)
-            if b.get("output"):
-                self._finish_output(gid, bus32[gid])
-        for bid in stages[2]:
+        # Bus (hors écoute) et tranches de retour : ordre TOPOLOGIQUE (cm.compute_order, stable sur les étages fixes
+        # groupes → masters, aux, N-1 → matrices ; sans tranche de retour, l'ordre d'avant). Une tranche de retour
+        # vient après son bus source et avant les bus qu'elle alimente : même bloc, aucun bloc de latence ajouté.
+        late = self._lp["late"]
+        for unit, uid in self._lp["order"]:
+            if unit == "strip":                  # tranche de retour : entrée (sortie du bus), chaîne, départs, sorties
+                self.ops += ret_ops.get(uid, [])
+                for oid, snd in ret_sends.get(uid, []):
+                    self._finish_output(oid, snd)
+                for oid, ops, dcur in ret_direct.get(uid, []):
+                    self.ops += ops
+                    self._finish_output(oid, dcur)
+                continue
+            bid = uid
             b = buses[bid]
+            if b["kind"] == "group":             # groupes : chaîne puis routage ALIGNÉ vers les masters
+                gid = bid
+                self._bus_ops(b, acc[gid], bus32[gid])
+                for mid in b.get("route_to", []):
+                    dl = self._bus_route_dl(mid, gid)
+                    self._route(gid + ">" + mid, bus32[gid], acc[mid], None, dl)
+                if b.get("output"):
+                    self._finish_output(gid, bus32[gid])
+                continue
             if b["kind"] == "mixminus":
                 for s in d["strips"]:
                     mo = s.get("mixminus_out")
                     if mo and mo["bus"] == bid:
                         self._nminus_ops(s, mo, acc[bid], contrib[(s["id"], bid)])
                 continue
+            if b["kind"] == "matrix":
+                for x in b["sources"]:
+                    if x["bus"] in buses:
+                        tgt = lambda x=x: db_lin(x["level_db"]) if x.get("on", True) else 0.0     # coupée : rampe vers 0, niveau conservé
+                        g = self._st("src:%s:%s" % (bid, x["bus"]), ("gain",), lambda tgt=tgt: Gain(tgt()))
+                        refresh = lambda g=g, tgt=tgt: setattr(g, "target", tgt())
+                        refresh()
+                        self.ctl["buses.%s.sources.%s" % (bid, x["bus"])] = _Ctl(
+                            x, {"level_db": lib["fields"]["matrix_source.level_db"], "on": lib["fields"]["matrix_source.on"]},
+                            refresh, strip_params=False)
+                        # source « en retard » (coupée, fermerait une boucle) : sans alignement, jamais rallumée
+                        dl = 0 if ("src", bid, x["bus"]) in late else self._bus_route_dl(bid, x["bus"])
+                        self._route("%s<%s" % (bid, x["bus"]), bus32[x["bus"]], acc[bid], g, dl)
             self._bus_ops(b, acc[bid], bus32[bid])
             if b.get("output"):
                 self._finish_output(bid, bus32[bid])
-        for bid in stages[3]:
-            b = buses[bid]
-            for x in b["sources"]:
-                if x["bus"] in buses:
-                    tgt = lambda x=x: db_lin(x["level_db"]) if x.get("on", True) else 0.0     # coupée : rampe vers 0, niveau conservé
-                    g = self._st("src:%s:%s" % (bid, x["bus"]), ("gain",), lambda tgt=tgt: Gain(tgt()))
-                    refresh = lambda g=g, tgt=tgt: setattr(g, "target", tgt())
-                    refresh()
-                    self.ctl["buses.%s.sources.%s" % (bid, x["bus"])] = _Ctl(
-                        x, {"level_db": lib["fields"]["matrix_source.level_db"], "on": lib["fields"]["matrix_source.on"]},
-                        refresh, strip_params=False)
-                    dl = self._bus_route_dl(bid, x["bus"])
-                    self._route("%s<%s" % (bid, x["bus"]), bus32[x["bus"]], acc[bid], g, dl)
-            self._bus_ops(b, acc[bid], bus32[bid])
-            if b.get("output"):
-                self._finish_output(bid, bus32[bid])
+        stages = cm.execution_order(d)
         solo_spec = {n["id"]: lib["fields"]["pfl"]
                      for n in d["strips"] + [b for b in d["buses"] if b["kind"] in cm.PFL_KINDS]}
         for bid in (stages[4] if len(stages) > 4 else []):       # écoute : lit tout ce qui précède
@@ -1389,6 +1418,8 @@ class Plan:
             def refresh_lvl():
                 pass
             return Op("generator", run, 1, path, emit)
+        if inp["kind"] == "bus":
+            return self._bus_input_op(inp["bus"], buf, path)
         flow, chs = inp["flow"], list(inp["channels"])
         if not flow:                                  # entrée non câblée : silence, aucun compteur
             zeros = np.zeros(buf.nch * B, np.float32)
@@ -1418,6 +1449,46 @@ class Plan:
                   lambda: [_row(OP_INPUT, (plan._flow_idx[flow], need, len(chs)), (),
                                 (buf.p[0], _addr(miss), _addr(chs_a)))])
 
+    def _bus_input_op(self, bid, buf, path):
+        """Entrée d'une TRANCHE DE RETOUR (2026-10-17) : la sortie du bus `bid` (après sa chaîne et sa surimpression,
+        AVANT son retard de sortie), calculée plus tôt dans le MÊME bloc (cm.compute_order). Largeur : identique =
+        copie ; bus mono → tranche stéréo = dupliqué ; bus stéréo → tranche mono = (G+D)·½, la loi d'un départ
+        stéréo vers un bus mono (zéro puis OP_MIXF à gain fixe 1, comme l'ordre vers une sortie N-1). Aucune
+        opération nouvelle pour l'exécuteur C : OP_COPY et OP_MIXF (ABI inchangée)."""
+        src, B, nch = self._bus32[bid], self.B, buf.nch
+        if src.nch == nch:
+            return Op("input_bus", lambda: np.copyto(buf.arr, src.arr), 1, path,
+                      lambda: [_row(OP_COPY, (nch * B,), (), (src.p[0], buf.p[0]))])
+        if src.nch == 1:                                 # mono → stéréo : le même signal des deux côtés
+            def dup():
+                for c in range(nch):
+                    np.copyto(buf.rows[c], src.rows[0])
+            return Op("input_bus", dup, nch, path,
+                      lambda: [_row(OP_COPY, (B,), (), (src.p[0], buf.p[c])) for c in range(nch)])
+        one = Gain(1.0)                                  # stéréo → mono : (G+D)·½
+        zeros = self._zeros_b()
+        self._keep.append(one.a)
+        mixer = self._mixer32(src.nch, nch)
+
+        def down():
+            buf.arr.fill(0.0)
+            mixer(src, buf, 1.0, 1.0)
+        return Op("input_bus", down, 1 + src.nch, path,
+                  lambda: [_row(OP_COPY, (B,), (), (_addr(zeros), buf.p[0])),
+                           _row(OP_MIXF, (src.nch, nch), (), (src.p[0], buf.p[0], 0, _addr(one.a)))])
+
+    def _padded_input(self, s, buf, miss, k, inp=None, key=None, path=None):
+        """Lecture d'une entrée de tranche, retardée de `input_pad` (latency_plan) quand la tranche est une tranche de
+        retour dont l'AUTRE entrée arrive plus tard (deux bus de latences différentes, ou un bus et une prise) : les
+        deux entrées de la bascule A/B sont à la même latence. Rien d'ajouté sinon."""
+        pad = self._lp["input_pad"].get(s["id"], {}).get(k, 0)
+        if pad <= 0:
+            return [self._input_op(s, buf, miss, inp=inp, key=key, path=path)]
+        tmp = self._buf(buf.nch)
+        dr = self._delay_run((path or "strips.%s.%s" % (s["id"], k)) + "/inpad", tmp, buf, pad)
+        return [self._input_op(s, tmp, miss, inp=inp, key=key, path=path),
+                Op("input_pad", dr, buf.nch, path or "strips.%s.%s" % (s["id"], k), dr.emit)]
+
     AB_FADE_S = 0.020                           # fondu enchaîné de la bascule A ↔ B (décision 2026-10-15)
 
     def _ctl_add(self, key, node, specs, refresh):
@@ -1440,7 +1511,7 @@ class Plan:
         buf = w·A + (1−w)·B, w passant de 1 à 0 (ou l'inverse) en AB_FADE_S. L'entrée B est lue même
         inactive : la bascule est immédiate, sans réouverture de flux. Poids stable à 1 : aucun calcul."""
         sid, sp, nch = s["id"], "strips.%s" % s["id"], buf.nch
-        ops = [self._input_op(s, buf, miss)]
+        ops = self._padded_input(s, buf, miss, "input")
         fld = self.lib["fields"]
         ia, ib = s["input"], s["input_b"]
         ga = self._st("in_gain:" + sid, ("gain",), lambda: Gain(db_lin(ia.get("gain_db", 0.0))))
@@ -1450,7 +1521,7 @@ class Plan:
                       lambda: setattr(ga, "target", db_lin(ia.get("gain_db", 0.0))))
         bufb = self._buf(nch)
         missb = self._st("missing_b:" + sid, ("cnt",), lambda: np.zeros(1, np.int64))
-        ops.append(self._input_op(s, bufb, missb, inp=ib, key=sid + "/b", path=sp + ".input_b"))
+        ops += self._padded_input(s, bufb, missb, "input_b", inp=ib, key=sid + "/b", path=sp + ".input_b")
         gb = self._st("in_gain_b:" + sid, ("gain",), lambda: Gain(db_lin(ib.get("gain_db", 0.0))))
         gb.target = db_lin(ib.get("gain_db", 0.0))
         ops.append(self._gain_op(gb, bufb, sp + ".input_b.gain_db"))
@@ -1723,14 +1794,20 @@ class Plan:
             spec["level_db"] = self.lib["fields"]["send.level_db"]
         self.ctl["strips.%s.sends.%s" % (s["id"], x["id"])] = _Ctl(x, spec, refresh, strip_params=False)
         return self._feed("send", "strips.%s.sends.%s" % (s["id"], x["id"]), x["id"] + "/align", g, cur, lat,
-                          bus, acc, contrib.get((s["id"], bus["id"])), self._lp["group_of"][s["id"]])
+                          bus, acc, contrib.get((s["id"], bus["id"])), self._lp["group_of"][s["id"]],
+                          late=("send", s["id"], x["id"]) in self._lp["late"])
 
-    def _feed(self, kind, path, align_key, g, cur, lat, bus, acc, cb=None, grp=None):
+    def _feed(self, kind, path, align_key, g, cur, lat, bus, acc, cb=None, grp=None, late=False):
         """Départ de `cur` (latence `lat`, groupe de calage `grp`) vers `bus` : retard d'alignement, puis
         dst += g·src (float64).
-        `cb` : accumulateur de contribution N-1 (somme du bus ET contribution propre)."""
+        `cb` : accumulateur de contribution N-1 (somme du bus ET contribution propre).
+        `late` : départ coupé d'une tranche de retour qui fermerait une boucle (cm.compute_order) — calculé après
+        son bus, sans alignement ; nul tant qu'il est coupé, et le rallumer est refusé (Console._loop_guard)."""
         bid = bus["id"]
-        dl = self._in_lat(bid, grp) - lat
+        if late:
+            dl = 0
+        else:
+            dl = self._in_lat(bid, grp) - lat
         src = cur
         pre = None
         if dl > 0:

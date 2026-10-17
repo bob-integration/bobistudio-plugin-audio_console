@@ -881,11 +881,41 @@
       div("ac-empty", wrap, esc(T("empty", "La console est vide.")));
   }
 
+  // ═══ RETURN STRIPS (2026-10-17) ═══ a strip whose SOURCE is a bus of this console — the effect return: aux →
+  // reverb on the strip → master. Mirror of console_model.INPUT_BUS_KINDS (never an N-1 nor a monitoring); a loop
+  // (the strip sending back to the bus that feeds it) is refused by the model (verr.internal_loop).
+  const INPUT_BUS_KINDS = ["aux", "group", "master", "matrix"];
+  const busSrcLabel = (b) => T("in.bus", "Bus") + " · " + (b.label || b.id);
+  function busSrcOpts(nd) {
+    return (nd.buses || []).filter((b) => INPUT_BUS_KINDS.indexOf(b.kind) >= 0).map((b) => ({ value: "@bus:" + b.id, label: busSrcLabel(b) }));
+  }
+  // The input as a NAME: « Bus · FX1 » for a bus input, "" otherwise (an unknown bus keeps its id).
+  function busInputText(nd, inp) {
+    if (!inp || inp.kind !== "bus") return "";
+    const b = (nd.buses || []).find((x) => x.id === inp.bus);
+    return b ? busSrcLabel(b) : T("in.bus", "Bus") + " · " + (inp.bus || "?");
+  }
+  // « Create the return strip » (aux card): source = this bus, at its width, assigned to the first master, and NO
+  // send back to the bus (that would be a loop). Arrives muted, like any new strip: nothing goes on air undecided.
+  function returnStripFor(nd, busId, taken) {
+    const b = (nd.buses || []).find((x) => x.id === busId);
+    if (!b || INPUT_BUS_KINDS.indexOf(b.kind) < 0) return null;
+    const master = (nd.buses || []).find((x) => x.kind === "master" && x.id !== b.id);
+    const w = b.width === 2 ? 2 : 1;
+    const s = { id: freshId("s", taken), label: seriesLabels(fmt(T("ret.label", "Retour {l}"), { l: b.label || b.id }), 1, nd.strips || [])[0],
+      short: "", width: w, input: { kind: "bus", bus: b.id, gain_db: 0 },
+      chain: fixedChain(taken, ["trim", "mute", "fader", "pan"], true), sends: [], direct_outs: [], mixminus_out: null };
+    if (master) s.sends.push({ id: freshId("x", taken), bus: master.id, after: mixTap(s), level_db: 0 });
+    return s;
+  }
+  // ═══ END RETURN STRIPS
+
   // A strip's two inputs (0.4.9): A main, B backup, each with its own gain; the switch is live (20 ms
   // crossfade, never automatic). Sources are patched in Configuration → Patch.
   function srcText(inp) {
     if (!inp) return "—";
     if (inp.kind === "generator") return T("generator", "Générateur") + " · " + (inp.gen === "pink" ? T("gen.pink", "Bruit rose") : T("gen.tone", "1 kHz"));
+    if (inp.kind === "bus") return busInputText(DOC, inp);
     const pt = (DOC.inputs || []).find((x) => x.id === inp.src);
     return pt ? (pt.label || pt.flow || pt.id) + " · " + chText(inp.channels || [0]) : T("cfg.no_src", "— aucune");
   }
@@ -976,7 +1006,8 @@
     title.addEventListener("click", () => setView("chain", o.id));
     head.appendChild(title);
     const sub = it.t === "strip"
-      ? (o.input && o.input.flow ? o.input.flow + (o.input.channels ? " · " + o.input.channels.map((c) => c + 1).join("-") : "")
+      ? (o.input && o.input.kind === "bus" ? busInputText(DOC, o.input)        // return strip: the bus by name
+         : o.input && o.input.flow ? o.input.flow + (o.input.channels ? " · " + o.input.channels.map((c) => c + 1).join("-") : "")
          : (o.input && o.input.kind === "generator" ? T("generator", "Générateur") + " " + (o.input.gen || "") : ""))
       : busKindLabel(o.kind) + (o.output ? " · " + T("out", "sortie") : "");
     div("ac-col-sub", head, esc(sub));
@@ -1201,7 +1232,7 @@
       case "name": {
         const lb = document.createElement("button");
         lb.type = "button"; lb.className = "ac-st-label"; lb.dataset.id = o.id;
-        const sub = it.t === "strip" ? ((o.input && o.input.flow) || (o.input && o.input.kind === "generator" ? T("generator", "Générateur") : "")) : busKindLabel(o.kind);
+        const sub = it.t === "strip" ? (busInputText(DOC, o.input) || (o.input && o.input.flow) || (o.input && o.input.kind === "generator" ? T("generator", "Générateur") : "")) : busKindLabel(o.kind);
         lb.textContent = o.label || o.id; lb.title = (o.label || o.id) + (sub ? " · " + sub : "");
         lb.addEventListener("click", () => (MULTI.on ? toggleMember(o.id) : selectStrip(o.id)));
         lb.addEventListener("keydown", (ev) => {
@@ -4340,6 +4371,7 @@
   function srcState(s) {
     const inp = ((s.input_active || "a") === "b" ? s.input_b : s.input) || {};      // the input actually heard
     if (inp.kind === "generator") return { k: "gen", txt: T("cfg.st_gen", "générateur") };
+    if (inp.kind === "bus") return { k: "ok", txt: busInputText(DOC, inp) };          // return strip: computed in the console
     if (!inp.flow) return { k: "none", txt: T("cfg.st_none", "pas de source") };
     const fi = STATE && STATE.inputs && STATE.inputs[inp.flow];
     if (!fi || fi.state === "absent") return { k: "wait", txt: T("cfg.st_wait", "attendue, absente") };
@@ -4381,6 +4413,14 @@
       });
       nd.strips.splice(at, 0, ...news);
       CFG.goto = at;
+    });
+  }
+  function addReturnStrip(busId) {
+    editStructure((nd) => {
+      const s = returnStripFor(nd, busId, idsOf(nd));
+      if (!s) return false;
+      nd.strips.push(s);
+      CFG.goto = nd.strips.length - 1;
     });
   }
   function dupStrip(id) {
@@ -4487,6 +4527,8 @@
       if (sends.length) out.push(fmt(T("cfg.imp_sends", "{n} tranche(s) perdent leur départ vers ce bus"), { n: sends.length }));
       const nm = nd.strips.filter((s) => s.mixminus_out && s.mixminus_out.bus === id);
       if (nm.length) out.push(fmt(T("cfg.imp_nmouts", "{n} sortie(s) N-1 disparaissent : ce qui les reçoit perd sa source"), { n: nm.length }));
+      const rs = nd.strips.filter((s) => ["input", "input_b"].some((k) => s[k] && s[k].kind === "bus" && s[k].bus === id));
+      if (rs.length) out.push(fmt(T("cfg.imp_ret", "{n} tranche(s) de retour perdent leur source : {l}"), { n: rs.length, l: rs.map((s) => s.label || s.id).join(", ") }));
       const refs = nd.buses.filter((x) => (x.route_to || []).indexOf(id) >= 0 || (x.sources || []).some((s) => s.bus === id) || x.fallback === id);
       if (refs.length) out.push(fmt(T("cfg.imp_refs", "n'alimente plus : {l}"), { l: refs.map((x) => x.label || x.id).join(", ") }));
       if (b.output && b.kind !== "mixminus") out.push(T("cfg.imp_out", "son flux de sortie disparaît : ce qui le reçoit perd sa source"));
@@ -4511,6 +4553,10 @@
       nd.strips.forEach((s) => {
         s.sends = (s.sends || []).filter((x) => x.bus !== id);
         if (s.mixminus_out && s.mixminus_out.bus === id) s.mixminus_out = null;
+        ["input", "input_b"].forEach((k) => {      // a return strip of this bus: unwired (silence), not refused
+          if (s[k] && s[k].kind === "bus" && s[k].bus === id)
+            s[k] = { kind: "flow", src: "", flow: "", channels: s.width === 2 ? [0, 1] : [0], gain_db: s[k].gain_db || 0 };
+        });
         if (b.kind === "listen") s.pfl = false;
       });
       nd.buses.forEach((x) => {
@@ -5013,16 +5059,21 @@
     const inp = s[key] || { kind: "flow", src: "", channels: [] }, active = (s.input_active || "a") === ab;
     const box = div("ac-card-src" + (active ? " active" : ""), host);
     div("ac-sec", box, esc(fmt(T("cfg.input_ab", "Entrée {x}"), { x: ab.toUpperCase() }) + (active ? " · " + T("cfg.active", "active") : "")));
+    // ports of the console, the generator, then the BUSES of the console (« Bus · FX1 » : return strip)
     const opts = [{ value: "", label: T("cfg.no_src", "— aucune") }]
       .concat((DOC.inputs || []).map((i) => ({ value: i.id, label: (i.label || i.flow || i.id) + (i.flow && i.label !== i.flow ? " · " + i.flow : "") })))
-      .concat([{ value: "@gen", label: T("cfg.src_gen", "Générateur") }]);
-    const cur = inp.kind === "generator" ? "@gen" : (inp.src || "");
+      .concat([{ value: "@gen", label: T("cfg.src_gen", "Générateur") }])
+      .concat(busSrcOpts(DOC));
+    const cur = inp.kind === "generator" ? "@gen" : inp.kind === "bus" ? "@bus:" + inp.bus : (inp.src || "");
     const sel = mk("select", div("", box), { label: T("cfg.source", "Source"), options: opts, value: cur });
     sel.on("change", (v) => { if (v === cur) return; editItem("strips", s.id, (x) => {
       const g = (x[key] || {}).gain_db || 0, ch = ((x[key] || {}).channels || []).length === x.width ? x[key].channels : (x.width === 2 ? [0, 1] : [0]);
-      x[key] = v === "@gen" ? { kind: "generator", gain_db: g } : { kind: "flow", src: v, flow: "", channels: ch, gain_db: g };
+      x[key] = v === "@gen" ? { kind: "generator", gain_db: g } : v.indexOf("@bus:") === 0 ? { kind: "bus", bus: v.slice(5), gain_db: g }
+        : { kind: "flow", src: v, flow: "", channels: ch, gain_db: g };
     }); });
-    if (inp.kind === "flow") {
+    if (inp.kind === "bus") {
+      div("ac-card-st ac-kt-ok", box, esc(T("cfg.bus_src_note", "Calculée dans la console, dans le même bloc que le bus, à sa latence. Bus stéréo sur une tranche mono : (G+D)/2 ; bus mono sur une tranche stéréo : dupliqué.")));
+    } else if (inp.kind === "flow") {
       if (inp.src) {
         const st = div("ac-card-st", box);
         TEXTS.push(() => { const x = srcState(Object.assign({}, s, { input: inp, input_active: "a" })); st.textContent = (inp.flow ? inp.flow + " · " : "") + x.txt; st.className = "ac-card-st ac-kt-" + x.k; });
@@ -5295,12 +5346,13 @@
     const s = nd.strips.find((x) => x.id === gid);
     if (key.startsWith("ins:")) { const e = s.chain.find((x) => x.id === key.slice(4)); e.return = v; } else s[key] = v;
   }
-  const isPatched = (d) => !!d && (d.kind === "generator" || !!d.src);
+  const isPatched = (d) => !!d && (d.kind === "generator" || d.kind === "bus" || !!d.src);   // bus : tranche de retour
   const keyedOf = (o) => (o.chain || []).filter((e) => e.kind === "module" && e.key && e.key.kind === "flow");
   const chText = (chs) => chs.length > 1 ? (chs[0] + 1) + "-" + (chs[chs.length - 1] + 1) : String(chs[0] + 1);
   function inCols() {
     const q = PATCH.q.trim().toLowerCase(), ports = DOC.inputs || [], cols = [];
-    const pname = (d) => { const p = d && ports.find((x) => x.id === d.src); return p ? (p.label || "") + " " + (p.flow || "") : ""; };
+    const pname = (d) => { if (d && d.kind === "bus") return busInputText(DOC, d);
+      const p = d && ports.find((x) => x.id === d.src); return p ? (p.label || "") + " " + (p.flow || "") : ""; };
     const hit = (...t) => !q || t.some((x) => String(x || "").toLowerCase().includes(q));
     (DOC.strips || []).forEach((s, i) => {
       const name = (i + 1) + " · " + (s.label || s.id), subs = [];
@@ -5811,6 +5863,13 @@
     }
     if (busKey(b) === "wait") div("ac-card-st ac-kt-wait", main, esc(b.kind === "group" ? T("cfg.todo_group", "aucun master : n'alimente rien")
       : T("cfg.todo_matrix", "aucune source : muette")));
+    if (b.kind === "aux" && !PUBLIC) {                     // RETURN STRIP shortcut: aux → strip (reverb on it) → master
+      const rets = (DOC.strips || []).filter((s) => ["input", "input_b"].some((k) => s[k] && s[k].kind === "bus" && s[k].bus === b.id));
+      const rr = div("ac-card-ret", main);
+      cfgBtn(rr, T("ret.create", "Créer la tranche de retour"), () => addReturnStrip(b.id), null,
+        T("ret.create_hint", "Une tranche dont la source est ce bus, affectée au master, sans départ vers lui : posez-y la reverb"));
+      if (rets.length) div("ac-card-st ac-kt-ok", rr, esc(fmt(T("ret.existing", "Tranche(s) de retour : {l}"), { l: rets.map((s) => s.label || s.id).join(", ") })));
+    }
     meterInto(body, "bus", b, "9rem");
     const f = div("ac-card-foot", c);
     cfgBtn(f, "◀", () => moveItem("buses", b.id, -1), null, T("cfg.move_left", "Reculer d'un cran")).setDisabled(i === 0);
