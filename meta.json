@@ -1,6 +1,11 @@
 {
-  "version": "0.4.46",
+  "version": "0.4.47",
   "changelog": [
+    {
+      "version": "0.4.47",
+      "date": "2026-10-17",
+      "notes": "Réglage de mesure `gil_switch_ms` (intervalle de bascule du verrou global de Python, 0,5 à 5 ms, défaut 5). Mesuré sous charge (lectures /doc, /state à 10 Hz, 3 × 60 s) : 5 ms → 15, 5, 9 blocs en retard ; 1 ms → 7, 10, 8 : pas de gain net, laissé à 5."
+    },
     {
       "version": "0.4.46",
       "date": "2026-10-17",
