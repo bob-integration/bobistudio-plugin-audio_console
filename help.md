@@ -1,138 +1,482 @@
 # Audio console
 
-A modular audio mixing console on the MXL bus. The console is a **document** (strips, buses,
-ordered processing chains), applied live without cutting existing outputs.
+Modular audio mixing console on the MXL bus. The console is a **document** (strips, buses, processing
+chains, routing) applied live: a change never cuts the outputs that are running.
 
-- Inputs: MXL audio flows read at one common TAI index, or an internal generator (1 kHz, pink noise).
-- Outputs: 8-channel flows filled by a patch (buses, direct outs, N-1 returns), plus masters and the
-  listen bus exposed directly; named `<hostname>_<id>`.
-- Direct outs: as many as wanted per strip, each at its own tap point (Signal order: « Add a direct
-  output », then drag the chip under another block). Each is patched on its own.
-- Inserts: as many as wanted per strip, in place in the chain (Signal order: « Add an insert », drag the
-  block). The SEND is patched into an output flow, the RETURN comes in through an input port; the console
-  compensates block + margin + the declared processing latency. Active / Inactive live (macros); inactive
-  or no return, the signal passes unchanged at the same latency, never silence.
-- Strip meters: end of chain by default (what goes to the mix). General setting « Meters: End of chain /
-  Pre-fader » (Strips page, live, macros): pre-fader measures before the mute and the fader, so a muted
-  strip still shows its level. Each meter is also a small « VU » flag in Signal order, planted
-  on the line right after the block it measures, to drag onto any other (hollow: follows the general setting; filled: placed by hand); once
-  placed by hand it no longer follows the general setting (« Follow the general setting » brings it back).
-- Patch (Configuration → Patch): the PATCH, not the routing (sends stay on the console).
-- Key / sidechain (compressor, gate): the detector listens to another strip, a bus or a port patched in the grid;
-  key high-pass. Ducker: « Ducker… » in the panel, the strip goes down by a FIXED depth (Range) when the other one
-  speaks — threshold on the key, attack, hold, release; always keyed on another source, one gain for all channels.
-- Stereo link (compressor, gate): one detector for both channels, the image does not move. Stereo input mode
-  (Configuration): swap L/R, one side only, mono sum, M/S.
-- VCA: control groups (no signal); columns on the left of the Console view, « VCA n » spills its members;
-  assignment in Configuration, multi-select or Build mode; Mute Safe in the strip's card.
-- Automatic mic mixing (Configuration → Buses → « + Automix »; membership and weight in each strip's card):
-  gain is shared between the group's mics according to who is speaking. One talker alone is at 0 dB, two
-  equal talkers at −3 dB each, idle mics lowered by at most the Range; the sum of the gains in power stays
-  constant, so background noise and spill do not build up when several mics are open. During silences (no
-  mic above the Threshold) the last sharing holds: the last talker stays open, no pumping between sentences.
-  Attack / Release: how fast a mic takes or gives back its share. Weight: a mic's priority (+6 dB = ×4 share
-  at equal level). The level is measured before the fader (the fader keeps the balance, it does not decide who
-  speaks); the gain applies right after it (pre-fader sends do not depend on it); a muted mic or a closed
-  fader leaves the sharing. « AUTO −n » under the strip name shows the current attenuation (also in
-  `/state`). Everything is live and available to macros (on / off, range, times, threshold, weight).
-- Audio follow video (AFV): in a strip card (or a group's, an aux's), « Follows video » and its sources
-  (video mixer + input). The strip fades open when one of its sources goes to programme and closes when it
-  leaves; the fader never moves (the gain folds into it, like a VCA). Console settings: enabled (off reopens
-  everything), open from preview too, fade matched to the video transition. Macro-controllable (strip,
-  console); live state in /state (`afv`).
-- Listening: transport of your choice — uncompressed (~1.5 Mbit/s) or Opus over WebRTC (~100 kbit/s, ~60 ms more)
-  for a weak link; WebRTC needs the WebRTC gateway with its listen relay.
-- Synoptic: cables coloured per kind; touching a node keeps only its cables; drawing a cable from a port (or
-  touching the port then the destination) creates the assignment, send, route or source.
-- Build mode (Console view, configure right): « + » wherever something can be added (aux send, processing,
-  Direct Out, mix-minus, aux, strip, bus); applied at once, or grouped for one « Apply ».
-- Assignments: a row of squares (one per bus, colour per kind), a touch opens the buttons; the panel has
-  Assignments, Outputs (Direct Out, mix-minus following a bus) and, for a matrix, Sources.
-- Detached panel: « Detach ↗ » opens the strip panel in another window (2nd screen); it follows the selection
-  or stays locked on its strip; « Attach » puts it back in the console.
-- Multi-select (Console view): a mode; the numbers tick the strips, the bottom panel acts on all of them
-  (mute, PFL, input A/B, generator, relative level and sends). Named selections: for yourself or the console.
-- Sends and assignments: to an aux or a mix-minus, a send has a tap point and a level; to a GROUP or a
-  MASTER it is an ASSIGNMENT — end of the chain, 0 dB, one per bus, on / off. Inputs: sources
-  in rows — internal generators, then one row per 8-channel input flow (folded, the cell shows the patched
-  channel; unfolded, one touch patches or unpatches) — and destinations in columns: each strip (A, B, its
-  inserts' returns) and the talkback. Outputs: the console's signals (buses, monitorings, N-1 returns,
-  direct outs, insert sends) in rows, output flows × 8 channels in columns; a stereo signal takes two
-  channels in a row. Search and filters (A, B, inserts, monitoring, unpatched), flow order (console order,
-  name, most used, node); dragging diagonally on an unfolded flow (long press with a finger) wires 1→1,
-  2→2… at once; 44 px touch targets.
-- External listening sources (Monitoring panel): each monitoring can receive input ports to listen to
-  (off-air, another room's PGM…), patched in the grid; its fallback (no PFL) is a bus or one of them,
-  heard as early as possible, without alignment delay.
-- Two inputs per strip (A main, B backup, each with its gain): Signal order → two blocks, Input A and Input B
-  (each: source, gain), and the Generator, tied to the chain by a SWITCH: one touch switches A / B (20 ms
-  crossfade, never automatic); the generator, when on, takes over. Detailed view: A / B switch at the top of
-  each column.
-- Voice ident: the generator's « Voice » signal — the strip or bus announces its long name, short name or a
-  free text (French or English) in a loop. Synthesis is done by the orchestrator's OPTIONAL « Speech
-  synthesis » service (Settings → Speech synthesis → Install); without it, the option says it is not
-  installed. The clip is cached and sent again by itself after a console restart.
-- Console view — layouts: a layout picks the rows shown and their order, the strip width and, for the equaliser and
-  the dynamics, the ELEMENTS shown (on/off, mini curve, a band's gain / frequency / Q, threshold, ratio, gain
-  reduction…) as a knob or a value. Three are built in (Standard, Stage sound, Phone); « Layouts… » to make your
-  own or, with the `console.build` permission, share them with the whole console. « Auto » takes the one whose bounds
-  hold the screen width; the choice is remembered by this browser.
-- Console view — strip panel: touching a strip's NUMBER at the bottom (or its name) selects it and opens its panel on
-  the right (◀ ▶ for the neighbour, ⟩ to fold): input A/B and gains, generator, the equaliser curve — computed with
-  the engine's own filter formulas — with one handle per band to drag (horizontal: frequency, vertical: gain), band
-  tabs, type and knobs (filter: slope 6 to 24 dB/octave, Butterworth); for each compressor, gate and limiter: transfer curve, gain reduction and its last seconds,
-  knobs; sends, inserts, MUTE / PFL / TALKBACK.
-- Generator overlay (Console view: « GEN »; detailed view: 1 kHz tone or pink noise, level): on a STRIP it
-  replaces the input and goes through processing and fader; on a BUS (master, group, aux, matrix) it
-  replaces the output, after the chain, at a fixed level. The wiring stays in place: identify a strip or a
-  feed without unplugging anything. 20 ms fade; off, it costs nothing. All live, and through macros.
-- Monitorings: as many as wanted. One by default; in the Monitoring panel each operator uses it or
-  « Create my own » (named after them; the choice is remembered by this browser). Each monitoring has ITS
-  PFLs, its PFL / AFL mode, its controls (level, dim, mono, cut), its fallback and its flow; browser
-  listening follows the chosen monitoring. Macros: « PFL in a monitoring » (strip or bus); the former paths
-  (`strips.<id>.pfl`, `listen_mode`) drive the default monitoring. With zones, one only listens to the
-  strips of one's zones.
-- Latency: every output reports its latency and mode (aligned / minimal) in `/state`, per alignment group.
-- Alignment groups (Configuration → Strips → « Alignment… », and on each card): the console keeps phase
-  WITHIN a group (the mics of one studio) and adds no delay BETWEEN groups — an independent external source
-  (remote, phone, playback) does not pay for the insert on a studio mic. « Free » = a group of its own. By
-  default one group (« Main »): everything aligned, as before. An output therefore has one latency PER group,
-  and a latency jump is announced only for the groups it affects. Warning when one source feeds two groups
-  (possible comb filtering).
-- A missing or late input gives silence for that strip and increments its counter; nothing blocks.
-- Composition: **Configuration** view (`console.build` permission) — the SHAPE of the console, not
-  operation. Strips page: every strip as a mini strip (meter, source state: present, expected and
-  absent, none, muted), in blocks of 8 or 16, pages of 64 beyond that; the chosen block as large cards
-  (long name, short name, mono / stereo, source flow and channels or generator). Dragging a mini strip
-  moves it (long press with a finger); Shift+click or a card's checkbox selects, to switch mono /
-  stereo, rename as a series or remove at once. Beyond 64 strips, pages of 64; the TRAY (at the top, next
-  to the page tabs) carries strips from one page to another — they stay in place and keep working until
-  dropped, "Empty" cancels. Adds 1 to 64 strips from a name template ("Guest {n}")
-  at a chosen position; they arrive muted, without a source, with a send to the first master. Buses
-  page: grouped by kind, same mini buses; name, width, latency. Every bus has an output. Sends, direct
-  outputs, mix-minus returns, group routing and matrix sources are operation settings and are not in
-  this view. A removal first states what it takes with it (sends, outputs, zones).
-- Templates: "Templates…" (opened by itself on an empty console) — Interview, Panel debate, Multiplex,
-  Empty. Replaces strips and buses; what disappears is stated before applying. Shape only.
-- Linked labels: "Long name → Labels page" / "Short name → Labels page" (Configuration view) pick
-  the level each output's name fills; an edit on the Labels page renames the bus or strip. An empty
-  short name is derived from the name.
-- Touch: drags (Configuration, Signal order) use pointer events — long press with a finger — not the
-  browser's drag-and-drop, which does nothing on an iPad.
-- Real time: a structure change is prepared off the audio thread (plan compilation that yields, latency
-  report, copy). Python's automatic garbage collector is off: a low-priority housekeeping thread retires
-  replaced plans and collects (full collection at most once an hour); counters in `/state.gc`.
-- Control: `/set` (hot parameter), `/mute`, `/structure/validate` then `/structure/apply` (versioned).
-- The DSP kernel is a compiled C library shipped with the plugin. If it cannot load (for instance a
-  CPU without AVX2) the console refuses to start and says why on port 8080.
-- Strip sources: a strip fed by a producer that publishes the status of its flows (the cart machine today)
-  shows, in the "Source playing" row, the title, the remaining time to the tenth (alert colour under the
-  producer's threshold) and intro / outro with their own countdown. Nothing on the public page.
-- Fader start: strip card (Strips and buses) → "Link to a player…": producer, player, and on close stop /
-  pause / nothing. The link is a project trigger (trigger rights: editor); FS badge on the strip; removed
-  from the same place.
-- Cart panel: top-bar button, present as soon as a cart feeds a port (or is chosen in Settings → Cart
-  machine). It mounts the cart machine's own interface.
+Everything works with a mouse as well as with a finger. On a tablet, a drag is a **long press** followed by
+the move, or **tap then tap** (tap the object, then its destination). Targets are 44 px.
 
-Macros: actions *mute* and *unmute* by strip or bus id. Per-parameter macros arrive with the
-orchestrator work (lot 2.5).
+## Getting started
+
+### The top bar
+
+One line, from left to right:
+
+- **The views**, as icons (the name shows on hover): **Console**, **Detailed view**, **Signal order**,
+  **Synoptic**, **Strips and buses**, **I/O**.
+- **The tools of the current view.** In the Console view:
+    - the **Strip view** menu: which rows to show and in which order (see below);
+    - the **On-screen view** menu: **Whole console**, one of your arrangements, or **My surface's**;
+      **Arrangements…** on the last line opens the editor;
+    - the **pages** (◀ Page ▶) when an arrangement is shown;
+    - **Multiple selection** and **Construction**, as icon buttons.
+- **The CLIP alert**, hidden until something has clipped (see "Metering").
+- **The status** in short text: connection dot, CPU, late blocks, latency. The version and the reason for an
+  error are in the tooltip.
+- On the right: **Scenes**, **Cart machine** (if there is one), **Zones**, **Settings**, and the
+  **headphones**.
+
+The **headphones** listen to the console in one press, without opening the settings. Green: listening. Red:
+listening failed. Orange: the browser is waiting for a touch before it plays sound (when you come back to the
+page, on a tablet); a press on the headphones then resumes listening. On every page of the orchestrator, a
+headphones icon in the corner of the bar shows what you are hearing; a press lists the sources (console,
+monitoring, PFL or fallback).
+
+**Settings** opens a page of its own in place of the view; a second press goes back to the previous view.
+
+### The Console view
+
+The strips side by side, with the VCAs on the left. Touching the **number** at the bottom of a strip (or its
+name) selects it and opens its panel.
+
+A **strip view** chooses the rows shown, their order, the strip width and, for the equaliser and dynamics,
+the elements shown (on / off, mini-curve, gain, frequency or Q of a band, threshold, ratio, gain
+reduction…) as a knob or a value. Four are provided: **Standard**, **Stage sound**, **Phone** and
+**Overview**. **Auto** picks the one that suits the screen width. **Strip views…** lets you create your own
+and, with the right to configure the console, share them with the whole console.
+
+The **Overview** shows everything: EQ mini-curve, filter, gain reduction history, inserts and plugins, aux
+sends as bars (one line per aux, aligned from one strip to the next), direct outs, level history. A touch
+opens the tool.
+
+A row that can be added to any view: **Assignments** (one box per bus, colour by type: master red, group
+blue, aux yellow, matrix purple, mix-minus cyan, direct out grey; filled = assigned).
+
+### The tool pop-up and the full panel
+
+Touching a tool in a strip (the **EQ**, **HPF**, **COMP**, **GATE**, **DUCK**, **LIM**, **PLUG** chip, or a
+mini-curve) opens **that tool alone in a pop-up**, with its real controls: curve with handles, bands, knobs,
+switch. **Full panel** switches to the side panel. The pop-up closes with ✕, Escape or a touch elsewhere. You
+can prefer the side panel on every touch: Settings › Display → **Touch to adjust**.
+
+The strip **panel** opens on the right: tabs **INPUT**, **FILTER**, **EQ**, **DYN**, **PLUGINS**, **ASSIGN** (or
+**SOURCES** for a matrix), **OUTPUTS**, **SENDS**, plus the level history. ◀ ▶ moves to the neighbouring strip,
+**✕ Close** folds it.
+
+- **Width**: drag the handle on its left edge (mouse or finger), up to about 60 % of the view; a double-tap
+  goes back to the default width. When wide, its sections go into columns and the curves widen. The width is
+  remembered by the browser.
+- **Detach** opens the panel in another window (second screen). It **Follows the selection** or stays
+  **Locked** on its strip; **Attach** puts it back in the console.
+
+### The synoptic
+
+Strips on the left, groups, auxes and mix-minus in the middle, masters and matrices on the right, linked by
+cables coloured by type.
+
+- **Touching** a node keeps only its cables; **Only what reaches it** also hides the other nodes; the
+  "What reaches …" panel lets you remove a route.
+- **Creating a route**: pull a cable from a node's dot to its destination (or tap the dot, then the
+  destination). Strip → group or master: assignment; strip → aux: send at −∞; group → master: route;
+  bus → matrix: source.
+- **Search** (name, identifier, flow), quick filters **Unrouted**, **Muted**, **With signal**, and display by
+  bus type. A counter tells how many elements are shown.
+- **Zoom**: −, +, **Actual size**, **Fit to screen**, or two-finger pinch.
+- Every node has a vertical **meter** and a **listen button** (PFL or AFL depending on the monitoring mode).
+  As soon as you listen, an **inset** on the right shows what you are listening to, the monitoring meter and
+  its history (peak, 8 s).
+
+### Strips and buses
+
+The **shape** of the console (right to configure the console). At the top, the choice **General layout**
+(the console itself) or **Custom arrangements** (see "Working with several operators").
+
+- **Strips page**: every strip in small (meter, source status: present, expected and absent, none, muted),
+  in blocks; the chosen block as large cards: long name, short name, mono / stereo, source, colour, VCA, Mute
+  Safe, automatic mixing, Follows video, fader start. Dragging a mini-strip moves it; Shift+click or a card's
+  box selects, to switch mono / stereo, **Rename as a series…** or delete in one go.
+- **Add strips**: 1 to 64, with a name template ("Guest {n}") and a position. They arrive muted, with no
+  source, with a send to the first master.
+- Beyond 64 strips, pages of 64; the **Tray** (at the top) carries strips from one page to another,
+  **Empty** cancels.
+- **Buses page**: sorted by type. Name, width, latency, colour; **+ VCA**, **+ Automix**.
+- **Templates…** (opened by default on an empty console): **Interview**, **Panel debate**, **Multiplex**,
+  **Empty**. What disappears is announced before applying.
+- **Long name → Labels page** / **Short name → Labels page**: output names follow the Labels page.
+- **Alignment…**: alignment groups (see "Routing").
+- A deletion first announces what it takes with it (sends, outputs, zones).
+
+### I/O: patch and flows
+
+- **Flows**: the input flows (8-channel ports, wired on the Cables page) and the 8-channel output flows.
+- **Patch, inputs**: sources as rows (internal generators, then one row per input flow, folded or
+  unfolded), destinations as columns (A and B inputs of every strip, insert returns, key, talkback).
+- **Patch, outputs**: the console's signals (buses, monitorings, mix-minus returns, direct outs, insert
+  sends) as rows, output flows × 8 channels as columns. A stereo signal takes two consecutive channels;
+  unfolded (▸), its L and R rows are patched separately.
+- Search, filters (A inputs, B inputs, Inserts, Monitoring, **Unpatched**) and **Flow order** (console order,
+  name, most used, node). Dragging diagonally on an unfolded flow wires 1→1, 2→2… in one go.
+
+### Construction mode
+
+With the right to configure, "+" buttons appear wherever something can be added: aux send, processing,
+Direct Out, mix-minus, aux row, strip, bus, VCA. Each "+" applies at once; **Group changes** holds them for a
+single **Apply**.
+
+### Multiple selection
+
+A mode: touching the numbers adds or removes strips and buses. The bottom panel acts on the whole selection
+you are allowed to operate: mute / **Unmute**, PFL / **Clear PFL**, **All on A** / **All on B**, **GEN 1 kHz** /
+**Voice** / **Off**, relative level (−3, −1, +1, +3 dB; a fader at −∞ is never reopened), relative send per
+aux, **ASSIGN TO A VCA**. A selection can be saved under a name, **For me** or **For the console**.
+
+## Processing
+
+### Input and generator
+
+Every strip has two inputs: **Input A** (main) and **Input B** (backup), each with its own gain. The switch
+moves from one to the other with a 20 ms fade, never by itself. The source of an input is a patched port, or
+a **bus** of the console (see "Return strip").
+
+A stereo strip has a **Stereo input** mode: normal, swap L / R, left only, right only, mono sum,
+M/S → L/R.
+
+The **generator** (**GEN** chip) goes on top without unwiring anything: 1 kHz sine, pink noise or **Voice**.
+On a strip it replaces the input and goes through the whole chain; on a bus it replaces its output. **Voice**
+announces the long name, the short name or a text in a loop, in French or English. The voice is made by the
+optional "Speech synthesis" service of the orchestrator (Settings → Speech synthesis → Install); without it,
+the option is shown as not installed. A restarted console keeps announcing its strips by itself.
+
+### Built-in tools
+
+All are adjusted live, in the pop-up or the panel.
+
+- **Trim** and **Gain / polarity**.
+- **Filter** (high-pass or low-pass): frequency, slope of 6, 12, 18 or 24 dB/octave. Its curve shows the filter
+  alone, with a handle at the cut-off.
+- **4-band EQ**: a tool separate from the filter. Curve with handles 1 to 4 (horizontal: frequency, vertical:
+  gain); a two-finger pinch sets the Q of the chosen band. A disabled band stays drawn in grey dots.
+- **Compressor** and **Gate**: transfer curve, gain reduction and its last seconds. **Stereo link**: one
+  detector for both channels, the image does not move.
+- **Key** (compressor, gate): the detector listens to **Self**, another strip, a bus, or an **Input port (patch
+  grid)**; **Key high-pass**.
+- **Ducker** (**Ducker…** in the panel): the strip drops by a fixed depth (**Range**) when another source
+  speaks. Threshold, attack, hold, release. The key is always another source.
+- **Limiter**: ceiling, lookahead.
+- **Delay**.
+
+The same tool can appear several times on a strip: each has its own numbered section and its own gain
+reduction.
+
+A setting that changes a latency (delay, limiter lookahead) goes through a structure change: the console
+announces the latency jump and asks for confirmation.
+
+### Signal order
+
+The **Signal order** view is for **ordering** the chain, not for adjusting the processing: selecting a module
+offers earlier, later, remove, IN, and its structure settings (lookahead, delay).
+
+- **Add an insert**: outboard processing. The send is patched into an output flow, the return comes in on a
+  port; the console compensates the declared latency. Inactive or without a return, the signal passes
+  unchanged, never silence.
+- **Add a direct output**: dragging its dot under another block changes its tap point.
+- **Meters**: the small "VU" flag on the cable can be dragged after any block. Hollow, it follows the general
+  setting (**End of chain** or **Pre-fader**, Strips and buses page); filled, it is placed by hand (**Follow the
+  general setting** brings it back).
+
+### Plugins
+
+The console hosts audio plugins in the LV2 format, installed on the orchestrator (Settings → Audio plugins,
+right to manage audio plugins).
+
+- **Add**: **+ Plugin** in the Inserts · plugins row, or **Plugin…** in Construction mode and in Signal order.
+  The choice goes by **family**: **All**, **Dynamics**, **EQ & filters**, **Reverb**, **Delay**, **Modulation**,
+  **Saturation**, **Spatial**, **Channel strip**, **Metering**, **Utilities**, **Generators**, with the number of
+  plugins in each. Search is still there; the last family chosen is remembered. A plugin with a missing
+  library is not offered.
+- **Adjust**: **PLUGINS** tab of the panel, or the pop-up. The controls are generated from what the plugin
+  declares (sliders, switches, lists). There is **no graphical interface of the plugin's own**: those
+  interfaces open in a desktop window, out of reach of a browser and a tablet. A plugin whose value is mostly
+  visual loses a lot there.
+- **Save the plugin state** also keeps its internal state (what its controls do not say), restored at the
+  next load.
+- **Latency**: if the plugin has a latency the console does not compensate yet, the panel says so with
+  **Compensate** (confirmed latency jump). Beyond one second, the plugin "cannot be aligned": avoid it on air.
+  A plugin that does not answer the test impulse is shown as "latency not verified".
+- **Plugin too heavy or failing**: every plugin runs isolated. If it is late, stops or returns an aberrant
+  value, the signal **passes dry** (unprocessed) for that block; latency and alignment do not move. The panel
+  shows the processing time per block and the number of blocks passed dry.
+
+## Routing
+
+### Aux sends
+
+A send to an aux has a tap point and a level. Every aux is offered on every strip: in the panel, **Sends**
+section, "**Add a send:**" shows a **+ Aux** button for each aux without a send; the send is created at −∞, at
+the same tap point as the strip's other aux sends.
+
+### Assignments to masters and groups
+
+To a group or a master, it is an **assignment**: at the end of the chain, at 0 dB, one per bus, on / off.
+Switching an existing assignment is immediate; creating one requires the right to configure the console. They
+are set in the **Assignments** row (a press opens the buttons) or the **ASSIGN** tab of the panel. A group is
+assigned to masters the same way.
+
+### Matrices
+
+A bus (master, group, aux) chooses **from its own Assign box** the matrices it feeds. The **levels** are set in
+the matrix panel, **SOURCES** tab (level, **ON**, removal, + source). A muted source keeps its level.
+
+### Mix-minus and direct outs
+
+**OUTPUTS** tab of a strip's panel:
+
+- **Direct Out**: choose the **Tap point**, then "+ Direct Out". It is then patched into an output flow.
+- **Mix-minus**: the origin mix minus this strip. It follows Master 1 by default; you can choose another
+  master, group or aux, or **Manual** (what goes in is then set by sends). **TALKBACK** sends talkback into
+  this mix-minus.
+
+### Effect return strip
+
+The source of a strip can be a **bus** of the console (aux, group, master or matrix; never a mix-minus or a
+monitoring): in the source choice, "Bus · FX1" next to the ports. Typical use: aux → return strip (with the
+reverb) → master.
+
+- Shortcut: on an aux card (Strips and buses), **Create the return strip** creates a strip whose source is
+  this bus, assigned to the master, with no send back to the aux, arriving muted.
+- A stereo bus on a mono strip is summed ((L+R)/2); a mono bus on a stereo strip is duplicated.
+- **Alignment**: the return strip inherits the latency of its bus, then of its chain, and reaches the master
+  aligned like any other path, with no added delay.
+- **Loops refused**: a strip that would send back to the bus that feeds it, even indirectly, is refused, on
+  a change as well as when a send is switched back on.
+
+### External loops
+
+A console output rewired to one of its own ports, whose signal would come back to that same flow through the
+routing, is **refused**: from the console as well as from the Cables page, and also when a send or a matrix
+source is switched back on live. The message names the loop. Sending an output back to an input stays
+allowed when the signal does not come back. Switching off is never refused.
+
+### Alignment groups
+
+**Alignment…** (Strips and buses): the console keeps phase **within** a group (the microphones of one studio)
+and adds no delay **between** groups: an independent source (remote, phone, playback) does not pay for a
+studio microphone's insert. **Free** = a group on its own. By default, a single group ("Main"). An output
+therefore has one latency per group. A warning flags a source entering two groups (possible comb filtering).
+
+### VCAs, automatic mixing, audio follow video
+
+- **VCA**: control groups with no signal, as columns on the left of the Console view. **VCA n** spills its
+  members only. An ivory mark on each member's fader shows its real level; the member's fader does not move.
+  A VCA's PFL listens to all its members. **Mute Safe** (strip card): a VCA mute never cuts this strip.
+- **Automatic mixing** (Strips and buses → Buses → **+ Automix**): gain is shared between the group's
+  microphones according to who speaks; one speaker is at 0 dB, two equal speakers at −3 dB, background noise
+  does not rise. During a silence the last share holds. **Weight**: a microphone's priority. "AUTO −n" indicator
+  under the name.
+- **Audio follow video** (**Follows video**, card of a strip, group or aux): the strip fades in when one of its
+  video sources goes to the mixer's programme, and closes when it leaves. The fader never moves. General rules
+  (enabled, also open on preview, fade matched to the transition) on the Strips and buses page.
+
+## Listening
+
+### Monitorings
+
+Settings › **Monitoring**. A console has a default monitoring, and as many others as needed.
+
+- **Create my own** creates a monitoring in your name; it is **assigned to you automatically** and you find it
+  again on any screen.
+- Every monitoring has its own PFLs, **Mode**, **Fallback (no PFL)** (a bus, or an external source), controls
+  (level, dim, mono, cut), output flow and **External sources** (off-air, another control room's PGM…, patched
+  in the grid).
+- **Mode**: **AUTO · PFL strips, AFL buses** (broadcast console logic), PFL or AFL.
+- **One PFL at a time** by default: switching one on switches the others of the same monitoring off. Group
+  gestures (multiple selection, VCA) listen to the whole group. **Cumulative PFL**: PFLs add up (operator
+  preference).
+- With zones, you only listen to the strips of your zones.
+
+### Listening in the browser
+
+The headphones in the bar, or **Listen** in Settings › Monitoring. **Transport**: **Uncompressed** (~1.5 Mbit/s,
+minimal latency) or **Opus (WebRTC)** (~100 kbit/s, about 60 ms more, for a weak link; needs the WebRTC gateway
+with its listening relay). Listening stays on after a page reload or a menu change.
+
+### Talkback
+
+**Create talkback**, then its source: an MXL flow, or the browser microphone (**Arm microphone**; needs the
+interface over HTTPS). **TALK to all**, **Talk latched**, **Programme dim**. A **TALKBACK** button also exists on
+every mix-minus return.
+
+## Metering
+
+- **Meters** on every strip and bus; on a stereo bus, the **Correlation**.
+- **Level history**, kept by the console (it survives a page reload): 60 seconds in detail and 10 minutes
+  summarised. Graph in the panel, **Level history** row in the overview, large graph in a pop-up
+  (1 min / 10 min), listening inset of the synoptic.
+- **Clipping**: a peak at 0 dBFS or more lights the **CLIP · n** alert in the bar and the meter's indicator. A
+  touch lists the clipped elements (how long ago, maximum peak) and lets you **Acknowledge**. Settings ›
+  Display → **Clip indicator**: held **A few seconds** (adjustable, 3 s by default) or **Until acknowledged**.
+  No short clip is lost.
+- **Clipping log**: Settings › **Logs**, a sliding 24 hours, with exact date and time, peak and duration of
+  each event.
+- **Loudness (R128)**: on each master, in the detailed view, the momentary loudness (LUFS M) and the integrated
+  measurement: **INT** starts or stops it, ↺ resets it. The integrated measurement never runs continuously.
+
+## Memories
+
+### Scenes
+
+The **Scenes** button in the bar opens the cue list. A scene keeps the console's **values**: faders, mutes,
+pans, trims, sends, assignments, EQ, dynamics, filters, generator, VCAs, A/B input choice, bypasses, plugin
+settings, labels, colours. Recall happens live, without recompiling or a latency jump.
+
+- **Store…**: number (1, 2, 2.5…), name, **Fade (s)** (0 = hard cut), when the **Switches (mutes, A/B…)** flip:
+  at the end or at the start of the fade.
+- **Previous** / **Next**, or a touch on a scene to recall it. During a fade, a fader you touch is left to your
+  hand.
+- An assignment that would need a missing send is reported, never created.
+- **Zones**: an operator limited to zones stores and recalls only their own scope; a partial recall is
+  reported.
+
+### Recall protection
+
+- **Recall protections (shared)**: a protected strip, bus or VCA does not move on recall, whoever the operator.
+  Whole (**All**) or per tool (the presenter's fader stays, their EQ follows). **SAFE** badge on the column.
+  Changing protections requires the right to configure the console.
+- **Also protect for this recall**: a one-off protection, for the next recall only.
+
+### Shows
+
+Settings › **Shows**. A show is the **whole** console (strips, buses, patch, routing, plugins, zones and scene
+cue list), reusable from one programme to the next and on another console.
+
+- **Save the console** under a name.
+- **Load…** first shows a report (latencies that move, input flows missing on this studio, zones with no
+  grant), then **Load off air**: loading a show recompiles the console. Options **Unwire absent flows** and
+  **Re-bind looped-back outputs to this console**.
+- **Export** / **Import a file…** (JSON). A show written by a newer version of the console is refused.
+- Right to configure the console; never by macro.
+
+### Tool memories, copy and paste
+
+In every tool (pop-up or panel), a compact row:
+
+- **pills**: your favourites first, then the most recently recalled (8 at most). A touch recalls;
+- **All…**: the full list (search, library, author, date, folder, tags, recall count, favourite), **Apply to**
+  several strips, **Store the tool…**, rename, delete;
+- **Copy** / **Paste**: a personal clipboard, valid on every console.
+
+Two libraries: **Mine** (follows you on every console) and **Common** (writing to it requires the right to
+configure the console).
+
+Pasting onto a tool of another shape is done **as best it can**: the console first shows "Before pasting: what
+it will do" (what passes, what stays as it is, what is ignored, values clamped), then **Paste anyway**. Two
+different tool families are refused. A latency is never changed live. A plugin's internal state loads
+separately (**Also load the internal state**, which recompiles the console).
+
+### Strip and bus colour
+
+On the strip or bus card (Strips and buses), **Colour**: a closed palette (None, Red, Orange, Yellow, Green,
+Cyan, Blue, Violet, Pink, Grey). Live setting, recalled by scenes.
+
+### Libraries
+
+Settings › **Libraries**: everything the console keeps, in one place — tool memories, scenes, shows,
+arrangements, strip views.
+
+- Favourites (yours, brought to the top everywhere), **Classify…** (folder, tags), sorting (name, date,
+  author, last use, number of uses).
+- Tool memories: **Export mine** / **Import into mine…** (and the same for the common library), **Share…** with
+  everyone (goes into the common library) or with given users and groups; they find them under **Shared with
+  me**.
+
+## Working with several operators
+
+### Zones and rights
+
+The **Zones** button opens their management. With no grant, everyone operates everything. An operator who is
+granted a zone (**Create zone**, its **Strips and buses**, then **Grant** to a user or a group) is limited to
+their zones. Changing the shape of the console requires the right to configure it.
+
+### Custom arrangements
+
+An arrangement presents strips, buses and VCAs in the order you want, in pages. What is placed nowhere falls
+into the **Rest** page.
+
+- **Build**: Strips and buses view → **Custom arrangements**. Every strip, bus and VCA as miniatures (a badge
+  tells which pages they are placed on), and next to them the editor: **New**, **Rename**, delete, **Strips per
+  page**, strip view, master (fixed fader: an element or **My monitoring**), pages.
+- **Drag** a miniature onto a slot (a multiple selection fills the next ones), a slot onto another (move, or
+  swap if it is taken), or outside the pages to remove it. With a finger: long press, or tap then tap.
+  **Empty slots** are allowed: a removal leaves the slot empty. **Fill the page with the selection**, **Empty the
+  page**.
+- Every gesture is saved at once, with **Undo** for a few seconds.
+- **Share…** (the "⋯" menu of the editor): with every operator of the console (right to configure), or with
+  given users and groups. For them it shows as "shared by" its author: viewable and copyable (**Copy to
+  mine**), not editable.
+- **Show**: the **On-screen view** menu of the Console view, or Settings › Display. The choice is kept by the
+  server and follows you on any screen, unless you tick **Specific to this screen**. A deleted or empty
+  arrangement goes back to the whole console.
+
+### Operator monitoring
+
+Settings › **Operators** (reserved to whoever grants rights): assign a monitoring to each operator and
+designate the console's. The operator switches between their own and the console's, nothing else, and finds
+their choice again on any screen.
+
+### Operations log
+
+The orchestrator records who did what on the console (operator, macro, automation), with the time: Monitoring
+page → **Operations log**, or the "Operations log of this instance" button at the top of the console page.
+
+- **Recorded**: mutes, discrete settings (send on / off, bypass, phase invert, mode, active input, generator,
+  audio follow video, VCA mute…), structure changes, scenes (recall, store, edit, delete) and protections. Plus
+  the console's events: start, real-time refused, late audio blocks, input flow lost or restored, clipping.
+- **Never recorded**: continuous gestures (fader, pan, trim, levels, EQ, dynamics), PFL, talkback, a plugin's
+  internal state.
+
+## Cart machine in the console
+
+- **Countdown on the strip**: a strip fed by a cart machine shows, in the **Source playing** row, the title, the
+  remaining time to the tenth (in alert colour below the cart machine's threshold), and **INTRO** / **OUT** with
+  their own countdown. The row only appears when a port is fed that way.
+- **Fader start**: strip card (Strips and buses) → **Link to a player…**: producer, player, and **On close**
+  stop, pause or nothing; **Create the link**. Opening the fader starts the player. **FS** badge on the strip;
+  **Remove the link** in the same place. The link requires the project editor role, and the console and the
+  player must be in the same project.
+- **Panel**: the **Cart machine** button in the bar mounts the cart machine's own interface. It appears as soon
+  as a cart machine feeds a port; Settings › **Cart machine** lets you offer others.
+
+## Macros and control
+
+The orchestrator's macros and triggers drive the console.
+
+- **Actions**: recall a scene, next scene, previous scene; set or clear a recall protection; mute or unmute a
+  strip or a bus; listening mode; PFL in a monitoring (set, clear); meter point; start, stop, reset the
+  integrated loudness; announce a strip or a bus (synthetic voice) and stop the announcement; recall a tool
+  memory from the common library (same tool shape only).
+- **Parameters**: the parameter tree gives every continuous setting of strips and buses (fader, pan, trim,
+  filter, EQ, dynamics, sends, colour, PFL…), the VCAs, automatic mixing, audio follow video, and the settings
+  of loaded plugins.
+- **Never by macro**: loading a show.
+
+Ember+ publishes the console's slot like any other container's; it does not drive its settings. Physical
+control surfaces go through a separate orchestrator service; the **My surface's** option stays greyed out as
+long as no surface is attached to you.
+
+## Settings page
+
+- **Monitoring**: monitoring choice, **Create my own**, mode, cumulative PFL, fallback, external sources,
+  listening in the browser, talkback.
+- **Display**: on-screen view, touch to adjust, row names, **Strip views…**, clip indicator.
+- **Arrangements**: the list of yours and the shared ones; **Edit in Strips and buses**.
+- **Scenes**: defaults of a new scene, shared recall protections.
+- **Shows**: save, load, export, import the whole console.
+- **Libraries**: favourites, folders, tags, sorting, export and sharing of everything the console keeps.
+- **Cart machine**: the cart machines offered in the panel.
+- **Operators** (reserved to whoever grants rights): each operator's monitoring.
+- **Logs**: clipping over the last 24 hours.
+
+## Good to know
+
+- A missing or late input gives silence for the strip and increments its counter; nothing blocks.
+- The processing core needs a recent processor (AVX2). Otherwise the console refuses to start and says why.
