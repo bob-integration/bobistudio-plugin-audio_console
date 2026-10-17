@@ -518,12 +518,20 @@
       // monitoring (listen, talkback) is operators' business: never on a public page
       const mb = iconBtn(right, "monitor", T("monitoring", "Monitoring"), () => { MON.open = !MON.open; mb.setAttribute("aria-pressed", MON.open ? "true" : "false"); render(); }, MON.open);
       // Écouter la console d'un appui, sans passer par le panneau Monitoring (demande du 2026-10-17)
-      const lb = iconBtn(right, "listen", T("lst.head_off", "Écouter la console"), () => { const on = !LST.on; listenRemember(on); if (on) listenStart(); else listenStop(); }, LST.on);
+      // Au retour sur la page, le navigateur (Safari sur iPad d'abord) bloque l'audio jusqu'au premier toucher : ce
+      // toucher, s'il tombe sur le casque, REPREND l'écoute — il la coupait aussitôt (le pointerdown la reprenait, le
+      // clic du même geste la basculait à l'arrêt ; 2026-10-17).
+      const lb = iconBtn(right, "listen", T("lst.head_off", "Écouter la console"), () => {
+        if (LST.on && (listenWaiting() || Date.now() - (LST.resumedAt || 0) < 800)) { listenResumeNow(); return; }
+        const on = !LST.on; listenRemember(on); if (on) listenStart(); else listenStop(); }, LST.on);
       lb.classList.add("ac-ib--listen");
       shell.lstSync = () => {
-        lb.setAttribute("aria-pressed", LST.on ? "true" : "false");
-        lb.classList.toggle("ac-ib--err", !!LST.err);
-        const t = LST.err ? fmt(T("mon.error", "Erreur : {m}"), { m: LST.err }) : (LST.on ? T("lst.head_on", "Écoute active : appuyer pour couper") : T("lst.head_off", "Écouter la console"));
+        const wait = listenWaiting();
+        lb.setAttribute("aria-pressed", LST.on && !wait ? "true" : "false");
+        lb.classList.toggle("ac-ib--wait", wait);                 // en attente d'un toucher : orange, pas une erreur
+        lb.classList.toggle("ac-ib--err", !!LST.err && !wait);
+        const t = wait ? T("lst.tap_resume", "Touchez la page pour reprendre l'écoute")
+          : LST.err ? fmt(T("mon.error", "Erreur : {m}"), { m: LST.err }) : (LST.on ? T("lst.head_on", "Écoute active : appuyer pour couper") : T("lst.head_off", "Écouter la console"));
         lb.title = t; lb.setAttribute("aria-label", t);
       };
       shell.lstSync();
@@ -5413,6 +5421,14 @@
   // (said on screen), instead of hunting for the button again.
   const listenKey = () => "ac.listen.on." + VMID;
   function listenRemember(on) { try { localStorage.setItem(listenKey(), on ? "1" : "0"); } catch (e) { /* private window */ } }
+  const listenWaiting = () => !!LST.on && LST.err === T("lst.tap_resume", "Touchez la page pour reprendre l'écoute");
+  function listenResumeNow() {
+    if (LST.ctx) LST.ctx.resume().catch(() => {});
+    if (LST.el) LST.el.play().catch(() => {});
+    if (listenWaiting()) LST.err = "";
+    LST.resumedAt = Date.now();
+    lstSyncAll();
+  }
   function listenAutoResume() {
     let want = false;
     try { want = localStorage.getItem(listenKey()) === "1"; const v = parseFloat(localStorage.getItem("ac.listen.vol"));
@@ -5426,18 +5442,14 @@
       let waits = 0;
       const check = () => {
         if (!alive || !LST.on) return;
-        if (!LST.ctx) { if (++waits < 25) setTimeout(check, 200); return; }   // WebRTC: created after the probe
-        const blocked = LST.ctx.state === "suspended";
+        // flux non compressé : un contexte audio ; WebRTC (Opus) : un élément <audio> — Safari bloque l'un ou l'autre
+        // sans geste. L'élément était ignoré : l'écoute WebRTC restait « active » et muette après un changement de page.
+        if (!LST.ctx && !LST.el) { if (++waits < 25) setTimeout(check, 200); return; }
+        const blocked = (LST.ctx && LST.ctx.state === "suspended") || (!!LST.el && LST.el.paused);
         if (!blocked) return;
         LST.err = T("lst.tap_resume", "Touchez la page pour reprendre l'écoute");
         lstSyncAll();
-        const once = () => {
-          document.removeEventListener("pointerdown", once, true);
-          if (LST.ctx) LST.ctx.resume().catch(() => {});
-          if (LST.el) LST.el.play().catch(() => {});
-          if (LST.err === T("lst.tap_resume", "Touchez la page pour reprendre l'écoute")) LST.err = "";
-          lstSyncAll();
-        };
+        const once = () => { document.removeEventListener("pointerdown", once, true); listenResumeNow(); };
         document.addEventListener("pointerdown", once, true);
       };
       setTimeout(check, 400);
