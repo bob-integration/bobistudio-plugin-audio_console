@@ -158,6 +158,7 @@ impl Plugin for Builtin {
         (self.ai, self.ao)
     }
     fn activate(&mut self) {
+        self.block = 0; // fault plugins count SERVED blocks (activation follows the qualification)
         self.lp = [0.0; 2];
         for r in self.ring.iter_mut() {
             r.fill(0.0);

@@ -97,6 +97,7 @@ typedef struct {
 
 #define PLUG_ST_STARTING 0u
 #define PLUG_ST_READY 1u
+#define PLUG_ST_DESCRIBED 2u           /* ports described in info[] : the host waits for the engine's values (params_gen) */
 #define PLUG_ST_ERR_SANDBOX 100u     /* a mandatory isolation layer could not be set : host refused to load */
 #define PLUG_ST_ERR_LILV 101u        /* liblilv not loadable */
 #define PLUG_ST_ERR_NOT_FOUND 102u   /* plugin URI not installed */

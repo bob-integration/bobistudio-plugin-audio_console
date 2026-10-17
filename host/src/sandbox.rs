@@ -148,6 +148,9 @@ const BPF_LD_W_ABS: u16 = 0x20;
 const BPF_JEQ_K: u16 = 0x15;
 const BPF_JGE_K: u16 = 0x35;
 const BPF_RET_K: u16 = 0x06;
+const BPF_JSET_K: u16 = 0x45;
+const NR_CLONE: u32 = 56;
+const NR_CLONE3: u32 = 435;
 const AUDIT_ARCH_X86_64: u32 = 0xC000_003E;
 const RET_ALLOW: u32 = 0x7fff_0000;
 const RET_KILL_PROCESS: u32 = 0x8000_0000;
@@ -155,11 +158,11 @@ const RET_ERRNO: u32 = 0x0005_0000;
 const PR_SET_SECCOMP: c_int = 22;
 const SECCOMP_MODE_FILTER: c_ulong = 2;
 
-/// System calls a plugin never needs (x86_64 numbers). Denied with EPERM, not killed: a plugin probing
+/// System calls a plugin never needs (x86_64 numbers; clone / clone3 are handled apart, see `seccomp`). Denied with EPERM, not killed: a plugin probing
 /// for a facility gets an error it can handle; the console keeps a host that answers.
 pub const DENIED: &[(u32, &str)] = &[
     (41, "socket"), (53, "socketpair"), (42, "connect"), (49, "bind"),
-    (59, "execve"), (322, "execveat"),
+    (59, "execve"), (322, "execveat"), (57, "fork"), (58, "vfork"),
     (101, "ptrace"), (310, "process_vm_readv"), (311, "process_vm_writev"), (312, "kcmp"),
     (165, "mount"), (166, "umount2"), (155, "pivot_root"), (161, "chroot"),
     (428, "open_tree"), (429, "move_mount"), (430, "fsopen"), (431, "fsconfig"), (432, "fsmount"),
@@ -178,18 +181,33 @@ pub const DENIED: &[(u32, &str)] = &[
 fn seccomp(rep: &mut Report) -> Result<(), String> {
     let mut f: Vec<SockFilter> = Vec::new();
     let ins = |code, jt, jf, k| SockFilter { code, jt, jf, k };
-    // Wrong architecture (i386 / x32 entry points) -> kill: the deny-list below only knows x86_64 numbers.
+    let n = DENIED.len();
+    // Labels (instruction indices), the program is laid out as:
+    //   0-5 arch / x32 checks, 6 clone?, 7 clone3?, 8.. deny-list, then the returns and the clone block.
+    let l_allow = 8 + n;
+    let l_errno = l_allow + 1;
+    let l_enosys = l_allow + 2;
+    let l_clone = l_allow + 3;
+    let jt = |from: usize, to: usize| (to - from - 1) as u8;
+    // Wrong architecture (i386 / x32 entry points) -> kill: the lists below only know x86_64 numbers.
     f.push(ins(BPF_LD_W_ABS, 0, 0, 4));                     // seccomp_data.arch
     f.push(ins(BPF_JEQ_K, 1, 0, AUDIT_ARCH_X86_64));
     f.push(ins(BPF_RET_K, 0, 0, RET_KILL_PROCESS));
     f.push(ins(BPF_LD_W_ABS, 0, 0, 0));                     // seccomp_data.nr
     f.push(ins(BPF_JGE_K, 0, 1, 0x4000_0000));              // x32 ABI bit
     f.push(ins(BPF_RET_K, 0, 0, RET_KILL_PROCESS));
-    let n = DENIED.len();
+    f.push(ins(BPF_JEQ_K, jt(6, l_clone), 0, NR_CLONE));
+    f.push(ins(BPF_JEQ_K, jt(7, l_enosys), 0, NR_CLONE3));
     for (i, (nr, _)) in DENIED.iter().enumerate() {
-        // match -> jump to the ERRNO return placed after the list
-        f.push(ins(BPF_JEQ_K, (n - i) as u8, 0, *nr));
+        f.push(ins(BPF_JEQ_K, jt(8 + i, l_errno), 0, *nr));
     }
+    f.push(ins(BPF_RET_K, 0, 0, RET_ALLOW));
+    f.push(ins(BPF_RET_K, 0, 0, RET_ERRNO | EPERM));
+    // clone3 hides its flags in a struct seccomp cannot read: ENOSYS makes glibc fall back to clone().
+    f.push(ins(BPF_RET_K, 0, 0, RET_ERRNO | ENOSYS));
+    // clone(): threads (CLONE_THREAD) allowed, a new process refused — no fork bomb, no helper process.
+    f.push(ins(BPF_LD_W_ABS, 0, 0, 16));                    // seccomp_data.args[0], low 32 bits (flags)
+    f.push(ins(BPF_JSET_K, 0, 1, CLONE_THREAD));
     f.push(ins(BPF_RET_K, 0, 0, RET_ALLOW));
     f.push(ins(BPF_RET_K, 0, 0, RET_ERRNO | EPERM));
     let prog = SockFprog { len: f.len() as u16, filter: f.as_ptr() };

@@ -2,10 +2,12 @@
 // Copyright (C) 2026 BOBI SAS, France
 //
 // bobi_plugin_host — co-process hosting ONE third-party audio plugin for the audio console.
+//   bobi_plugin_host run <fd> <uri>  serve ONE plugin through the shared segment <fd> (sealed memfd, inherited)
 //   bobi_plugin_host layout          offsets of the shared segment (JSON), compared to plugin_shm.h by the test
 //   bobi_plugin_host probe [--control] [dir…]
 //                                    apply the sandbox, then try what a hostile plugin would try (JSON verdict)
 mod builtin;
+mod host;
 mod plugin;
 mod sandbox;
 mod shm;
@@ -68,6 +70,12 @@ fn exec_attempt() -> String {
         unsafe { _exit(100 + errno().min(100)) };
     }
     if pid < 0 {
+        // fork refused (sandbox): try exec in place — if it ever succeeded the probe would be replaced and print
+        // nothing, which the test reads as a failure.
+        let argv = [cstr("/bin/true")];
+        let av = [argv[0].as_ptr(), std::ptr::null()];
+        let ev = [std::ptr::null()];
+        unsafe { execve(av[0], av.as_ptr(), ev.as_ptr()) };
         return attempt("execve /bin/true", false);
     }
     let mut st: i32 = 0;
@@ -95,6 +103,8 @@ fn probe(dirs: &[String], control: bool) -> i32 {
     // What a plugin must still be able to do.
     let allowed = dirs.first().cloned().unwrap_or_else(|| "/usr/lib".into());
     t.push(attempt(&format!("read {}", allowed), try_open(&allowed, O_RDONLY | O_DIRECTORY)));
+    let th = std::thread::Builder::new().spawn(|| 1).map(|h| h.join().unwrap_or(0) == 1).unwrap_or(false);
+    t.push(attempt("thread spawn", th));
     // What it must not.
     t.push(attempt("env MXL_AGENT_TOKEN", std::env::var_os("MXL_AGENT_TOKEN").is_some()));
     t.push(attempt("read /dev/shm/mxl", try_open("/dev/shm/mxl", O_RDONLY | O_DIRECTORY)));
@@ -115,6 +125,10 @@ fn probe(dirs: &[String], control: bool) -> i32 {
     if seized { unsafe { syscall(101, 17 as std::os::raw::c_long, ppid, 0usize, 0usize) }; }
     // exec in a child: a successful exec (control run) must not replace the probe itself.
     t.push(exec_attempt());
+    let pid = unsafe { fork() };
+    if pid == 0 { unsafe { _exit(0) }; }
+    if pid > 0 { let mut st = 0; unsafe { waitpid(pid, &mut st, 0) }; }
+    t.push(attempt("fork", pid > 0));
     t.push(attempt("unshare net", unsafe { unshare(CLONE_NEWNET) } == 0));
     t.push(attempt("setuid 0", unsafe { setresuid(0, 0, 0) } == 0));
     let errs: Vec<String> = rep.errors.iter().map(|e| format!("\"{}\"", jesc(e))).collect();
@@ -132,10 +146,20 @@ fn main() {
             println!("{}", shm::layout_json());
             0
         }
+        Some("run") if args.len() == 4 => {
+            let clean = ensure_clean_env();
+            match args[2].parse::<i32>() {
+                Ok(fd) if fd > 2 => host::run(fd, &args[3], clean),
+                _ => {
+                    elog("run: descriptor must be > 2");
+                    2
+                }
+            }
+        }
         Some("probe") if args.get(2).map(|s| s.as_str()) == Some("--control") => probe(&args[3..], true),
         Some("probe") => probe(&args[2..], false),
         _ => {
-            elog("usage: bobi_plugin_host layout | probe [dir…]");
+            elog("usage: bobi_plugin_host layout | run <fd> <uri> | probe [--control] [dir…]");
             2
         }
     };
