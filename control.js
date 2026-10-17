@@ -1163,6 +1163,7 @@
     const spilled = SPILL.id ? new Set(vcaMembers(SPILL.id).map((x) => x.o.id)) : null;
     const list = AV ? AV.list : itemsOf().filter((it) => !spilled || spilled.has(it.o.id));
     list.forEach((it, n) => {
+      if (!it) { const g = div("ac-st ac-st--gap", grid); g.setAttribute("aria-hidden", "true"); return; }   // emplacement vide de la répartition
       if (it.t === "vca") { vcaColumns(grid, rows, it.o.id); return; }
       const o = it.o, base = baseOf(it);
       CURDIS = !canOperate(o.id);
@@ -6354,8 +6355,10 @@
     else if (a.master) master = by[arrKey(a.master.kind, a.master.id)] || null;
     const placed = new Set(), pages = [];
     (a.pages || []).forEach((p, pi) => {
-      const items = (p.items || []).map((it) => by[arrKey(it.kind, it.id)]).filter(Boolean);
-      items.forEach((e) => placed.add(arrKey(e.t, e.o.id)));
+      // emplacements VIDES permis (2026-10-17) : un trou reste un trou (null) ; un élément disparu de la console est sauté
+      const items = (p.items || []).map((it) => (it ? by[arrKey(it.kind, it.id)] || undefined : null)).filter((e) => e !== undefined);
+      while (items.length && items[items.length - 1] === null) items.pop();
+      items.forEach((e) => { if (e) placed.add(arrKey(e.t, e.o.id)); });
       const n = Math.ceil(items.length / ps);
       for (let k = 0; k < n; k++) pages.push({ name: p.name || fmt(T("arr.page_n", "Page {n}"), { n: pi + 1 }), part: n > 1 ? k + 1 : null, items: items.slice(k * ps, (k + 1) * ps) });
     });
@@ -6443,7 +6446,7 @@
       if (!arr.length) { div("ac-zones-note", sec, esc(T("arr.empty", "Aucune."))); return; }
       arr.forEach((a) => {
         const line = div("ac-arr-line", sec);
-        const n = (a.pages || []).reduce((t, p) => t + (p.items || []).length, 0);
+        const n = (a.pages || []).reduce((t, p) => t + (p.items || []).filter(Boolean).length, 0);
         div("ac-lay-item" + (cur && cur.id === a.id ? " sel" : ""), line, '<span class="ac-lay-name">' + esc(a.name) + '</span><span class="ac-lay-desc">'
           + esc(fmt(T("arr.desc", "{p} page(s) de {s} · {n} élément(s)"), { p: (a.pages || []).length, s: a.page_size, n })) + "</span>");
         if (which === "mine" || arrOffered(a)) cfgBtn(line, T("arr.use", "Afficher"), () => setScreen("mine", a.id), "ok");
@@ -6537,33 +6540,34 @@
   function arePlace(A, items, pi, idx) {                   // from the global view: overwrite from the slot aimed at
     const p = A.pages[pi];
     if (!p || !items.length) return false;
-    let k = Math.min(idx, p.items.length), done = 0;
+    let k = idx, done = 0;
     items.forEach((it) => {
-      if (k < p.items.length) { p.items[k] = areCopy(it); done++; } else if (p.items.length < ARE_MAX) { p.items.push(areCopy(it)); done++; }
+      if (k >= ARE_MAX) return;
+      while (p.items.length < k) p.items.push(null);      // emplacements vides permis : on peut viser n'importe quelle case
+      p.items[k] = areCopy(it); done++;
       k++;
     });
+    areTrim(p);
     return done > 0;
   }
   function areMove(A, from, to) {                          // slot -> slot: move, or swap when the target is taken
     const ps = A.pages[from.page], pt = A.pages[to.page];
-    if (!ps || !pt || from.idx >= ps.items.length) return false;
-    const n = pt.items.length;
-    if (to.idx < n) {
-      if (ps === pt && from.idx === to.idx) return false;
-      const t = pt.items[to.idx]; pt.items[to.idx] = ps.items[from.idx]; ps.items[from.idx] = t;
-      return true;
-    }
-    if (ps === pt && from.idx === n - 1) return false;     // already the last one
-    if (ps !== pt && n >= ARE_MAX) return false;
-    pt.items.push(ps.items.splice(from.idx, 1)[0]);
+    if (!ps || !pt || !ps.items[from.idx] || to.idx >= ARE_MAX) return false;
+    if (ps === pt && from.idx === to.idx) return false;
+    while (pt.items.length <= to.idx) pt.items.push(null);
+    const t = pt.items[to.idx] || null;                     // occupé : échange ; libre : déplacement, la case quittée reste VIDE
+    pt.items[to.idx] = ps.items[from.idx]; ps.items[from.idx] = t;
+    areTrim(ps); areTrim(pt);
     return true;
   }
   function areRemove(A, pi, idx) {
     const p = A.pages[pi];
-    if (!p || idx >= p.items.length) return false;
-    p.items.splice(idx, 1);
+    if (!p || !p.items[idx]) return false;
+    p.items[idx] = null;                                    // la case devient vide, les suivantes ne bougent pas
+    areTrim(p);
     return true;
   }
+  function areTrim(p) { while (p.items.length && !p.items[p.items.length - 1]) p.items.pop(); }
   function areFill(A, pi, items) {                         // « Remplir la page avec la sélection »: the page = the selection
     const p = A.pages[pi];
     if (!p || !items.length) return false;
@@ -6572,7 +6576,7 @@
   }
   function areClear(A, pi) {
     const p = A.pages[pi];
-    if (!p || !p.items.length) return false;
+    if (!p || !p.items.some(Boolean)) return false;
     p.items = [];
     return true;
   }
@@ -6582,13 +6586,9 @@
     if (info.slot) {
       const pi = info.slot[0], p = A.pages[pi];
       if (!p) return null;
-      const idx = Math.min(info.slot[1], p.items.length);
-      if (src.from === "slot") {
-        const same = src.page === pi && (idx === src.idx || (idx === p.items.length && src.idx === p.items.length - 1));
-        if (same) return null;
-        return { kind: "slot", page: pi, idx, ok: idx < p.items.length || src.page === pi || p.items.length < ARE_MAX };
-      }
-      return { kind: "slot", page: pi, idx, ok: idx < p.items.length || p.items.length < ARE_MAX };
+      const idx = info.slot[1];                               // toute case est une cible, trous permis
+      if (src.from === "slot" && src.page === pi && idx === src.idx) return null;
+      return { kind: "slot", page: pi, idx, ok: idx < ARE_MAX };
     }
     if (info.master) return { kind: "master", ok: n === 1 };
     if (info.out && src.from === "slot") return { kind: "out", ok: true };
@@ -6666,14 +6666,14 @@
       ARE.arm = null;
       if (f.page === pi && f.idx === idx) { render(); return false; }
       if (!areResolve(C.a, { from: "slot", page: f.page, idx: f.idx }, 1, { slot: [pi, idx] })) { render(); return false; }
-      return areEdit(idx < p.items.length ? T("are.u_swap", "Emplacements échangés") : T("are.u_move", "Élément déplacé"), (A) => areMove(A, f, { page: pi, idx }));
+      return areEdit(p.items[idx] ? T("are.u_swap", "Emplacements échangés") : T("are.u_move", "Élément déplacé"), (A) => areMove(A, f, { page: pi, idx }));
     }
     if (ARE.sel.length) {
       const items = areSelItems();
       ARE.sel = [];
       return areEdit(fmt(T("are.u_place", "{n} élément(s) placé(s)"), { n: items.length }), (A) => arePlace(A, items, pi, idx));
     }
-    if (idx < p.items.length) { ARE.arm = { page: pi, idx }; render(); return true; }
+    if (p.items[idx]) { ARE.arm = { page: pi, idx }; render(); return true; }
     ARE.hint = "pick"; render();
     return false;
   }
@@ -6778,7 +6778,7 @@
     if (t.kind === "out") { areEdit(T("are.u_remove", "Élément retiré"), (A) => areRemove(A, d.src.page, d.src.idx)); return; }
     if (t.kind === "master") { areEdit(T("are.u_master", "Master changé"), (A) => { A.master = areCopy(d.items[0]); }); return; }
     if (d.src.from === "slot") {
-      const C = areCur(), taken = C && t.idx < C.a.pages[t.page].items.length;
+      const C = areCur(), taken = C && !!C.a.pages[t.page].items[t.idx];
       areEdit(taken ? T("are.u_swap", "Emplacements échangés") : T("are.u_move", "Élément déplacé"), (A) => areMove(A, { page: d.src.page, idx: d.src.idx }, { page: t.page, idx: t.idx }));
       return;
     }
@@ -6822,7 +6822,7 @@
   function arePalette(host, C) {
     const placed = {};                                     // key -> ["1", "3", "M"]
     if (C) {
-      C.a.pages.forEach((p, pi) => p.items.forEach((it) => { const k = areKey(it), l = placed[k] = placed[k] || []; if (l.indexOf(String(pi + 1)) < 0) l.push(String(pi + 1)); }));
+      C.a.pages.forEach((p, pi) => p.items.forEach((it) => { if (!it) return; const k = areKey(it), l = placed[k] = placed[k] || []; if (l.indexOf(String(pi + 1)) < 0) l.push(String(pi + 1)); }));
       if (C.a.master && C.a.master.kind !== "monitor") { const k = areKey(C.a.master); (placed[k] = placed[k] || []).push("M"); }
     }
     const tools = div("ac-are-tools", host);

@@ -1015,12 +1015,13 @@ button.ac-hist { cursor: pointer; }
 .ac-aux-miss-t { color: var(--text-muted); font-size: 0.85em; }
 
 /* ── ARRANGEMENT EDITOR: view « Tranches et bus », mode « Répartition » (global view + pages of slots) ── */
-.ac-are { display: grid; grid-template-columns: minmax(0, 1fr) minmax(20rem, 34rem); gap: var(--space-3, 0.75rem); align-items: start; }
-@media (max-width: 900px) { .ac-are { grid-template-columns: minmax(0, 1fr); } }
+/* palette EN HAUT, pages en dessous (2026-10-17, demande de l'exploitant) : les pages d'emplacements ont toute la largeur
+   et l'on glisse de haut en bas */
+.ac-are { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3, 0.75rem); align-items: start; }
 .ac-are-pal, .ac-are-ed { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); min-width: 0; padding: var(--space-3, 0.75rem);
   background: var(--bg-elev); border: 1px solid var(--border-soft); border-radius: var(--radius); }
-.ac-are-ed { position: sticky; top: env(safe-area-inset-top, 0px); max-height: calc(100vh - 2rem); overflow-y: auto; }
-@media (max-width: 900px) { .ac-are-ed { position: static; max-height: none; } }
+.ac-are-pal { max-height: 40vh; overflow-y: auto; }
+.ac-st--gap { background: none; border: 1px dashed var(--border-soft); }
 .ac-are-tools, .ac-are-head, .ac-are-acts, .ac-are-set, .ac-are-form, .ac-are-phead, .ac-are-ptools, .ac-are-armed, .ac-are-undo {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); }
 .ac-are-count { font-weight: 600; color: var(--accent); }
