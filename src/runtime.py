@@ -284,7 +284,25 @@ class Console:
             self._meters_at = self.blocks
             self.meters = plan.meters(reset=True)
 
+    def set_rt_priority(self, prio):
+        """Fil audio en ordonnancement TEMPS RÉEL (SCHED_FIFO, priorité `prio`, 0 = normal) — décidé 2026-10-17, à
+        MESURER : exige la capacité SYS_NICE (manifeste : resources.cap_add) ; refus → état publié, jamais d'erreur."""
+        self.rt = {"requested": int(prio or 0), "ok": False, "error": None}
+        self._rt_prio = int(prio or 0)
+
+    def _apply_rt(self):
+        p = getattr(self, "_rt_prio", 0)
+        if not p:
+            return
+        try:
+            os.sched_setscheduler(0, os.SCHED_FIFO, os.sched_param(p))     # 0 = le fil appelant (Linux)
+            self.rt["ok"] = True
+        except OSError as e:
+            self.rt["error"] = "rt_not_permitted" if e.errno == 1 else "rt_failed"
+            self.log("audio_console: real-time scheduling refused (%s)" % e)
+
     def run_forever(self):
+        self._apply_rt()
         self.running = True
         while not self._stop.is_set():
             try:
@@ -563,4 +581,5 @@ class Console:
             **self._live(plan),
             "kernel": self.kernel,
             "running": self.running,
+            "rt": getattr(self, "rt", {"requested": 0, "ok": False, "error": None}),
         }

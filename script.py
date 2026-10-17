@@ -131,6 +131,7 @@ def main(block=True):
         import bobimxl
         io = mxl_io.Io(bobimxl, os.environ.get("MXL_DOMAIN") or "/dev/shm/mxl", log=log)
         cons = runtime.Console(io, dsp_obj, lib, doc, HOSTNAME, kernel=info, log=log)
+        cons.set_rt_priority(int(CONFIG.get("rt_priority", 0) or 0))      # fil audio temps réel (0 = normal)
     except Exception as e:
         errs = getattr(e, "errors", None)
         return serve_failure("document_refused" if errs else "start_failed", "%s: %s" % (type(e).__name__, e),
