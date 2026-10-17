@@ -1092,6 +1092,16 @@ button.ac-hist { cursor: pointer; }
 .ac-are-confirm { padding: var(--space-2, 0.5rem); border: 1px solid var(--status-error-fg); border-radius: var(--radius-small); }
 .ac-are-form .ac-zinput, .ac-are-phead .ac-zinput { min-height: 44px; box-sizing: border-box; flex: 1 1 8rem; min-width: 6rem; }
 .ac-are-undo { padding: var(--space-2, 0.5rem); border: 1px solid var(--accent); border-radius: var(--radius-small); background: var(--accent-soft); }
+/* « Partager… » d'une répartition : panneau dans la page (qui y a accès, à tous, à des personnes) */
+.ac-are-share { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding: var(--space-3, 0.75rem);
+  border: 1px solid var(--accent); border-radius: var(--radius-small); background: var(--bg); }
+.ac-are-share-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2, 0.5rem); }
+.ac-are-share-list { display: flex; flex-direction: column; gap: 4px; }
+.ac-are-share-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); min-height: 44px; }
+.ac-are-share-who { flex: 1 1 10rem; min-height: 44px; display: flex; align-items: center; }
+.ac-are-share-pick { display: flex; flex-direction: column; gap: 2px; max-height: 40vh; overflow-y: auto; }
+.ac-are-share-opt { min-height: 44px; }
+.ac-are-share-opt label { min-height: 44px; display: flex; align-items: center; }
 .ac-are-undo-txt, .ac-are-armed-txt { flex: 1 1 10rem; }
 .ac-are-armed { padding: var(--space-2, 0.5rem); border: 1px dashed var(--accent); border-radius: var(--radius-small); }
 .ac-are-pages { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); }

@@ -6296,17 +6296,49 @@
   }
 
   // ── arrangements: storage ──
-  const ARR = { mine: [], shared: [], canShare: false, loaded: false, edit: null, page: 0, users: null, monAdmin: null, err: null };
-  const arrOffered = (a) => a.for_user == null || a.for_user === ME.user_id;
-  const arrAll = () => ARR.mine.concat(ARR.shared.filter(arrOffered));
+  // SHARING (2026-10-17): the server says which shared ones are offered to me (`offered`: to everybody, or to me by a
+  // targeted share, directly or through a group), which personal ones other operators shared with me (`with_me`, read
+  // only, `author`), and who has access to mine (`shares` {"<which>:<id>": [targets]}; none = me alone / everybody)
+  const ARR = { mine: [], shared: [], with_me: [], offered: null, shares: {}, canShare: false, loaded: false, edit: null, page: 0,
+    users: null, monAdmin: null, err: null, recips: null, share: null };
+  const arrOffered = (a) => (ARR.offered ? ARR.offered.indexOf(a.id) >= 0 : a.for_user == null || a.for_user === ME.user_id);
+  const arrAll = () => ARR.mine.concat(ARR.shared.filter(arrOffered), ARR.with_me);
+  // « · partagée » / « · partagée par <opérateur> » after a name (nothing for my own)
+  const arrTag = (a) => (ARR.mine.indexOf(a) >= 0 ? "" : a.author ? " · " + fmt(T("arr.shared_by", "partagée par {who}"), { who: a.author.name || "" })
+    : " · " + T("arr.shared_short", "partagée"));
+  const arrSharesOf = (which, id) => ARR.shares[which + ":" + id] || [];
   async function loadArrangements() {
     const u = orch("/arrangements");
     if (!u) { ARR.loaded = true; return; }
     try {
       const r = await fetch(u, { cache: "no-store" });
-      if (r.ok) { const j = await r.json(); ARR.mine = j.mine || []; ARR.shared = j.shared || []; ARR.canShare = !!j.can_share; }
+      if (r.ok) {
+        const j = await r.json(); ARR.mine = j.mine || []; ARR.shared = j.shared || []; ARR.canShare = !!j.can_share;
+        ARR.with_me = j.with_me || []; ARR.offered = Array.isArray(j.offered) ? j.offered : null; ARR.shares = j.shares || {};
+      }
     } catch (e) { /* the whole console stays usable */ }
     ARR.loaded = true;
+  }
+  // POST / DELETE /arrangements/share (app/routes/console_zones_api.py), then the lists again
+  async function arrShare(method, body, okText) {
+    const u = orch("/arrangements/share");
+    if (!u) return false;
+    try {
+      const r = await fetch(u, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { toastErr(T("arr.err." + (j.error_code || "share"), T("arr.err.share", "Partage refusé"))); return false; }
+      await loadArrangements();
+      if (okText) toastOk(okText);
+      render();
+      return j;
+    } catch (e) { toastErr(T("arr.err.share", "Partage refusé")); return false; }
+  }
+  async function arrRecips() {
+    try {
+      const r = await fetch("/api/console-library/recipients", { cache: "no-store" });
+      ARR.recips = r.ok ? await r.json() : { users: [], groups: [] };
+    } catch (e) { ARR.recips = { users: [], groups: [] }; }
+    render();
   }
   async function saveArrangements(which, list) {
     const u = orch("/arrangements");
@@ -6328,7 +6360,8 @@
   async function setScreen(mode, arrangement) {
     const v = { mode, arrangement: arrangement || null };
     ARR.page = 0;
-    if (mode === "mine" && arrangement) libUse("arrangement", arrangement, ARR.mine.some((a) => a.id === arrangement) ? "mine" : "shared");   // LIBRARIES
+    // LIBRARIES (one shared with me by another operator is counted under its author's ref: not from here)
+    if (mode === "mine" && arrangement && !ARR.with_me.some((a) => a.id === arrangement)) libUse("arrangement", arrangement, ARR.mine.some((a) => a.id === arrangement) ? "mine" : "shared");
     const local = () => { try { localStorage.setItem(scrKey(), JSON.stringify(v)); } catch (e) { /* private window */ } };
     if (screenLocal()) { local(); render(); return; }        // « propre à cet écran »
     const u = orch("/screen");
@@ -6427,7 +6460,7 @@
     if (s.mode === "mine" && arrAll().length) {
       const cur = activeArrangement();
       const sel = mk("select", div("", sec), { label: T("arr.which", "Répartition"), value: cur ? cur.id : "",
-        options: arrAll().map((a) => ({ value: a.id, label: a.name + (ARR.mine.indexOf(a) < 0 ? " · " + T("arr.shared_short", "partagée") : "") })) });
+        options: arrAll().map((a) => ({ value: a.id, label: a.name + arrTag(a) })) });
       sel.on("change", (v) => { if (v) setScreen("mine", v); });
     }
     const lr = div("ac-lay-el" + (screenLocal() ? " on" : ""), sec);
@@ -6461,15 +6494,19 @@
       arr.forEach((a) => {
         const line = div("ac-arr-line", sec);
         const n = (a.pages || []).reduce((t, p) => t + (p.items || []).filter(Boolean).length, 0);
+        const who = arrSharesOf(which, a.id).map((x) => x.label).join(", ");
+        const access = which === "with_me" ? fmt(T("arr.shared_by", "partagée par {who}"), { who: (a.author || {}).name || "" })
+          : who ? fmt(T("arr.access_to", "Accès : {who}"), { who }) : which === "shared" ? T("arr.access_all", "Accès : tous les opérateurs") : "";
         div("ac-lay-item" + (cur && cur.id === a.id ? " sel" : ""), line, '<span class="ac-lay-name">' + esc(a.name) + '</span><span class="ac-lay-desc">'
-          + esc(fmt(T("arr.desc", "{p} page(s) de {s} · {n} élément(s)"), { p: (a.pages || []).length, s: a.page_size, n })) + "</span>");
-        if (which === "mine" || arrOffered(a)) cfgBtn(line, T("arr.use", "Afficher"), () => setScreen("mine", a.id), "ok");
-        cfgBtn(line, which === "mine" || ARR.canShare ? T("are.edit_in", "Modifier dans Tranches et bus") : T("are.view_in", "Voir dans Tranches et bus"),
+          + esc(fmt(T("arr.desc", "{p} page(s) de {s} · {n} élément(s)"), { p: (a.pages || []).length, s: a.page_size, n }) + (access ? " · " + access : "")) + "</span>");
+        if (which !== "shared" || arrOffered(a)) cfgBtn(line, T("arr.use", "Afficher"), () => setScreen("mine", a.id), "ok");
+        cfgBtn(line, which === "mine" || (which === "shared" && ARR.canShare) ? T("are.edit_in", "Modifier dans Tranches et bus") : T("are.view_in", "Voir dans Tranches et bus"),
           () => areOpen(which, a.id));
       });
     };
     group(T("arr.mine", "Mes répartitions"), ARR.mine, "mine");
     group(T("arr.shared", "Partagées"), ARR.canShare ? ARR.shared : ARR.shared.filter(arrOffered), "shared");
+    if (ARR.with_me.length) group(T("arr.with_me", "Partagées avec moi"), ARR.with_me, "with_me");
     if (!PUBLIC) cfgBtn(div("ac-mon-row", sec), "+ " + T("arr.create", "Nouvelle répartition"), () => { areOpen("mine", null); areCreate(); }, "ok");
   }
   const toastOk = (m) => TOAST(m, "success");
@@ -6522,13 +6559,17 @@
     div("ac-zones-title", sh, esc(T("ops.arrangements", "Répartitions partagées")));
     if (!ARR.canShare) { div("ac-zones-note", sh, esc(fmt(T("err.perm", "Droit manquant : {p}"), { p: "console.build" }))); return; }
     if (!ARR.shared.length) div("ac-zones-note", sh, esc(T("ops.no_shared", "Aucune répartition partagée : partagez-en une depuis l'onglet Répartitions.")));
+    // à qui chacune est proposée : tous, ou des utilisateurs / groupes précis (ex-`for_user`, un seul utilisateur) — réglé
+    // dans le panneau « Partager… » de l'éditeur, le même que pour une répartition personnelle
     ARR.shared.forEach((a) => {
       const r = div("ac-arr-line", sh);
-      div("ac-arr-chip-n", r, esc(a.name));
-      const s = mk("select", div("", r), { label: T("ops.for", "Proposée à"), value: a.for_user == null ? "" : String(a.for_user),
-        options: [{ value: "", label: T("ops.for_all", "Tous les opérateurs") }].concat((ARR.users || []).map((u) => ({ value: String(u.id), label: u.label || ("#" + u.id) }))) });
-      s.on("change", (v) => { const list = clone(ARR.shared); const x = list.find((y) => y.id === a.id); if (!x) return;
-        x.for_user = v === "" ? null : parseInt(v, 10); saveArrangements("shared", list).then(() => render()); });
+      const who = arrSharesOf("shared", a.id).map((x) => x.label).join(", ");
+      div("ac-arr-chip-n", r, esc(a.name + " · " + (who ? fmt(T("ops.for_who", "proposée à : {who}"), { who }) : T("ops.for_all", "Tous les opérateurs"))));
+      cfgBtn(r, T("arr.share_open", "Partager…"), () => {
+        ARE.more = true; ARE.share = true; ARE.sharePick = new Set(); ARE.shareQ = "";
+        if (!ARR.recips) arrRecips();
+        areOpen("shared", a.id);
+      });
     });
   }
 
@@ -6544,7 +6585,7 @@
   // slot MOVES (SWAPS when the target is taken); a slot dropped outside the pages is REMOVED. Every gesture is
   // saved at once (PUT /arrangements) and can be undone for a few seconds from a banner in the page.
   const ARE = { on: false, which: "mine", id: null, sel: [], multi: false, arm: null, confirm: false, renaming: false,
-    undo: null, undoT: null, hint: null, q: Promise.resolve(), last: {} };
+    undo: null, undoT: null, hint: null, q: Promise.resolve(), last: {}, share: false, sharePick: null, shareQ: "" };
   const ARE_MAX = 128;                                     // MAX_PAGE_ITEMS (app/console_layouts.py)
   const areKey = (it) => it.kind + ":" + it.id;
   const areItem = (key) => { const i = key.indexOf(":"); return { kind: key.slice(0, i), id: key.slice(i + 1) }; };
@@ -6610,9 +6651,10 @@
   }
 
   // ── the arrangement being edited, the selection, saving ──
-  function areLists() {                                    // [{which, a, ro}]: mine, then the shared ones
+  function areLists() {                                    // [{which, a, ro}]: mine, the shared ones, then those shared with me
     const sh = ARR.canShare ? ARR.shared : ARR.shared.filter(arrOffered);
-    return ARR.mine.map((a) => ({ which: "mine", a, ro: false })).concat(sh.map((a) => ({ which: "shared", a, ro: !ARR.canShare })));
+    return ARR.mine.map((a) => ({ which: "mine", a, ro: false })).concat(sh.map((a) => ({ which: "shared", a, ro: !ARR.canShare })),
+      ARR.with_me.map((a) => ({ which: "with_me", a, ro: true })));     // read only, even with console.build: it is someone's own
   }
   function areCur() {
     const L = areLists();
@@ -6881,6 +6923,88 @@
       });
     });
   }
+  // ── « Partager… » : à tous, à des utilisateurs / groupes, qui y a accès, retirer (2026-10-17) ──
+  // Same vocabulary and storage as the tool memories (library_shares, app/console_layouts.py). Mine: « to all » = a COPY
+  // joins the shared list (console.build, as before), to people = its author; shared: « to all » = restriction lifted,
+  // to people = reserved to them, « no longer shared » = back into my own (console.build). Rows of 44 px, a search past
+  // 8 recipients; ticking and searching do NOT redraw the view (the focus stays where the finger is).
+  function areSharePanel(host, C) {
+    const title = fmt(T("arr.share_title", "Partager « {n} »"), { n: C.a.name });
+    const f = div("ac-are-share", host);
+    f.setAttribute("role", "region"); f.setAttribute("aria-label", title);
+    const head = div("ac-are-share-head", f);
+    div("ac-sec", head, esc(title));
+    areBtn(head, T("close", "Fermer"), () => { ARE.share = false; render(); });
+    const body = { which: C.which, id: C.a.id };
+    const cur = arrSharesOf(C.which, C.a.id);
+    const gtag = (k) => (k === "group" ? T("arr.group_tag", "Groupe") + " · " : "");
+    // 1. who has access, and withdrawing a share
+    div("ac-scn-flab", f, esc(T("arr.who_access", "Qui y a accès")));
+    const acc = div("ac-are-share-list", f);
+    if (C.which === "mine") div("ac-are-share-who", acc, esc(T("arr.access_me", "Vous, son auteur")));
+    else if (!cur.length) div("ac-are-share-who", acc, esc(T("arr.access_all_ops", "Tous les opérateurs de la console")));
+    cur.forEach((s) => {
+      const r = div("ac-are-share-row", acc);
+      div("ac-are-share-who", r, esc(gtag(s.subject_kind) + s.label));
+      areBtn(r, T("arr.unshare", "Retirer"), () => arrShare("DELETE", Object.assign({ subject_kind: s.subject_kind, subject_id: s.subject_id }, body),
+        fmt(T("arr.unshared_ok", "Partage retiré : {who}"), { who: s.label })),
+      { cls: "ac-are-danger", aria: fmt(T("arr.unshare_t", "Retirer le partage avec {who}"), { who: s.label }) });
+    });
+    // 2. every operator of the console
+    div("ac-scn-flab", f, esc(T("arr.to_all", "À tous les opérateurs de la console")));
+    const all = div("ac-are-acts", f);
+    if (!ARR.canShare) div("ac-zones-note", all, esc(fmt(T("arr.to_all_perm", "Partager à tous demande le droit {p}."), { p: "console.build" })));
+    else if (C.which === "mine") {
+      areBtn(all, T("arr.share_all", "Partager à tous"), () => arrShare("POST", Object.assign({ to: "all" }, body), T("arr.shared_ok", "Répartition partagée")), { cls: "ac-are-ok" });
+      div("ac-zones-note", all, esc(T("arr.share_all_note", "Une copie rejoint les répartitions partagées ; la vôtre reste à vous.")));
+    } else {
+      if (cur.length) areBtn(all, T("arr.open_all", "Rendre accessible à tous"), () => arrShare("POST", Object.assign({ to: "all" }, body), T("arr.opened_ok", "Accessible à tous les opérateurs")), { cls: "ac-are-ok" });
+      areBtn(all, T("arr.unshare_all", "Ne plus partager (la reprendre dans les miennes)"), async () => {
+        if (await arrShare("DELETE", Object.assign({ to: "all" }, body), T("arr.unshared_all_ok", "Reprise dans vos répartitions"))) { ARE.which = "mine"; ARE.share = false; render(); }
+      }, { cls: "ac-are-danger" });
+    }
+    // 3. given users / groups
+    div("ac-scn-flab", f, esc(C.which === "shared" ? T("arr.to_people_shared", "Réserver à des utilisateurs ou des groupes") : T("arr.to_people", "À des utilisateurs ou des groupes")));
+    div("ac-zones-note", f, esc(C.which === "shared" ? T("arr.restrict_note", "Réservée à ces personnes, elle n'est plus proposée aux autres opérateurs.")
+      : T("arr.people_note", "Elles la voient, l'affichent et peuvent la copier dans les leurs, sans la modifier.")));
+    const R = ARR.recips;
+    if (!R) { div("ac-zones-note", f, esc(T("loading", "Chargement…"))); return; }
+    const taken = new Set(cur.map((s) => s.subject_kind + ":" + s.subject_id));
+    const cands = [].concat((R.groups || []).map((g) => ({ k: "group", id: g.id, label: g.label, sub: fmt(T("arr.members", "{n} membre(s)"), { n: g.members }) })),
+      (R.users || []).map((u) => ({ k: "user", id: u.id, label: u.label }))).filter((x) => !taken.has(x.k + ":" + x.id));
+    if (!cands.length) { div("ac-zones-note", f, esc(T("arr.no_recips", "Personne d'autre à qui la partager."))); return; }
+    const pick = ARE.sharePick || (ARE.sharePick = new Set());
+    const rows = [];
+    if (cands.length > 8) {
+      const q = document.createElement("input");
+      q.type = "search"; q.className = "ac-zinput ac-tm-search"; q.maxLength = 60; q.value = ARE.shareQ || "";
+      q.placeholder = T("arr.search", "Rechercher un utilisateur ou un groupe"); q.setAttribute("aria-label", q.placeholder);
+      q.addEventListener("input", () => { ARE.shareQ = q.value; const s = q.value.trim().toLowerCase(); rows.forEach((r) => { r.el.hidden = !!s && r.txt.indexOf(s) < 0; }); });
+      f.appendChild(q);
+    }
+    const list = div("ac-are-share-pick", f);
+    list.setAttribute("role", "group"); list.setAttribute("aria-label", T("arr.to_people", "À des utilisateurs ou des groupes"));
+    const go = div("ac-are-acts", f);
+    const btn = areBtn(go, "", async () => {
+      const users = [], groups = [];
+      pick.forEach((k) => { const i = k.indexOf(":"); (k.slice(0, i) === "group" ? groups : users).push(Number(k.slice(i + 1))); });
+      if (!users.length && !groups.length) return;
+      if (await arrShare("POST", Object.assign({ users, groups }, body), T("arr.shared_people_ok", "Partage enregistré"))) { pick.clear(); render(); }
+    }, { cls: "ac-are-ok" });
+    const sync = () => { btn.textContent = fmt(T("arr.share_sel", "Partager avec la sélection ({n})"), { n: pick.size }); btn.disabled = !pick.size; };
+    const s0 = (ARE.shareQ || "").trim().toLowerCase();
+    cands.forEach((x) => {
+      const key = x.k + ":" + x.id, txt = (x.label || "").toLowerCase();
+      const row = div("ac-lay-el ac-are-share-opt" + (pick.has(key) ? " on" : ""), list);
+      const cb = document.createElement("input"); cb.type = "checkbox"; cb.id = "ac-arsh-" + VMID + "-" + x.k + "-" + x.id; cb.checked = pick.has(key);
+      cb.addEventListener("change", () => { if (cb.checked) pick.add(key); else pick.delete(key); row.classList.toggle("on", cb.checked); sync(); });
+      const lab = document.createElement("label"); lab.htmlFor = cb.id; lab.textContent = gtag(x.k) + x.label + (x.sub ? " (" + x.sub + ")" : "");
+      row.appendChild(cb); row.appendChild(lab);
+      row.hidden = !!s0 && txt.indexOf(s0) < 0;
+      rows.push({ el: row, txt });
+    });
+    sync();
+  }
   function areEditor(host, C) {
     // en-tête COMPACT (2026-10-17 : « pas très esthétique ») : le choix de la répartition, « Nouvelle » et « Afficher à
     // l'écran » sur une ligne ; les gestes rares (renommer, partager, copier, supprimer) derrière « ⋯ »
@@ -6893,9 +7017,9 @@
       chips.setAttribute("role", "tablist"); chips.setAttribute("aria-label", T("arr.which", "Répartition"));
       L.forEach((x) => {
         const on = !!C && C.which === x.which && C.a.id === x.a.id;
-        const b = areBtn(chips, x.a.name + (x.which === "shared" ? " · " + T("arr.shared_short", "partagée") : ""), () => {
+        const b = areBtn(chips, x.a.name + arrTag(x.a), () => {
           if (on) return;
-          ARE.which = x.which; ARE.id = x.a.id; ARE.arm = null; ARE.confirm = false; ARE.renaming = false; ARE.more = false; render();
+          ARE.which = x.which; ARE.id = x.a.id; ARE.arm = null; ARE.confirm = false; ARE.renaming = false; ARE.more = false; ARE.share = false; render();
         }, { on });
         b.setAttribute("role", "tab"); b.setAttribute("aria-selected", on ? "true" : "false");
       });
@@ -6908,12 +7032,15 @@
     if (C && !C.ro) {
       areBtn(acts, T("are.rename", "Renommer"), () => { ARE.renaming = !ARE.renaming; ARE.confirm = false; render(); }, { on: ARE.renaming });
     }
-    if (C && C.which === "mine" && ARR.canShare) areBtn(acts, T("arr.share", "Partager à tous"), async () => {
-      const c = Object.assign(clone(C.a), { id: rid("r"), for_user: null });
-      if (await saveArrangements("shared", ARR.shared.concat([c]))) { toastOk(T("arr.shared_ok", "Répartition partagée")); render(); }
-    });
+    // « Partager… » (2026-10-17) : un panneau dans la page — à tous, à des utilisateurs / groupes, qui y a accès, retirer
+    if (C && (C.which === "mine" || (C.which === "shared" && ARR.canShare))) areBtn(acts, T("arr.share_open", "Partager…"), () => {
+      ARE.share = !ARE.share; ARE.confirm = false; ARE.renaming = false; ARE.sharePick = new Set(); ARE.shareQ = "";
+      if (ARE.share && !ARR.recips) arrRecips();
+      render();
+    }, { on: !!ARE.share });
     if (C && C.ro) areBtn(acts, T("arr.copy_mine", "Copier dans les miennes"), () => {
       const c = Object.assign(clone(C.a), { id: rid("r"), for_user: null });
+      delete c.author;
       ARE.which = "mine"; ARE.id = c.id;
       areSave("mine", T("are.u_copy", "Répartition copiée dans les vôtres"), (l) => { l.push(c); });
     });
@@ -6947,7 +7074,10 @@
         areSave(which, fmt(T("are.u_delete", "« {n} » supprimée"), { n: A.name }), (l) => { const i = l.findIndex((x) => x.id === id); if (i < 0) return false; l.splice(i, 1); }); }, { cls: "ac-are-danger" });
       areBtn(f, T("cancel", "Annuler"), () => { ARE.confirm = false; render(); });
     }
-    if (C.ro) div("ac-zones-note", host, esc(fmt(T("are.ro", "Répartition partagée : modifiable avec le droit {p}. Copiez-la dans les vôtres pour l'adapter."), { p: "console.build" })));
+    if (ARE.share && ARE.more && C.which !== "with_me") areSharePanel(host, C);
+    if (C.ro) div("ac-zones-note", host, esc(C.which === "with_me"
+      ? fmt(T("are.ro_with_me", "Partagée par {who} : lecture seule. Copiez-la dans les vôtres pour l'adapter."), { who: (C.a.author || {}).name || "" })
+      : fmt(T("are.ro", "Répartition partagée : modifiable avec le droit {p}. Copiez-la dans les vôtres pour l'adapter."), { p: "console.build" })));
     // page size, rows layout, master (the same controls as before)
     const set = div("ac-are-set", host);
     const sz = mk("buttons", div("", set), { label: T("arr.page_size", "Tranches par page"), value: String(A.page_size),
@@ -7030,7 +7160,7 @@
   function scrOptions() {                                  // [{mode, id, label, on}]
     const cur = activeArrangement(), s = screenChoice(), surf = surfaceArr();
     const out = [{ mode: "all", id: null, label: T("arr.mode_all", "Toute la console"), on: !cur }];
-    arrAll().forEach((a) => out.push({ mode: "mine", id: a.id, label: a.name + (ARR.mine.indexOf(a) < 0 ? " · " + T("arr.shared_short", "partagée") : ""),
+    arrAll().forEach((a) => out.push({ mode: "mine", id: a.id, label: a.name + arrTag(a),
       on: !!cur && s.mode === "mine" && cur.id === a.id }));
     if (surf) out.push({ mode: "surface", id: null, label: T("arr.mode_surface", "Celle de ma surface"), on: !!cur && s.mode === "surface" });
     return out;
@@ -8445,7 +8575,7 @@
     } else if (LIB.kind === "scene") {
       div("ac-zones-note", row, esc(T("lib.x_scene", "Les scènes voyagent avec le show de la console (onglet Shows). Partage : sans objet, une scène appartient à la console et tous ses opérateurs la voient.")));
     } else {
-      div("ac-zones-note", row, esc(LIB.kind === "arrangement" ? T("lib.x_arr", "Une répartition se partage depuis l'onglet Répartitions (pour tous, ou pour un opérateur), avec le droit de configurer la console. Pas d'export de fichier.")
+      div("ac-zones-note", row, esc(LIB.kind === "arrangement" ? T("lib.x_arr", "Une répartition se partage depuis son éditeur (vue Tranches et bus, « ⋯ » puis « Partager… ») : à tous les opérateurs, ou à des utilisateurs et des groupes. Pas d'export de fichier.")
         : T("lib.x_layout", "Une vue des tranches se partage depuis son éditeur (onglet Affichage). Pas d'export de fichier.")));
     }
   }
