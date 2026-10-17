@@ -170,7 +170,7 @@
 .ac-st--legend { background: none; border-color: transparent; }
 .ac-st--first-bus { margin-left: 0.6rem; }
 .ac-st.sel { background: var(--bg-selected); border-color: var(--accent); }
-.ac-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; min-height: 1.4rem; padding: 2px; }
+.ac-cell { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; min-width: 0; min-height: 1.4rem; padding: 2px; }
 .ac-lg { align-items: flex-start; font-size: 0.66em; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted);
   overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-height: 1.15; justify-content: center; }
 .ac-cell--label { align-items: stretch; gap: 0; justify-content: flex-start; padding-top: 4px; }
@@ -179,9 +179,9 @@
 .ac-st-label:hover, .ac-st-label:focus-visible { color: var(--accent); text-decoration: underline; }
 .ac-st-sub { font-family: var(--font-mono); font-size: 0.62em; color: var(--text-muted); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ac-cell--chip { align-items: stretch; }
-/* Construction (sorties directes, N-1) : la liste part du HAUT de la rangée, le n° 1 de chaque tranche sur la même
-   ligne d'une tranche à l'autre (demande du 2026-10-17 : centré, l'alignement suivait le nombre de sorties) */
-.ac-cell--cons { justify-content: flex-start; }
+/* Toute cellule part du HAUT de sa rangée (2026-10-17) : centré, le contenu d'une rangée (EQ, COMP / GATE, sorties
+   directes…) bougeait selon le nombre d'éléments de chaque tranche ; en haut, le premier élément est sur la même
+   ligne d'une tranche à l'autre. */
 .ac-cell--fader { align-items: center; justify-content: flex-start; padding-bottom: 0; }
 .ac-fm { display: flex; justify-content: center; align-items: flex-start; gap: 4px; }
 .ac-cell--num { font-family: var(--font-mono); font-size: 0.66em; color: var(--text-muted); overflow: hidden; white-space: nowrap; }
