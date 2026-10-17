@@ -65,10 +65,11 @@ def lower_priority():
         pass
 
 try:
-    from . import console_model as cm, engine, plugin_host, scenes as scn, tools as tls
+    from . import console_model as cm, engine, plugin_catalog as pcat, plugin_host, scenes as scn, tools as tls
 except ImportError:
     import console_model as cm
     import engine
+    import plugin_catalog as pcat
     import plugin_host
     import scenes as scn
     import tools as tls
@@ -87,6 +88,25 @@ _CATALOG = {"at": 0.0, "data": None}
 CATALOG_TTL_S = 300
 
 
+def catalog_entry(o, roots, clean):
+    """One line of `bobi_plugin_host list` -> one catalogue entry, with its FAMILY and the library check."""
+    e = {"uri": clean(o.get("uri"), 300), "name": clean(o.get("name"), 120),
+         "class": clean(o.get("class"), 60), "audio_in": int(o.get("audio_in") or 0),
+         "audio_out": int(o.get("audio_out") or 0), "controls": int(o.get("controls") or 0),
+         "usable": bool(o.get("usable")), "reason": clean(o.get("reason"), 40),
+         "missing": [clean(m, 200) for m in (o.get("missing") or [])[:20]]}
+    # Family: EVERY rdf:type the plugin declares (the host's `class` is plain "Plugin" for all of them: lilv lacks
+    # lv2core's class hierarchy) + the one table, lv2_categories.json (src/plugin_catalog.py).
+    e["classes"] = [clean(c, 200) for c in pcat.short_classes(o.get("classes"))[:32]]
+    e["category"] = pcat.classify(e["name"], e["uri"], o.get("classes"), e["audio_in"])
+    # A binary needing a library the image lacks lists fine, then fails at instantiation: not usable.
+    lib = pcat.library_path(o.get("library"), roots)
+    miss = pcat.missing_libraries(lib) if lib else None
+    if miss and e["usable"]:
+        e.update(usable=False, reason="missing_library", missing=[clean(m, 200) for m in miss[:20]])
+    return e
+
+
 def plugin_catalog(refresh=False):
     """Plugins LV2 installés, tels que l'hôte les voit DANS son bac à sable (`bobi_plugin_host list`) : la liste
     lit des fichiers Turtle tiers, et le parseur de lilv n'a pas plus que le plugin à toucher au conteneur.
@@ -101,6 +121,7 @@ def plugin_catalog(refresh=False):
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"plugins": [], "error": "host_unavailable", "message": clean(e)}
     out, err = [], None
+    roots = [d for d in engine.PLUGIN_LV2_PATH.split(":") if d.startswith("/")]
     for line in r.stdout.decode("utf-8", "replace").splitlines()[:5000]:
         try:
             o = json.loads(line)
@@ -109,12 +130,9 @@ def plugin_catalog(refresh=False):
         if "error" in o:
             err = clean(o["error"], 40)
             continue
-        out.append({"uri": clean(o.get("uri"), 300), "name": clean(o.get("name"), 120),
-                    "class": clean(o.get("class"), 60), "audio_in": int(o.get("audio_in") or 0),
-                    "audio_out": int(o.get("audio_out") or 0), "controls": int(o.get("controls") or 0),
-                    "usable": bool(o.get("usable")), "reason": clean(o.get("reason"), 40),
-                    "missing": [clean(m, 200) for m in (o.get("missing") or [])[:20]]})
-    data = {"plugins": out, "error": err, "lv2_path": engine.PLUGIN_LV2_PATH}
+        out.append(catalog_entry(o, roots, clean))
+    data = {"plugins": out, "error": err, "lv2_path": engine.PLUGIN_LV2_PATH,
+            "categories": list(pcat.table()["order"])}
     _CATALOG.update(at=now, data=data)
     return data
 

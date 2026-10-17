@@ -2346,35 +2346,79 @@
   }
   const newPluginEl = (p) => ({ id: rid("m"), kind: "module", type: "plugin",
     params: { uri: p.uri, values: {}, state: "", latency_samples: 0, bypass: false } });
-  // Searchable list of the INSTALLED plugins usable as an insert (audio in and out, features we provide).
+  // FAMILIES (2026-10-17, « sinon on ne s'y retrouve pas ») : the catalogue gives each plugin a `category` (one table:
+  // src/lv2_categories.json, evaluated in src/plugin_catalog.py); the picker shows them as chips with counts and
+  // groups the list under titles. The last family chosen is kept per browser.
+  const PLUG_CATS = ["dynamics", "eq", "reverb", "delay", "modulation", "saturation", "spatial", "channel_strip", "meter", "utility", "generator"];
+  const PLUG_CAT_FB = { all: "Toutes", dynamics: "Dynamique", eq: "EQ et filtres", reverb: "Réverbe", delay: "Délai", modulation: "Modulation",
+    saturation: "Saturation", spatial: "Spatial", channel_strip: "Channel strip", meter: "Mesure", utility: "Utilitaires", generator: "Générateurs" };
+  const plugCatLabel = (c) => T("plug.cat." + c, PLUG_CAT_FB[c] || c);
+  const PLUG_CAT_KEY = "ac.plugcat";
+  const plugCatGet = () => { try { return localStorage.getItem(PLUG_CAT_KEY) || "all"; } catch (e) { return "all"; } };
+  const plugCatSet = (c) => { try { localStorage.setItem(PLUG_CAT_KEY, c); } catch (e) { /* private window */ } };
+  // Usable plugins matching the search, counted per family and grouped in the families' order (pure: tested).
+  function pluginGroups(catalog, cat, filter) {
+    const f = String(filter || "").trim().toLowerCase();
+    const order = PLUG_CATS.slice();
+    const items = (catalog || []).filter((x) => x.usable && (!f || ((x.name || "") + " " + (x.uri || "")).toLowerCase().indexOf(f) >= 0));
+    const counts = { all: items.length };
+    items.forEach((x) => { const c = order.indexOf(x.category) >= 0 ? x.category : "utility"; counts[c] = (counts[c] || 0) + 1; });
+    const groups = order.filter((c) => counts[c] && (cat === "all" || cat === c)).map((c) => ({ cat: c,
+      items: items.filter((x) => (order.indexOf(x.category) >= 0 ? x.category : "utility") === c)
+        .sort((a, b) => String(a.name || a.uri).localeCompare(String(b.name || b.uri))) }));
+    return { counts, groups, order };
+  }
+  // Searchable list of the INSTALLED plugins usable as an insert (audio in and out, features we provide, libraries present).
   function pluginPicker(anchor, title, onPick) {
     closePop();
     POP = div("ac-pop ctl-dense ac-plugpick", document.body);
     div("ac-pop-t", POP, esc(title));
+    const cats = div("ac-plug-cats", POP);
+    cats.setAttribute("role", "tablist");
     const q = document.createElement("input");
     q.type = "search"; q.className = "ac-zinput ac-plug-q"; q.placeholder = T("plug.search", "Rechercher un plugin");
     q.setAttribute("aria-label", q.placeholder);
     POP.appendChild(q);
     const msg = div("ac-out-sub", POP, esc(T("plug.loading", "Lecture des plugins installés…")));
     const list = div("ac-plug-list", POP);
+    let cat = plugCatGet();
     const paint = () => {
-      list.innerHTML = "";
-      const f = q.value.trim().toLowerCase();
-      const items = (CATALOG || []).filter((x) => x.usable && (!f || (x.name + " " + x.uri).toLowerCase().indexOf(f) >= 0)).slice(0, 200);
-      items.forEach((x) => {
-        const b = document.createElement("button"); b.type = "button"; b.className = "ac-plug-item";
-        b.innerHTML = '<span class="ac-plug-name">' + esc(x.name || x.uri) + '</span><span class="ac-plug-io">'
-          + esc((x.audio_in === 1 ? T("mono", "mono") : x.audio_in + " → " + x.audio_out) + " · " + fmt(T("plug.n_ctl", "{n} réglage(s)"), { n: x.controls })) + "</span>";
-        b.title = x.uri;
-        b.addEventListener("click", () => { closePop(); onPick(x); });
-        list.appendChild(b);
+      // a family remembered but absent from this node's library: show everything rather than an empty list
+      if (cat !== "all" && CATALOG && !pluginGroups(CATALOG, cat, "").counts[cat]) cat = "all";
+      const g = pluginGroups(CATALOG, cat, q.value);
+      cats.innerHTML = "";
+      ["all"].concat(g.order).forEach((c) => {
+        if (c !== "all" && !g.counts[c] && c !== cat) return;          // empty families stay out of the way
+        const b = document.createElement("button"); b.type = "button";
+        b.className = "ac-plug-cat" + (c === cat ? " on" : "");
+        b.dataset.cat = c;
+        b.setAttribute("role", "tab"); b.setAttribute("aria-selected", c === cat ? "true" : "false");
+        b.innerHTML = '<span class="ac-plug-cat-l">' + esc(plugCatLabel(c)) + '</span><span class="ac-plug-cat-n">' + esc(String(g.counts[c] || 0)) + "</span>";
+        b.addEventListener("click", () => { cat = c; plugCatSet(c); paint(); });
+        cats.appendChild(b);
       });
-      if (CATALOG) msg.textContent = items.length ? "" : (CATALOG.some((x) => x.usable)
+      list.innerHTML = "";
+      let shown = 0;
+      g.groups.forEach((grp) => {
+        const h = div("ac-plug-grp", list, esc(plugCatLabel(grp.cat)) + ' <span class="ac-plug-grp-n">' + esc(String(grp.items.length)) + "</span>");
+        h.dataset.cat = grp.cat;
+        grp.items.slice(0, 400 - shown).forEach((x) => {
+          const b = document.createElement("button"); b.type = "button"; b.className = "ac-plug-item";
+          b.dataset.cat = grp.cat;
+          b.innerHTML = '<span class="ac-plug-name">' + esc(x.name || x.uri) + '</span><span class="ac-plug-io">'
+            + esc((x.audio_in === 1 ? T("mono", "mono") : x.audio_in + " → " + x.audio_out) + " · " + fmt(T("plug.n_ctl", "{n} réglage(s)"), { n: x.controls })) + "</span>";
+          b.title = x.uri;
+          b.addEventListener("click", () => { closePop(); onPick(x); });
+          list.appendChild(b);
+          shown++;
+        });
+      });
+      if (CATALOG) msg.textContent = shown ? "" : (CATALOG.some((x) => x.usable)
         ? T("plug.no_match", "Aucun plugin ne correspond.")
         : T("plug.none", "Aucun plugin installé. La bibliothèque se gère dans Réglages → Plugins audio."));
     };
     q.addEventListener("input", paint);
-    const r = anchor.getBoundingClientRect(), w = Math.min(440, window.innerWidth - 32);
+    const r = anchor.getBoundingClientRect(), w = Math.min(520, window.innerWidth - 32);
     POP.style.width = w + "px";
     POP.style.left = Math.max(16, Math.min(window.innerWidth - w - 16, r.left)) + "px";
     POP.style.top = Math.min(window.innerHeight - 120, r.bottom + 6) + "px";

@@ -749,6 +749,18 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 /* ── Third-party plugins: picker, state of an insert ─────────────────────────────────────────── */
 .ac-plugpick { display: flex; flex-direction: column; gap: var(--space-2); max-height: min(70vh, 560px); }
 .ac-plug-q { width: 100%; min-height: 44px; box-sizing: border-box; }
+/* families (2026-10-17): chips with counts, then the list grouped under titles; 44 px targets (iPad) */
+.ac-plug-cats { display: flex; flex-wrap: wrap; gap: 6px; }
+.ac-plug-cat { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; cursor: pointer; font: inherit;
+  border-radius: var(--radius-small); color: var(--text); background: transparent; border: 1px solid var(--border-soft); }
+.ac-plug-cat:hover { border-color: var(--accent); }
+.ac-plug-cat:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ac-plug-cat.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.ac-plug-cat-n { font-family: var(--font-mono); font-size: 0.8em; color: var(--text-muted); }
+.ac-plug-cat.on .ac-plug-cat-n { color: inherit; }
+.ac-plug-grp { position: sticky; top: 0; z-index: 1; padding: 6px 2px 2px; font-size: 0.8em; font-weight: 600; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--text-muted); background: var(--bg-elev); }
+.ac-plug-grp-n { font-family: var(--font-mono); font-weight: 400; }
 .ac-plug-list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; min-height: 0; }
 .ac-plug-item { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); min-height: 44px;
   padding: 0 10px; border-radius: var(--radius-small); cursor: pointer; font: inherit; text-align: left;

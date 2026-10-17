@@ -4,8 +4,9 @@
   "label": "Console audio",
   "runtime": "docker",
   "lv2_volume": true,
+  "lv2_categories": "src/lv2_categories.json",
   "state_volume": true,
-  "version": "0.4.87",
+  "version": "0.4.88",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -75,6 +76,14 @@
     {
       "src": "src/audio_rt.py",
       "dest": "audio_console/audio_rt.py"
+    },
+    {
+      "src": "src/plugin_catalog.py",
+      "dest": "audio_console/plugin_catalog.py"
+    },
+    {
+      "src": "src/lv2_categories.json",
+      "dest": "audio_console/lv2_categories.json"
     },
     {
       "src": "build/bobi_plugin_host",

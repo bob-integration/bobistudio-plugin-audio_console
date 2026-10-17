@@ -24,6 +24,7 @@ use std::sync::Mutex;
 type P = *mut c_void;
 
 const LV2_CORE: &str = "http://lv2plug.in/ns/lv2core#";
+const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const URID_MAP: &str = "http://lv2plug.in/ns/ext/urid#map";
 const URID_UNMAP: &str = "http://lv2plug.in/ns/ext/urid#unmap";
 const OPTIONS: &str = "http://lv2plug.in/ns/ext/options#options";
@@ -88,6 +89,8 @@ struct Lilv {
     plugin_get_name: unsafe extern "C" fn(P) -> P,
     plugin_get_class: unsafe extern "C" fn(P) -> P,
     class_get_label: unsafe extern "C" fn(P) -> P,
+    plugin_get_value: unsafe extern "C" fn(P, P) -> P,
+    plugin_get_library_uri: unsafe extern "C" fn(P) -> P,
 }
 
 #[repr(C)]
@@ -327,6 +330,8 @@ fn world() -> Result<&'static World, (u32, String)> {
             plugin_get_name: sym(h, "lilv_plugin_get_name")?,
             plugin_get_class: sym(h, "lilv_plugin_get_class")?,
             class_get_label: sym(h, "lilv_plugin_class_get_label")?,
+            plugin_get_value: sym(h, "lilv_plugin_get_value")?,
+            plugin_get_library_uri: sym(h, "lilv_plugin_get_library_uri")?,
         })
     })().map_err(|e| (ST_ERR_LILV, e))?;
     let world = unsafe { (l.world_new)() };
@@ -747,6 +752,12 @@ pub struct Listed {
     pub uri: String,
     pub name: String,
     pub class: String,
+    /// EVERY rdf:type the plugin declares (full URIs, in lilv's order). `class` alone is useless for sorting:
+    /// lilv only resolves a class it has the hierarchy of (lv2core's own bundle), absent from LV2_PATH, so every
+    /// plugin comes back as plain "Plugin" — the console classifies from this list (src/plugin_catalog.py).
+    pub classes: Vec<String>,
+    /// lv2:binary as a file URI: the console checks its shared-library dependencies (missing_library).
+    pub library: String,
     pub audio_in: usize,
     pub audio_out: usize,
     pub controls: usize,
@@ -763,6 +774,7 @@ pub fn list() -> Result<Vec<Listed>, (u32, String)> {
     let all = unsafe { (l.get_all_plugins)(w.world) };
     let c = |s: &str| w.uri(&format!("{}{}", LV2_CORE, s));
     let (c_in, c_ctl, c_audio) = (c("InputPort"), c("ControlPort"), c("AudioPort"));
+    let rdf_type = w.uri(RDF_TYPE);
     let mut out = Vec::new();
     let mut it = unsafe { (l.plugins_begin)(all) };
     while !unsafe { (l.plugins_is_end)(all, it) } {
@@ -773,6 +785,20 @@ pub fn list() -> Result<Vec<Listed>, (u32, String)> {
         let name = w.s(name_node.0);
         let cls = unsafe { (l.plugin_get_class)(plugin) };
         let class = if cls.is_null() { String::new() } else { w.s(unsafe { (l.class_get_label)(cls) }) };
+        let mut classes = Vec::new();
+        let types = unsafe { (l.plugin_get_value)(plugin, rdf_type.0) };   // owned: freed below
+        if !types.is_null() {
+            let mut ti = unsafe { (l.nodes_begin)(types) };
+            while !unsafe { (l.nodes_is_end)(types, ti) } && classes.len() < 32 {
+                let t = w.s(unsafe { (l.nodes_get)(types, ti) });
+                if !t.is_empty() && !classes.contains(&t) {
+                    classes.push(t);
+                }
+                ti = unsafe { (l.nodes_next)(types, ti) };
+            }
+            unsafe { (l.nodes_free)(types) };
+        }
+        let library = w.s(unsafe { (l.plugin_get_library_uri)(plugin) });  // not owned (lilv.h)
         let n = unsafe { (l.num_ports)(plugin) };
         let (mut ai, mut ao, mut ctl) = (0usize, 0usize, 0usize);
         for i in 0..n {
@@ -808,7 +834,7 @@ pub fn list() -> Result<Vec<Listed>, (u32, String)> {
         } else {
             ""
         };
-        out.push(Listed { uri, name, class, audio_in: ai, audio_out: ao, controls: ctl, usable: reason.is_empty(),
+        out.push(Listed { uri, name, class, classes, library, audio_in: ai, audio_out: ao, controls: ctl, usable: reason.is_empty(),
                           reason, missing });
     }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));

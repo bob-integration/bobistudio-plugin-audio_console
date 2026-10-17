@@ -160,10 +160,11 @@ fn list_plugins() -> i32 {
         Ok(v) => {
             for p in v {
                 let miss: Vec<String> = p.missing.iter().map(|m| format!("\"{}\"", jesc(m))).collect();
-                println!("{{\"uri\":\"{}\",\"name\":\"{}\",\"class\":\"{}\",\"audio_in\":{},\"audio_out\":{},\
-                          \"controls\":{},\"usable\":{},\"reason\":\"{}\",\"missing\":[{}]}}",
-                         jesc(&p.uri), jesc(&p.name), jesc(&p.class), p.audio_in, p.audio_out, p.controls, p.usable,
-                         p.reason, miss.join(","));
+                let cls: Vec<String> = p.classes.iter().map(|c| format!("\"{}\"", jesc(c))).collect();
+                println!("{{\"uri\":\"{}\",\"name\":\"{}\",\"class\":\"{}\",\"classes\":[{}],\"library\":\"{}\",\
+                          \"audio_in\":{},\"audio_out\":{},\"controls\":{},\"usable\":{},\"reason\":\"{}\",\"missing\":[{}]}}",
+                         jesc(&p.uri), jesc(&p.name), jesc(&p.class), cls.join(","), jesc(&p.library), p.audio_in,
+                         p.audio_out, p.controls, p.usable, p.reason, miss.join(","));
             }
             0
         }
