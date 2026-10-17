@@ -913,6 +913,21 @@
     if (master) s.sends.push({ id: freshId("x", taken), bus: master.id, after: mixTap(s), level_db: 0 });
     return s;
   }
+  // Patch grid of the inputs (I/O view, 2026-10-17): one ROW per permitted bus (« Bus · FX1 », same names and same
+  // kinds as the strip card) ; only the A / B columns take it. A touch takes this bus as the source, a touch on the bus
+  // already there unpatches (like a generator). The gain of the input is kept. A loop closed by the choice is refused
+  // by the model on validate (verr.internal_loop), shown in the reader's language by structureFailure.
+  function busPatchRows(nd) {
+    return (nd.buses || []).filter((b) => INPUT_BUS_KINDS.indexOf(b.kind) >= 0).map((b) => ({ id: b.id, label: busSrcLabel(b) }));
+  }
+  function busPatchValue(cur, busId, w) {
+    const d = cur || {};
+    const v = d.kind === "bus" && d.bus === busId
+      ? { kind: "flow", src: "", flow: "", channels: Array.from({ length: w }, (_, k) => k) }
+      : { kind: "bus", bus: busId };
+    if ("gain_db" in d) v.gain_db = d.gain_db;
+    return v;
+  }
   // ═══ END RETURN STRIPS
 
   // A strip's two inputs (0.4.9): A main, B backup, each with its own gain; the switch is live (20 ms
@@ -6310,6 +6325,18 @@
           () => patchGen(c.g.gid, c.key, gn.id, c.w));
       });
     });
+    // internal buses (return strips): only A / B take them, as for the generators
+    const brows = busPatchRows(DOC);
+    if (brows.length) sec(T("patch.buses", "BUS (internes)"));
+    brows.forEach((br) => {
+      div("ac-pl ac-pl--gen ac-pl--bus", grid, "◇ " + esc(br.label));
+      flat.forEach((c) => {
+        const d = destOf(DOC, c.g.gid, c.key), on = !!d && d.kind === "bus" && d.bus === br.id;
+        if (!c.gen) { div("ac-pc ac-pc--na ac-pc--bus" + (c.first ? " ac-first" : ""), grid); return; }
+        cellBtn(grid, on ? "●" : "·", "ac-pc--bus" + (on ? " on" : "") + (c.first ? " ac-first" : ""), c.g.label + " · " + c.label + " ← " + br.label,
+          () => editStructure((nd) => { setDest(nd, c.g.gid, c.key, busPatchValue(destOf(nd, c.g.gid, c.key), br.id, c.w)); }));
+      });
+    });
     sec(T("patch.flows", "FLUX D'ENTRÉE"));
     sortedPorts().forEach((pt) => {
       const open = PATCH.open.has(pt.id);
@@ -6344,7 +6371,7 @@
         });
       }
     });
-    div("ac-cfg-hint", box, esc(T("patch.in_hint", "Une ligne par flux d'entrée (8 canaux) : replié, la case montre le canal patché ; déplié (▸), un toucher patche ou dépatche ; glisser en diagonale (appui long au doigt) câble 1→1, 2→2… d'un coup. Une destination stéréo prend deux canaux à la suite. L'entrée active d'une tranche est soulignée : vert A, orange B. Les flux se branchent sur la page Câbles.")));
+    div("ac-cfg-hint", box, esc(T("patch.in_hint", "Une ligne par flux d'entrée (8 canaux) : replié, la case montre le canal patché ; déplié (▸), un toucher patche ou dépatche ; glisser en diagonale (appui long au doigt) câble 1→1, 2→2… d'un coup. Une destination stéréo prend deux canaux à la suite. L'entrée active d'une tranche est soulignée : vert A, orange B. Les flux se branchent sur la page Câbles.")));    if (busPatchRows(DOC).length) div("ac-cfg-hint", box, esc(T("patch.bus_hint", "Ligne « Bus » : l'entrée A ou B de la tranche lit ce bus de la console (tranche de retour d'un effet). Une tranche qui renvoie déjà vers ce bus est refusée : le signal tournerait sans fin.")));
   }
 
   // Output side: rows = what the console can put out (mirror of console_model.signals), columns = the
@@ -8940,7 +8967,7 @@
       fmt(T("tm.paste_tool", "Coller sur {t}"), { t: tname }));
     if (open && TM.mode !== "all") { TM.box = box; TM.ctx = { it, base, el, path }; tmDraw(); }
   }
-  // The compact row: favourites (★) then the last used; nothing to show yet → a short hint, never an empty band.
+  // The compact row: MY favourites (★) then MY last recalls (per user, orchestrator); nothing to show yet → a short hint, never an empty band.
   function tmChips(host, c, box, dis) {
     host.innerHTML = "";
     const L = TM.lists[tmKey(tmToolOf(c.el))];
@@ -9379,6 +9406,62 @@
     };
     rd.readAsText(file);
   }
+  // ═══ LIB FILE EXCHANGE (2026-10-17) ═ arrangements and rows layouts to / from a versioned JSON file
+  // (app/console_layouts.py export_items / import_items, routes /api/console-zones/<vmid>/<arrangements|layouts>/…).
+  // Rights = those of creating in the library: mine for anyone, the shared list with console.build.
+  const LIBX_PATH = { arrangement: "arrangements", layout: "layouts" };
+  function libXUrl(kind, op, which, ids) {
+    if (BASE || !LIBX_PATH[kind]) return null;
+    const p = "/api/console-zones/" + VMID + "/" + LIBX_PATH[kind] + "/" + op;
+    if (op !== "export") return p;
+    const q = new URLSearchParams({ which });
+    if (ids && ids.length) q.set("ids", ids.join(","));
+    return p + "?" + q.toString();
+  }
+  // may this row be exported? my own, or a shared one with console.build (never one shared WITH me: not mine)
+  const libXCan = (x, canBuild) => !!LIBX_PATH[LIB.kind] && (x.origin === "mine" || (x.origin === "shared" && !!canBuild));
+  function libXErr(b) {
+    const c = (b && (b.error_code || b.error)) || "other", p = Object.assign({}, (b && b.params) || {});
+    return fmt(T("lib.xerr." + c, T("arr.err." + c, T("lay.err." + c, T("lib.err.other", "Refusé ({c})")))),
+      { c: c === "bad_format_version" ? p.found : c, p: p.missing_permission, max: p.max_arrangements || p.max_layouts });
+  }
+  const LIBX_EL = () => ({ strip: T("lib.x_el.strip", "tranche"), bus: T("lib.x_el.bus", "bus"), vca: T("lib.x_el.vca", "VCA") });
+  // the import report, in the reader's language: counts, then what was renamed / skipped / refused (8 lines at most)
+  function libXReport(r) {
+    const el = LIBX_EL(), lines = [fmt(T("lib.x_imported", "{c} importée(s), {r} renommée(s), {s} élément(s) absent(s) sauté(s), {e} refusée(s)"),
+      { c: (r.created || []).length, r: (r.renamed || []).length, s: (r.skipped || []).length, e: (r.errors || []).length })];
+    (r.renamed || []).forEach((x) => lines.push(fmt(T("lib.x_renamed", "« {a} » existait : importée sous « {b} »"), { a: x.from, b: x.to })));
+    (r.skipped || []).forEach((x) => lines.push(fmt(x.master ? T("lib.x_skipped_master", "{n} : master {k} {i} absent de cette console, retiré")
+      : T("lib.x_skipped", "{n} : {k} {i} absent(e) de cette console, sauté(e)"), { n: x.item || "", k: el[x.kind] || x.kind, i: x.id })));
+    (r.errors || []).forEach((x) => lines.push((x.name || "#" + (x.index + 1)) + " : " + libXErr({ error: x.error, params: x.params })));
+    return lines.slice(0, 9);
+  }
+  function libXImport(file, which, kind) {
+    const rd = new FileReader();
+    rd.onload = async () => {
+      let doc;
+      try { doc = JSON.parse(rd.result); } catch (e) { showNotice("error", [libXErr({ error: "bad_format" })]); return; }
+      const r = await libFetch(libXUrl(kind, "import"), "POST", { document: doc, which });
+      if (!r.ok) { showNotice("error", [libXErr(r.body)]); return; }
+      const b = r.body || {};
+      showNotice((b.skipped || []).length || (b.errors || []).length ? "warn" : "ok", libXReport(b));
+      if (kind === "arrangement") loadArrangements(); else loadLayouts();
+      libReload();
+    };
+    rd.readAsText(file);
+  }
+  function libXButtons(row, kind, canBuild) {
+    libBtn(row, T("lib.export_mine", "Exporter les miennes"), () => libDownload(libXUrl(kind, "export", "mine")));
+    if (canBuild) libBtn(row, T("lib.x_export_shared", "Exporter les partagées"), () => libDownload(libXUrl(kind, "export", "shared")));
+    [["mine", T("lib.import_mine", "Importer dans les miennes…")]].concat(canBuild ? [["shared", T("lib.x_import_shared", "Importer dans les partagées…")]] : []).forEach(([w, lab]) => {
+      const f = document.createElement("input");
+      f.type = "file"; f.accept = "application/json,.json"; f.hidden = true;
+      f.addEventListener("change", () => { if (f.files && f.files[0]) libXImport(f.files[0], w, kind); f.value = ""; });
+      row.appendChild(f);
+      libBtn(row, lab, () => f.click());
+    });
+  }
+  // ═══ END LIB FILE EXCHANGE
   function libExchange(host) {
     const d = LIB.data || {};
     const row = div("ac-shw-row", host);
@@ -9398,8 +9481,9 @@
     } else if (LIB.kind === "scene") {
       div("ac-zones-note", row, esc(T("lib.x_scene", "Les scènes voyagent avec le show de la console (onglet Shows). Partage : sans objet, une scène appartient à la console et tous ses opérateurs la voient.")));
     } else {
-      div("ac-zones-note", row, esc(LIB.kind === "arrangement" ? T("lib.x_arr", "Une répartition se partage depuis son éditeur (vue Tranches et bus, « ⋯ » puis « Partager… ») : à tous les opérateurs, ou à des utilisateurs et des groupes. Pas d'export de fichier.")
-        : T("lib.x_layout", "Une vue des tranches se partage depuis son éditeur (onglet Affichage). Pas d'export de fichier.")));
+      libXButtons(row, LIB.kind, !!d.can_build);
+      div("ac-zones-note", row, esc(LIB.kind === "arrangement" ? T("lib.x_arr", "Une répartition se partage depuis son éditeur (vue Tranches et bus, « ⋯ » puis « Partager… ») : à tous les opérateurs, ou à des utilisateurs et des groupes. En fichier : une seule (« Exporter » sur sa ligne) ou toute une liste ; à l'import, un nom pris est renommé et une tranche ou un bus absent de cette console est signalé puis sauté.")
+        : T("lib.x_layout", "Une vue des tranches se partage depuis son éditeur (onglet Affichage). En fichier : une seule (« Exporter » sur sa ligne) ou toute une liste ; à l'import, un nom pris est renommé.")));
     }
   }
   const LIB_ORIGIN = () => ({ shared: T("tm.o_shared", "Commune"), mine: T("tm.o_mine", "La mienne"), shared_with_me: T("tm.o_with_me", "Partagée avec moi"),
@@ -9432,6 +9516,9 @@
     if ((x.shares || []).length) div("ac-lib-shares", info, esc(fmt(T("lib.shared_to", "Partagée avec : {who}"), { who: x.shares.map((s) => s.label).join(", ") })));
     const acts = div("ac-shw-acts", head);
     if (x.can_edit) libBtn(acts, T("lib.classify", "Classer…"), () => { LIB.edit = LIB.edit === x.ref ? null : x.ref; LIB.share = null; render(); });
+    if (libXCan(x, (LIB.data || {}).can_build))
+      libBtn(acts, T("lib.x_export_one", "Exporter"), () => libDownload(libXUrl(LIB.kind, "export", x.origin, [x.id])),
+        "", fmt(T("lib.x_export_one_t", "Exporter « {n} » dans un fichier"), { n: x.name || x.id }));
     if (LIB.kind === "tool_memory" && (x.can_share || x.can_unshare_all))
       libBtn(acts, T("lib.share", "Partager…"), () => { LIB.share = LIB.share === x.ref ? null : x.ref; LIB.edit = null; if (!LIB.recips) libRecips(); render(); });
     if (LIB.edit === x.ref) libEditForm(card, x);
