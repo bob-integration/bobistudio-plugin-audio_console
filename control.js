@@ -878,7 +878,7 @@
     const lg = div("ac-st ac-st--legend", grid);
     const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau"), pfl: "PFL",
       talk: T("legend.talk", "Ordre"), gen: T("legend.gen", "Générateur"), input: T("legend.input", "Entrée"), eq: T("legend.eq", "EQ"), dyn: T("legend.dyn", "Dynamique"),
-      assign: T("legend.assign", "Affect.") };
+      assign: T("legend.assign", "Affect."), ins: T("legend.ins", "Inserts"), auxbars: T("legend.auxbars", "Aux"), dout: T("legend.dout", "Direct out") };
     const CLG = { c_do: "Direct Out", c_nm: T("asg.nm", "N-1") };
     rows.forEach((r) => {
       if (r.k === "c_aux") { const c = div("ac-cell ac-lg", lg); plusBtn(c, T("cons.aux", "Aux"), "k-aux", () => (CONS.batch ? build("Aux", (nd) => { addBusTo(nd, "aux", 2); }) : addBus("aux", 2))); return; }
@@ -908,7 +908,8 @@
     if (MULTI.on) multiPanel(ELV);
     else if (CUR && findItem(CUR) && DOCK_OPEN && !FW.detached) renderFiche(div("ac-cw-side", wrap));
   }
-  const CELL_CLS = { c_do: "ac-cell--cons", c_nm: "ac-cell--cons", name: "ac-cell--label", eq: "ac-cell--chip", dyn: "ac-cell--chip", fader: "ac-cell--fader", num: "ac-cell--num" };
+  const CELL_CLS = { c_do: "ac-cell--cons", c_nm: "ac-cell--cons", name: "ac-cell--label", eq: "ac-cell--chip", dyn: "ac-cell--chip", fader: "ac-cell--fader", num: "ac-cell--num",
+    ins: "ac-cell--chip", auxbars: "ac-cell--chip", dout: "ac-cell--cons" };
   // Selecting = touching the strip's NUMBER (at the bottom, under the thumb) or its name.
   function selectStrip(id) { CUR = id; DOCK_OPEN = true; SEL = null; render(); }
   function compactCell(c, r, it, n, list, lbus) {
@@ -953,6 +954,17 @@
         else if (CONS.on && it.t === "strip") { const bb = (DOC.buses || []).find((q) => q.id === r.o); if (bb) plusBtn(c, "", "k-aux", () => consAddSend(it, bb)); }
         return; }
       case "c_aux": return;
+      case "ins": insPlugCell(c, it, base); return;
+      case "auxbars": auxBars(c, it, base); return;
+      case "dout":
+        if (it.t !== "strip") return;
+        if (!(o.direct_outs || []).length) return;
+        { const b = document.createElement("button");          // UNE cible de 44 px pour toutes les sorties de la tranche
+          b.type = "button"; b.className = "ac-douts";
+          b.setAttribute("aria-label", T("fiche.outs", "Sorties") + " · " + (o.direct_outs || []).map((d) => doutName(o, d)).join(", ") + " · " + T("tool.open", "ouvrir les réglages"));
+          (o.direct_outs || []).forEach((d) => div("ac-cons-tag k-do", b, esc(doutName(o, d))));
+          b.addEventListener("click", () => toolOpen(b, it, "outs")); c.appendChild(b); }
+        return;
       case "c_do":
         if (it.t !== "strip") return;
         (o.direct_outs || []).forEach((d) => div("ac-cons-tag k-do", c, esc(doutName(o, d))));
@@ -1066,6 +1078,13 @@
       { k: "name" }, { k: "gen" }, { k: "trim" }, { k: "hpf" }, { k: "eq", items: [{ el: "on" }] },
       { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "gate.on" }, { el: "gate.gr" }] },
       { k: "auxes" }, { k: "talk" }, { k: "pan" }, { k: "assign" }, { k: "mute" }, { k: "pfl" }, { k: "fader" }, { k: "num" }] },
+    // VUE D'ENSEMBLE (2026-10-17) : tout se VOIT (courbe d'EQ, historique de réduction de gain, inserts et plugins,
+    // niveaux des départs aux, sorties directes, affectations), un toucher ouvre l'outil (mode popup). Même ordre
+    // du signal que Standard ; les départs aux sont alignés bus par bus d'une tranche à l'autre.
+    { id: "overview", builtin: true, width: "wide", auto_min: null, auto_max: null, rows: [
+      { k: "name" }, { k: "gen" }, { k: "trim" }, { k: "eq", items: [{ el: "curve" }] },
+      { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.hist" }, { el: "gate.on" }, { el: "gate.gr" }] },
+      { k: "ins" }, { k: "auxbars" }, { k: "talk" }, { k: "dout" }, { k: "pan" }, { k: "assign" }, { k: "mute" }, { k: "pfl" }, { k: "fader" }, { k: "num" }] },
     { id: "stage", builtin: true, width: "normal", auto_min: null, auto_max: null, rows: [
       { k: "name" }, { k: "input" },
       { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "comp.threshold", form: "knob" }] },
@@ -1081,13 +1100,15 @@
     eq: { items: [["on"], ["curve"], ["hpf.on"], ["hpf.freq", 1], ["hpf.slope"]].concat(
       [].concat(...BANDS.map((b) => [[b + ".gain", 1], [b + ".freq", 1], [b + ".q", 1]]))), def: [{ el: "on" }] },
     dyn: { items: [["comp.on"], ["comp.gr"], ["comp.threshold", 1], ["comp.ratio", 1], ["comp.makeup_db", 1],
-      ["gate.on"], ["gate.gr"], ["gate.threshold", 1], ["gate.range_db", 1], ["lim.on"], ["lim.gr"], ["lim.ceiling_db", 1]],
+      ["gate.on"], ["gate.gr"], ["gate.threshold", 1], ["gate.range_db", 1], ["lim.on"], ["lim.gr"], ["lim.ceiling_db", 1],
+      ["comp.hist"], ["gate.hist"], ["lim.hist"]],
       def: [{ el: "comp.on" }, { el: "comp.gr" }] },
     assign: {}, auxes: {}, send: { bus: true }, pan: {}, mute: {}, pfl: {}, talk: {}, gen: {}, fader: { fixed: true }, num: { fixed: true },
+    ins: {}, auxbars: {}, dout: {},          // vue d'ensemble (2026-10-17) : inserts / plugins, départs aux en barres, sorties directes
   };
   const ROW_LABEL = (k) => T("lay.row." + k, ({ name: "Nom", input: "Entrée A / B", trim: "Trim", hpf: "Filtre", eq: "Égaliseur", assign: "Affectations",
     dyn: "Dynamique", auxes: "Départs aux", send: "Départ", pan: "Pan", mute: "Mute", pfl: "PFL", talk: "Ordre",
-    gen: "Générateur", fader: "Niveau", num: "Numéro" })[k] || k);
+    gen: "Générateur", fader: "Niveau", num: "Numéro", ins: "Inserts · plugins", auxbars: "Départs aux (barres)", dout: "Sorties directes" })[k] || k);
   const MODKEY = { comp: "comp", gate: "gate", lim: "limiter", hpf: "filter" };
   const elLabel = (el) => {
     const [a, b] = el.split(".");
@@ -1095,7 +1116,10 @@
     if (!b) return T("lay.el." + a, a);
     return (a === "hpf" ? T("lay.el.hpf", "Coupe-bas") : MOD_LABEL(MODKEY[a] || a)) + " · " + T("lay.p." + b, b);
   };
-  const layName = (l) => l.builtin ? T("lay.builtin." + l.id, l.id) : l.name;
+  // repli en clair : le catalogue i18n du plugin n'est relu qu'au redémarrage de l'orchestrateur (une disposition
+  // fournie nouvelle s'afficherait sinon sous son identifiant)
+  const LAY_BUILTIN_NAME = { std: "Standard", stage: "Son plateau", phone: "Téléphone", overview: "Vue d'ensemble" };
+  const layName = (l) => l.builtin ? T("lay.builtin." + l.id, LAY_BUILTIN_NAME[l.id] || l.id) : l.name;
   const layAll = () => LAY.mine.concat(LAY.shared, BUILTIN_LAYOUTS);
   const layKey = () => "ac_layout_" + VMID;
   function layChoice() { try { return localStorage.getItem(layKey()) || "auto"; } catch (e) { return "auto"; } }
@@ -2191,6 +2215,7 @@
     if (sec === "eq") return T("fiche.eq", "Filtre · égaliseur");
     if (sec === "plug") return pluginName(((m || {}).params || {}).uri);
     if (sec === "sends") return T("fiche.sends", "Départs");
+    if (sec === "outs") return T("fiche.outs", "Sorties");
     return m ? MOD_LABEL(m.type) : "";
   }
   function toolBuild() {
@@ -2222,6 +2247,7 @@
         const pair = eqPairs(eqs).find(([a, b]) => (a && a.id === c.mid) || (b && b.id === c.mid)) || eqPairs(eqs)[0];
         if (pair) ficheEq(body, it, base, pair[0], pair[1]);
       } else if (c.sec === "plug" && m) fichePlugin(body, it, base, m);
+      else if (c.sec === "outs") ficheOutputs(body, it, base);
       else if (c.sec === "sends") {
         const r = div("ac-frow ac-frow--wrap", body);
         (o.sends || []).filter((q) => !isAssign(q) && !q.mirror).forEach((q) => bindSend(div("", r), base, q, busLabel(q.bus)));
@@ -2251,6 +2277,67 @@
     const g = mk("grmeter", div("", host), { orientation: "horizontal", max: 20, readout: false, ticks: [] });
     METERS.push({ inst: g, kind: it.t, id: it.o.id, field: GR_FIELD[m.type], gr: true, mod: m.id });
   }
+  // Historique de réduction de gain d'UN module, en miniature (vue d'ensemble) ; un toucher ouvre l'outil.
+  function histOf(host, it, m) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-mini-hist";
+    b.setAttribute("aria-label", MOD_LABEL(m.type) + " · " + T("fiche.gr", "Réduction de gain") + " · " + T("tool.open", "ouvrir les réglages"));
+    b.addEventListener("click", () => toolOpen(b, it, "dyn", m));
+    host.appendChild(b);
+    const field = GR_FIELD[m.type];
+    GRAPHS.push((st) => {
+      const mt = ((st.meters || {})[it.t === "bus" ? "buses" : "strips"] || {})[it.o.id];
+      const a = grHistory(it.o.id, m.id, mt ? grOfMeter(mt, field, m.id) : 0, st), n = a.length;
+      const pts = a.map((v, i) => (i * 200 / (HIST_N - 1)).toFixed(1) + " " + (Math.min(20, v) * 2.5).toFixed(1));
+      b.innerHTML = '<svg viewBox="0 0 200 50" preserveAspectRatio="none" aria-hidden="true"><path class="ac-gr-hist" d="M0 0 L' + pts.join(" L") + " L" + ((n - 1) * 200 / (HIST_N - 1)).toFixed(1) + ' 0 Z"/></svg>';
+    });
+  }
+  // Départs aux en barres : UNE ligne par bus aux de la console, dans le même ordre pour toutes les tranches (on voit
+  // d'un coup d'œil qui va dans quel aux) ; ligne vide = pas de départ. Un toucher ouvre les rotatifs (popup).
+  function auxBars(host, it, base) {
+    const o = it.o, auxes = (DOC.buses || []).filter((b) => b.kind === "aux");
+    if (!auxes.length) return;
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "ac-auxbars";
+    btn.setAttribute("aria-label", T("fiche.sends", "Départs") + " · " + T("tool.open", "ouvrir les réglages"));
+    btn.addEventListener("click", () => toolOpen(btn, it, "sends"));
+    host.appendChild(btn);
+    const rows = auxes.map((bus) => {
+      const r = div("ac-auxbar", btn);
+      div("ac-auxbar-k", r, esc(bus.short || bus.label || bus.id));
+      const tr = div("ac-auxbar-t", r), fill = div("ac-auxbar-f", tr);
+      return { bus, r, tr, fill };
+    });
+    const paint = () => rows.forEach(({ bus, r, fill }) => {
+      const x = (o.sends || []).find((q) => q.bus === bus.id && !isAssign(q) && !q.mirror), cur = x && getAt(DOC, base + ".sends." + x.id);
+      r.classList.toggle("ac-auxbar--none", !cur);
+      r.classList.toggle("ac-auxbar--off", !!cur && cur.on === false);
+      const v = cur ? fromWire(cur.level_db, SP_SEND) : -Infinity;
+      fill.style.width = (isFinite(v) ? Math.max(0, Math.min(1, (v + 60) / 70)) * 100 : 0).toFixed(1) + "%";
+    });
+    paint(); SYNC.push(paint);
+  }
+  // Inserts et plugins d'une tranche, dans l'ordre de la chaîne : un plugin s'ouvre en popup, un insert se coupe ou
+  // se rétablit d'un toucher (son retour et sa latence relèvent de l'Ordre du signal).
+  function insPlugCell(host, it, base) {
+    const o = it.o;
+    (o.chain || []).forEach((e) => {
+      if (e.kind === "module" && e.type === "plugin") {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "ctl-push ctl-push--led ctl-push--small ctl-push--ok ac-chipbtn ac-chipbtn--plug";
+        const nm = pluginName((e.params || {}).uri) || CHIP.plugin || "PLUG";
+        const sp = document.createElement("span"); sp.textContent = nm; b.appendChild(sp); b.title = nm;
+        const bp = base + ".chain." + e.id + ".params.bypass";
+        const paint = () => { const off = !!getAt(DOC, bp); b.setAttribute("aria-pressed", off ? "false" : "true");
+          b.setAttribute("aria-label", nm + " · " + (off ? T("state.off", "inactif") : T("state.on", "actif")) + " · " + T("tool.open", "ouvrir les réglages")); };
+        paint(); SYNC.push(paint);
+        b.addEventListener("click", () => toolOpen(b, it, "plug", e));
+        div("", host).appendChild(b);
+      } else if (e.kind === "insert") {
+        bindParam("toggle", div("", host), { label: insName(o, e), size: "small", tone: "ok" }, base + ".chain." + e.id + ".params.on", { k: "on", type: "bool" });
+      }
+    });
+  }
   // Spec + path of an element bound to a module parameter ("b3.gain", "comp.threshold", "hpf.freq").
   function elParam(o, base, el) {
     const [a, p] = el.split(".");
@@ -2272,6 +2359,7 @@
       const [a, p] = el.split(".");
       if (p === "on") { const m = modOf(o, MODKEY[a]); if (m) chipOf(host, it, base, m, a === "hpf" ? "eq" : "dyn", true); return; }
       if (p === "gr") { const m = modOf(o, MODKEY[a]); if (m) grOf(host, it, m); return; }
+      if (p === "hist") { const m = modOf(o, MODKEY[a]); if (m) histOf(host, it, m); return; }
       const q = elParam(o, base, el);
       if (!q) return;
       if (q.sp.type === "enum") { cycleParam(host, q.path, q.sp); return; }
@@ -2413,9 +2501,12 @@
   // ─── Strip panel (« fiche ») : the side panel of the Console view ────────────────────────────
   const FICHE = { jump: null, band: {}, hist: {} };
   const HIST_N = 80;                       // gain-reduction history: last 80 polls (~8 s at 10 Hz)
-  function grHistory(id, field, v) {
+  // Un point par RELÈVE d'état (`st`), quel que soit le nombre de vues qui l'affichent (fiche, tranche, popup) :
+  // appelé deux fois pour la même relève, l'historique avançait deux fois trop vite.
+  function grHistory(id, field, v, st) {
     const k = id + "/" + field, a = FICHE.hist[k] || (FICHE.hist[k] = []);
-    a.push(v); if (a.length > HIST_N) a.shift();
+    if (st && a.st === st) return a;
+    a.st = st; a.push(v); if (a.length > HIST_N) a.shift();
     return a;
   }
   function renderFiche(host) {
@@ -2726,7 +2817,7 @@
     const hist = div("ac-dyn-hist", side), field = GR_FIELD[m.type];
     GRAPHS.push((st) => {
       const mt = ((st.meters || {})[it.t === "bus" ? "buses" : "strips"] || {})[o.id];
-      const a = grHistory(o.id, m.id, mt ? grOfMeter(mt, field, m.id) : 0), n = a.length;
+      const a = grHistory(o.id, m.id, mt ? grOfMeter(mt, field, m.id) : 0, st), n = a.length;
       const pts = a.map((v, i) => (i * 200 / (HIST_N - 1)).toFixed(1) + " " + (Math.min(20, v) * 2.5).toFixed(1));
       hist.innerHTML = '<svg viewBox="0 0 200 50" preserveAspectRatio="none" aria-hidden="true"><path class="ac-gr-hist" d="M0 0 L' + pts.join(" L") + " L" + ((n - 1) * 200 / (HIST_N - 1)).toFixed(1) + ' 0 Z"/></svg>';
     });
