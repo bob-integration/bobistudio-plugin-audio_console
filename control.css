@@ -173,7 +173,7 @@
 /* barre des dispositions + grille et fiche côte à côte */
 .ac-laybar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); margin-bottom: var(--space-2, 0.5rem); }
 /* couleur PAR TYPE de bus (décidé 2026-10-16) : master rouge, groupe bleu, aux jaune, matrice violet, N-1 cyan, direct out gris */
-.ac-root { --k-vca: #e8e1c8; --k-master: #e5605a; --k-group: #5b9be0; --k-aux: #e2c84a; --k-matrix: #b483f0; --k-nm: #45c8c8; --k-do: #cfcfd6; }
+.ac-root, .ac-pop { --k-vca: #e8e1c8; --k-master: #e5605a; --k-group: #5b9be0; --k-aux: #e2c84a; --k-matrix: #b483f0; --k-nm: #45c8c8; --k-do: #cfcfd6; }
 .k-master { --k: var(--k-master); } .k-group { --k: var(--k-group); } .k-aux { --k: var(--k-aux); }
 .k-matrix { --k: var(--k-matrix); } .k-nm { --k: var(--k-nm); } .k-do { --k: var(--k-do); }
 /* rangée Affectations : une case par bus, pleine = affecté ; un appui ouvre les boutons */

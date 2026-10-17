@@ -507,7 +507,12 @@
     if (!ELV || !DOC) return;
     const ae = document.activeElement, fid = focusId || (ae && ae.classList && (ae.classList.contains("ac-blk") || ae.classList.contains("ac-st-label")) ? ae.dataset.id : null);
     focusId = null;
+    // A rebuild must not move the page (2026-10-17, iPad: an assignment from the pop-up sent the page back to the
+    // top): emptying ELV collapsed the document, the browser clamped the scroll to 0. The height is held during the
+    // rebuild, then the page and every inner scroller (strip row, fiche) get their position back.
+    const keep = scrollKeep();
     resetRegistries();
+    ELV.style.minHeight = ELV.offsetHeight + "px";
     ELV.innerHTML = "";
     CURDIS = false;
     if (VIEW === "config" && PUBLIC) VIEW = "console";
@@ -520,6 +525,32 @@
     syncAll();
     if (STATE) applyState(STATE);
     if (fid) { const n = ELV.querySelector('.ac-blk[data-id="' + fid + '"], .ac-st-label[data-id="' + fid + '"]'); if (n) n.focus({ preventScroll: true }); }
+    scrollRestore(keep);
+    ELV.style.minHeight = "";
+  }
+  // Scroll positions of the page and of the scrolled elements of the view, keyed by class + rank (the rebuild makes
+  // new nodes with the same classes, in the same order).
+  function scrollKeep() {
+    const k = { x: window.scrollX, y: window.scrollY, els: {} }, rank = {};
+    ELV.querySelectorAll("*").forEach((e) => {
+      const c = e.className && typeof e.className === "string" ? e.className.split(" ")[0] : "";
+      if (!c) return;
+      const i = rank[c] = (rank[c] || 0) + 1;
+      if (e.scrollTop || e.scrollLeft) k.els[c + "#" + i] = [e.scrollLeft, e.scrollTop];
+    });
+    return k;
+  }
+  function scrollRestore(k) {
+    if (Object.keys(k.els).length) {
+      const rank = {};
+      ELV.querySelectorAll("*").forEach((e) => {
+        const c = e.className && typeof e.className === "string" ? e.className.split(" ")[0] : "";
+        if (!c) return;
+        const i = rank[c] = (rank[c] || 0) + 1, v = k.els[c + "#" + i];
+        if (v) { e.scrollLeft = v[0]; e.scrollTop = v[1]; }
+      });
+    }
+    if (window.scrollX !== k.x || window.scrollY !== k.y) window.scrollTo(k.x, k.y);
   }
 
   // ═══ View D — console ═════════════════════════════════════════════════════════════════════════
@@ -1078,7 +1109,9 @@
     b.type = "button"; b.className = "ac-asg";
     b.setAttribute("aria-label", fmt(T("asg.open", "Affectations de {n}"), { n: it.o.label || it.o.id }));
     const paint = () => {
-      const now = assignTargets(it), rows = {};
+      // the LIVE object: `it.o` is the one of the last render, stale once the document has been re-fetched
+      const fo = ((it.t === "strip" ? DOC.strips : DOC.buses) || []).find((x) => x.id === it.o.id) || it.o;
+      const now = assignTargets({ t: it.t, o: fo }), rows = {};
       now.forEach((t) => (rows[t.bus.kind] = rows[t.bus.kind] || []).push(t));
       b.innerHTML = Object.keys(rows).map((k) => '<span class="ac-asg-row">' + rows[k].map((t) =>
         '<span class="ac-asg-sq ' + KIND_CLS[k] + (t.on ? " on" : "") + '" title="' + esc(t.bus.label || t.bus.id) + '"></span>').join("") + "</span>").join("");
@@ -2259,7 +2292,9 @@
     } else {
       navBtn(T("fiche.chain", "Ordre du signal") + " ▸", T("open_chain", "Ouvrir l'ordre du signal"), () => setView("chain", o.id), "ac-fiche-btn--wide");
       if (!PUBLIC) navBtn(T("fw.detach", "Décrocher") + " ↗", T("fw.detach_aria", "Ouvrir la fiche dans une autre fenêtre (2e écran)"), openFicheWindow, "ac-fiche-btn--wide");
-      navBtn("⟩", T("fiche.fold", "Replier la fiche"), () => { DOCK_OPEN = false; render(); });
+      // « ✕ Fermer », written out: the former « ⟩ » read as one more navigation arrow next to ◀ ▶ (2026-10-17).
+      // Touching a strip's number opens the fiche again.
+      navBtn("✕ " + T("close", "Fermer"), T("fiche.fold", "Replier la fiche"), () => { DOCK_OPEN = false; render(); }, "ac-fiche-btn--wide");
     }
     const title = div("ac-fiche-title", f);
     title.innerHTML = '<span class="ac-fiche-name">' + esc((it.t === "strip" ? (idx + 1) + " · " : "") + (o.label || o.id)) + "</span>"
