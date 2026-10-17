@@ -887,7 +887,8 @@
         {
           "key": "id",
           "label": "Scène",
-          "options_endpoint": "/scenes"
+          "options_endpoint": "/scenes",
+          "options_path": "options"
         }
       ]
     },
@@ -914,7 +915,8 @@
         {
           "key": "id",
           "label": "Tranche ou bus",
-          "options_endpoint": "/mutables"
+          "options_endpoint": "/mutables",
+          "options_path": "options"
         },
         {
           "key": "tools",
@@ -946,7 +948,8 @@
         {
           "key": "id",
           "label": "Tranche ou bus",
-          "options_endpoint": "/mutables"
+          "options_endpoint": "/mutables",
+          "options_path": "options"
         },
         {
           "key": "tools",
@@ -978,7 +981,8 @@
         {
           "key": "id",
           "label": "Tranche ou bus",
-          "options_endpoint": "/mutables"
+          "options_endpoint": "/mutables",
+          "options_path": "options"
         }
       ]
     },
@@ -993,7 +997,8 @@
         {
           "key": "id",
           "label": "Tranche ou bus",
-          "options_endpoint": "/mutables"
+          "options_endpoint": "/mutables",
+          "options_path": "options"
         }
       ]
     },
@@ -1026,7 +1031,8 @@
         {
           "key": "path",
           "label": "Monitoring · tranche ou bus",
-          "options_endpoint": "/solos"
+          "options_endpoint": "/solos",
+          "options_path": "options"
         }
       ]
     },
@@ -1041,7 +1047,8 @@
         {
           "key": "path",
           "label": "Monitoring · tranche ou bus",
-          "options_endpoint": "/solos"
+          "options_endpoint": "/solos",
+          "options_path": "options"
         }
       ]
     },
@@ -1074,7 +1081,8 @@
         {
           "key": "bus",
           "label": "Bus master",
-          "options_endpoint": "/loudness"
+          "options_endpoint": "/loudness",
+          "options_path": "options"
         }
       ]
     },
@@ -1089,7 +1097,8 @@
         {
           "key": "bus",
           "label": "Bus master",
-          "options_endpoint": "/loudness"
+          "options_endpoint": "/loudness",
+          "options_path": "options"
         }
       ]
     },
@@ -1104,7 +1113,8 @@
         {
           "key": "bus",
           "label": "Bus master",
-          "options_endpoint": "/loudness"
+          "options_endpoint": "/loudness",
+          "options_path": "options"
         }
       ]
     },
@@ -1116,7 +1126,8 @@
         {
           "key": "node",
           "label": "Tranche ou bus",
-          "options_endpoint": "/mutables"
+          "options_endpoint": "/mutables",
+          "options_path": "options"
         },
         {
           "key": "say",
@@ -1177,7 +1188,8 @@
         {
           "key": "node",
           "label": "Tranche ou bus",
-          "options_endpoint": "/mutables"
+          "options_endpoint": "/mutables",
+          "options_path": "options"
         }
       ]
     },
