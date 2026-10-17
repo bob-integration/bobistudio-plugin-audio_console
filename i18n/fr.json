@@ -1145,5 +1145,9 @@
   "plugin.audio_console.arr.err.layout_bad_field": "Répartition invalide",
   "plugin.audio_console.arr.err.arrangement_bad_item": "Élément invalide dans une page",
   "plugin.audio_console.arr.err.arrangement_too_many": "Trop de répartitions",
-  "plugin.audio_console.arr.err.arrangement_bad_pages": "Trop de pages ou d'éléments"
+  "plugin.audio_console.arr.err.arrangement_bad_pages": "Trop de pages ou d'éléments",
+  "type.audio_console.cfg.rt_priority.label": "Fil audio temps réel (priorité, 0 = normal)",
+  "type.audio_console.cfg.gil_switch_ms.label": "Bascule du verrou Python (ms)",
+  "type.audio_console.cfg.audio_thread.label": "Fil audio (python | c)",
+  "type.audio_console.cfg.audio_thread.help": "Fil audio : fil C du noyau (défaut, sans GIL, avec la priorité temps réel) ou boucle Python (secours : sujette aux blocs en retard sous charge). Refus du C : repli Python publié dans /state.audio_thread."
 }

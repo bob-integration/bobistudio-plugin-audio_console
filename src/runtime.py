@@ -31,6 +31,7 @@ import copy
 import gc
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -843,9 +844,35 @@ class Console:
     def set(self, path, value):
         """Valeur ACCEPTÉE (bornée/typée par le plan). ValueError ou engine.StructureChange sinon. Chaque écriture
         acceptée fait avancer `rev` (publié par /doc?faders=1 : les surfaces de contrôle relisent /doc quand il change)."""
+        self._loop_guard(path, value)
         v = self._set(path, value)
         self.rev += 1
         return v
+
+    # Un départ ou une source de matrice RALLUMÉ à chaud ne repasse pas par la validation de structure : rallumer, par
+    # macro ou depuis une surface, un départ coupé pouvait fermer une boucle externe que la page Câbles aurait refusée
+    # (2026-10-17). Seuls ces deux interrupteurs créent un chemin à chaud ; les éteindre ne peut rien fermer.
+    _LOOP_SWITCH = re.compile(r"^(strips)\.([^.]+)\.sends\.([^.]+)\.on$|^(buses)\.([^.]+)\.sources\.([^.]+)\.on$")
+
+    def _loop_guard(self, path, value):
+        m = self._LOOP_SWITCH.match(str(path))
+        if not m or value is not True and str(value).lower() not in ("1", "true", "on"):
+            return
+        with self.cl:
+            d = copy.deepcopy(self._latest().doc)
+        if m.group(1):
+            s = next((x for x in d.get("strips", []) if x.get("id") == m.group(2)), None)
+            items = [x for x in (s or {}).get("sends", []) if x.get("id") == m.group(3) or x.get("mirror") == m.group(3)]
+        else:
+            b = next((x for x in d.get("buses", []) if x.get("id") == m.group(5)), None)
+            items = [x for x in (b or {}).get("sources", []) if x.get("bus") == m.group(6)]
+        if not items or all(x.get("on", True) for x in items):
+            return                                   # inconnu (le plan le refusera) ou déjà allumé : rien de neuf
+        for x in items:
+            x["on"] = True
+        loops = cm.external_loops(d, cm.own_flows(d, self.hostname))
+        if loops:
+            raise engine.ParamError([dict(e, path=path) for e in loops])
 
     def _set(self, path, value):
         with self.cl:
