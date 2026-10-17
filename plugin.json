@@ -5,7 +5,7 @@
   "runtime": "docker",
   "lv2_volume": true,
   "state_volume": true,
-  "version": "0.4.83",
+  "version": "0.4.84",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",

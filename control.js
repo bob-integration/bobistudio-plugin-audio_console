@@ -6810,9 +6810,17 @@
   }
   // hook from renderConfig: the toggle in the toolbar; true = the mode drew the view
   function areConfig(box, head) {
-    areBtn(head, T("are.mode", "Répartition"), () => { ARE.on = !ARE.on; ARE.sel = []; ARE.arm = null; ARE.confirm = false; render(); },
-      { on: ARE.on, cls: "ac-are-toggle", aria: T("are.mode_t", "Construire une répartition en glissant les miniatures sur des emplacements") });
+    // choix EXPLICITE (2026-10-17 : un bouton « Répartition » seul ne se comprenait pas) : la répartition générale = la
+    // console telle qu'elle est (ses tranches et bus, dans son ordre) ; les personnalisées = les pages par opérateur
+    const seg = div("ac-are-seg", head);
+    seg.setAttribute("role", "tablist");
+    const go = (on) => { if (ARE.on === on) return; ARE.on = on; ARE.sel = []; ARE.arm = null; ARE.confirm = false; render(); };
+    areBtn(seg, T("are.general", "Répartition générale"), () => go(false),
+      { on: !ARE.on, aria: T("are.general_t", "La console elle-même : ses tranches et ses bus, dans son ordre") });
+    areBtn(seg, T("are.custom", "Répartitions personnalisées"), () => go(true),
+      { on: ARE.on, aria: T("are.mode_t", "Construire une répartition en glissant les miniatures sur des emplacements") });
     if (!ARE.on) return false;
+    renderLabelLinks(head);                                // les libellés servent aussi aux répartitions personnalisées
     const wrap = div("ac-are", box);
     const C = areCur();
     arePalette(div("ac-are-pal", wrap), C);

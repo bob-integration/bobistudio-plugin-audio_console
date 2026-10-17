@@ -1033,7 +1033,12 @@ button.ac-hist { cursor: pointer; }
 .ac-are-mini:focus-visible, .ac-are-slot:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ac-are-badge { position: absolute; top: -6px; right: -6px; min-width: 1.1rem; padding: 0 3px; font-size: 0.6em; font-weight: 700; line-height: 1.1rem;
   text-align: center; border-radius: 0.55rem; background: var(--accent); color: var(--bg); pointer-events: none; }
-.ac-are-toggle { margin-right: var(--space-2, 0.5rem); }
+/* Répartition générale | Répartitions personnalisées : deux boutons collés, celui affiché en surbrillance */
+.ac-are-seg { display: inline-flex; margin-right: var(--space-2, 0.5rem); }
+.ac-are-seg .ac-arr-opt { border-radius: 0; }
+.ac-are-seg .ac-arr-opt:first-child { border-radius: var(--radius-small) 0 0 var(--radius-small); }
+.ac-are-seg .ac-arr-opt:last-child { border-radius: 0 var(--radius-small) var(--radius-small) 0; margin-left: -1px; }
+.ac-are-seg .ac-arr-opt.on { position: relative; z-index: 1; }
 .ac-are-danger { border-color: var(--status-error-fg); color: var(--status-error-fg); }
 .ac-are-ok { border-color: var(--accent); color: var(--accent); }
 .ac-are-confirm { padding: var(--space-2, 0.5rem); border: 1px solid var(--status-error-fg); border-radius: var(--radius-small); }
