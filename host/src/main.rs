@@ -3,6 +3,7 @@
 //
 // bobi_plugin_host — co-process hosting ONE third-party audio plugin for the audio console.
 //   bobi_plugin_host run <fd> <uri>  serve ONE plugin through the shared segment <fd> (sealed memfd, inherited)
+//   bobi_plugin_host list            installed LV2 plugins (JSON lines), listed inside the sandbox
 //   bobi_plugin_host layout          offsets of the shared segment (JSON), compared to plugin_shm.h by the test
 //   bobi_plugin_host probe [--control] [dir…]
 //                                    apply the sandbox, then try what a hostile plugin would try (JSON verdict)
@@ -140,6 +141,35 @@ fn probe(dirs: &[String], control: bool) -> i32 {
     if rep.ok() { 0 } else { 3 }
 }
 
+/// `list`: installed LV2 plugins, one JSON object per line, listed INSIDE the sandbox.
+fn list_plugins() -> i32 {
+    let clean = ensure_clean_env();
+    let dirs: Vec<String> = std::env::var("LV2_PATH").unwrap_or_default()
+        .split(':').filter(|d| d.starts_with('/')).map(|d| d.to_string()).collect();
+    let rep = sandbox::apply(-1, &dirs, clean);
+    if !rep.ok() {
+        println!("{{\"error\":\"sandbox\",\"missing\":{}}}", rep.missing());
+        return 3;
+    }
+    match lv2::list() {
+        Err((st, msg)) => {
+            println!("{{\"error\":\"{}\",\"status\":{},\"message\":\"{}\"}}",
+                     if st == shm::ST_ERR_LILV { "lilv" } else { "list" }, st, jesc(&msg));
+            4
+        }
+        Ok(v) => {
+            for p in v {
+                let miss: Vec<String> = p.missing.iter().map(|m| format!("\"{}\"", jesc(m))).collect();
+                println!("{{\"uri\":\"{}\",\"name\":\"{}\",\"class\":\"{}\",\"audio_in\":{},\"audio_out\":{},\
+                          \"controls\":{},\"usable\":{},\"reason\":\"{}\",\"missing\":[{}]}}",
+                         jesc(&p.uri), jesc(&p.name), jesc(&p.class), p.audio_in, p.audio_out, p.controls, p.usable,
+                         p.reason, miss.join(","));
+            }
+            0
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let code = match args.get(1).map(|s| s.as_str()) {
@@ -157,10 +187,11 @@ fn main() {
                 }
             }
         }
+        Some("list") => list_plugins(),
         Some("probe") if args.get(2).map(|s| s.as_str()) == Some("--control") => probe(&args[3..], true),
         Some("probe") => probe(&args[2..], false),
         _ => {
-            elog("usage: bobi_plugin_host layout | run <fd> <uri> | probe [--control] [dir…]");
+            elog("usage: bobi_plugin_host layout | list | run <fd> <uri> | probe [--control] [dir…]");
             2
         }
     };

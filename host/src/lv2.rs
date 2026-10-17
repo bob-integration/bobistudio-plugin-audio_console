@@ -5,7 +5,7 @@
 // without lilv still runs the built-in plugins. Loaded AFTER the sandbox, like the plugin code itself.
 //
 // Host features PROVIDED: urid:map, urid:unmap, options:options (min / max / nominal block length, sample
-// rate), buf-size:boundedBlockLength, buf-size:fixedBlockLength. A plugin REQUIRING anything else is refused
+// rate), buf-size:boundedBlockLength, buf-size:fixedBlockLength, lv2:isLive. A plugin REQUIRING anything else is refused
 // with PLUG_ST_ERR_FEATURE and the missing URIs — never instantiated with a feature it would dereference.
 // Ports: control in / out, audio in / out (<= MAX_AUDIO each), CV (silence in, scratch out), atom (empty
 // sequence in, reset chunk out). State: control values only for now (the console keeps them in its document);
@@ -27,6 +27,8 @@ const URID_UNMAP: &str = "http://lv2plug.in/ns/ext/urid#unmap";
 const OPTIONS: &str = "http://lv2plug.in/ns/ext/options#options";
 const BOUNDED: &str = "http://lv2plug.in/ns/ext/buf-size#boundedBlockLength";
 const FIXED: &str = "http://lv2plug.in/ns/ext/buf-size#fixedBlockLength";
+/// "the plugin must run in real time": a promise about the host, no data — the console is live.
+const IS_LIVE: &str = "http://lv2plug.in/ns/lv2core#isLive";
 const ATOM_PORT: &str = "http://lv2plug.in/ns/ext/atom#AtomPort";
 const ATOM_SEQUENCE: &str = "http://lv2plug.in/ns/ext/atom#Sequence";
 const ATOM_CHUNK: &str = "http://lv2plug.in/ns/ext/atom#Chunk";
@@ -38,7 +40,7 @@ const BS_NOMINAL: &str = "http://lv2plug.in/ns/ext/buf-size#nominalBlockLength";
 const PARAM_RATE: &str = "http://lv2plug.in/ns/ext/parameters#sampleRate";
 const PP_LOG: &str = "http://lv2plug.in/ns/ext/port-props#logarithmic";
 const ATOM_BUF: usize = 8192;
-const PROVIDED: &[&str] = &[URID_MAP, URID_UNMAP, OPTIONS, BOUNDED, FIXED];
+const PROVIDED: &[&str] = &[URID_MAP, URID_UNMAP, OPTIONS, BOUNDED, FIXED, IS_LIVE];
 
 // --- liblilv entry points (resolved by dlsym) ---
 struct Lilv {
@@ -66,6 +68,14 @@ struct Lilv {
     latency_port_index: unsafe extern "C" fn(P) -> u32,
     instantiate: unsafe extern "C" fn(P, f64, *const *const Feature) -> *mut Instance,
     instance_free: unsafe extern "C" fn(*mut Instance),
+    plugins_begin: unsafe extern "C" fn(P) -> P,
+    plugins_is_end: unsafe extern "C" fn(P, P) -> bool,
+    plugins_get: unsafe extern "C" fn(P, P) -> P,
+    plugins_next: unsafe extern "C" fn(P, P) -> P,
+    plugin_get_uri: unsafe extern "C" fn(P) -> P,
+    plugin_get_name: unsafe extern "C" fn(P) -> P,
+    plugin_get_class: unsafe extern "C" fn(P) -> P,
+    class_get_label: unsafe extern "C" fn(P) -> P,
 }
 
 #[repr(C)]
@@ -202,6 +212,14 @@ fn world() -> Result<&'static World, (u32, String)> {
             latency_port_index: sym(h, "lilv_plugin_get_latency_port_index")?,
             instantiate: sym(h, "lilv_plugin_instantiate")?,
             instance_free: sym(h, "lilv_instance_free")?,
+            plugins_begin: sym(h, "lilv_plugins_begin")?,
+            plugins_is_end: sym(h, "lilv_plugins_is_end")?,
+            plugins_get: sym(h, "lilv_plugins_get")?,
+            plugins_next: sym(h, "lilv_plugins_next")?,
+            plugin_get_uri: sym(h, "lilv_plugin_get_uri")?,
+            plugin_get_name: sym(h, "lilv_plugin_get_name")?,
+            plugin_get_class: sym(h, "lilv_plugin_get_class")?,
+            class_get_label: sym(h, "lilv_plugin_class_get_label")?,
         })
     })().map_err(|e| (ST_ERR_LILV, e))?;
     let world = unsafe { (l.world_new)() };
@@ -400,9 +418,9 @@ pub fn make(uri: &str, rate: f64, block: usize) -> Result<Lv2, (u32, String)> {
         opt(PARAM_RATE, t_float, 4, &*rate_f as *const f32 as *const c_void),
         OptionEntry { context: 0, subject: 0, key: 0, size: 0, ty: 0, value: std::ptr::null() },
     ];
-    let names: Vec<&'static str> = vec![URID_MAP, URID_UNMAP, OPTIONS, BOUNDED, FIXED];
+    let names: Vec<&'static str> = vec![URID_MAP, URID_UNMAP, OPTIONS, BOUNDED, FIXED, IS_LIVE];
     let datas: Vec<P> = vec![&mut *map as *mut UridMap as P, &mut *unmap as *mut UridUnmap as P,
-                             options.as_ptr() as P, std::ptr::null_mut(), std::ptr::null_mut()];
+                             options.as_ptr() as P, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()];
     let features: Vec<Box<Feature>> = names.iter().zip(datas)
         .map(|(u, d)| Box::new(Feature { uri: Box::leak(sys::cstr(u).into_boxed_c_str()).as_ptr(), data: d }))
         .collect();
@@ -559,4 +577,78 @@ impl Plugin for Lv2 {
         }
         Ok(())
     }
+}
+
+/// One installed plugin, as the catalogue shows it. `usable` = the host can run it as a console insert;
+/// otherwise `reason` says why (a code, translated by the interface).
+pub struct Listed {
+    pub uri: String,
+    pub name: String,
+    pub class: String,
+    pub audio_in: usize,
+    pub audio_out: usize,
+    pub controls: usize,
+    pub usable: bool,
+    pub reason: &'static str,
+    pub missing: Vec<String>,
+}
+
+/// Installed LV2 plugins (bundles under LV2_PATH). Runs INSIDE the sandbox, like a load: listing reads
+/// third-party Turtle files, and lilv's parser is code we do not want to trust with the container either.
+pub fn list() -> Result<Vec<Listed>, (u32, String)> {
+    let w = world()?;
+    let l = &w.l;
+    let all = unsafe { (l.get_all_plugins)(w.world) };
+    let c = |s: &str| w.uri(&format!("{}{}", LV2_CORE, s));
+    let (c_in, c_ctl, c_audio) = (c("InputPort"), c("ControlPort"), c("AudioPort"));
+    let mut out = Vec::new();
+    let mut it = unsafe { (l.plugins_begin)(all) };
+    while !unsafe { (l.plugins_is_end)(all, it) } {
+        let plugin = unsafe { (l.plugins_get)(all, it) };
+        it = unsafe { (l.plugins_next)(all, it) };
+        let uri = w.s(unsafe { (l.plugin_get_uri)(plugin) });
+        let name_node = Node(unsafe { (l.plugin_get_name)(plugin) }, w);
+        let name = w.s(name_node.0);
+        let cls = unsafe { (l.plugin_get_class)(plugin) };
+        let class = if cls.is_null() { String::new() } else { w.s(unsafe { (l.class_get_label)(cls) }) };
+        let n = unsafe { (l.num_ports)(plugin) };
+        let (mut ai, mut ao, mut ctl) = (0usize, 0usize, 0usize);
+        for i in 0..n {
+            let port = unsafe { (l.port_by_index)(plugin, i) };
+            let is = |cls: &Node| unsafe { (l.port_is_a)(plugin, port, cls.0) };
+            if is(&c_audio) {
+                if is(&c_in) { ai += 1 } else { ao += 1 }
+            } else if is(&c_ctl) && is(&c_in) {
+                ctl += 1;
+            }
+        }
+        let mut missing = Vec::new();
+        let req = unsafe { (l.required_features)(plugin) };
+        if !req.is_null() {
+            let mut fi = unsafe { (l.nodes_begin)(req) };
+            while !unsafe { (l.nodes_is_end)(req, fi) } {
+                let f = w.s(unsafe { (l.nodes_get)(req, fi) });
+                if !PROVIDED.contains(&f.as_str()) {
+                    missing.push(f);
+                }
+                fi = unsafe { (l.nodes_next)(req, fi) };
+            }
+            unsafe { (l.nodes_free)(req) };
+        }
+        let reason = if ai == 0 || ao == 0 {
+            "no_audio_io"
+        } else if ai > MAX_AUDIO || ao > MAX_AUDIO {
+            "too_many_audio_ports"
+        } else if !missing.is_empty() {
+            "missing_feature"
+        } else if ctl > MAXP {
+            "too_many_controls"
+        } else {
+            ""
+        };
+        out.push(Listed { uri, name, class, audio_in: ai, audio_out: ao, controls: ctl, usable: reason.is_empty(),
+                          reason, missing });
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(out)
 }
