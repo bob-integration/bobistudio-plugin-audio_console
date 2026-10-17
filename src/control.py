@@ -13,8 +13,8 @@ socket. `serve(...)` en fait des serveurs HTTP. Les chemins sont ceux que le man
     POST /mute                 {id, on}
     GET  /loudness             mesure intégrée par master + options de macro (« * » = tous)
     POST /loudness             {action: start|stop|reset, bus?} — sans bus : tous les masters
-    POST /structure/validate   {doc, base_version?} -> document canonique ou erreurs
-    POST /structure/apply      {doc, base_version, accept_latency_jump?}
+    POST /structure/validate   {doc, base_version?, replace_scenes?} -> document canonique ou erreurs
+    POST /structure/apply      {doc, base_version, accept_latency_jump?, replace_scenes?}
     GET  /scenes               conduite : {current, current_number, defaults, safe, safe_tools, scenes[{id, number,
                                name, fade_ms, switch_at, scope, values, nodes}], fading, cost, options}
     POST /scenes/store         {number?, name?, fade_ms?, switch_at?, scope?, id?, only?} -> {ok, scene, replaced}
@@ -389,11 +389,14 @@ class Control:
         if path.startswith("/scenes/") or path == "/safe":
             return self._scenes(path, body)
         if path == "/structure/validate":
-            r = self.c.validate(body.get("doc"), body.get("base_version"))
+            # replace_scenes (SHOWS, 2026-10-17): the incoming document brings its OWN scenes / protections instead of
+            # keeping the live ones — a show is the whole console, its cue list included
+            r = self.c.validate(body.get("doc"), body.get("base_version"), replace_scenes=body.get("replace_scenes") is True)
             return (200 if r["ok"] else (409 if r.get("error") == "stale_version" else 422)), r
         if path == "/structure/apply":
             r = self.c.apply(body.get("doc"), body.get("base_version"),
-                             bool(body.get("accept_latency_jump")), APPLY_WAIT_S)
+                             bool(body.get("accept_latency_jump")), APPLY_WAIT_S,
+                             replace_scenes=body.get("replace_scenes") is True)
             if r["ok"]:
                 return 200, r
             return (422 if r["error"] == "invalid" else 409), r

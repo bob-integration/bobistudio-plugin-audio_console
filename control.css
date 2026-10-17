@@ -906,3 +906,27 @@ button.ac-hist { cursor: pointer; }
 .ac-st.ac-safe, .ac-col.ac-safe { position: relative; box-shadow: inset 0 3px 0 var(--status-warning-fg); }
 .ac-safe-badge { position: absolute; top: 4px; right: 4px; pointer-events: none; font-size: 0.62em; font-weight: 700; letter-spacing: .06em;
   padding: 1px 5px; border-radius: 3px; color: var(--status-warning-fg); border: 1px solid var(--status-warning-fg); background: var(--bg-elev); }
+/* ═══ SHOWS (lot 3 des mémoires) : bibliothèque, rapport avant chargement — cibles de 44 px (iPad) ═══ */
+.ac-shw-row { display: flex; flex-wrap: wrap; gap: var(--space-2, 0.5rem); align-items: center; margin-top: var(--space-2, 0.5rem); }
+.ac-shw-name { min-height: 44px; min-width: 14rem; flex: 1 1 14rem; box-sizing: border-box; }
+.ac-shw-btn { min-height: 44px; min-width: 44px; padding: 0 var(--space-3, 0.75rem); box-sizing: border-box; cursor: pointer; font: inherit; font-weight: 600;
+  color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-small); }
+.ac-shw-btn:hover, .ac-shw-btn:focus-visible { border-color: var(--accent); }
+.ac-shw-btn:disabled { cursor: default; opacity: .5; }
+.ac-shw-btn--danger { color: var(--status-error-fg); border-color: var(--status-error-fg); }
+.ac-shw-list { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); margin-top: var(--space-3, 0.75rem); }
+.ac-shw-card { border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--bg-elev); padding: var(--space-2, 0.5rem) var(--space-3, 0.75rem); }
+.ac-shw-head { display: flex; flex-wrap: wrap; gap: var(--space-2, 0.5rem); align-items: center; justify-content: space-between; }
+.ac-shw-info { min-width: 0; flex: 1 1 18rem; }
+.ac-shw-name-t { font-weight: 700; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-shw-sum { font-variant-numeric: tabular-nums; }
+.ac-shw-meta { color: var(--text-muted); font-size: 0.8em; }
+.ac-shw-acts { display: flex; flex-wrap: wrap; gap: var(--space-2, 0.5rem); }
+.ac-shw-report { margin-top: var(--space-2, 0.5rem); padding-top: var(--space-2, 0.5rem); border-top: 1px solid var(--border-soft); display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); }
+.ac-shw-warn { border-left: 4px solid var(--status-warning-fg); padding: var(--space-2, 0.5rem) var(--space-3, 0.75rem); background: var(--bg); }
+.ac-shw-warn-t { font-weight: 700; color: var(--status-warning-fg); }
+.ac-shw-sec-t { font-weight: 600; }
+.ac-shw-bad { color: var(--status-error-fg); }
+.ac-shw-opts { display: flex; flex-wrap: wrap; gap: var(--space-3, 0.75rem); }
+.ac-shw-opt { min-height: 44px; display: inline-flex; align-items: center; gap: var(--space-2, 0.5rem); cursor: pointer; }
+.ac-shw-opt input { width: 22px; height: 22px; }

@@ -6426,7 +6426,7 @@
     // Répartitions: every operator; Opérateurs: admin only, HIDDEN for the others (plan validated 2026-10-17)
     if (CFGP.tab === "operators" && !ME.can_assign) CFGP.tab = "monitor";
     [["monitor", T("cfgp.monitor", "Monitoring")], ["display", T("cfgp.display", "Affichage")],
-      ["arrangements", T("cfgp.arrangements", "Répartitions")], ["scenes", T("cfgp.scenes", "Scènes")]].concat(ME.can_assign ? [["operators", T("cfgp.operators", "Opérateurs")]] : [],
+      ["arrangements", T("cfgp.arrangements", "Répartitions")], ["scenes", T("cfgp.scenes", "Scènes")], ["shows", T("cfgp.shows", "Shows")]].concat(ME.can_assign ? [["operators", T("cfgp.operators", "Opérateurs")]] : [],
       [["journals", T("cfgp.journals", "Journaux")]]).forEach(([k, lab]) => {
       const t = document.createElement("button");
       t.type = "button"; t.className = "ac-cfgp-tab" + (CFGP.tab === k ? " on" : ""); t.setAttribute("role", "tab");
@@ -6440,6 +6440,7 @@
     else if (CFGP.tab === "operators") { renderOperatorsTab(SETHOST); SETHOST = null; }
     else if (CFGP.tab === "scenes") { renderSceneSettings(SETHOST); SETHOST = null; }   // SCENES / SAFE
     else if (CFGP.tab === "journals") { renderJournalsTab(SETHOST); SETHOST = null; }
+    else if (CFGP.tab === "shows") { renderShowsTab(SETHOST); SETHOST = null; }   // SHOWS
   }
   // Onglet Affichage : préférences de l'opérateur, retenues par navigateur.
   function renderDisplaySettings(host) {
@@ -7033,6 +7034,212 @@
     safeGrid(sf);
   }
 
+  // ═══ SHOWS (lot 3 of the memories, 2026-10-17) ═══════════════════════════════════════════════
+  // A show = the WHOLE console document (strips, buses, patch, routing, plugins, zones and its cue list), kept by the
+  // orchestrator in a library of the installation (app/plugin_shows.py), readable from every console. Loading is a
+  // STRUCTURE application, off air: the report comes first (validation, latency jumps, absent flows, orphan zone
+  // grants), then the confirmation — built into the page, never confirm(). Save / load / import / delete: console.build.
+  const SHW = { data: null, err: null, busy: false, report: null, opts: { unwire_missing: false, rebind_own: true }, del: null, name: "" };
+  const showsUrl = (p) => BASE ? null : ("/api/plugin-shows/" + TYPE + p);
+  const showsCtUrl = (p) => BASE ? null : ("/api/containers/" + VMID + "/shows" + p);
+  function showsReset() { SHW.data = null; SHW.err = null; SHW.busy = false; SHW.report = null; SHW.del = null; }
+  function shwErr(b, status) {
+    b = b || {};
+    if (b.error === "forbidden" || status === 403) return fmt(T("err.perm", "Droit manquant : {p}"), { p: b.missing_permission || "console.build" });
+    const fb = { name_taken: "Ce nom de show existe déjà.", name_required: "Donnez un nom au show.", name_too_long: "Nom trop long ({max} caractères au plus).",
+      not_found: "Show introuvable.", show_newer_than_plugin: "Show écrit par une version plus récente de la console ({show_version}) que celle-ci ({plugin_version}) : mettez la console à jour.",
+      wrong_plugin_type: "Ce fichier est un show d'un autre type de plugin ({found}).", bad_format: "Ce fichier n'est pas un show.",
+      bad_format_version: "Version de fichier non gérée ({found}).", bad_document: "Show vide ou illisible.",
+      container_unreachable: "La console ne répond pas : rien n'a été chargé.", snapshot_unreadable: "Document de la console illisible : rien n'a été enregistré.",
+      stale_version: "La console a changé depuis le rapport : rapport refait, vérifiez-le avant de charger.", no_shows: "Ce plugin n'a pas de shows." }[b.error];
+    return fmt(T("shw.err." + (b.error || "x"), fb || (b.error || ("HTTP " + status))), b);
+  }
+  async function shwFetch(url, opts) {
+    const r = await fetch(url, Object.assign({ cache: "no-store" }, opts || {}));
+    let b = {};
+    try { b = await r.json(); } catch (e) { /* empty body */ }
+    return { ok: r.ok, status: r.status, body: b };
+  }
+  const shwPost = (url, body, method) => shwFetch(url, { method: method || "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  async function showsLoad() {
+    const u = showsUrl("");
+    if (!u) return;
+    try {
+      const r = await shwFetch(u);
+      if (r.ok) { SHW.data = r.body; SHW.err = null; } else SHW.err = shwErr(r.body, r.status);
+    } catch (e) { SHW.err = fmt(T("err.network", "Erreur réseau : {m}"), { m: e.message }); }
+  }
+  const shwRerender = () => { if (alive && VIEW === "settings" && CFGP.tab === "shows") render(); };
+  function shwBtn(host, label, fn, tone) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-shw-btn" + (tone ? " ac-shw-btn--" + tone : ""); b.textContent = label;
+    b.addEventListener("click", fn);
+    host.appendChild(b);
+    return b;
+  }
+  function shwSummary(s) {
+    const m = s.summary || {};
+    return [fmt(T("shw.n_strips", "{n} tranches"), { n: m.strips || 0 }), fmt(T("shw.n_buses", "{n} bus"), { n: m.buses || 0 }),
+      fmt(T("shw.n_outputs", "{n} sorties"), { n: m.outputs || 0 }), fmt(T("shw.n_scenes", "{n} scènes"), { n: m.scenes || 0 }),
+      fmt(T("shw.n_inputs", "{n} flux d'entrée"), { n: (m.inputs || []).length })].join(" · ");
+  }
+  async function shwSave(overwrite) {
+    const name = SHW.name.trim();
+    if (!name) { showNotice("error", [shwErr({ error: "name_required" })]); return; }
+    SHW.busy = true; render();
+    try {
+      const r = await shwPost(showsCtUrl(""), { name, overwrite: !!overwrite });
+      if (r.ok) { SHW.name = ""; showNotice("ok", [fmt(T("shw.saved", "Show « {n} » enregistré."), { n: r.body.show.name })]); await showsLoad(); }
+      else if (r.body.error === "name_taken") {
+        showNotice("warn", [shwErr(r.body)], [{ label: T("shw.replace", "Remplacer"), tone: "warn", fn: () => { hideNotice(); shwSave(true); } },
+          { label: T("cancel", "Annuler"), fn: () => hideNotice() }]);
+      } else showNotice("error", [shwErr(r.body, r.status)]);
+    } catch (e) { showNotice("error", [fmt(T("err.network", "Erreur réseau : {m}"), { m: e.message })]); }
+    finally { SHW.busy = false; shwRerender(); }
+  }
+  function shwImport(file) {
+    const rd = new FileReader();
+    rd.onload = async () => {
+      let doc;
+      try { doc = JSON.parse(rd.result); } catch (e) { showNotice("error", [shwErr({ error: "bad_format" })]); return; }
+      const send = async (mode) => {
+        const r = await shwPost(showsUrl("/import"), { document: doc, mode });
+        if (r.ok) { showNotice("ok", [fmt(T("shw.imported", "Show « {n} » importé."), { n: r.body.show.name })]); await showsLoad(); shwRerender(); }
+        else if (r.body.error === "name_taken") showNotice("warn", [shwErr(r.body)], [{ label: T("shw.replace", "Remplacer"), tone: "warn", fn: () => { hideNotice(); send("overwrite"); } },
+          { label: T("cancel", "Annuler"), fn: () => hideNotice() }]);
+        else showNotice("error", [shwErr(r.body, r.status)]);
+      };
+      try { await send("new"); } catch (e) { showNotice("error", [fmt(T("err.network", "Erreur réseau : {m}"), { m: e.message })]); }
+    };
+    rd.readAsText(file);
+  }
+  async function shwCheck(s) {
+    SHW.busy = true; SHW.report = { sid: s.id, name: s.name, rep: null }; render();
+    try {
+      const r = await shwPost(showsCtUrl("/" + s.id + "/check"), SHW.opts);
+      if (SHW.report && SHW.report.sid === s.id) SHW.report.rep = r.ok ? r.body : { error: shwErr(r.body, r.status) };
+    } catch (e) { if (SHW.report) SHW.report.rep = { error: fmt(T("err.network", "Erreur réseau : {m}"), { m: e.message }) }; }
+    finally { SHW.busy = false; shwRerender(); }
+  }
+  async function shwLoadShow() {
+    const R = SHW.report, rep = R && R.rep;
+    if (!rep || !rep.validation) return;
+    SHW.busy = true; render();
+    try {
+      // the latency jumps were READ in the report: loading accepts those (a different jump → stale → report again)
+      const r = await shwPost(showsCtUrl("/" + R.sid + "/load"), Object.assign({ base_version: rep.base_version,
+        accept_latency_jump: (rep.validation.latency_jump || []).length > 0 }, SHW.opts));
+      if (r.ok) {
+        SHW.report = null;
+        showNotice("ok", [fmt(T("shw.loaded", "Show « {n} » chargé (version {v})."), { n: R.name, v: r.body.version })]);
+        await fetchDoc(true);
+        scnLoad();
+        await showsLoad();
+      } else if (r.body.error === "stale_version" || r.body.error === "latency_jump") {
+        showNotice("warn", [shwErr({ error: "stale_version" })]);
+        await shwCheck({ id: R.sid, name: R.name });
+      } else showNotice("error", [shwErr(r.body, r.status)].concat((r.body.errors || []).map((e) => errText(e, {}))));
+    } catch (e) { showNotice("error", [fmt(T("err.network", "Erreur réseau : {m}"), { m: e.message })]); }
+    finally { SHW.busy = false; shwRerender(); }
+  }
+  function shwReport(host) {
+    const box = div("ac-shw-report", host);
+    const rep = SHW.report.rep;
+    const warn = div("ac-shw-warn", box);
+    div("ac-shw-warn-t", warn, esc(T("shw.offair", "Hors antenne : charger un show recompile la console.")));
+    div("", warn, esc(T("shw.offair_note", "Tranches, bus, patch, routage, plugins, zones et conduite de scènes sont remplacés par ceux du show ; les latences de sortie peuvent bouger.")));
+    if (!rep) { div("ac-scn-note", box, esc(T("shw.checking", "Vérification par la console…"))); return; }
+    if (rep.error) { div("ac-shw-bad", box, esc(rep.error)); shwBtn(div("ac-shw-acts", box), T("cancel", "Annuler"), () => { SHW.report = null; render(); }); return; }
+    const v = rep.validation || {}, nm = (id) => (rep.names || {})[(id || "").split("/")[0]] || id;
+    const sec = (title) => { const d = div("ac-shw-sec", box); div("ac-shw-sec-t", d, esc(title)); return d; };
+    if (!v.ok) {
+      const d = sec(T("shw.invalid", "La console refuse ce show :"));
+      (v.errors || []).forEach((e) => div("ac-shw-bad", d, esc(errText(e, {}))));
+      if (!(v.errors || []).length) div("ac-shw-bad", d, esc(shwErr({ error: v.error || "bad_document" }, v.status)));
+    }
+    const jumps = v.latency_jump || [];
+    if (jumps.length) {
+      const d = sec(T("jump_title", "Cette modification décale la latence de sortie :"));
+      jumps.forEach((j) => div("", d, esc(nm(j.output) + " : " + num(j.before_ms, { unit: "ms", precision: 1 }) + " → " + num(j.after_ms, { unit: "ms", precision: 1 }))));
+    } else if (v.ok) div("ac-scn-note", box, esc(T("shw.no_jump", "Aucune latence de sortie ne bouge.")));
+    const fl = rep.flows || [], absent = fl.filter((f) => f.status === "absent" || f.status === "unwired"), rebound = fl.filter((f) => f.status === "rebound");
+    if (absent.length) {
+      const d = sec(fmt(T("shw.absent", "{n} flux d'entrée absent(s) de ce plateau :"), { n: absent.length }));
+      absent.forEach((f) => div("", d, esc(f.label + " · " + (f.was || f.flow) + " — " + (f.status === "unwired" ? T("shw.unwired", "sera débranché") : T("shw.kept", "gardé : se branchera s'il apparaît")))));
+    }
+    if (rebound.length) {
+      const d = sec(T("shw.rebound", "Sorties de la console d'origine rebouclées, rattachées à celle-ci :"));
+      rebound.forEach((f) => div("", d, esc(f.label + " · " + f.was + " → " + f.flow)));
+    }
+    div("ac-scn-note", box, esc(fmt(T("shw.present", "{n} flux d'entrée présent(s) sur ce plateau."), { n: fl.filter((f) => f.status === "present").length })));
+    const og = (rep.zones || {}).orphan_grants || [];
+    if (og.length) div("ac-shw-bad", sec(T("shw.zones", "Zones attribuées sur cette console et absentes du show :")), esc(og.join(", ") + " — " + T("shw.zones_note", "leurs opérateurs ne piloteront que les éléments hors zone.")));
+    const opt = div("ac-shw-opts", box);
+    [["unwire_missing", T("shw.opt_unwire", "Débrancher les flux absents")], ["rebind_own", T("shw.opt_rebind", "Rattacher les sorties rebouclées à cette console")]].forEach(([k, lab]) => {
+      const l = document.createElement("label"); l.className = "ac-shw-opt";
+      const c = document.createElement("input"); c.type = "checkbox"; c.checked = !!SHW.opts[k];
+      c.addEventListener("change", () => { SHW.opts[k] = c.checked; shwCheck({ id: SHW.report.sid, name: SHW.report.name }); });
+      l.appendChild(c); l.appendChild(document.createTextNode(lab)); opt.appendChild(l);
+    });
+    const acts = div("ac-shw-acts", box);
+    const go = shwBtn(acts, jumps.length ? T("shw.load_jump", "Charger hors antenne et accepter le saut") : T("shw.load_go", "Charger hors antenne"), () => shwLoadShow(), "danger");
+    go.disabled = !v.ok || SHW.busy;
+    shwBtn(acts, T("cancel", "Annuler"), () => { SHW.report = null; render(); });
+  }
+  function renderShowsTab(host) {
+    const sec = div("ac-mon-sec", host);
+    div("ac-sec", sec, esc(T("shw.title", "Shows")));
+    div("ac-scn-note", sec, esc(T("shw.note", "Un show est la console ENTIÈRE (tranches, bus, patch, routage, plugins, zones et conduite de scènes), réutilisable d'une émission à l'autre et sur une autre console. Le charger recompile la console : hors antenne seulement. Une scène, elle, se rappelle en direct.")));
+    if (PUBLIC) return;
+    if (!SHW.data && !SHW.err) { showsLoad().then(shwRerender); div("ac-scn-note", sec, esc(T("shw.loading", "Chargement…"))); return; }
+    if (SHW.err) { div("ac-shw-bad", sec, esc(SHW.err)); return; }
+    const can = !!SHW.data.can_save;
+    if (can) {
+      const row = div("ac-shw-row", sec);
+      const i = document.createElement("input");
+      i.type = "text"; i.className = "ac-zinput ac-shw-name"; i.maxLength = 80; i.value = SHW.name;
+      i.placeholder = T("shw.name_ph", "Nom du show (ex. Matinale)"); i.setAttribute("aria-label", T("shw.name", "Nom du show"));
+      i.addEventListener("input", () => { SHW.name = i.value; });
+      i.addEventListener("keydown", (e) => { if (e.key === "Enter") shwSave(false); });
+      row.appendChild(i);
+      shwBtn(row, T("shw.save", "Enregistrer la console"), () => shwSave(false)).disabled = SHW.busy;
+      const f = document.createElement("input");
+      f.type = "file"; f.accept = "application/json,.json"; f.hidden = true;
+      f.addEventListener("change", () => { if (f.files && f.files[0]) shwImport(f.files[0]); });
+      row.appendChild(f);
+      shwBtn(row, T("shw.import", "Importer un fichier…"), () => f.click());
+    } else div("ac-zones-note", sec, esc(fmt(T("shw.readonly", "Lecture seule : enregistrer ou charger un show demande le droit « {p} »."), { p: SHW.data.permission || "console.build" })));
+    const list = div("ac-shw-list", host);
+    const shows = SHW.data.shows || [];
+    if (!shows.length) div("ac-scn-note", list, esc(T("shw.empty", "Aucun show enregistré sur cette installation.")));
+    shows.forEach((s) => {
+      const card = div("ac-shw-card", list);
+      const head = div("ac-shw-head", card);
+      const info = div("ac-shw-info", head);
+      div("ac-shw-name-t", info, esc(s.name));
+      div("ac-shw-sum", info, esc(shwSummary(s)));
+      div("ac-shw-meta", info, esc([s.author, (s.updated_at || "").replace("T", " ").slice(0, 16), "v" + (s.plugin_version || "?"),
+        fmt(T("shw.from", "depuis {h}"), { h: s.source_hostname || "?" })].filter(Boolean).join(" · ")
+        + (s.last_loaded_at ? " · " + fmt(T("shw.last", "chargé le {d} sur {h}"), { d: s.last_loaded_at.replace("T", " ").slice(0, 16), h: s.last_loaded_on || "?" }) : "")));
+      const acts = div("ac-shw-acts", head);
+      if (can) shwBtn(acts, T("shw.load", "Charger…"), () => shwCheck(s)).disabled = SHW.busy;
+      shwBtn(acts, T("shw.export", "Exporter"), () => { const a = document.createElement("a"); a.href = showsUrl("/" + s.id + "/export"); a.download = ""; document.body.appendChild(a); a.click(); a.remove(); });
+      if (can) {
+        if (SHW.del === s.id) {
+          shwBtn(acts, T("shw.delete_confirm", "Confirmer la suppression"), async () => {
+            const r = await shwPost(showsUrl("/" + s.id), {}, "DELETE");
+            SHW.del = null;
+            if (!r.ok) showNotice("error", [shwErr(r.body, r.status)]);
+            await showsLoad(); shwRerender();
+          }, "danger");
+          shwBtn(acts, T("cancel", "Annuler"), () => { SHW.del = null; render(); });
+        } else shwBtn(acts, T("shw.delete", "Supprimer"), () => { SHW.del = s.id; render(); });
+      }
+      if (SHW.report && SHW.report.sid === s.id) shwReport(card);
+    });
+  }
+  // ═══ end SHOWS ════════════════════════════════════════════════════════════════════════════════
+
   function mount(el, vmid, ctx) {
     EL = el; VMID = vmid; BASE = (ctx && ctx.base) || null; PUBLIC = !!BASE;
     WIN = (ctx && ctx.window) || null;
@@ -7042,6 +7249,7 @@
     el.classList.add("ac-mounted");
     ME = { restricted: false, zones: [] }; ZUI.open = false; ZUI.grants = null; LBL.names = null;
     SCN.open = false; SCN.data = null; SCN.form = null; SCN.edit = null; SCN.report = null; SCN.sig = "";
+    showsReset();                                   // SHOWS
     shell();
     fetchMe();
     ttsCheck();

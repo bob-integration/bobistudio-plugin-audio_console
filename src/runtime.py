@@ -942,7 +942,7 @@ class Console:
         hostname, donc les noms des flux publiés."""
         return cm.validate(d, self.lib) or cm.external_loops(d, cm.own_flows(d, self.hostname))
 
-    def validate(self, doc, base_version=None):
+    def validate(self, doc, base_version=None, replace_scenes=False):
         """Validation à blanc. {ok:true, doc:canonique(version=base+1), latency, latency_jump} ou
         {ok:false, errors:[{code,path,message}]}. Compile pour de bon (sans rien mettre en service)
         afin que le moteur refuse ce que le modèle laisse passer. Version de base périmée :
@@ -955,7 +955,7 @@ class Console:
                     "changed": diff_docs(base, self.doc()) if base else None,
                     "errors": [{"code": "stale_version", "path": "", "message": "version de base périmée"}]}
         try:
-            d = cm.canonicalize(self._with_live_scenes(doc), self.lib)
+            d = cm.canonicalize(self._scenes_source(doc, replace_scenes), self.lib)
         except (TypeError, AttributeError, KeyError) as e:
             return {"ok": False, "errors": [{"code": "bad_document", "path": "", "message": str(e)}]}
         errs = self._check(d)
@@ -976,7 +976,7 @@ class Console:
             # 2026-10-15 : +3 Mo par modification à 89 tranches (l'orchestrateur valide avant chaque apply).
             plan.retire()
 
-    def apply(self, doc, base_version, accept_latency_jump=False, wait_s=0.0):
+    def apply(self, doc, base_version, accept_latency_jump=False, wait_s=0.0, replace_scenes=False):
         """Met `doc` en service au prochain bloc. Refus : version périmée (409, avec ce qui a
         changé entre-temps), document invalide (422), saut de latence non accepté (409)."""
         with self.apply_lock:
@@ -987,7 +987,7 @@ class Console:
                         "base_version": base_version,
                         "changed": diff_docs(base, self.doc()) if base else None}
             try:
-                d = cm.canonicalize(self._with_live_scenes(doc), self.lib)
+                d = cm.canonicalize(self._scenes_source(doc, replace_scenes), self.lib)
             except (TypeError, AttributeError, KeyError) as e:
                 return {"ok": False, "error": "invalid", "errors": [
                     {"code": "bad_document", "path": "", "message": str(e)}]}
@@ -1007,6 +1007,8 @@ class Console:
                 plan.retire()                                # refusé : jamais en service (cf. validate)
                 return {"ok": False, "error": "latency_jump", "latency_jump": jumps,
                         "applied_version": cur}
+            if replace_scenes:
+                self._fade_cancel()                      # a fade of the OLD cue list must not write into the show
             self._swapped.clear()
             snap = copy.deepcopy(plan.doc)                   # hors du fil audio (cf. _installed)
             with self.cl:
@@ -1027,6 +1029,13 @@ class Console:
     # never a version bump, so never a latency jump. The cl lock is only taken to swap a field (the Python audio
     # loop takes it every block): capture and recall planning run outside it.
     FADE_STEP_S = 0.02                              # a fade pushes one step every 20 ms (gains ramp inside each block)
+
+    def _scenes_source(self, doc, replace_scenes):
+        """SHOWS (2026-10-17): a show brings its own scenes, protections and scene defaults (`replace_scenes`); any
+        other structure edit keeps the live ones (carry_scenes)."""
+        if replace_scenes and isinstance(doc, dict):
+            return dict(doc)
+        return self._with_live_scenes(doc)
 
     def _with_live_scenes(self, doc):
         if not isinstance(doc, dict):
