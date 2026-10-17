@@ -53,6 +53,15 @@
       "src": "build/audio_dsp.so",
       "dest": "audio_dsp.so.b64",
       "transport": "base64"
+    },
+    {
+      "src": "src/plugin_host.py",
+      "dest": "audio_console/plugin_host.py"
+    },
+    {
+      "src": "build/bobi_plugin_host",
+      "dest": "bobi_plugin_host.b64",
+      "transport": "base64"
     }
   ],
   "nav": {

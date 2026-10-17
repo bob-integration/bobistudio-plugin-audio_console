@@ -22,9 +22,12 @@ socket. `serve(...)` en fait des serveurs HTTP. Les chemins sont ceux que le man
     POST /talk.pcm?seq=<n>&ch=1  micro du navigateur : int16 LE mono 48 kHz, 240..4800 trames
                                (octet-stream). 204 ; 400 (taille/seq/ch) ; 409 (ordre pas de type web) ; 413.
 """
+import base64
 import json
 import os
+import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 _prio = threading.local()
@@ -43,10 +46,11 @@ def lower_priority():
         pass
 
 try:
-    from . import console_model as cm, engine
+    from . import console_model as cm, engine, plugin_host
 except ImportError:
     import console_model as cm
     import engine
+    import plugin_host
 
 APPLY_WAIT_S = 2.0
 SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply")
@@ -56,6 +60,42 @@ LISTEN_CONTENT_TYPE = "audio/L16;rate=48000;channels=2"
 TALK_MAX_BYTES = 2 * 4800                                 # 4800 trames int16 ; au-delà : 413
 TALK_BODY_LIMIT = 65536                                   # lu au plus (le manifeste borne à max_bytes)
 IDENT_BODY_LIMIT = 30 * 48000 * 4                         # identification vocale : 30 s de float32 mono 48 kHz au plus
+
+
+_CATALOG = {"at": 0.0, "data": None}
+CATALOG_TTL_S = 300
+
+
+def plugin_catalog(refresh=False):
+    """Plugins LV2 installés, tels que l'hôte les voit DANS son bac à sable (`bobi_plugin_host list`) : la liste
+    lit des fichiers Turtle tiers, et le parseur de lilv n'a pas plus que le plugin à toucher au conteneur.
+    Tout ce qui revient est assaini (texte imprimable, longueurs bornées). Mis en cache CATALOG_TTL_S."""
+    now = time.monotonic()
+    if not refresh and _CATALOG["data"] is not None and now - _CATALOG["at"] < CATALOG_TTL_S:
+        return _CATALOG["data"]
+    clean = lambda v, n=200: "".join(ch for ch in str(v) if ch.isprintable())[:n]
+    try:
+        r = subprocess.run([plugin_host.HOST_BIN, "list"], env={"LV2_PATH": engine.PLUGIN_LV2_PATH},
+                           capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {"plugins": [], "error": "host_unavailable", "message": clean(e)}
+    out, err = [], None
+    for line in r.stdout.decode("utf-8", "replace").splitlines()[:5000]:
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if "error" in o:
+            err = clean(o["error"], 40)
+            continue
+        out.append({"uri": clean(o.get("uri"), 300), "name": clean(o.get("name"), 120),
+                    "class": clean(o.get("class"), 60), "audio_in": int(o.get("audio_in") or 0),
+                    "audio_out": int(o.get("audio_out") or 0), "controls": int(o.get("controls") or 0),
+                    "usable": bool(o.get("usable")), "reason": clean(o.get("reason"), 40),
+                    "missing": [clean(m, 200) for m in (o.get("missing") or [])[:20]]})
+    data = {"plugins": out, "error": err, "lv2_path": engine.PLUGIN_LV2_PATH}
+    _CATALOG.update(at=now, data=data)
+    return data
 
 
 def fader_view(d):
@@ -143,6 +183,8 @@ class Control:
             return 200, {"options": [{"value": "*", "label": "Tous les masters", "label_key": "plugin.audio_console.loudness.all"}] +
                                     [{"value": b, "label": labels.get(b, b)} for b in lm],
                          "buses": {b: r.integ_info() for b, r in lm.items()}}
+        if path == "/plugins/catalog":                # plugins LV2 installés, listés DANS le bac à sable de l'hôte
+            return 200, plugin_catalog(refresh="refresh=1" in query.split("&"))
         return 404, {"error": "inconnu"}
 
     # ------------------------------------------------------------------ flux audio
@@ -227,6 +269,16 @@ class Control:
                 return 400, {"error": "bad_action", "message": str(e)}
             except KeyError:
                 return 404, {"error": "no_loudness_meter", "bus": bid}
+        if path == "/plugins/save_state":             # état opaque d'un insert plugin -> base64 (à mettre dans params.state)
+            with self.c.cl:
+                h = self.c._latest().plugin_host(str(body.get("id", "")))
+            if h is None:
+                return 404, {"error": "no_plugin_host", "id": body.get("id")}
+            st = h.save_state()
+            if st is None:
+                return 409, {"error": "state_unavailable", "id": body.get("id")}
+            return 200, {"ok": True, "id": body.get("id"), "state": base64.b64encode(st).decode("ascii"),
+                         "bytes": len(st)}
         if path == "/structure/validate":
             r = self.c.validate(body.get("doc"), body.get("base_version"))
             return (200 if r["ok"] else (409 if r.get("error") == "stale_version" else 422)), r

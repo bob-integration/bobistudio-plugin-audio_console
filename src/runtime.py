@@ -577,6 +577,7 @@ class Console:
             "mutes": {k: {"label": v["label"], "kind": v["kind"], "on": v["on"]}
                       for k, v in self.mutable().items()},
             "executor": plan.executor,
+            "plugins": plan.plugins(),                  # inserts plugins tiers (état, latences, blocs secs)
             # fonctions vivantes : modules bypassés, départs coupés, écoute (PFL actifs, source), ordre
             # (câblé ?, sorties N-1 qui reçoivent l'ordre) ; None si le document n'en porte pas
             **self._live(plan),

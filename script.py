@@ -74,6 +74,25 @@ def decode_kernel():
     return dest, {{"path": dest, "sha256": sha, "arch": meta.get("arch"), "bytes": len(raw)}}
 
 
+def decode_plugin_host():
+    """Décode bobi_plugin_host.b64 (l'hôte de plugins tiers) en /tmp, exécutable par tous : il se lance sous
+    un uid dédié (bac à sable). Absent ou illisible : None — les inserts plugins passent alors sec, avec un
+    code d'erreur, et la console tourne."""
+    try:
+        with open(os.path.join(HERE, "bobi_plugin_host.b64"), "r") as f:
+            raw = base64.b64decode(f.read())
+    except (OSError, ValueError):
+        return None
+    sha = hashlib.sha256(raw).hexdigest()
+    dest = os.path.join(tempfile.gettempdir(), "bobi_plugin_host_%s" % sha[:12])
+    fd, tmp = tempfile.mkstemp(dir=tempfile.gettempdir(), suffix=".part")
+    with os.fdopen(fd, "wb") as f:
+        f.write(raw)
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, dest)
+    return dest
+
+
 def _serve(port, get, post):
     class H(BaseHTTPRequestHandler):
         def _send(self, code, obj):
@@ -121,6 +140,11 @@ def main(block=True):
         from audio_console import console_model as cm
         from audio_console import dsp, runtime, mxl_io, control
         dsp_obj = dsp.load(so_path)
+        from audio_console import plugin_host
+        host_bin = decode_plugin_host()
+        if host_bin:
+            plugin_host.HOST_BIN = host_bin
+        info["plugin_host"] = bool(host_bin)
         info["ok"] = True
         info["abi"] = dsp.ABI
     except Exception as e:

@@ -125,6 +125,8 @@ for ex in ("python", "c"):
     wait_ready(pl)
     a, b = run(pl, 0, 4), run(rf, 0, 4)
     check("%s: plugin delay 100 = delay module 100, to the bit" % ex, np.array_equal(a, b), np.abs(a - b).max())
+    check("%s: declared = measured = compensated: no mismatch" % ex, not pl.plugins()["m_pl"]["latency_mismatch"],
+          pl.plugins()["m_pl"])
     pl._hosts["m_pl"].kill()                           # host gone: the block passes dry, latency held
     a, b = run(pl, 4, 4), run(rf, 4, 4)
     check("%s: host killed -> dry path, same latency, to the bit" % ex, np.array_equal(a, b), np.abs(a - b).max())
@@ -133,13 +135,24 @@ for ex in ("python", "c"):
     pl.retire()
     rf.retire()
 
+d_mis = doc_with([plug("delay", {"samples": 64}, latency=0)])
+pm = engine.compile_plan(d_mis, LIB, D, executor="c")
+wait_ready(pm)
+check("a plugin declaring a latency the document does not compensate is flagged",
+      pm.plugins()["m_pl"]["latency_mismatch"] and pm.plugins()["m_pl"]["latency_measured"] == 64, pm.plugins())
+pm.retire()
+
 # 4. life cycle ---------------------------------------------------------------------------------------
 d = doc_with([plug("gain", {"gain": 0.5})])
 v = engine.compile_plan(d, LIB, D, executor="c", hosts=False)
-check("validation plan: no host launched", v.plugins() == {}, v.plugins())
+check("validation plan: no host launched (insert listed as no_host)",
+      v._hosts == {} and v.plugins()["m_pl"]["error"] == "no_host", v.plugins())
 v.retire()
 p1 = engine.compile_plan(d, LIB, D, executor="c")
 wait_ready(p1)
+i = p1.plugins()["m_pl"]
+check("state of an insert: ready, compensated latency 0, no mismatch for a 0-latency plugin",
+      i["ready"] and i["latency_doc"] == 0 and not i["latency_mismatch"], i)
 h1 = p1._hosts["m_pl"]
 d2 = doc_with([plug("gain", {"gain": 0.5}), {"id": "e_f", "kind": "fader", "params": {"gain_db": -3.0}}])
 p2 = engine.compile_plan(d2, LIB, D, executor="c", previous=p1)

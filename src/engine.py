@@ -358,6 +358,7 @@ class Plan:
         self._insert_sends, self._insert_gates = [], []          # inserts (cf. _insert_ops)
         self._spawn_hosts = hosts
         self._hosts = {}                                          # eid -> PluginHost (cf. _plugin_host)
+        self._plugin_meta = {}                                    # eid -> {path, uri, latency_doc}
         self._plug_deadline = np.zeros(1, np.int64)               # échéance commune du bloc (ns monotones)
         self._insert_miss, self._insert_wet = {}, {}
         self._inputs = {}
@@ -938,13 +939,15 @@ class Plan:
         return ops
 
     def _plugin_host(self, eid, p, nch):
-        """L'hôte (co-processus) d'un insert plugin, REPRIS d'un plan à l'autre tant que plugin, largeur, bloc,
-        fréquence et état d'origine sont les mêmes : modifier un réglage ou la structure autour ne le relance
-        pas. Compté par plan (`plans`) : `retire` ferme celui qu'aucun plan vivant ne tient plus."""
+        """L'hôte (co-processus) d'un insert plugin, REPRIS d'un plan à l'autre tant que plugin, largeur, bloc et
+        fréquence sont les mêmes : modifier un réglage ou la structure autour ne le relance pas. L'état (`state`)
+        n'est PAS dans la signature : il ne sert qu'au chargement — l'enregistrer dans le document après coup ne
+        doit pas relancer le plugin qui l'a produit. Compté par plan (`plans`) : `retire` ferme celui qu'aucun plan
+        vivant ne tient plus."""
         uri = p.get("uri") or ""
         if not uri:
             return None
-        sig = ("plugin", uri, nch, self.B, self.fs, p.get("state") or "")
+        sig = ("plugin", uri, nch, self.B, self.fs)
 
         def make():
             if not self._spawn_hosts:
@@ -973,6 +976,7 @@ class Plan:
         eid, p, nch, B = el["id"], el["params"], cur.nch, self.B
         L = int(p.get("latency_samples") or 0)
         host = self._plugin_host(eid, p, nch)
+        self._plugin_meta[eid] = {"path": key, "uri": p.get("uri") or "", "latency_doc": L}
 
         def refresh():
             if host is not None:
@@ -995,8 +999,22 @@ class Plan:
         return self._bypass_ops([op], key, eid, cur, wet, L, dry_out=dry_out)
 
     def plugins(self):
-        """{eid: état de l'insert plugin} — informatif (assaini par plugin_host), pour l'affichage."""
-        return {eid: h.info() for eid, h in self._hosts.items()}
+        """{eid: état de l'insert plugin} — informatif (assaini par plugin_host), pour l'affichage. `latency_doc` =
+        la latence que le plan COMPENSE ; `latency_mismatch` = le plugin en déclare (ou en mesure) une autre : le
+        calage est faux tant qu'on ne l'a pas reportée dans le document (geste de l'exploitant : un saut de
+        latence à l'antenne ne se décide pas tout seul)."""
+        out = {}
+        for eid, m in self._plugin_meta.items():
+            h = self._hosts.get(eid)
+            i = h.info() if h is not None else {"ready": False, "error": "no_plugin" if not m["uri"] else "no_host"}
+            i.update(m)
+            lat = i.get("latency_measured") if (i.get("latency_measured") or -1) >= 0 else i.get("latency_declared")
+            i["latency_mismatch"] = bool(i.get("ready")) and lat is not None and lat >= 0 and lat != m["latency_doc"]
+            out[eid] = i
+        return out
+
+    def plugin_host(self, eid):
+        return self._hosts.get(eid)
 
     def _insert_ops(self, el, key, cur, path, lat):
         """Insert : ENVOI = copie du signal ici (signal « <sid>/<eid> », publié par le patch, au plus tôt) ;
