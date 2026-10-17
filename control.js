@@ -628,23 +628,37 @@
       div("ac-clip-n", r, esc(it.label));
       div("ac-clip-t", r, esc(fmt(T("clip.ago", "il y a {s} s · max {m} dBFS"), { s: Math.round((now - it.last) / 1000), m: (it.max || 0).toFixed(1) })));
     });
-    if (CLIP.server && CLIP.ev.length) {                  // le journal des 24 h, le plus récent d'abord
-      div("ac-fsec-k", P, esc(fmt(T("clip.log", "Journal · 24 h · {n} événement(s)"), { n: CLIP.ev.length })));
-      const lg = div("ac-clip-log", P);
-      CLIP.ev.slice().sort((a, b) => b.start - a.start).forEach((e) => {
-        const r = div("ac-clip-lrow", lg);
-        div("ac-clip-lt", r, esc(clipWhen(e.start)));
-        div("ac-clip-ln", r, esc(e.label || e.id));
-        const dur = Math.max(0, e.end - e.start);
-        div("ac-clip-lv", r, esc((e.max >= 0 ? "+" : "") + Number(e.max).toFixed(1) + " dBFS" + (dur ? " · " + (dur / 1000).toFixed(1) + " s" : "")));
-      });
-    }
+    if (CLIP.server && CLIP.ev.length) clipLogInto(P);   // le journal des 24 h, le plus récent d'abord
     const a = document.createElement("button");
     a.type = "button"; a.className = "ac-fiche-btn ac-fiche-btn--wide"; a.textContent = T("clip.ack", "Acquitter");
     a.addEventListener("click", clipAck);
     P.appendChild(a);
     div("ac-clip-mode", P, esc(clipMode() === "ack" ? T("clip.mode_ack", "Retenu jusqu'à acquittement (Réglages › Affichage)")
       : fmt(T("clip.mode_secs", "Retenu {s} s (Réglages › Affichage)"), { s: clipSecs() })));
+  }
+  function clipLogInto(host) {
+    div("ac-fsec-k", host, esc(fmt(T("clip.log", "Journal · 24 h · {n} événement(s)"), { n: CLIP.ev.length })));
+    const lg = div("ac-clip-log", host);
+    CLIP.ev.slice().sort((a, b) => b.start - a.start).forEach((e) => {
+      const r = div("ac-clip-lrow", lg);
+      div("ac-clip-lt", r, esc(clipWhen(e.start)));
+      div("ac-clip-ln", r, esc(e.label || e.id));
+      const dur = Math.max(0, e.end - e.start);
+      div("ac-clip-lv", r, esc((e.max >= 0 ? "+" : "") + Number(e.max).toFixed(1) + " dBFS" + (dur ? " · " + (dur / 1000).toFixed(1) + " s" : "")));
+    });
+  }
+  // Onglet Journaux (plan des Réglages validé le 2026-10-17) : saturations des 24 h ; le journal d'exploitation
+  // (qui a fait quoi, tenu par l'orchestrateur) viendra s'y ajouter.
+  function renderJournalsTab(host) {
+    const sec = div("ac-mon-sec", host);
+    div("ac-zones-title", sec, esc(T("clip.title_log", "Saturations")));
+    if (CLIP.server === false) div("ac-zones-note", sec, esc(T("clip.no_server", "Journal indisponible : console sans journal des saturations (redéploiement nécessaire).")));
+    else if (!CLIP.ev.length) div("ac-empty", sec, esc(T("clip.log_empty", "Aucune saturation dans les dernières 24 h.")));
+    else clipLogInto(sec);
+    const a = document.createElement("button");
+    a.type = "button"; a.className = "ac-fiche-btn"; a.textContent = T("clip.ack", "Acquitter");
+    a.addEventListener("click", () => { clipAck(); render(); });
+    sec.appendChild(a);
   }
   function clipPopOpen() {
     if (CLIP.pop) { clipPopClose(); return; }
@@ -1305,10 +1319,6 @@
       pop = div("ac-laym-pop", w); pop.setAttribute("role", "menu");
       item(T("lay.auto_short", "Auto") + " · " + layName(L), auto, () => setLayChoice("auto"));
       layAll().forEach((l) => item(layName(l), !auto && l.id === L.id, () => setLayChoice(l.id)));
-      div("ac-laym-sep", pop);
-      div("ac-laym-k2", pop, esc(T("tool.mode", "Réglage au toucher")));
-      item(T("tool.popup", "Popup sur l'outil"), toolMode() === "popup", () => setToolMode("popup"));
-      item(T("tool.fiche", "Fiche latérale"), toolMode() === "fiche", () => setToolMode("fiche"));
       if (!PUBLIC) { div("ac-laym-sep", pop); item(T("lay.edit", "Dispositions…"), false, () => openLayoutEditor(), "ac-laym-i--manage"); pop.lastChild.setAttribute("role", "menuitem"); pop.lastChild.removeAttribute("aria-checked"); }
       b.setAttribute("aria-expanded", "true");
       document.addEventListener("pointerdown", outside, true); document.addEventListener("keydown", esc_);
@@ -6416,7 +6426,8 @@
     // Répartitions: every operator; Opérateurs: admin only, HIDDEN for the others (plan validated 2026-10-17)
     if (CFGP.tab === "operators" && !ME.can_assign) CFGP.tab = "monitor";
     [["monitor", T("cfgp.monitor", "Monitoring")], ["display", T("cfgp.display", "Affichage")],
-      ["arrangements", T("cfgp.arrangements", "Répartitions")], ["scenes", T("cfgp.scenes", "Scènes")]].concat(ME.can_assign ? [["operators", T("cfgp.operators", "Opérateurs")]] : []).forEach(([k, lab]) => {
+      ["arrangements", T("cfgp.arrangements", "Répartitions")], ["scenes", T("cfgp.scenes", "Scènes")]].concat(ME.can_assign ? [["operators", T("cfgp.operators", "Opérateurs")]] : [],
+      [["journals", T("cfgp.journals", "Journaux")]]).forEach(([k, lab]) => {
       const t = document.createElement("button");
       t.type = "button"; t.className = "ac-cfgp-tab" + (CFGP.tab === k ? " on" : ""); t.setAttribute("role", "tab");
       t.setAttribute("aria-selected", CFGP.tab === k ? "true" : "false"); t.textContent = lab;
@@ -6428,10 +6439,20 @@
     else if (CFGP.tab === "arrangements") { renderArrangementsTab(SETHOST); SETHOST = null; }
     else if (CFGP.tab === "operators") { renderOperatorsTab(SETHOST); SETHOST = null; }
     else if (CFGP.tab === "scenes") { renderSceneSettings(SETHOST); SETHOST = null; }   // SCENES / SAFE
+    else if (CFGP.tab === "journals") { renderJournalsTab(SETHOST); SETHOST = null; }
   }
   // Onglet Affichage : préférences de l'opérateur, retenues par navigateur.
   function renderDisplaySettings(host) {
     renderScreenSettings(host);              // vue à l'écran (ARRANGEMENTS)
+    // dispositions des rangées et réglage au toucher : ici depuis le plan des Réglages (2026-10-17) ; le CHOIX de la
+    // disposition reste dans le menu de la barre (c'est un changement de vue, pas un réglage)
+    const ui = div("ac-mon-sec", host);
+    div("ac-zones-title", ui, esc(T("cfgp.interface", "Interface")));
+    const ur = div("ac-mon-row", ui);
+    const tm = mk("buttons", div("", ur), { label: T("tool.mode", "Réglage au toucher"), value: toolMode(), options: [
+      { value: "popup", label: T("tool.popup", "Popup sur l'outil") }, { value: "fiche", label: T("tool.fiche", "Fiche latérale") }] });
+    tm.on("change", (v) => setToolMode(v === "fiche" ? "fiche" : "popup"));
+    if (!PUBLIC) cfgBtn(ur, T("lay.edit", "Dispositions…"), () => openLayoutEditor());
     const sec = div("ac-mon-sec", host);
     div("ac-zones-title", sec, esc(T("clip.set_title", "Témoin de saturation")));
     div("ac-zones-note", sec, esc(T("clip.set_note", "Une crête à 0 dBFS ou plus allume l'alerte CLIP de la barre du haut et le témoin du vu-mètre concerné.")));
