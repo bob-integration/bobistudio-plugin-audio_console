@@ -300,7 +300,7 @@
 
   // One control for one parameter spec (bool -> toggle, enum -> buttons, number -> index knob).
   function paramControl(host, path, sp, extra) {
-    if (sp.type === "bool") return bindParam("toggle", host, Object.assign({ label: specLabel(sp), size: "small" }, extra), path, sp);
+    if (sp.type === "bool") return bindParam("toggle", host, Object.assign({ label: specLabel(sp), size: "small", led: true }, extra), path, sp);   // switch: LED
     if (sp.type === "enum") {
       return bindParam("buttons", host, Object.assign({ label: specLabel(sp) + (sp.unit ? " (" + sp.unit + ")" : ""),
         options: sp.options.map((v) => ({ value: v, label: T("opt." + v, v.toUpperCase()) })) }, extra), path, sp);
@@ -582,7 +582,7 @@
     div("ac-sec", g, esc(T("gen.title", "Générateur")));
     const row = div("ac-gen-row", g);
     const nid = base.split(".")[1];
-    bindFlag(div("", row), base + ".gen.on", { label: T("gen.short", "GÉN"), tone: "warn", size: "small" }, null);
+    bindFlag(div("", row), base + ".gen.on", { label: T("gen.short", "GÉN"), tone: "warn", size: "small", led: true }, null);   // switch beside choices: LED
     const sig = bindParam("buttons", div("", row), { label: "", options: GEN_SIGS(), value: "tone" }, base + ".gen.sig", { k: "sig", type: "enum" });
     sig.on("input", (v) => {
       if (v !== "voice") return;
