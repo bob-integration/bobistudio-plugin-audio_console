@@ -841,6 +841,7 @@
   "plugin.audio_console.fiche.gain_a": "Gain A",
   "plugin.audio_console.fiche.gain_b": "Gain B",
   "plugin.audio_console.fiche.sends": "Départs",
+  "plugin.audio_console.send.add_hint": "Ajouter un départ :",
   "plugin.audio_console.fiche.inserts": "Inserts",
   "plugin.audio_console.fiche.atten": "Atténuation",
   "plugin.audio_console.fiche.gr": "Réduction de gain",

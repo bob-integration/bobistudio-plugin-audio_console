@@ -2715,6 +2715,7 @@
       else if (c.sec === "sends") {
         const r = div("ac-frow ac-frow--wrap", body);
         (o.sends || []).filter((q) => !isAssign(q) && !q.mirror).forEach((q) => bindSend(div("", r), base, q, busLabel(q.bus)));
+        auxMissing(body, it);
       } else if (m) ficheDyn(body, it, base, m);
     } finally { TOOL.building = false; CURDIS = false; }
     // placement : à droite de l'outil touché, sinon à gauche, sinon dessous ; toujours dans l'écran
@@ -3109,10 +3110,11 @@
     if (o.kind === "matrix") ficheSources(section("assign", T("fiche.sources", "Sources")), it, base);
     if (it.t === "strip") ficheOutputs(section("outs", T("fiche.outs", "Sorties")), it, base);
     const plainSends = (o.sends || []).filter((x) => !isAssign(x) && !x.mirror);   // assignments: own section ; mirrors: driven
-    if (plainSends.length) {
+    if (plainSends.length || auxMissingList(it).length) {
       const s = section("sends", T("fiche.sends", "Départs"));
       const r = div("ac-frow ac-frow--wrap", s);
       plainSends.forEach((x) => bindSend(div("", r), base, x, busLabel(x.bus)));
+      auxMissing(s, it);
     }
     insertsOf(body, o, base);
     const foot = div("ac-fiche-foot", f);
@@ -3986,6 +3988,40 @@
       const x = (curOf(nd).sends || []).find((s) => s.id === id);
       if (!x || x.after === after) return false;
       x.after = after;
+    });
+  }
+  // Aux sans départ sur cette tranche (2026-10-17) : « un aux, c'est disponible partout » — on les MONTRE, avec un
+  // bouton qui ajoute le départ (à −∞, en marche : on monte le niveau ensuite). Ajouter un départ est une application de
+  // structure (plan recompilé, inaudible mesuré sur 64 tranches) ; si elle déplace une latence alignée, la console le
+  // demande avant (askJumps), comme pour tout changement de structure.
+  function auxMissingList(it) {
+    if (!it || it.t !== "strip") return [];
+    const has = new Set((it.o.sends || []).map((x) => x.bus));
+    return (DOC.buses || []).filter((b) => b.kind === "aux" && !has.has(b.id));
+  }
+  function auxMissing(host, it) {
+    const miss = auxMissingList(it);
+    if (!miss.length || PUBLIC) return;
+    const r = div("ac-frow ac-frow--wrap ac-aux-miss", host);
+    div("ac-aux-miss-t", r, esc(T("send.add_hint", "Ajouter un départ :")));
+    miss.forEach((b) => {
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.className = "ac-fiche-btn"; btn.textContent = "+ " + (b.label || b.id);
+      btn.disabled = !canOperate(it.o.id);
+      btn.addEventListener("click", () => addAuxSendTo(it.o.id, b.id));
+      r.appendChild(btn);
+    });
+  }
+  function addAuxSendTo(sid, bus) {
+    editStructure((nd) => {
+      const st = (nd.strips || []).find((x) => x.id === sid);
+      if (!st || (st.sends || []).some((x) => x.bus === bus)) return false;
+      const c = st.chain || [];
+      // même point de prélèvement que les autres départs aux de la tranche, sinon après le fader (post-fader)
+      const other = (st.sends || []).find((x) => !x.mirror && ((nd.buses || []).find((b) => b.id === x.bus) || {}).kind === "aux");
+      const fader = c.find((e) => e.kind === "fader");
+      const after = other ? other.after : (fader ? fader.id : (c.length ? c[c.length - 1].id : "input"));
+      (st.sends = st.sends || []).push({ id: rid("x"), bus, after, level_db: toWire(-Infinity, SP_SEND), on: true });
     });
   }
   function addSend(bus) {

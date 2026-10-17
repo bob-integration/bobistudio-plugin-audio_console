@@ -842,6 +842,7 @@
   "plugin.audio_console.fiche.gain_a": "Gain A",
   "plugin.audio_console.fiche.gain_b": "Gain B",
   "plugin.audio_console.fiche.sends": "Sends",
+  "plugin.audio_console.send.add_hint": "Add a send:",
   "plugin.audio_console.fiche.inserts": "Inserts",
   "plugin.audio_console.fiche.atten": "Attenuation",
   "plugin.audio_console.fiche.gr": "Gain reduction",
