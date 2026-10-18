@@ -8293,8 +8293,9 @@
         if (!blocked) return;
         LST.err = T("lst.tap_resume", "Touchez la page pour reprendre l'écoute");
         lstSyncAll();
-        const once = () => { document.removeEventListener("pointerdown", once, true); listenResumeNow(); };
-        document.addEventListener("pointerdown", once, true);
+        // any gesture the browser counts as an activation resumes, a key as well as a touch (2026-10-18)
+        const once = () => { ["pointerdown", "keydown"].forEach((t) => document.removeEventListener(t, once, true)); listenResumeNow(); };
+        ["pointerdown", "keydown"].forEach((t) => document.addEventListener(t, once, true));
       };
       setTimeout(check, 400);
     };
@@ -9583,7 +9584,9 @@
   }
   // Onglet Affichage : préférences de l'opérateur, retenues par navigateur.
   const legendShown = () => { try { return localStorage.getItem("ac.legend") !== "0"; } catch (e) { return true; } };
-  function renderDisplaySettings(host) {
+  function renderDisplaySettings(host0) {
+    // une carte par section : les titres se perdaient entre des rangées de boutons qui se touchaient (2026-10-18)
+    const host = div("ac-disp", host0);
     renderScreenSettings(host);              // vue à l'écran (ARRANGEMENTS)
     // dispositions des rangées et réglage au toucher : ici depuis le plan des Réglages (2026-10-17) ; le CHOIX de la
     // disposition reste dans le menu de la barre (c'est un changement de vue, pas un réglage)
@@ -9596,7 +9599,11 @@
     const lgw = mk("buttons", div("", ur), { label: T("legend.set", "Noms des rangées (vue Console)"), value: legendShown() ? "1" : "0", options: [
       { value: "1", label: T("legend.show", "Affichés") }, { value: "0", label: T("legend.hide", "Masqués") }] });
     lgw.on("change", (v) => { try { localStorage.setItem("ac.legend", v === "0" ? "0" : "1"); } catch (e) { /* private window */ } });
-    if (!PUBLIC) cfgBtn(ur, T("lay.edit", "Vues des tranches…"), () => openLayoutEditor());
+    if (!PUBLIC) {
+      const g = div("ac-disp-grp", ur);
+      div("ac-disp-lab", g, esc(T("lay.title", "Vues des tranches (vue Console)")));
+      cfgBtn(g, T("lay.edit_short", "Modifier…"), () => openLayoutEditor());
+    }
     const sec = div("ac-mon-sec", host);
     div("ac-zones-title", sec, esc(T("clip.set_title", "Témoin de saturation")));
     div("ac-zones-note", sec, esc(T("clip.set_note", "Une crête à 0 dBFS ou plus allume l'alerte CLIP de la barre du haut et le témoin du vu-mètre concerné.")));

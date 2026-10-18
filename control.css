@@ -1375,3 +1375,13 @@ button.ac-hist { cursor: pointer; }
 /* synoptique (2026-10-18) : le vumètre ne colle plus à la bande de couleur — 4 px d'air, le nom décalé d'autant */
 .ac-syn-node[data-color] .ac-syn-vu { left: 9px; }
 .ac-syn-node[data-color] .ac-syn-main { padding-left: 22px; }
+
+/* Onglet Affichage : une carte par section, titre souligné (2026-10-18) */
+.ac-disp { display: flex; flex-direction: column; gap: var(--space-4, 1rem); max-width: 64rem; }
+.ac-disp > .ac-mon-sec { flex: none; padding: var(--space-3, 0.75rem) var(--space-4, 1rem) var(--space-4, 1rem);
+  background: var(--bg-elev); border: 1px solid var(--border-soft); border-radius: var(--radius-small); }
+.ac-disp > .ac-mon-sec > .ac-zones-title { font-size: 1.05em; padding-bottom: var(--space-2, 0.5rem); border-bottom: 1px solid var(--border-soft); }
+.ac-disp .ac-mon-row { gap: var(--space-3, 0.75rem) var(--space-5, 2rem); }
+.ac-disp .ac-arr-opts { margin-bottom: 0; }
+.ac-disp-grp { display: flex; flex-direction: column; gap: 6px; }
+.ac-disp-lab { font-size: 0.78em; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); }

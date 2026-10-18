@@ -1834,5 +1834,6 @@
   "plugin.audio_console.fiche.tab.afv": "AFV",
   "plugin.audio_console.fiche.tab.player": "PLAYER",
   "plugin.audio_console.fiche.player": "Player",
-  "plugin.audio_console.verr.bad_afv_tally": "invalid tally source (mixer or tally level)"
+  "plugin.audio_console.verr.bad_afv_tally": "invalid tally source (mixer or tally level)",
+  "plugin.audio_console.lay.edit_short": "Edit…"
 }
