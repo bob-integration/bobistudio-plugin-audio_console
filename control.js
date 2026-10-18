@@ -826,7 +826,21 @@
     render();
   }
 
+  // fond clair ? (luminance de la couleur de fond réelle) → html.ac-light : les couleurs des genres de bus passent aux tons
+  // moyens lisibles sur clair (control.css). Lu à chaque rendu : un changement de thème est suivi sans recharger.
+  function themeTone() {
+    try {
+      // le jeton --bg du thème d'abord (#rrggbb) ; à défaut la couleur de fond calculée du body
+      const tok = (getComputedStyle(document.documentElement).getPropertyValue("--bg") || "").trim();
+      const hx = /^#([0-9a-f]{6})$/i.exec(tok);
+      const c = hx ? [0, 2, 4].map((i) => parseInt(hx[1].slice(i, i + 2), 16)) : (getComputedStyle(document.body).backgroundColor.match(/[\d.]+/g) || []);
+      const lin = (v) => { v = v / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      const L = c.length >= 3 ? 0.2126 * lin(+c[0]) + 0.7152 * lin(+c[1]) + 0.0722 * lin(+c[2]) : 0;
+      document.documentElement.classList.toggle("ac-light", L > 0.5);
+    } catch (e) { /* pas de DOM (tests) */ }
+  }
   function render() {
+    themeTone();
     if (!ELV || !DOC) return;
     const ae = document.activeElement, fid = focusId || (ae && ae.classList && (ae.classList.contains("ac-blk") || ae.classList.contains("ac-st-label")) ? ae.dataset.id : null);
     focusId = null;

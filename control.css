@@ -221,6 +221,11 @@
 .ac-laybar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); margin-bottom: var(--space-2, 0.5rem); }
 /* couleur PAR TYPE de bus (décidé 2026-10-16) : master rouge, groupe bleu, aux jaune, matrice violet, N-1 cyan, direct out gris */
 .ac-root, .ac-pop { --k-vca: #e8e1c8; --k-master: #e5605a; --k-group: #5b9be0; --k-aux: #e2c84a; --k-matrix: #b483f0; --k-nm: #45c8c8; --k-do: #cfcfd6; }
+/* THÈME CLAIR (2026-10-18, « la partie Aux n'est pas lisible en thème clair ») : les tons ci-dessus sont faits pour un fond
+   sombre (le jaune des aux tombe sous 1,5:1 sur blanc). Fond clair détecté par control.js (luminance de --bg, classe
+   html.ac-light) : tons moyens des couleurs d'identité de base.css, mesurés ≥ 3:1 sur les trois fonds. */
+html.ac-light .ac-root, html.ac-light .ac-pop { --k-vca: var(--text-muted); --k-master: var(--ident-red); --k-group: var(--ident-blue);
+  --k-aux: var(--ident-yellow); --k-matrix: var(--ident-violet); --k-nm: var(--ident-cyan); --k-do: var(--text-muted); }
 .k-master { --k: var(--k-master); } .k-group { --k: var(--k-group); } .k-aux { --k: var(--k-aux); }
 .k-matrix { --k: var(--k-matrix); } .k-nm { --k: var(--k-nm); } .k-do { --k: var(--k-do); }
 /* rangée Affectations : une case par bus, pleine = affecté ; un appui ouvre les boutons */

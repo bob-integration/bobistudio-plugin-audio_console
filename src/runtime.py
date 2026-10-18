@@ -20,7 +20,7 @@ Reconfiguration : `apply` compile le nouveau plan À CÔTÉ (hors de la boucle, 
 l'état des éléments dont l'id existe) puis le dépose ; `step` le met en service au début du bloc
 suivant. Un réglage (`set`) vise toujours le plan le plus récent.
 
-FIL AUDIO (réglage caché `audio_thread`, 0.4.55) : "python" (défaut, comportement INCHANGÉ) = la boucle par blocs
+FIL AUDIO (réglage caché `audio_thread`, 0.4.55 ; DÉFAUT "c" depuis — plugin.json) : "python" = la boucle par blocs
 ci-dessous (`run_forever` + `run_pacer`) ; "c" = le fil POSIX du noyau (tools/audio_rt.c, contrôle dans audio_rt.py)
 fait le bloc ET la libération des sorties sans jamais prendre le GIL, et `run_forever` devient le fil de CONTRÔLE
 (accusés de bascule, ouverture des flux, clips). Refus du C (noyau sans audio_rt, ABI de libmxl, garde SIGBUS
