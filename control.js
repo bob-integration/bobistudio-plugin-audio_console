@@ -1234,10 +1234,14 @@
     if (SPILL.id && !vcaList().some((v) => v.id === SPILL.id)) SPILL.id = null;
     const AV = SPILL.id ? null : arrView();  // arrangement mode: the current page + the master (ARRANGEMENTS)
     if (AV) arrPageBar(bar, AV);
-    else vcaColumns(grid, rows);             // VCA columns first (left), spilled or not
+    // VCA : en tête quand on déplie (« spill ») un VCA ; sinon APRÈS les tranches et AVANT les bus (2026-10-18, demandé par
+    // l'exploitant pour « Toute la console »)
+    else if (SPILL.id) vcaColumns(grid, rows);
     const spilled = SPILL.id ? new Set(vcaMembers(SPILL.id).map((x) => x.o.id)) : null;
     const list = AV ? AV.list : itemsOf().filter((it) => !spilled || spilled.has(it.o.id));
+    let vcaPlaced = !!AV || !!SPILL.id;
     list.forEach((it, n) => {
+      if (!vcaPlaced && it && it.t === "bus") { vcaColumns(grid, rows); vcaPlaced = true; }
       if (!it) { const g = div("ac-st ac-st--gap", grid); g.setAttribute("aria-hidden", "true"); return; }   // emplacement vide de la répartition
       if (it.t === "vca") { vcaColumns(grid, rows, it.o.id); return; }
       const o = it.o, base = baseOf(it);
@@ -1248,6 +1252,7 @@
       rows.forEach((r) => compactCell(div("ac-cell" + (CELL_CLS[r.k] ? " " + CELL_CLS[r.k] : ""), col), r, it, n, list, lbus));
     });
     CURDIS = false;
+    if (!vcaPlaced) vcaColumns(grid, rows);   // console sans bus : les VCA après les tranches
     if (CONS.on) {
       const add = (label, fn) => { const col = div("ac-st ac-st--add", grid); plusBtn(div("ac-cell ac-cell--addcol", col), label, "", fn); };
       add(T("cons.strip", "Tranche"), () => (CONS.batch ? build(T("cons.strip", "Tranche"), (nd) => { addStripTo(nd); }) : addStrips(1, 1, T("cfg.strip_tpl", "Entrée {n}"))));
