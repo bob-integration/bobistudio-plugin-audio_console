@@ -182,7 +182,7 @@
 /* libellé de rangée CENTRÉ verticalement sur sa zone (2026-10-17 ; le -webkit-box du découpage à 3 lignes empêchait le
    centrage) ; un trait fin sépare les rangées d'un bout à l'autre de la console, colonne des libellés comprise */
 .ac-lg { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; font-size: 0.66em; font-weight: 600;
-  letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); overflow: hidden; line-height: 1.15; overflow-wrap: normal; hyphens: manual; }
+  letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); overflow: hidden; line-height: 1.15; overflow-wrap: anywhere; }
 .ac-cm .ac-st > .ac-cell + .ac-cell { border-top: 1px solid var(--border-soft); }
 .ac-cm--nolegend { grid-template-columns: none; }
 .ac-cell--label { align-items: stretch; gap: 0; justify-content: flex-start; padding-top: 4px; }
