@@ -5017,7 +5017,7 @@
       s.onload = () => ok(!!window.BobiNativeGui); s.onerror = () => ok(false); document.head.appendChild(s);
     });
   }
-  async function ngOpen(m, path, name) {
+  async function ngOpen(m, path, name, uri) {
     NG.ask = null;
     if (!(await ngAssets())) { toastErr(T("ng.err.assets", "Interface native indisponible (afficheur introuvable)")); return; }
     const prev = NG.cur;
@@ -5039,7 +5039,8 @@
       TOAST(fmt(T("ng.replaced_other", "L'interface native de {name}, ouverte par {user}, a été fermée"),
         { name: b.replaced.name || b.replaced.uri || "?", user: b.replaced.user || "?" }), "warning");
     NG.view = window.BobiNativeGui.open({
-      base: ngBase(), sid: b.sid, w: b.w, h: b.h, title: NG.cur.name,
+      // uri: the panel size chosen for THIS plugin is remembered by the browser (plugin_gui 0.1.3)
+      base: ngBase(), sid: b.sid, w: b.w, h: b.h, uri, title: NG.cur.name,
       onClosed: (info) => {
         if (NG.cur && NG.cur.sid === b.sid) NG.cur = null;
         NG.view = null;
@@ -5072,7 +5073,7 @@
       w.textContent = fmt(T("ng.warn_replace", "Une seule interface native par console : ouvrir celle-ci fermera celle de {name}."), { name: NG.cur ? NG.cur.name : "?" });
       const go = document.createElement("button"); go.type = "button"; go.className = "ac-fiche-btn";
       go.textContent = T("ng.open_anyway", "Ouvrir quand même");
-      go.addEventListener("click", () => ngOpen(m, path, name));
+      go.addEventListener("click", () => ngOpen(m, path, name, uri));
       const no = document.createElement("button"); no.type = "button"; no.className = "ac-fiche-btn";
       no.textContent = T("ng.cancel", "Annuler");
       no.addEventListener("click", () => { NG.ask = null; render(); });
@@ -5081,7 +5082,7 @@
     b.addEventListener("click", () => {
       if (mine) { ngClose(); render(); return; }
       if (NG.cur) { NG.ask = { eid: m.id }; render(); return; }
-      ngOpen(m, path, name);
+      ngOpen(m, path, name, uri);
     });
   }
   // ═══ END NATIVE INTERFACE ═══

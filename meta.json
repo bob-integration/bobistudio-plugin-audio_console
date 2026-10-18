@@ -1,6 +1,7 @@
 {
   "version": "0.4.48",
   "changelog": [
+    {"version": "0.4.131", "date": "2026-10-18", "notes": "INTERFACE NATIVE : le panneau reçoit l'URI du plugin pour reprendre la taille choisie pour ce plugin (panneau à la taille de l'interface, mobile et redimensionnable : plugin_gui 0.1.3)."},
     {"version": "0.4.130", "date": "2026-10-18", "notes": "RÉGLAGES › AFFICHAGE : une carte par section (Vue à l'écran, Interface, Témoin de saturation), titre souligné ; l'éditeur des vues des tranches a son étiquette et un bouton « Modifier… ». ÉCOUTE : au rechargement, le navigateur retient le son jusqu'au premier geste ; une touche du clavier la reprend désormais, comme un toucher."},
     {"version": "0.4.129", "date": "2026-10-18", "notes": "SYNOPTIQUE : 4 px d'air entre la bande de couleur d'un élément et son vumètre (ils se touchaient), le nom décalé d'autant."},
     {"version": "0.4.128", "date": "2026-10-18", "notes": "ORDRE DU SIGNAL : pendant le glisser d'un bloc (ou d'un module de la palette), les fentes entre les blocs se montrent en pointillés ; survoler un bloc allume la fente la plus proche (pas le bloc), et lâcher sur le bloc pose dans cette fente. Avant, le bloc survolé s'allumait et on croyait pouvoir lâcher dessus."},
