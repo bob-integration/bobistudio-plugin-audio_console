@@ -4083,11 +4083,11 @@
       bindParam("buttons", div("", r), { label: "", value: "a", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] }, base + ".input_active", { k: "input_active", type: "enum" });
       const SP_IN_GAIN = { k: "gain_db", min: -40, max: 40, step: 0.1, unit: "dB", def: 0 };
       const g = div("ac-frow", s);
-      bindParam("knob", div("", g), knobOpts(SP_IN_GAIN, { label: T("fiche.gain_a", "Gain A") }), base + ".input.gain_db", SP_IN_GAIN).el.title = srcText(o.input);
-      if (o.input_b) bindParam("knob", div("", g), knobOpts(SP_IN_GAIN, { label: T("fiche.gain_b", "Gain B") }), base + ".input_b.gain_db", SP_IN_GAIN).el.title = srcText(o.input_b);
+      bindParam("knob", div("", g), knobOpts(SP_IN_GAIN, { label: T("fiche.trim_a", "Trim A") }), base + ".input.gain_db", SP_IN_GAIN).el.title = srcText(o.input);
+      if (o.input_b) bindParam("knob", div("", g), knobOpts(SP_IN_GAIN, { label: T("fiche.trim_b", "Trim B") }), base + ".input_b.gain_db", SP_IN_GAIN).el.title = srcText(o.input_b);
       const tr = elOf(o, "trim");
-      if (tr) bindParam("knob", div("", g), knobOpts(SP_TRIM, { label: T("el.trim", "Trim") }), base + ".chain." + tr.id + ".params.gain_db", SP_TRIM);
-      tmBar(s, it, base, tr);                                // TOOL MEMORIES / CLIPBOARD
+      if (tr) bindParam("knob", div("", g), knobOpts(SP_TRIM, { label: T("fiche.trim_strip", "Trim tranche") }), base + ".chain." + tr.id + ".params.gain_db", SP_TRIM);
+      // pas de mémoire d'outil pour le trim (2026-10-18, l'exploitant : un trim se sauvegarde dans une scène ou un show, pas seul)
       if (o.gen) { const gs = div("ac-fsub", s); genControls(gs, base); }
     }
     tools.forEach((x) => { const sec = section(x.k, toolLabel(x.k) + (x.n ? " " + x.n : ""));
@@ -10189,7 +10189,7 @@
   const TM = { open: null, mode: null, ctx: null, box: null, lists: {}, loading: {}, clip: undefined, form: null, edit: null,
     targets: [], report: null, busy: false, dlg: null, q: "", only: "all" };
   const TM_FAMILY = { filter: "filter", eq4: "eq", comp: "dyn", gate: "dyn", duck: "dyn", limiter: "dyn", limiter_tp: "dyn", delay: "delay",
-    gain: "gain", trim: "gain", plugin: "plugin" };
+    gain: "gain", plugin: "plugin" };   // trim : jamais de mémoire ni de copier-coller propre (2026-10-18)
   const TM_COLORS = ["red", "orange", "yellow", "green", "cyan", "blue", "violet", "pink", "gray"];
   const TM_COLOR_LABEL = (c) => T("tm.color." + c, ({ none: "Aucune", red: "Rouge", orange: "Orange", yellow: "Jaune", green: "Vert",
     cyan: "Cyan", blue: "Bleu", violet: "Violet", pink: "Rose", gray: "Gris" })[c] || c);

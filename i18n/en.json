@@ -1785,5 +1785,8 @@
   "plugin.audio_console.syn.zone_title": "Title of the zone",
   "plugin.audio_console.syn.zone_rename": "Rename the zone",
   "plugin.audio_console.syn.zone_delete": "Delete the zone (what it holds stays)",
-  "plugin.audio_console.syn.zone_resize": "Resize the zone"
+  "plugin.audio_console.syn.zone_resize": "Resize the zone",
+  "plugin.audio_console.fiche.trim_a": "Trim A",
+  "plugin.audio_console.fiche.trim_b": "Trim B",
+  "plugin.audio_console.fiche.trim_strip": "Strip trim"
 }
