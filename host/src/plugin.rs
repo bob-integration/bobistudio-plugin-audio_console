@@ -142,7 +142,7 @@ impl Mapped {
         let first = make()?;
         let (ai, ao) = first.audio_io();
         if ai < 1 || ao < 1 {
-            return Err((crate::shm::ST_ERR_PORTS, format!("plugin has {} audio input(s), {} output(s)", ai, ao)));
+            return Err((crate::shm::ST_ERR_PORTS, format!("@no_audio_io in={} out={}", ai, ao)));
         }
         let mut inst = vec![first];
         if nch == 2 && ai == 1 && ao == 1 {

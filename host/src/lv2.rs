@@ -603,7 +603,7 @@ pub fn make(uri: &str, rate: f64, block: usize) -> Result<Lv2, (u32, String)> {
         kinds.push(kind);
     }
     if audio_in.len() > MAX_AUDIO || audio_out.len() > MAX_AUDIO {
-        return Err((ST_ERR_PORTS, format!("{} audio inputs / {} outputs, at most {} each", audio_in.len(), audio_out.len(), MAX_AUDIO)));
+        return Err((ST_ERR_PORTS, format!("@too_many_audio in={} out={} max={}", audio_in.len(), audio_out.len(), MAX_AUDIO)));
     }
     // Features.
     let mut map = Box::new(UridMap { handle: std::ptr::null_mut(), map: urid_map });
@@ -876,14 +876,16 @@ pub fn list() -> Result<Vec<Listed>, (u32, String)> {
         }
         let library = w.s(unsafe { (l.plugin_get_library_uri)(plugin) });  // not owned (lilv.h)
         let n = unsafe { (l.num_ports)(plugin) };
-        let (mut ai, mut ao, mut ctl) = (0usize, 0usize, 0usize);
+        let (mut ai, mut ao, mut ctl, mut ctl_out) = (0usize, 0usize, 0usize, 0usize);
         for i in 0..n {
             let port = unsafe { (l.port_by_index)(plugin, i) };
             let is = |cls: &Node| unsafe { (l.port_is_a)(plugin, port, cls.0) };
             if is(&c_audio) {
                 if is(&c_in) { ai += 1 } else { ao += 1 }
-            } else if is(&c_ctl) && is(&c_in) {
-                ctl += 1;
+            } else if is(&c_ctl) {
+                // the run describes EVERY control port (inputs and meters): judged on the total, listed on the inputs —
+                // counted on the inputs alone, LSP's x8 plugins were offered and then refused at insertion (2026-10-18)
+                if is(&c_in) { ctl += 1 } else { ctl_out += 1 }
             }
         }
         let mut missing = Vec::new();
@@ -905,7 +907,7 @@ pub fn list() -> Result<Vec<Listed>, (u32, String)> {
             "too_many_audio_ports"
         } else if !missing.is_empty() {
             "missing_feature"
-        } else if ctl > MAXP {
+        } else if ctl + ctl_out > MAXP {
             "too_many_controls"
         } else {
             ""

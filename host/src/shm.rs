@@ -8,10 +8,17 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 pub const MAGIC: u32 = 0x3148_5042;
-pub const PROTO: u32 = 2;
+pub const PROTO: u32 = 3;
 pub const MAXB: usize = 1024;
 pub const MAXCH: usize = 2;
-pub const MAXP: usize = 256;
+// CONTROL PORTS (protocol 3, 2026-10-18): 4096 described / settable. 256 refused LSP's x8 plugins (293 ports for the
+// Sidechain Multiband Expander Stereo x8, inputs + outputs); the largest of the installed library measured 2026-10-18 is
+// LSP Multi-Sampler x48 (VST3, 2334 parameters). The four areas sized by it (values, descriptions, current values,
+// values-set flags) weigh 137 bytes per port: 548 KiB of the segment, touched only for the ports the plugin has. The
+// per-block work never walks MAXP: values applied = the FLAGGED ports only, values published = all when the plugin has
+// at most 256 (the old limit), else a sweeping window of 256 (host.rs). Above MAXP: refused, with a coded reason the
+// console translates (`@too_many_controls n=… max=…`).
+pub const MAXP: usize = 4096;
 pub const SYM: usize = 48;
 pub const STATE_MAX: usize = 1 << 20;
 pub const ERR: usize = 256;
@@ -48,6 +55,7 @@ pub const O_PLUG_AIN: usize = 228;
 pub const O_PLUG_AOUT: usize = 232;
 pub const O_PLUG_BLOCK: usize = 236;
 pub const O_REBLOCK_LAT: usize = 240;
+pub const O_HOST_WORK: usize = 248; // u64 host: ns of the host's own per-block work (apply + publish), summed (2026-10-18)
 pub const O_ERRMSG: usize = 256;
 pub const O_IN: usize = 512;
 pub const O_OUT: usize = O_IN + MAXCH * MAXB * 4;
@@ -55,7 +63,9 @@ pub const O_VALUES: usize = O_OUT + MAXCH * MAXB * 4;
 pub const O_INFO: usize = O_VALUES + MAXP * 4;
 pub const INFO_SIZE: usize = 128;
 pub const O_PARAM_OUT: usize = O_INFO + MAXP * INFO_SIZE;
-pub const O_STATE: usize = O_PARAM_OUT + MAXP * 4;
+// engine: values[k] written, then values_set[k] = 1; host: clears it, then reads the value (plugin_shm.h)
+pub const O_VALUES_SET: usize = O_PARAM_OUT + MAXP * 4;
+pub const O_STATE: usize = O_VALUES_SET + MAXP;
 // ATOM TRANSPORT (protocol 2, 2026-10-18): plugin <-> native interface messages, see plugin_shm.h.
 pub const O_ATOM: usize = O_STATE + STATE_MAX;
 pub const ATOM_HDR: usize = 1024;
@@ -150,6 +160,9 @@ impl Shm {
     pub fn put64(&self, off: usize, v: u64) {
         self.a64(off).store(v, Ordering::Release)
     }
+    pub fn a8(&self, off: usize) -> &std::sync::atomic::AtomicU8 {
+        unsafe { &*(self.base.add(off) as *const std::sync::atomic::AtomicU8) }
+    }
     pub fn get64(&self, off: usize) -> u64 {
         self.a64(off).load(Ordering::Acquire)
     }
@@ -203,7 +216,7 @@ pub fn layout_json() -> String {
         ("PO_PARAMS_GEN", O_PARAMS_GEN), ("PO_PARAMS_ACK", O_PARAMS_ACK), ("PO_STATE_LEN", O_STATE_LEN),
         ("PO_SANDBOX", O_SANDBOX), ("PO_BLOCKS", O_BLOCKS), ("PO_LAT_MEAS", O_LAT_MEAS),
         ("PO_PLUG_AIN", O_PLUG_AIN), ("PO_PLUG_AOUT", O_PLUG_AOUT), ("PO_PLUG_BLOCK", O_PLUG_BLOCK),
-        ("PO_REBLOCK_LAT", O_REBLOCK_LAT), ("PO_ERRMSG", O_ERRMSG),
+        ("PO_REBLOCK_LAT", O_REBLOCK_LAT), ("PO_HOST_WORK", O_HOST_WORK), ("PO_ERRMSG", O_ERRMSG),
         ("PO_ATOM", O_ATOM), ("PO_A_SUB_UNTIL", A_SUB_UNTIL), ("PO_A_OUT_W", A_OUT_W), ("PO_A_OUT_DROP", A_OUT_DROP),
         ("PO_A_OUT_R", A_OUT_R), ("PO_A_IN_W", A_IN_W), ("PO_A_IN_R", A_IN_R), ("PO_A_IN_BAD", A_IN_BAD),
         ("PO_A_URID_N", A_URID_N), ("PO_A_URID_USED", A_URID_USED), ("PO_A_NPORTS", A_NPORTS), ("PO_A_OUT_COPIED", A_OUT_COPIED),
@@ -213,7 +226,7 @@ pub fn layout_json() -> String {
         ("PLUG_ATOM_REC_MAX_OUT", ATOM_REC_MAX_OUT), ("PLUG_ATOM_REC_MAX_IN", ATOM_REC_MAX_IN),
         ("PLUG_ATOM_OUT_BLOCK_MAX", ATOM_OUT_BLOCK_MAX), ("PLUG_URI_MAX", URI_MAX),
         ("PO_IN", O_IN), ("PO_OUT", O_OUT), ("PO_VALUES", O_VALUES), ("PO_INFO", O_INFO),
-        ("PLUG_INFO_SIZE", INFO_SIZE), ("PO_PARAM_OUT", O_PARAM_OUT), ("PO_STATE", O_STATE),
+        ("PLUG_INFO_SIZE", INFO_SIZE), ("PO_PARAM_OUT", O_PARAM_OUT), ("PO_VALUES_SET", O_VALUES_SET), ("PO_STATE", O_STATE),
         ("PLUG_SHM_SIZE", SHM_SIZE), ("PLUG_MAXB", MAXB), ("PLUG_MAXCH", MAXCH), ("PLUG_MAXP", MAXP),
         ("PLUG_SYM", SYM), ("PLUG_STATE_MAX", STATE_MAX), ("PLUG_MAGIC", MAGIC as usize),
     ];

@@ -30,10 +30,10 @@
 #include <stdint.h>
 
 #define PLUG_MAGIC 0x31485042u        /* "BPH1" */
-#define PLUG_PROTO 2
+#define PLUG_PROTO 3                  /* 3 (2026-10-18): PLUG_MAXP 256 -> 4096 */
 #define PLUG_MAXB 1024                /* samples per block */
 #define PLUG_MAXCH 2                  /* audio channels exchanged (mono or stereo insert) */
-#define PLUG_MAXP 256                 /* control ports described / settable */
+#define PLUG_MAXP 4096                /* control ports described / settable (inputs + outputs; largest installed 2334) */
 #define PLUG_SYM 48                   /* symbol / name field sizes (NUL terminated) */
 #define PLUG_STATE_MAX (1u << 20)     /* opaque state blob, bytes */
 #define PLUG_ERR 256
@@ -71,14 +71,18 @@
 #define PO_PLUG_AOUT 232    /* u32  host : audio outputs of the plugin */
 #define PO_PLUG_BLOCK 236   /* u32  host : block length the PLUGIN runs at (= block, or the power of two of the adapter) */
 #define PO_REBLOCK_LAT 240  /* u32  host : latency added by the block adapter (samples, included in PO_LATENCY) */
-#define PO_ERRMSG 256       /* char[256] host */
+#define PO_HOST_WORK 248    /* u64  host : ns spent on the host's OWN per-block work (values applied, values published), summed */
+#define PO_ERRMSG 256       /* char[256] host : "@code k=v ..." = a coded reason the console translates, else a plugin's words */
 #define PO_IN 512           /* f32[2][1024] engine */
 #define PO_OUT (PO_IN + PLUG_MAXCH * PLUG_MAXB * 4)               /* 8704  f32[2][1024] host */
-#define PO_VALUES (PO_OUT + PLUG_MAXCH * PLUG_MAXB * 4)           /* 16896 f32[256] engine : control inputs */
-#define PO_INFO (PO_VALUES + PLUG_MAXP * 4)                       /* 17920 struct plug_param[256] host */
+#define PO_VALUES (PO_OUT + PLUG_MAXCH * PLUG_MAXB * 4)           /* 16896  f32[4096] engine : control inputs */
+#define PO_INFO (PO_VALUES + PLUG_MAXP * 4)                       /* 33280  struct plug_param[4096] host */
 #define PLUG_INFO_SIZE 128
-#define PO_PARAM_OUT (PO_INFO + PLUG_MAXP * PLUG_INFO_SIZE)       /* 50688 f32[256] host : current values (outputs too) */
-#define PO_STATE (PO_PARAM_OUT + PLUG_MAXP * 4)                   /* 51712 u8[1 MiB] */
+#define PO_PARAM_OUT (PO_INFO + PLUG_MAXP * PLUG_INFO_SIZE)       /* 557568 f32[4096] host : current values (outputs too) */
+/* VALUES SET (protocol 3): the engine writes values[k] THEN sets values_set[k] = 1, then bumps params_gen; the host
+ * clears the flag BEFORE reading the value and applies the flagged ports only — never a walk of every port per gesture. */
+#define PO_VALUES_SET (PO_PARAM_OUT + PLUG_MAXP * 4)              /* 573952 u8[4096] engine sets, host clears */
+#define PO_STATE (PO_VALUES_SET + PLUG_MAXP)                      /* 578048 u8[1 MiB] */
 
 /* ATOM TRANSPORT (protocol 2, 2026-10-18): the LV2 messages between the plugin and its NATIVE interface (plugin_gui).
  * Two single-producer / single-consumer byte rings with free-running u32 counters, never a lock, never a wait:

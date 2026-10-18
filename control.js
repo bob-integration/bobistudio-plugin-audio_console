@@ -3550,24 +3550,35 @@
     saturation: "Saturation", spatial: "Spatial", channel_strip: "Channel strip", meter: "Mesure", utility: "Utilitaires", generator: "Générateurs" };
   const plugCatLabel = (c) => T("plug.cat." + c, PLUG_CAT_FB[c] || c);
   const PLUG_CAT_KEY = "ac.plugcat";
-  // FORMAT (2026-10-18, CLAP / VST3 hosted like LV2): shown discreetly on each line of the picker — the format's
-  // name only, never a logo. An entry without `format` is an LV2 one (older console).
+  // FORMAT (2026-10-18, « dans la liste, on peut distinguer qui est en quoi ? »): a BADGE on each line, one sober tone per
+  // format (ac-plug-fmt--lv2 / --vst3 / --clap, control.css), and a filter by format beside the families when the
+  // library holds more than one. The format's name only, never a logo. An entry without `format` is an LV2 one.
   const PLUG_FORMATS = { lv2: "LV2", clap: "CLAP", vst3: "VST3" };
+  const PLUG_FMT_ORDER = ["lv2", "vst3", "clap"];
+  const plugFmtId = (x) => { const f = String((x && x.format) || "lv2").toLowerCase(); return PLUG_FORMATS[f] ? f : "other"; };
   const plugFormat = (x) => PLUG_FORMATS[(x && x.format) || "lv2"] || String(x.format || "").toUpperCase();
+  const plugFmtBadge = (x) => '<span class="ac-plug-fmt ac-plug-fmt--' + plugFmtId(x) + '">' + esc(plugFormat(x)) + "</span>";
+  const PLUG_FMT_KEY = "ac.plugfmt";
+  const plugFmtGet = () => { try { return localStorage.getItem(PLUG_FMT_KEY) || "all"; } catch (e) { return "all"; } };
+  const plugFmtSet = (f) => { try { localStorage.setItem(PLUG_FMT_KEY, f); } catch (e) { /* private window */ } };
   const plugCatGet = () => { try { return localStorage.getItem(PLUG_CAT_KEY) || "all"; } catch (e) { return "all"; } };
   const plugCatSet = (c) => { try { localStorage.setItem(PLUG_CAT_KEY, c); } catch (e) { /* private window */ } };
   // Usable plugins matching the search, counted per family and grouped in the families' order (pure: tested).
-  function pluginGroups(catalog, cat, filter) {
+  // fmtSel ("all" by default): one format only. fmtCounts = per format, over the search alone (the format chips).
+  function pluginGroups(catalog, cat, filter, fmtSel) {
     const f = String(filter || "").trim().toLowerCase();
     const order = PLUG_CATS.slice();
-    const items = (catalog || []).filter((x) => x.usable && (!f || ((x.name || "") + " " + (x.uri || "") + " " + (x.vendor || "") + " "
+    const found = (catalog || []).filter((x) => x.usable && (!f || ((x.name || "") + " " + (x.uri || "") + " " + (x.vendor || "") + " "
       + plugFormat(x)).toLowerCase().indexOf(f) >= 0));
+    const fmtCounts = { all: found.length };
+    found.forEach((x) => { const k = plugFmtId(x); fmtCounts[k] = (fmtCounts[k] || 0) + 1; });
+    const items = !fmtSel || fmtSel === "all" ? found : found.filter((x) => plugFmtId(x) === fmtSel);
     const counts = { all: items.length };
     items.forEach((x) => { const c = order.indexOf(x.category) >= 0 ? x.category : "utility"; counts[c] = (counts[c] || 0) + 1; });
     const groups = order.filter((c) => counts[c] && (cat === "all" || cat === c)).map((c) => ({ cat: c,
       items: items.filter((x) => (order.indexOf(x.category) >= 0 ? x.category : "utility") === c)
         .sort((a, b) => String(a.name || a.uri).localeCompare(String(b.name || b.uri))) }));
-    return { counts, groups, order };
+    return { counts, groups, order, fmtCounts };
   }
   // Searchable list of the INSTALLED plugins usable as an insert (audio in and out, features we provide, libraries present).
   function pluginPicker(anchor, title, onPick) {
@@ -3583,17 +3594,35 @@
     hd.appendChild(rf);
     const cats = div("ac-plug-cats", POP);
     cats.setAttribute("role", "tablist");
+    const fmts = div("ac-plug-fmts", POP);
+    fmts.setAttribute("role", "tablist");
+    fmts.setAttribute("aria-label", T("plug.formats", "Formats"));
     const q = document.createElement("input");
     q.type = "search"; q.className = "ac-zinput ac-plug-q"; q.placeholder = T("plug.search", "Rechercher un plugin");
     q.setAttribute("aria-label", q.placeholder);
     POP.appendChild(q);
     const msg = div("ac-out-sub", POP, esc(T("plug.loading", "Lecture des plugins installés…")));
     const list = div("ac-plug-list", POP);
-    let cat = plugCatGet();
+    let cat = plugCatGet(), fsel = plugFmtGet();
     const paint = () => {
-      // a family remembered but absent from this node's library: show everything rather than an empty list
-      if (cat !== "all" && CATALOG && !pluginGroups(CATALOG, cat, "").counts[cat]) cat = "all";
-      const g = pluginGroups(CATALOG, cat, q.value);
+      // a format, then a family, remembered but absent from this node's library: everything rather than an empty list
+      if (fsel !== "all" && CATALOG && !pluginGroups(CATALOG, "all", "").fmtCounts[fsel]) fsel = "all";
+      if (cat !== "all" && CATALOG && !pluginGroups(CATALOG, cat, "", fsel).counts[cat]) cat = "all";
+      const g = pluginGroups(CATALOG, cat, q.value, fsel);
+      // FORMAT chips: only when the library holds more than one format (one format = nothing to choose)
+      fmts.innerHTML = "";
+      const present = PLUG_FMT_ORDER.concat(["other"]).filter((k) => CATALOG && pluginGroups(CATALOG, "all", "").fmtCounts[k]);
+      fmts.hidden = present.length < 2;
+      if (!fmts.hidden) ["all"].concat(present).forEach((k) => {
+        const b = document.createElement("button"); b.type = "button";
+        b.className = "ac-plug-cat ac-plug-fchip" + (k === fsel ? " on" : "");
+        b.dataset.fmt = k;
+        b.setAttribute("role", "tab"); b.setAttribute("aria-selected", k === fsel ? "true" : "false");
+        const lab = k === "all" ? esc(T("plug.fmt_all", "Tous formats")) : plugFmtBadge({ format: k === "other" ? "?" : k });
+        b.innerHTML = '<span class="ac-plug-cat-l">' + lab + '</span><span class="ac-plug-cat-n">' + esc(String(g.fmtCounts[k] || 0)) + "</span>";
+        b.addEventListener("click", () => { fsel = k; plugFmtSet(k); paint(); });
+        fmts.appendChild(b);
+      });
       cats.innerHTML = "";
       ["all"].concat(g.order).forEach((c) => {
         if (c !== "all" && !g.counts[c] && c !== cat) return;          // empty families stay out of the way
@@ -3615,7 +3644,7 @@
           b.dataset.cat = grp.cat;
           b.innerHTML = '<span class="ac-plug-name">' + esc(x.name || x.uri) + '</span><span class="ac-plug-io">'
             + esc((x.audio_in === 1 ? T("mono", "mono") : x.audio_in + " → " + x.audio_out) + " · " + fmt(T("plug.n_ctl", "{n} réglage(s)"), { n: x.controls }))
-            + '</span><span class="ac-plug-fmt">' + esc(plugFormat(x)) + "</span>";
+            + "</span>" + plugFmtBadge(x);
           b.title = x.uri;
           b.addEventListener("click", () => { closePop(); onPick(x); });
           list.appendChild(b);
@@ -3952,8 +3981,12 @@
   const CHIP = { eq4: "EQ", comp: "COMP", gate: "GATE", duck: "DUCK", limiter: "LIM", limiter_tp: "LIM TP", filter: "HPF", plugin: "PLUG" };
   // Puce d'un module. DANS UNE TRANCHE (`fromStrip`) en mode popup : un toucher ouvre l'outil dans un popup (l'état
   // marche / arrêt se règle dedans). Dans un panneau (fiche, popup) : l'interrupteur marche / arrêt du module.
+  // the FORMAT of an inserted plugin, from its URI (the host's own rule, plugin.rs:format_of): « PLUG · VST3 » on its chip
+  const plugFmtOfUri = (uri) => { const u = String(uri || ""); return u.indexOf("urn:bobistudio:test:") === 0 ? ""
+    : u.indexOf("clap:") === 0 ? "CLAP" : u.indexOf("vst3:") === 0 ? "VST3" : u ? "LV2" : ""; };
   function chipOf(host, it, base, m, section, fromStrip) {
-    const bp = base + ".chain." + m.id + ".params.bypass", label = T("chip." + m.type, CHIP[m.type]);
+    const pf = m.type === "plugin" ? plugFmtOfUri((m.params || {}).uri) : "";
+    const bp = base + ".chain." + m.id + ".params.bypass", label = T("chip." + m.type, CHIP[m.type]) + (pf ? " · " + pf : "");
     if (fromStrip && toolMode() === "popup" && !WIN) {
       const b = document.createElement("button");
       b.type = "button";
@@ -4105,7 +4138,8 @@
         const b = document.createElement("button");
         b.type = "button"; b.className = "ctl-push ctl-push--led ctl-push--small ctl-push--ok ac-chipbtn ac-chipbtn--plug";
         const nm = pluginName((e.params || {}).uri) || CHIP.plugin || "PLUG";
-        const sp = document.createElement("span"); sp.textContent = nm; b.appendChild(sp); b.title = nm;
+        const pf = plugFmtOfUri((e.params || {}).uri);
+        const sp = document.createElement("span"); sp.textContent = nm; b.appendChild(sp); b.title = nm + (pf ? " · " + pf : "");
         const bp = base + ".chain." + e.id + ".params.bypass";
         const paint = () => { const off = !!getAt(DOC, bp); b.setAttribute("aria-pressed", off ? "false" : "true");
           b.setAttribute("aria-label", nm + " · " + (off ? T("state.off", "inactif") : T("state.on", "actif")) + " · " + T("tool.open", "ouvrir les réglages")); };
@@ -5550,6 +5584,21 @@
     instantiate: "Le plugin a refusé de démarrer", ports: "Entrées / sorties du plugin inutilisables", state: "État enregistré illisible",
     shm: "Échange avec l'hôte invalide", timeout: "Le plugin ne répond pas au chargement", exited: "Le plugin s'est arrêté",
     no_host: "Hôte de plugins indisponible", no_plugin: "Aucun plugin choisi" };
+  // CODED REASONS (2026-10-18): the host's own refusals arrive as a code and its values (errcode / errparams, parsed by
+  // src/plugin_host.py:coded_error) and are said HERE, in the operator's language — never the host's English sentence.
+  // A plugin's own words (errmsg) are still shown as they are.
+  const PLUG_ERRD = {
+    too_many_controls: "{n} réglages : au-delà de ce que la console relaie ({max} au plus)",
+    too_many_audio: "{in} entrées et {out} sorties audio : {max} au plus de chaque",
+    no_audio_io: "{in} entrée(s) et {out} sortie(s) audio : il en faut au moins une de chaque" };
+  function plugErrText(i) {
+    const base = T("plug.err." + i.error, PLUG_ERR[i.error] || i.error);
+    if (i.errcode) {                                  // an unknown code: the general reason alone, never the raw code
+      const d = T("plug.errd." + i.errcode, PLUG_ERRD[i.errcode] || "");
+      return d ? base + " — " + fmt(d, i.errparams || {}) : base;
+    }
+    return base + (i.errmsg ? " — " + i.errmsg : "");
+  }
   // REPLACE / REMOVE (2026-10-18, « je ne trouve pas comment on change de plugin ») : from the plugin's own fiche, not only
   // from Configuration. Replace keeps the place in the chain and re-points the taps hanging after it (sends, direct outs,
   // meter) to the new element; the settings restart from the new plugin's defaults (they do not translate between
@@ -5610,7 +5659,7 @@
       const cost = puiCost(i, PUI.cost[m.id] = PUI.cost[m.id] || {}, Date.now());
       st.className = "ac-plug-state" + (cost ? (cost.level === "over" ? " err" : cost.level === "warn" ? " warn" : " ok") : (i.error ? " err" : ""));
       st.textContent = !cost
-        ? (i.error ? T("plug.err." + i.error, PLUG_ERR[i.error] || i.error) + (i.errmsg ? " — " + i.errmsg : "")
+        ? (i.error ? plugErrText(i)
                    : T("plug.loading_one", "Chargement du plugin…"))
         : cost.level === "over"
         ? fmt(T("plug.cost_over", "Trop lourd pour ce cœur : {us} µs par bloc pour un budget de {b} µs ; {d} bloc(s) passé(s) sans traitement"), { us: cost.us, b: cost.budget, d: cost.dry })

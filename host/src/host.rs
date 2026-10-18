@@ -8,6 +8,7 @@
 // correct, not to defend the engine.
 use crate::plugin::{self, Mapped, Plugin};
 use crate::shm::*;
+use std::sync::atomic::Ordering;
 use crate::{atoms, builtin, lv2, sandbox, sys};
 use std::os::raw::c_void;
 
@@ -74,25 +75,79 @@ fn passes_through(m: &mut Mapped, nch: usize, n: usize) -> bool {
     true
 }
 
-fn apply_values(shm: &Shm, m: &mut Mapped) {
+/// The engine's values -> the plugin. The first call (`full`) hands every input; then only the ports the engine
+/// FLAGGED (values_set[k], plugin_shm.h): the flag is cleared BEFORE the value is read, so a value written meanwhile
+/// re-flags its port and is applied at the next bump, never lost. PER-GESTURE COST (2026-10-18, MAXP 256 -> 4096):
+/// every params_gen bump (one per gesture) used to call the plugin for EVERY port (measured +24 µs per gesture at 4096
+/// ports, +9.5 µs with a compare per port); now one 8-byte load per 8 ports and a call per changed port.
+fn apply_values(shm: &Shm, m: &mut Mapped, full: &mut bool) {
     let np = m.params().len().min(MAXP);
-    let vals = shm.f32s(O_VALUES, MAXP);
-    for k in 0..np {
-        let p = &m.params()[k];
-        if p.is_output() {
+    let vals = shm.f32s(O_VALUES, np);
+    if *full {
+        *full = false;
+        for k in 0..np {
+            shm.a8(O_VALUES_SET + k).store(0, Ordering::Relaxed);
+        }
+        std::sync::atomic::fence(Ordering::SeqCst);
+        for k in 0..np {
+            if !m.params()[k].is_output() {
+                let v = m.params()[k].clamp(vals[k]);
+                m.set_param(k, v);
+            }
+        }
+        return;
+    }
+    for w in 0..(np + 7) / 8 {
+        let word = shm.a64(O_VALUES_SET + w * 8).load(Ordering::Acquire);
+        if word == 0 {
             continue;
         }
-        let v = p.clamp(vals[k]);
-        m.set_param(k, v);
+        for b in 0..8 {
+            let k = w * 8 + b;
+            if k >= np || (word >> (8 * b)) & 0xff == 0 {
+                continue;
+            }
+            shm.a8(O_VALUES_SET + k).store(0, Ordering::Relaxed);
+            std::sync::atomic::fence(Ordering::SeqCst); // the flag is cleared before the value is read
+            if !m.params()[k].is_output() {
+                let v = m.params()[k].clamp(vals[k]);
+                m.set_param(k, v);
+            }
+        }
     }
 }
 
+/// Every current value -> the segment (load, qualification).
 fn publish_params(shm: &Shm, m: &Mapped) {
     let np = m.params().len().min(MAXP);
-    let out = shm.f32s(O_PARAM_OUT, MAXP);
+    let out = shm.f32s(O_PARAM_OUT, np);
     for k in 0..np {
         out[k] = m.get_param(k);
     }
+}
+
+/// Current values published after each block: every port when the plugin has at most PUBLISH_PER_BLOCK (unchanged
+/// behaviour: the old limit, so no plugin costs more per block than the largest one did before), otherwise a window of
+/// PUBLISH_PER_BLOCK ports sweeping them round-robin — a value is then at most ceil(n / PUBLISH_PER_BLOCK) blocks old
+/// (16 blocks, 80 ms, at 4096 ports; 6 blocks for LSP's x8 plugins; the interface reads them at 25 Hz at most).
+/// Measured 2026-10-18 with `many-4096` (host's own work, PO_HOST_WORK): every port every block +28 µs per block
+/// (round trip), a 512-port window +2.7 µs.
+const PUBLISH_PER_BLOCK: usize = 256;
+fn publish_some(shm: &Shm, m: &Mapped, cursor: &mut usize) {
+    let np = m.params().len().min(MAXP);
+    if np <= PUBLISH_PER_BLOCK {
+        return publish_params(shm, m);
+    }
+    let out = shm.f32s(O_PARAM_OUT, np);
+    let mut k = if *cursor < np { *cursor } else { 0 };
+    for _ in 0..PUBLISH_PER_BLOCK {
+        out[k] = m.get_param(k);
+        k += 1;
+        if k == np {
+            k = 0;
+        }
+    }
+    *cursor = k;
 }
 
 /// After each qualification block, sleep as long as it ran (20 µs at least): the qualification runs in real time (its
@@ -272,7 +327,8 @@ pub fn run(fd: i32, uri: &str, env_clean: bool, rt_prio: u32, cpu: i32, force_po
     }
     let np = m.params().len();
     if np > MAXP {
-        return fail(&shm, ST_ERR_PORTS, &format!("{} control ports, at most {}", np, MAXP));
+        // CODED (2026-10-18): the console translates `@code k=v`, never shows the host's words for our own refusals
+        return fail(&shm, ST_ERR_PORTS, &format!("@too_many_controls n={} max={}", np, MAXP));
     }
     for (k, p) in m.params().iter().enumerate() {
         shm.write_info(k, p);
@@ -302,8 +358,9 @@ pub fn run(fd: i32, uri: &str, env_clean: bool, rt_prio: u32, cpu: i32, force_po
     while shm.get32(O_PARAMS_GEN) == pg0 && sys::now_ns() < t_end {
         sys::futex_wait(shm.a32(O_PARAMS_GEN).as_ptr(), pg0, 5_000_000);
     }
+    let mut full = true; // the first apply hands every input
     if shm.get32(O_PARAMS_GEN) != pg0 {
-        apply_values(&shm, &mut m);
+        apply_values(&shm, &mut m, &mut full);
     }
     // Real time BEFORE the qualification (which rests between its blocks, see `rest`): its timings are those of the
     // service. The plugin's own threads, created at instantiation, keep the policy THEY chose, within RLIMIT_RTPRIO.
@@ -326,13 +383,15 @@ pub fn run(fd: i32, uri: &str, env_clean: bool, rt_prio: u32, cpu: i32, force_po
     shm.put32(O_STATUS, ST_READY);
     shm.put32(O_HOST_READY, gen);
     let mut blocks: u64 = 0;
+    let mut cursor: usize = 0;
+    let mut work: u64 = 0;
     loop {
         let req = shm.get32(O_REQ);
         if req == last {
             serve_command(&shm, &mut m, &mut cmd_seen);
             let pg = shm.get32(O_PARAMS_GEN);
             if pg != shm.get32(O_PARAMS_ACK) {
-                apply_values(&shm, &mut m);
+                apply_values(&shm, &mut m, &mut full);
                 shm.put32(O_PARAMS_ACK, pg);
             }
             m.idle();
@@ -340,10 +399,11 @@ pub fn run(fd: i32, uri: &str, env_clean: bool, rt_prio: u32, cpu: i32, force_po
             continue;
         }
         last = req;
+        let ta = sys::now_ns(); // the host's OWN work (apply + publish) is measured: O_HOST_WORK
         // Parameters written for this block are applied before it (the engine bumps params_gen first).
         let pg = shm.get32(O_PARAMS_GEN);
         if pg != shm.get32(O_PARAMS_ACK) {
-            apply_values(&shm, &mut m);
+            apply_values(&shm, &mut m, &mut full);
             shm.put32(O_PARAMS_ACK, pg);
         }
         let ip = [shm.input(0, b).as_ptr(), shm.input(1, b).as_ptr()];
@@ -357,7 +417,9 @@ pub fn run(fd: i32, uri: &str, env_clean: bool, rt_prio: u32, cpu: i32, force_po
             shm.put64(O_PROC_MAX, dt);
         }
         shm.put64(O_BLOCKS, blocks);
-        publish_params(&shm, &m);
+        publish_some(&shm, &m, &mut cursor);
+        work += (t0 - ta) + (sys::now_ns() - t0 - dt);
+        shm.put64(O_HOST_WORK, work);
         shm.a32(O_LATENCY).store(m.latency() as u32, std::sync::atomic::Ordering::Release);
         shm.put32(O_OUT_SEQ, req);
         shm.put32(O_DONE, req);

@@ -29,10 +29,10 @@ import numpy as np
 
 # --- mirror of tools/plugin_shm.h -------------------------------------------------------------------
 PLUG_MAGIC = 0x31485042
-PLUG_PROTO = 2
+PLUG_PROTO = 3
 PLUG_MAXB = 1024
 PLUG_MAXCH = 2
-PLUG_MAXP = 256
+PLUG_MAXP = 4096
 PLUG_SYM = 48
 PLUG_STATE_MAX = 1 << 20
 PLUG_ERR = 256
@@ -42,13 +42,15 @@ PO_PROC_LAST, PO_PROC_MAX, PO_QUAL_P999, PO_QUAL_MAX = 152, 160, 168, 176
 PO_CMD_SEQ, PO_CMD, PO_CMD_ACK, PO_CMD_RC = 184, 188, 192, 196
 PO_PARAMS_GEN, PO_PARAMS_ACK, PO_STATE_LEN, PO_SANDBOX, PO_BLOCKS = 200, 204, 208, 212, 216
 PO_LAT_MEAS, PO_PLUG_AIN, PO_PLUG_AOUT, PO_PLUG_BLOCK, PO_REBLOCK_LAT, PO_ERRMSG = 224, 228, 232, 236, 240, 256
+PO_HOST_WORK = 248     # u64 host: ns of its OWN per-block work (values applied + published), summed
 PO_IN = 512
 PO_OUT = PO_IN + PLUG_MAXCH * PLUG_MAXB * 4
 PO_VALUES = PO_OUT + PLUG_MAXCH * PLUG_MAXB * 4
 PO_INFO = PO_VALUES + PLUG_MAXP * 4
 PLUG_INFO_SIZE = 128
 PO_PARAM_OUT = PO_INFO + PLUG_MAXP * PLUG_INFO_SIZE
-PO_STATE = PO_PARAM_OUT + PLUG_MAXP * 4
+PO_VALUES_SET = PO_PARAM_OUT + PLUG_MAXP * 4   # u8[MAXP]: set to 1 AFTER values[k] (the host applies flagged ports only)
+PO_STATE = PO_VALUES_SET + PLUG_MAXP
 # atom transport (protocol 2): plugin <-> native interface messages (plugin_shm.h, src/atom_wire.py)
 PO_ATOM = PO_STATE + PLUG_STATE_MAX
 PO_A_SUB_UNTIL, PO_A_OUT_W, PO_A_OUT_DROP, PO_A_OUT_R = PO_ATOM, PO_ATOM + 8, PO_ATOM + 12, PO_ATOM + 16
@@ -268,6 +270,18 @@ def _cstr(raw, maxlen=PLUG_SYM - 1):
     return "".join(ch for ch in s if ch.isprintable())[:maxlen]
 
 
+_CODE_RE = re.compile(r"^@([a-z_]{1,40})((?: [a-z_]{1,16}=[A-Za-z0-9_.-]{1,24}){0,8})$")
+
+
+def coded_error(raw):
+    """The host's OWN refusals come coded, `@code k=v ...` (plugin_shm.h, PO_ERRMSG): (code, {k: v}) for the interface to
+    translate — never a sentence. None for anything else (a plugin's own words, shown as they are)."""
+    m = _CODE_RE.match(raw or "")
+    if not m:
+        return None
+    return m.group(1), dict(kv.split("=", 1) for kv in m.group(2).split())
+
+
 def _finite(v, default=0.0):
     return v if math.isfinite(v) and abs(v) < 1e30 else default
 
@@ -381,7 +395,9 @@ class PluginHost:
         self._out = np.frombuffer(self.mm, np.float32, PLUG_MAXCH * PLUG_MAXB, PO_OUT).reshape(PLUG_MAXCH, PLUG_MAXB)
         self._values = np.frombuffer(self.mm, np.float32, PLUG_MAXP, PO_VALUES)
         self._pout = np.frombuffer(self.mm, np.float32, PLUG_MAXP, PO_PARAM_OUT)
+        self._vset = np.frombuffer(self.mm, np.uint8, PLUG_MAXP, PO_VALUES_SET)
         self.params = []           # sanitised descriptions, filled by start()
+        self._by_sym = {}          # symbol -> description, built with them (up to PLUG_MAXP: never rebuilt per gesture)
         self.save_error = ""       # why the last save_state() returned None
         self.state_in = b""
         self.atom_session = None   # src/atom_wire.py: the native interface's session on this insert
@@ -623,6 +639,7 @@ class PluginHost:
                         "min": lo, "max": hi, "default": de, "flags": flags,
                         "output": bool(flags & PLUG_PF_OUTPUT)})
         self.params = out
+        self._by_sym = {p["symbol"]: p for p in out}
         # Precedence: defaults < restored state < explicit values. The host published its CURRENT values (state
         # included) before asking for ours; they are re-clamped to the sanitised bounds.
         for p in out:
@@ -645,10 +662,18 @@ class PluginHost:
                 # latency_declared, so « Compenser » covers it)
                 "plugin_block": self._u32(PO_PLUG_BLOCK) if 0 < self._u32(PO_PLUG_BLOCK) <= PLUG_MAXB else self.B,
                 "reblock_latency": min(self._u32(PO_REBLOCK_LAT), PLUG_MAXB),
-                "errmsg": _cstr(bytes(self.mm[PO_ERRMSG:PO_ERRMSG + PLUG_ERR]), PLUG_ERR - 1) if self.error else "",
+                # the host's own work per block (values applied and published), mean since the load: informative
+                "host_work_us": round(self._u64(PO_HOST_WORK) / max(1, self._u64(PO_BLOCKS)) / 1000.0, 3),
+                **self._errmsg(),
                 "counts": self.counts, "rt_max_us": int(self.pst[PST_RT_MAX]) / 1000.0, "restarts": self.restarts,
                 "sched": self.sched(), "rt_kills": self.rt_kills, "last_exit": self.last_exit, "exits": dict(self.exits),
                 "log": list(self._stderr[-5:])}
+
+    def _errmsg(self):
+        """{errmsg} — or {errcode, errparams} when the host's reason is coded (translated by the interface)."""
+        raw = _cstr(bytes(self.mm[PO_ERRMSG:PO_ERRMSG + PLUG_ERR]), PLUG_ERR - 1) if self.error else ""
+        c = coded_error(raw)
+        return {"errmsg": "", "errcode": c[0], "errparams": c[1]} if c else {"errmsg": raw}
 
     def sched(self):
         """{ceiling, policy, priority, threads, rt_threads, rt_max} of the running host (policy None: no host)."""
@@ -748,7 +773,7 @@ class PluginHost:
             _LIVE.remove(self)
         if self._sup is not None and self._sup is not threading.current_thread():
             self._sup.join(5)
-        for a in ("_in", "_out", "_values", "_pout", "_x"):
+        for a in ("_in", "_out", "_values", "_pout", "_vset", "_x"):
             setattr(self, a, None)
         try:
             self.mm.close()
@@ -760,17 +785,19 @@ class PluginHost:
     def set_values(self, values):
         """{symbol: value} -> control inputs (clamped here to the SANITISED bounds), applied before the next block."""
         self._last_values.update(values)
-        by_sym = {p["symbol"]: p for p in self.params}
+        by_sym = self._by_sym
         for sym, v in values.items():
             p = by_sym.get(sym)
             if p is None or p["output"]:
                 continue
             v = min(max(_finite(float(v), p["default"]), p["min"]), p["max"])
             self._values[p["k"]] = v
+            self._vset[p["k"]] = 1                  # AFTER the value (x86 keeps stores in order): the host reads it then
         self._put32(PO_PARAMS_GEN, self._u32(PO_PARAMS_GEN) + 1)
 
     def values(self):
-        return {p["symbol"]: _finite(float(self._pout[p["k"]])) for p in self.params}
+        cur = self._pout[:len(self.params)].tolist()     # k = 0..n-1 (_describe); one copy, not n numpy scalars
+        return {p["symbol"]: _finite(cur[p["k"]]) for p in self.params}
 
     def save_state(self, timeout=2.0):
         """Asks the host for its opaque state. bytes, or None (host absent, refused, too slow)."""

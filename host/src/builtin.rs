@@ -126,6 +126,19 @@ pub fn make(uri: &str) -> Option<Builtin> {
         "atoms" => (vec![p("burst", "Atoms per block", 0.0, 64.0, 1.0, PF_INTEGER),
                          p("size", "Bytes of data per atom", 0.0, 65536.0, 64.0, PF_INTEGER),
                          p("received", "Atoms received", 0.0, 1.0e9, 0.0, PF_OUTPUT)], 2, 2),
+        // CONTROL PORT LIMIT test plugin (2026-10-18): `many-<n>`, n control ports — every 4th an OUTPUT publishing its own
+        // index (read back at the far end of the segment), the LAST one an input « gain » applied to the signal (a value
+        // set at the far end reaches the plugin). n = MAXP passes, MAXP + 1 is refused with the coded reason.
+        k if k.starts_with("many-") => {
+            let n = k[5..].parse::<usize>().ok().filter(|n| (2..=20_000).contains(n))?;
+            let mut v: Vec<ParamInfo> = (0..n - 1).map(|i| if i % 4 == 3 {
+                p(&format!("o{}", i), &format!("Out {}", i), 0.0, 1.0e6, i as f32, PF_OUTPUT)
+            } else {
+                p(&format!("p{}", i), &format!("In {}", i), 0.0, 1.0, 0.0, 0)
+            }).collect();
+            v.push(p("gain", "Gain", 0.0, 2.0, 1.0, 0));
+            (v, 2, 2)
+        }
         "escape" => {
             let mut v = vec![p("dummy", "Dummy", 0.0, 1.0, 0.0, 0)];
             for (s, n) in ESCAPE_PROBES {
@@ -359,6 +372,15 @@ impl Plugin for Builtin {
                 for a in self.atoms.iter_mut() {
                     a.ran();
                     a.reset_in();
+                }
+            }
+            k if k.starts_with("many-") => {
+                let g = self.vals[self.vals.len() - 1];
+                for c in 0..nc {
+                    let (i, o) = io(c);
+                    for s in 0..n {
+                        o[s] = g * i[s];
+                    }
                 }
             }
             "escape" => {

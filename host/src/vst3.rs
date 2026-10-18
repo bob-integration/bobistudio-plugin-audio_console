@@ -98,8 +98,9 @@ const RESTART_LATENCY: i32 = 1 << 3;
 const STATE_MAGIC: &str = "bobistudio-vst3-state-1";
 /// Points a parameter queue can hold in one block (inputs: one per change; outputs: what the plugin reports).
 const QUEUE_POINTS: usize = 16;
-/// Output queues per block (parameters the processor reports).
-const OUT_QUEUES: usize = MAXP;
+/// Queues per block, inputs and outputs: one per parameter of the plugin (sized once its parameters are read — sized
+/// on MAXP, 4096 since 2026-10-18, they would have cost 8192 boxed queues per instance for 13 parameters).
+const QUEUES_BEFORE_PARAMS: usize = 1;
 
 unsafe fn same(a: *const u8, b: &TUID) -> bool {
     !a.is_null() && std::slice::from_raw_parts(a, 16) == b
@@ -984,6 +985,7 @@ pub struct Vst3 {
     pend: Vec<Option<f64>>, // normalized value waiting for the next process()
     n_pend: usize,
     out_pend: Vec<Option<f64>>, // normalized value the processor reported, converted in idle()
+    n_out_pend: usize,          // entries of out_pend set: idle() walks them only when some are (per block, 2026-10-18)
     in_buses: Vec<i32>,
     out_buses: Vec<i32>,
     main_in: Option<usize>,
@@ -1139,10 +1141,10 @@ pub fn make(uri: &str, rate: f64, _block: usize) -> Result<Vst3, (u32, String)> 
                           Handler { restart: AtomicU32::new(0), edits: Mutex::new(Vec::with_capacity(64)) });
     let mut v = Vst3 {
         comp, proc_, ctrl, ctrl_separate: separate, cp_comp, cp_ctrl, handler, rate, info: Vec::new(), params: Vec::new(),
-        by_id: Vec::new(), vals: Vec::new(), pend: Vec::new(), n_pend: 0, out_pend: Vec::new(), in_buses: Vec::new(),
+        by_id: Vec::new(), vals: Vec::new(), pend: Vec::new(), n_pend: 0, out_pend: Vec::new(), n_out_pend: 0, in_buses: Vec::new(),
         out_buses: Vec::new(), main_in: None, main_out: None, in_data: Vec::new(), out_scratch: Vec::new(), in_ptrs: Vec::new(),
-        out_ptrs: Vec::new(), in_bufs: Vec::new(), out_bufs: Vec::new(), in_changes: new_changes(MAXP),
-        out_changes: new_changes(OUT_QUEUES), events: new_obj(&EVENTS_VTBL as *const EventsVtbl as *const c_void, IID_EVENT_LIST, false, ()),
+        out_ptrs: Vec::new(), in_bufs: Vec::new(), out_bufs: Vec::new(), in_changes: new_changes(QUEUES_BEFORE_PARAMS),
+        out_changes: new_changes(QUEUES_BEFORE_PARAMS), events: new_obj(&EVENTS_VTBL as *const EventsVtbl as *const c_void, IID_EVENT_LIST, false, ()),
         ctx: Box::new(unsafe { std::mem::zeroed() }), active: false, lat: 0, process_errors: 0,
     };
     if proc_.is_null() {
@@ -1249,6 +1251,8 @@ pub fn make(uri: &str, rate: f64, _block: usize) -> Result<Vst3, (u32, String)> 
     v.vals = v.params.iter().map(|p| p.def).collect();
     v.pend = vec![None; n];
     v.out_pend = vec![None; n];
+    v.in_changes = new_changes(n.min(MAXP));
+    v.out_changes = new_changes(n.min(MAXP));
     v.refresh_values();
     Ok(v)
 }
@@ -1428,13 +1432,18 @@ impl Plugin for Vst3 {
             if qd.n > 0 {
                 if let Ok(j) = self.by_id.binary_search_by_key(&qd.id, |x| x.0) {
                     let k = self.by_id[j].1;
+                    if self.out_pend[k].is_none() {
+                        self.n_out_pend += 1;
+                    }
                     self.out_pend[k] = Some(qd.pts[qd.n - 1].1);
                 }
             }
         }
     }
     fn idle(&mut self) {
-        for k in 0..self.out_pend.len() {
+        let walk = if self.n_out_pend > 0 { self.out_pend.len() } else { 0 };
+        self.n_out_pend = 0;
+        for k in 0..walk {
             if let Some(x) = self.out_pend[k].take() {
                 // READ-ONLY parameters (meters) only. For a writable one the processor holds what the host sent; a
                 // plugin that changes one itself says so through the controller (performEdit, `edits` below). Surge XT
@@ -1534,6 +1543,7 @@ impl Plugin for Vst3 {
         for p in self.out_pend.iter_mut() {
             *p = None;
         }
+        self.n_out_pend = 0;
         if let Ok(mut e) = self.handler.data.edits.try_lock() {
             e.clear();
         }
