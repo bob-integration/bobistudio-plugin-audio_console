@@ -69,6 +69,49 @@ pub struct Mapped {
     zero: Vec<f32>,
     scratch: Vec<Vec<f32>>,
     mix: Vec<f32>,
+    rb: Option<Reblock>,
+}
+
+/// BLOCK ADAPTER (2026-10-18): for a plugin that needs blocks of `p` samples (a power of two) while the console sends
+/// `b` (240). Inside ONE call, synchronously: the b input samples are queued; as soon as p are there, the plugin runs on
+/// them and its p outputs are queued; the b oldest outputs are returned. The output queue starts with `lat` samples of
+/// silence, the smallest amount that never runs dry: after k calls, k·b were asked and p·floor(k·b / p) produced, the
+/// gap is (k·b) mod p, whose maximum is p - gcd(b, p) — 240 for 240 / 256. That is the latency added, a constant,
+/// declared with the plugin's own (so the console's compensation applies). Never a block of delay more: b < p, so
+/// each call runs the plugin zero or one time, inside the call.
+pub struct Reblock {
+    pub b: usize,
+    pub p: usize,
+    pub lat: usize,
+    inq: [Vec<f32>; 2],
+    n_in: usize,
+    outq: [Vec<f32>; 2],
+    n_out: usize,
+    tmp: [Vec<f32>; 2],
+    pub underruns: u64,
+}
+
+fn gcd(a: usize, b: usize) -> usize {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
+
+impl Reblock {
+    pub fn new(b: usize, p: usize) -> Reblock {
+        let lat = p - gcd(b, p);
+        let mut r = Reblock { b, p, lat, inq: [vec![0.0; p + b], vec![0.0; p + b]], n_in: 0,
+                              outq: [vec![0.0; lat + p + b], vec![0.0; lat + p + b]], n_out: 0,
+                              tmp: [vec![0.0; p], vec![0.0; p]], underruns: 0 };
+        r.reset();
+        r
+    }
+    pub fn reset(&mut self) {
+        self.n_in = 0;
+        for c in 0..2 {
+            self.inq[c].fill(0.0);
+            self.outq[c].fill(0.0);
+        }
+        self.n_out = self.lat;
+    }
 }
 
 impl Mapped {
@@ -83,7 +126,16 @@ impl Mapped {
         if nch == 2 && ai == 1 && ao == 1 {
             inst.push(make()?);
         }
-        Ok(Mapped { inst, nch, zero: vec![0.0; maxb], scratch: vec![vec![0.0; maxb]; MAX_AUDIO], mix: vec![0.0; maxb] })
+        Ok(Mapped { inst, nch, zero: vec![0.0; maxb], scratch: vec![vec![0.0; maxb]; MAX_AUDIO], mix: vec![0.0; maxb],
+                    rb: None })
+    }
+
+    /// Runs the plugin through the block adapter (console block `b`, plugin block `p`, made with that block length).
+    pub fn set_reblock(&mut self, b: usize, p: usize) {
+        self.rb = if p != b { Some(Reblock::new(b, p)) } else { None };
+    }
+    pub fn reblock(&self) -> Option<&Reblock> {
+        self.rb.as_ref()
     }
 
     pub fn params(&self) -> &[ParamInfo] {
@@ -97,8 +149,9 @@ impl Mapped {
     pub fn get_param(&self, k: usize) -> f32 {
         self.inst[0].get_param(k)
     }
+    /// The plugin's own latency, plus the adapter's when there is one.
     pub fn latency(&self) -> i32 {
-        self.inst[0].latency()
+        self.inst[0].latency() + self.rb.as_ref().map(|r| r.lat as i32).unwrap_or(0)
     }
     pub fn audio_io(&self) -> (usize, usize) {
         self.inst[0].audio_io()
@@ -106,6 +159,9 @@ impl Mapped {
     pub fn activate(&mut self) {
         for i in self.inst.iter_mut() {
             i.activate();
+        }
+        if let Some(r) = self.rb.as_mut() {
+            r.reset();
         }
     }
     pub fn deactivate(&mut self) {
@@ -123,8 +179,50 @@ impl Mapped {
         Ok(())
     }
 
-    /// inp[c] / out[c] : channel c of the insert (n floats each, c < nch). No allocation.
+    /// inp[c] / out[c] : channel c of the insert (n floats each, c < nch). No allocation. Through the block adapter
+    /// when there is one.
     pub fn process(&mut self, inp: &[*const f32; 2], out: &[*mut f32; 2], n: usize) {
+        let mut rb = match self.rb.take() {
+            None => return self.process_direct(inp, out, n),
+            Some(r) => r,
+        };
+        let p = rb.p;
+        let n = n.min(rb.inq[0].len() - rb.n_in);
+        for c in 0..2 {
+            let src = unsafe { std::slice::from_raw_parts(inp[c.min(self.nch - 1)], n) };
+            rb.inq[c][rb.n_in..rb.n_in + n].copy_from_slice(src);
+        }
+        rb.n_in += n;
+        while rb.n_in >= p {
+            let ip = [rb.inq[0].as_ptr(), rb.inq[1].as_ptr()];
+            let op = [rb.tmp[0].as_mut_ptr(), rb.tmp[1].as_mut_ptr()];
+            self.process_direct(&ip, &op, p);
+            for c in 0..2 {
+                let o = rb.n_out;
+                rb.outq[c][o..o + p].copy_from_slice(&rb.tmp[c][..p]);
+                rb.inq[c].copy_within(p..rb.n_in, 0);
+            }
+            rb.n_out += p;
+            rb.n_in -= p;
+        }
+        let k = rb.n_out.min(n);
+        if k < n {
+            rb.underruns += 1; // never by construction (lat = p - gcd): counted, not hidden
+        }
+        for c in 0..self.nch {
+            let dst = unsafe { std::slice::from_raw_parts_mut(out[c], n) };
+            dst[..k].copy_from_slice(&rb.outq[c][..k]);
+            dst[k..].fill(0.0);
+        }
+        for c in 0..2 {
+            rb.outq[c].copy_within(k..rb.n_out, 0);
+        }
+        rb.n_out -= k;
+        self.rb = Some(rb);
+    }
+
+    /// The plugin itself, on n samples (no adapter).
+    pub fn process_direct(&mut self, inp: &[*const f32; 2], out: &[*mut f32; 2], n: usize) {
         let (ai, ao) = self.inst[0].audio_io();
         let nch = self.nch;
         if self.inst.len() == 2 {

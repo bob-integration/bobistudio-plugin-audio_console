@@ -21,6 +21,8 @@ const QUAL_WARMUP: usize = 16;
 const LAT_SEARCH: usize = 48_000;
 /// Idle wait on `req`, so that commands and parameters are served without a block.
 const IDLE_WAIT_NS: u64 = 20_000_000;
+/// Noise blocks of the pass-through probe (block-size detection): 0.2 s at 240 / 48 kHz.
+const PROBE_BLOCKS: usize = 40;
 /// How long the host waits for the engine's values once its ports are described.
 const DESCRIBED_WAIT_NS: u64 = 2_000_000_000;
 
@@ -39,6 +41,40 @@ fn make_plugin(uri: &str, rate: f64, block: usize) -> Result<Box<dyn Plugin>, (u
         return Err((ST_ERR_NOT_FOUND, format!("unknown built-in plugin {}", uri)));
     }
     Ok(Box::new(lv2::make(uri, rate, block)?))
+}
+
+/// Does the plugin say it wants power-of-two blocks (LV2 buf-size:powerOf2BlockLength, required or optional)?
+fn declares_pow2(uri: &str) -> bool {
+    if uri.starts_with(builtin::PREFIX) {
+        return builtin::wants_pow2(uri);
+    }
+    lv2::wants_pow2(uri)
+}
+
+/// Blocks of deterministic noise through the plugin (n samples each, without the adapter): true when EVERY output
+/// sample is bit-identical to its input — the plugin did nothing. Used with the plugin's DEFAULT values (a reverb's
+/// default mix is not 0: the ZamVerb's is 50 %).
+fn passes_through(m: &mut Mapped, nch: usize, n: usize) -> bool {
+    let mut inp = vec![vec![0.0f32; n]; 2];
+    let mut out = vec![vec![0.0f32; n]; 2];
+    let mut x: u32 = 0x1234_5678;
+    for _ in 0..PROBE_BLOCKS {
+        for c in 0..2 {
+            for v in inp[c].iter_mut() {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *v = ((x >> 8) as f32 / 16_777_216.0 - 0.5) * 0.5;
+            }
+        }
+        let ip = [inp[0].as_ptr(), inp[1].as_ptr()];
+        let op = [out[0].as_mut_ptr(), out[1].as_mut_ptr()];
+        m.process_direct(&ip, &op, n);
+        for c in 0..nch {
+            if inp[c].iter().zip(out[c].iter()).any(|(a, b)| a.to_bits() != b.to_bits()) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn apply_values(shm: &Shm, m: &mut Mapped) {
@@ -153,7 +189,7 @@ fn serve_command(shm: &Shm, m: &mut Mapped, seen: &mut u32) {
     shm.put32(O_CMD_ACK, seq);
 }
 
-pub fn run(fd: i32, uri: &str, env_clean: bool, rt_prio: u32, cpu: i32) -> i32 {
+pub fn run(fd: i32, uri: &str, env_clean: bool, rt_prio: u32, cpu: i32, force_pow2: bool) -> i32 {
     // The segment: size checked BEFORE mapping (a short memfd would SIGBUS us on the first write).
     let mut st = [0u8; 144];
     if unsafe { sys::fstat(fd, st.as_mut_ptr() as *mut c_void) } != 0 {
@@ -196,10 +232,46 @@ pub fn run(fd: i32, uri: &str, env_clean: bool, rt_prio: u32, cpu: i32) -> i32 {
         return fail(&shm, ST_ERR_SANDBOX, &format!("sandbox incomplete (missing layers {:#x}): {}", rep.missing(),
                                                      rep.errors.join("; ")));
     }
-    let mut m = match Mapped::new(&mut || make_plugin(uri, rate, b), nch, MAXB) {
+    // BLOCK SIZE (2026-10-18). A plugin that needs power-of-two blocks runs at the next power of two (256 for 240) through
+    // the block adapter (plugin.rs, Reblock), its latency declared. Three ways in: it says so (powerOf2BlockLength), the
+    // console's exception list says so (`force_pow2`, src/lv2_categories.json « block_pow2 »), or it shows it: with its
+    // default values it lets noise through bit for bit at 240 (the ZamVerb: its convolver refuses 240 and the plugin then
+    // copies its input) but not at 256. A plugin identical at both (a meter) is a pass-through by nature and stays at 240.
+    let p2 = b.next_power_of_two();
+    let declared = p2 != b && (force_pow2 || declares_pow2(uri));
+    let pb = if declared { p2 } else { b };
+    let mut m = match Mapped::new(&mut || make_plugin(uri, rate, pb), nch, MAXB) {
         Ok(m) => m,
         Err((st, msg)) => return fail(&shm, st, &msg),
     };
+    let mut why = if declared { if force_pow2 { "exception list" } else { "declared" } } else { "" };
+    if !declared && p2 != b && !builtin::skips_block_probe(uri) {
+        m.activate();
+        let through = passes_through(&mut m, nch, b);
+        m.deactivate();
+        if through {
+            if let Ok(mut m2) = Mapped::new(&mut || make_plugin(uri, rate, p2), nch, MAXB) {
+                m2.activate();
+                let works = !passes_through(&mut m2, nch, p2);
+                m2.deactivate();
+                if works {
+                    m = m2;                      // the first instance is dropped (its plugin cleaned up)
+                    why = "detected";
+                }
+            }
+        }
+    }
+    if !why.is_empty() {
+        m.set_reblock(b, p2);
+        let lat = m.reblock().map(|r| r.lat).unwrap_or(0);
+        sys::elog(&format!("block adapter on ({}): plugin runs at {} samples for a console block of {}, +{} samples of \
+                           latency (declared)", why, p2, b, lat));
+        shm.put32(O_PLUG_BLOCK, p2 as u32);
+        shm.put32(O_REBLOCK_LAT, lat as u32);
+    } else {
+        shm.put32(O_PLUG_BLOCK, b as u32);
+        shm.put32(O_REBLOCK_LAT, 0);
+    }
     let np = m.params().len();
     if np > MAXP {
         return fail(&shm, ST_ERR_PORTS, &format!("{} control ports, at most {}", np, MAXP));

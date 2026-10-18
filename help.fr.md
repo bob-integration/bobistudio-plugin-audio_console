@@ -237,6 +237,9 @@ audio, droit de gérer les plugins audio).
   valeur aberrante, le signal **passe sec** (non traité) pendant ce bloc ; la latence et le calage ne
   bougent pas. La fiche compare son temps de calcul par bloc au budget disponible : « Proche de la limite »,
   puis « **Trop lourd pour ce cœur** », avec le nombre de blocs passés sans traitement.
+- **Taille de bloc** : quelques plugins n'acceptent que des blocs de 256 échantillons (ZamVerb, par exemple), alors
+  que la console travaille par 240. La console les regroupe d'elle-même pour eux seuls ; la fiche l'indique, avec
+  les 240 échantillons de latence en plus, que **Compenser** prend en compte comme le reste de la latence du plugin.
 - **Temps réel** : les plugins tournent en temps réel juste sous le fil audio de la console, qui garde
   toujours la priorité. Un plugin dont un fil tourne sans jamais s'arrêter est arrêté par le système (au
   bout de 200 ms de calcul), puis relancé ; le son passe sec en attendant.

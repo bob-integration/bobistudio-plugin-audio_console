@@ -46,6 +46,8 @@ pub const O_BLOCKS: usize = 216;
 pub const O_LAT_MEAS: usize = 224;
 pub const O_PLUG_AIN: usize = 228;
 pub const O_PLUG_AOUT: usize = 232;
+pub const O_PLUG_BLOCK: usize = 236;
+pub const O_REBLOCK_LAT: usize = 240;
 pub const O_ERRMSG: usize = 256;
 pub const O_IN: usize = 512;
 pub const O_OUT: usize = O_IN + MAXCH * MAXB * 4;
@@ -172,7 +174,8 @@ pub fn layout_json() -> String {
         ("PO_CMD_SEQ", O_CMD_SEQ), ("PO_CMD", O_CMD), ("PO_CMD_ACK", O_CMD_ACK), ("PO_CMD_RC", O_CMD_RC),
         ("PO_PARAMS_GEN", O_PARAMS_GEN), ("PO_PARAMS_ACK", O_PARAMS_ACK), ("PO_STATE_LEN", O_STATE_LEN),
         ("PO_SANDBOX", O_SANDBOX), ("PO_BLOCKS", O_BLOCKS), ("PO_LAT_MEAS", O_LAT_MEAS),
-        ("PO_PLUG_AIN", O_PLUG_AIN), ("PO_PLUG_AOUT", O_PLUG_AOUT), ("PO_ERRMSG", O_ERRMSG),
+        ("PO_PLUG_AIN", O_PLUG_AIN), ("PO_PLUG_AOUT", O_PLUG_AOUT), ("PO_PLUG_BLOCK", O_PLUG_BLOCK),
+        ("PO_REBLOCK_LAT", O_REBLOCK_LAT), ("PO_ERRMSG", O_ERRMSG),
         ("PO_IN", O_IN), ("PO_OUT", O_OUT), ("PO_VALUES", O_VALUES), ("PO_INFO", O_INFO),
         ("PLUG_INFO_SIZE", INFO_SIZE), ("PO_PARAM_OUT", O_PARAM_OUT), ("PO_STATE", O_STATE),
         ("PLUG_SHM_SIZE", SHM_SIZE), ("PLUG_MAXB", MAXB), ("PLUG_MAXCH", MAXCH), ("PLUG_MAXP", MAXP),

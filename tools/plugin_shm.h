@@ -69,6 +69,8 @@
 #define PO_LAT_MEAS 224     /* i32  host : latency MEASURED at load (impulse), -1 = inconclusive */
 #define PO_PLUG_AIN 228     /* u32  host : audio inputs of the plugin */
 #define PO_PLUG_AOUT 232    /* u32  host : audio outputs of the plugin */
+#define PO_PLUG_BLOCK 236   /* u32  host : block length the PLUGIN runs at (= block, or the power of two of the adapter) */
+#define PO_REBLOCK_LAT 240  /* u32  host : latency added by the block adapter (samples, included in PO_LATENCY) */
 #define PO_ERRMSG 256       /* char[256] host */
 #define PO_IN 512           /* f32[2][1024] engine */
 #define PO_OUT (PO_IN + PLUG_MAXCH * PLUG_MAXB * 4)               /* 8704  f32[2][1024] host */

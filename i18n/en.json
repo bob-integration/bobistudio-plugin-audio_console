@@ -1684,5 +1684,6 @@
   "plugin.audio_console.lat.insert": "Insert",
   "plugin.audio_console.ops.col_user": "Operator",
   "plugin.audio_console.ops.col_arr": "Arrangement",
-  "plugin.audio_console.ops.col_who": "Offered to"
+  "plugin.audio_console.ops.col_who": "Offered to",
+  "plugin.audio_console.plug.reblock": "Regrouped into blocks of {p} samples (this plugin requires it): {n} samples of extra latency, included in its latency. "
 }

@@ -5,7 +5,8 @@
 // without lilv still runs the built-in plugins. Loaded AFTER the sandbox, like the plugin code itself.
 //
 // Host features PROVIDED: urid:map, urid:unmap, options:options (min / max / nominal block length, sample
-// rate), buf-size:boundedBlockLength, buf-size:fixedBlockLength, lv2:isLive. A plugin REQUIRING anything else is refused
+// rate), buf-size:boundedBlockLength, buf-size:fixedBlockLength, lv2:isLive, and buf-size:powerOf2BlockLength when the
+// host runs the plugin through its block adapter (plugin.rs, Reblock). A plugin REQUIRING anything else is refused
 // with PLUG_ST_ERR_FEATURE and the missing URIs — never instantiated with a feature it would dereference.
 // Ports: control in / out, audio in / out (<= MAX_AUDIO each), CV (silence in, scratch out), atom (empty
 // sequence in, reset chunk out). State: control values, plus — when the plugin offers the LV2 state interface
@@ -30,6 +31,9 @@ const URID_UNMAP: &str = "http://lv2plug.in/ns/ext/urid#unmap";
 const OPTIONS: &str = "http://lv2plug.in/ns/ext/options#options";
 const BOUNDED: &str = "http://lv2plug.in/ns/ext/buf-size#boundedBlockLength";
 const FIXED: &str = "http://lv2plug.in/ns/ext/buf-size#fixedBlockLength";
+/// The plugin wants blocks whose length is a power of two (zita-convolver: partitions of 2^k samples). Provided by the
+/// block adapter (host.rs): the console's block (240) is regrouped into the next power of two (256).
+const POW2: &str = "http://lv2plug.in/ns/ext/buf-size#powerOf2BlockLength";
 /// "the plugin must run in real time": a promise about the host, no data — the console is live.
 const IS_LIVE: &str = "http://lv2plug.in/ns/lv2core#isLive";
 const ATOM_PORT: &str = "http://lv2plug.in/ns/ext/atom#AtomPort";
@@ -54,6 +58,8 @@ const LV2_STATE_IS_POD: u32 = 1;
 const LV2_STATE_IS_PORTABLE: u32 = 2;
 const ATOM_BUF: usize = 8192;
 const PROVIDED: &[&str] = &[URID_MAP, URID_UNMAP, OPTIONS, BOUNDED, FIXED, IS_LIVE];
+/// Not missing either: provided by running the plugin through the block adapter.
+const ADAPTABLE: &[&str] = &[POW2];
 
 // --- liblilv entry points (resolved by dlsym) ---
 struct Lilv {
@@ -78,6 +84,7 @@ struct Lilv {
     nodes_next: unsafe extern "C" fn(P, P) -> P,
     nodes_free: unsafe extern "C" fn(P),
     has_latency: unsafe extern "C" fn(P) -> bool,
+    optional_features: unsafe extern "C" fn(P) -> P,
     latency_port_index: unsafe extern "C" fn(P) -> u32,
     instantiate: unsafe extern "C" fn(P, f64, *const *const Feature) -> *mut Instance,
     instance_free: unsafe extern "C" fn(*mut Instance),
@@ -333,6 +340,7 @@ fn world() -> Result<&'static World, (u32, String)> {
             nodes_next: sym(h, "lilv_nodes_next")?,
             nodes_free: sym(h, "lilv_nodes_free")?,
             has_latency: sym(h, "lilv_plugin_has_latency")?,
+            optional_features: sym(h, "lilv_plugin_get_optional_features")?,
             latency_port_index: sym(h, "lilv_plugin_get_latency_port_index")?,
             instantiate: sym(h, "lilv_plugin_instantiate")?,
             instance_free: sym(h, "lilv_instance_free")?,
@@ -445,6 +453,38 @@ impl Drop for Lv2 {
     }
 }
 
+/// Does the plugin declare (required OR optional) that it wants power-of-two blocks? Then the host runs it through
+/// the block adapter. fixedBlockLength / coarseBlockLength are NOT in this test: the console's block is already fixed
+/// and never split (240 samples every time), so they are satisfied as they are — the adapter would only add latency.
+pub fn wants_pow2(uri: &str) -> bool {
+    let w = match world() {
+        Ok(w) => w,
+        Err(_) => return false,
+    };
+    let l = &w.l;
+    let un = w.uri(uri);
+    let plugin = unsafe { (l.plugins_get_by_uri)((l.get_all_plugins)(w.world), un.0) };
+    if plugin.is_null() {
+        return false;
+    }
+    let mut found = false;
+    for get in [l.required_features, l.optional_features] {
+        let nodes = unsafe { get(plugin) };
+        if nodes.is_null() {
+            continue;
+        }
+        let mut it = unsafe { (l.nodes_begin)(nodes) };
+        while !unsafe { (l.nodes_is_end)(nodes, it) } {
+            if w.s(unsafe { (l.nodes_get)(nodes, it) }) == POW2 {
+                found = true;
+            }
+            it = unsafe { (l.nodes_next)(nodes, it) };
+        }
+        unsafe { (l.nodes_free)(nodes) };
+    }
+    found
+}
+
 pub fn make(uri: &str, rate: f64, block: usize) -> Result<Lv2, (u32, String)> {
     let w = world()?;
     let l = &w.l;
@@ -468,7 +508,7 @@ pub fn make(uri: &str, rate: f64, block: usize) -> Result<Lv2, (u32, String)> {
         let mut it = unsafe { (l.nodes_begin)(req) };
         while !unsafe { (l.nodes_is_end)(req, it) } {
             let f = w.s(unsafe { (l.nodes_get)(req, it) });
-            if !PROVIDED.contains(&f.as_str()) {
+            if !PROVIDED.contains(&f.as_str()) && !(f == POW2 && block.is_power_of_two()) {
                 missing.push(f);
             }
             it = unsafe { (l.nodes_next)(req, it) };
@@ -558,9 +598,13 @@ pub fn make(uri: &str, rate: f64, block: usize) -> Result<Lv2, (u32, String)> {
         opt(PARAM_RATE, t_float, 4, &*rate_f as *const f32 as *const c_void),
         OptionEntry { context: 0, subject: 0, key: 0, size: 0, ty: 0, value: std::ptr::null() },
     ];
-    let names: Vec<&'static str> = vec![URID_MAP, URID_UNMAP, OPTIONS, BOUNDED, FIXED, IS_LIVE];
-    let datas: Vec<P> = vec![&mut *map as *mut UridMap as P, &mut *unmap as *mut UridUnmap as P,
-                             options.as_ptr() as P, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()];
+    let mut names: Vec<&'static str> = vec![URID_MAP, URID_UNMAP, OPTIONS, BOUNDED, FIXED, IS_LIVE];
+    let mut datas: Vec<P> = vec![&mut *map as *mut UridMap as P, &mut *unmap as *mut UridUnmap as P,
+                                 options.as_ptr() as P, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()];
+    if block.is_power_of_two() {
+        names.push(POW2);
+        datas.push(std::ptr::null_mut());
+    }
     let features: Vec<Box<Feature>> = names.iter().zip(datas)
         .map(|(u, d)| Box::new(Feature { uri: Box::leak(sys::cstr(u).into_boxed_c_str()).as_ptr(), data: d }))
         .collect();
@@ -843,7 +887,7 @@ pub fn list() -> Result<Vec<Listed>, (u32, String)> {
             let mut fi = unsafe { (l.nodes_begin)(req) };
             while !unsafe { (l.nodes_is_end)(req, fi) } {
                 let f = w.s(unsafe { (l.nodes_get)(req, fi) });
-                if !PROVIDED.contains(&f.as_str()) {
+                if !PROVIDED.contains(&f.as_str()) && !ADAPTABLE.contains(&f.as_str()) {
                     missing.push(f);
                 }
                 fi = unsafe { (l.nodes_next)(req, fi) };

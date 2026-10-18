@@ -2,10 +2,11 @@
 // Copyright (C) 2026 BOBI SAS, France
 //
 // bobi_plugin_host — co-process hosting ONE third-party audio plugin for the audio console.
-//   bobi_plugin_host run <fd> <uri> [rt [cpu]]
+//   bobi_plugin_host run <fd> <uri> [rt [cpu [flags]]]
 //                                    serve ONE plugin through the shared segment <fd> (sealed memfd, inherited);
 //                                    rt = real-time ceiling (SCHED_FIFO priority below the console's audio thread, 0 = none),
-//                                    cpu = dedicated plugin core to pin to (-1 = stay where started)
+//                                    cpu = dedicated plugin core to pin to (-1 = stay where started),
+//                                    flags = « pow2 »: run the plugin through the block adapter (exception list)
 //   bobi_plugin_host list            installed LV2 plugins (JSON lines), listed inside the sandbox
 //   bobi_plugin_host describe <uri>  metadata of its control ports (units, scale points, groups…), inside the sandbox
 //   bobi_plugin_host layout          offsets of the shared segment (JSON), compared to plugin_shm.h by the test
@@ -223,12 +224,13 @@ fn main() {
             println!("{}", shm::layout_json());
             0
         }
-        Some("run") if (4..=6).contains(&args.len()) => {
+        Some("run") if (4..=7).contains(&args.len()) => {
             let clean = ensure_clean_env();
             let rt = args.get(4).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0).min(99);
             let cpu = args.get(5).and_then(|s| s.parse::<i32>().ok()).unwrap_or(-1).max(-1);
             match args[2].parse::<i32>() {
-                Ok(fd) if fd > 2 => host::run(fd, &args[3], clean, rt, cpu),
+                Ok(fd) if fd > 2 => host::run(fd, &args[3], clean, rt, cpu,
+                                              args.get(6).map(|f| f.split(',').any(|x| x == "pow2")).unwrap_or(false)),
                 _ => {
                     elog("run: descriptor must be > 2");
                     2
@@ -251,7 +253,7 @@ fn main() {
             probe(&rest, control, rt)
         }
         _ => {
-            elog("usage: bobi_plugin_host layout | list | describe <uri> | run <fd> <uri> [rt [cpu]] | probe [--control] [--rt N] [dir…]");
+            elog("usage: bobi_plugin_host layout | list | describe <uri> | run <fd> <uri> [rt [cpu [flags]]] | probe [--control] [--rt N] [dir…]");
             2
         }
     };

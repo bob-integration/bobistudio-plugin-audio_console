@@ -1684,5 +1684,6 @@
   "plugin.audio_console.lat.insert": "Insert",
   "plugin.audio_console.ops.col_user": "Opérateur",
   "plugin.audio_console.ops.col_arr": "Répartition",
-  "plugin.audio_console.ops.col_who": "Proposée à"
+  "plugin.audio_console.ops.col_who": "Proposée à",
+  "plugin.audio_console.plug.reblock": "Regroupé en blocs de {p} échantillons (ce plugin l'exige) : {n} échantillons de latence en plus, compris dans sa latence. "
 }

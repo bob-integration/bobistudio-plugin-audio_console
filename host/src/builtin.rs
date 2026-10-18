@@ -4,7 +4,8 @@
 // Built-in plugins, URI prefix `urn:bobistudio:test:`. They need neither lilv nor any LV2 file, so the
 // whole chain (sandbox, protocol, engine op, interface) can be tested OFFLINE and checked on a node that
 // has no LV2 plugin. Deterministic on purpose (the engine test compares the Python and C executors to
-// the bit through this host). The fault plugins (nan, slow, crash, hang, escape, rt-hog) exist for the tests:
+// the bit through this host). The fault plugins (nan, slow, crash, hang, escape, rt-hog, pow2-only, pow2-declared, thru) exist
+// for the tests:
 // they are never listed in the catalogue.
 
 use crate::plugin::{ParamInfo, Plugin};
@@ -66,6 +67,19 @@ pub struct Builtin {
     activations: u32,
 }
 
+/// `pow2-declared` says it wants power-of-two blocks (like an LV2 plugin declaring buf-size:powerOf2BlockLength);
+/// `pow2-only` behaves the same without saying so (like the ZamVerb).
+pub fn wants_pow2(uri: &str) -> bool {
+    uri.strip_prefix(PREFIX) == Some("pow2-declared")
+}
+
+/// Fault plugins arm themselves from their 2nd activation (load, qualification, then service): the host's block-size
+/// probe, which activates once more, would arm them during the qualification. They are not probed (they pass the
+/// signal through when idle, which the probe would read as « refuses its block »).
+pub fn skips_block_probe(uri: &str) -> bool {
+    matches!(uri.strip_prefix(PREFIX), Some("nan" | "slow" | "crash" | "hang" | "rt-hog" | "escape"))
+}
+
 pub fn make(uri: &str) -> Option<Builtin> {
     let kind = uri.strip_prefix(PREFIX)?.to_string();
     let (params, ai, ao) = match kind.as_str() {
@@ -82,6 +96,11 @@ pub fn make(uri: &str) -> Option<Builtin> {
         "crash" => (vec![p("at", "Crash at block", 1.0, 1.0e9, 50.0, PF_INTEGER)], 2, 2),
         "hang" => (vec![p("at", "Hang at block", 1.0, 1.0e9, 50.0, PF_INTEGER),
                         p("spin", "Busy loop", 0.0, 1.0, 1.0, PF_TOGGLED)], 2, 2),
+        // A plugin that only works on power-of-two blocks: inverts the signal then, copies its input otherwise (what the
+        // ZamVerb does when its convolver refuses the block length).
+        "pow2-only" | "pow2-declared" => (vec![p("dummy", "Dummy", 0.0, 1.0, 0.0, 0)], 2, 2),
+        // A pure pass-through (what a meter does to the signal): must NOT be taken for a plugin refusing its block.
+        "thru" => (vec![p("dummy", "Dummy", 0.0, 1.0, 0.0, 0)], 2, 2),
         "rt-hog" => (vec![p("at", "Start at block", 1.0, 1.0e9, 50.0, PF_INTEGER),
                           p("below", "Priority below the ceiling", 0.0, 98.0, 1.0, PF_INTEGER),
                           p("ignore_xcpu", "Ignore SIGXCPU", 0.0, 1.0, 0.0, PF_TOGGLED),
@@ -244,6 +263,21 @@ impl Plugin for Builtin {
                     }
                 }
                 self.pos = (p0 + n) % size;
+            }
+            "thru" => {
+                for c in 0..nc {
+                    let (i, o) = io(c);
+                    o.copy_from_slice(i);
+                }
+            }
+            "pow2-only" | "pow2-declared" => {
+                let g = if n.is_power_of_two() { -1.0 } else { 1.0 };
+                for c in 0..nc {
+                    let (i, o) = io(c);
+                    for k in 0..n {
+                        o[k] = g * i[k];
+                    }
+                }
             }
             "escape" => {
                 if !self.escaped {

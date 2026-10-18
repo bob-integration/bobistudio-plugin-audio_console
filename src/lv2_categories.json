@@ -101,5 +101,13 @@
     ["ConverterPlugin", "utility"],
     ["FunctionPlugin", "utility"],
     ["UtilityPlugin", "utility"]
-  ]
+  ],
+  "_block_pow2_doc": [
+    "Plugins that only work on blocks whose length is a power of two (2026-10-18). The plugin host finds them by itself:",
+    "those declaring buf-size:powerOf2BlockLength, and those that, with their default values, let noise through bit for",
+    "bit at the console's block (240) but not at 256 (the ZamVerb: its convolver refuses 240, the plugin then copies its",
+    "input). This list (exact URIs) is for the ones neither test can see - e.g. a plugin whose output is SILENCE when",
+    "its block length is refused. Listed: run through the block adapter (next power of two, latency declared)."
+  ],
+  "block_pow2": []
 }

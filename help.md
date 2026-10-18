@@ -227,6 +227,9 @@ right to manage audio plugins).
   value, the signal **passes dry** (unprocessed) for that block; latency and alignment do not move. The panel
   compares its processing time per block with the available budget: "Close to the limit", then "**Too heavy
   for this core**", with the number of blocks passed untreated.
+- **Block size**: a few plugins only accept blocks of 256 samples (ZamVerb, for instance), while the console works
+  in 240. The console regroups the audio for them alone; the panel says so, with the 240 samples of extra latency,
+  which **Compensate** takes into account like the rest of the plugin's latency.
 - **Real time**: the plugins run in real time just below the console's audio thread, which always keeps the
   priority. A plugin with a thread that runs without ever stopping is stopped by the system (after 200 ms of
   computation), then restarted; the sound passes dry meanwhile.

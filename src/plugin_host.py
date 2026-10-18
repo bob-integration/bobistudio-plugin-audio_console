@@ -41,7 +41,7 @@ PO_REQ, PO_DONE, PO_OUT_SEQ, PO_HOST_READY, PO_LATENCY, PO_STATUS, PO_NPARAMS = 
 PO_PROC_LAST, PO_PROC_MAX, PO_QUAL_P999, PO_QUAL_MAX = 152, 160, 168, 176
 PO_CMD_SEQ, PO_CMD, PO_CMD_ACK, PO_CMD_RC = 184, 188, 192, 196
 PO_PARAMS_GEN, PO_PARAMS_ACK, PO_STATE_LEN, PO_SANDBOX, PO_BLOCKS = 200, 204, 208, 212, 216
-PO_LAT_MEAS, PO_PLUG_AIN, PO_PLUG_AOUT, PO_ERRMSG = 224, 228, 232, 256
+PO_LAT_MEAS, PO_PLUG_AIN, PO_PLUG_AOUT, PO_PLUG_BLOCK, PO_REBLOCK_LAT, PO_ERRMSG = 224, 228, 232, 236, 240, 256
 PO_IN = 512
 PO_OUT = PO_IN + PLUG_MAXCH * PLUG_MAXB * 4
 PO_VALUES = PO_OUT + PLUG_MAXCH * PLUG_MAXB * 4
@@ -159,6 +159,17 @@ def pick_cpu(me=None):
         load[h.cpu][0] += q if q else h.budget_ns / 2
         load[h.cpu][1] += 1
     return min(cpus, key=lambda c: (load[c][0], load[c][1], c))
+
+
+def _force_pow2(uri):
+    try:
+        try:
+            from . import plugin_catalog
+        except ImportError:
+            import plugin_catalog
+        return plugin_catalog.force_pow2(uri)
+    except Exception:
+        return False
 
 
 def proc_cpus(pid):
@@ -287,7 +298,7 @@ def describe(uri, lv2_path="", host_bin=None, refresh=False):
 
 class PluginHost:
     def __init__(self, uri, nch=2, block=240, rate=48000, host_bin=None, lv2_path="", budget_ns=2_000_000,
-                 wd_blocks=PLUG_WD_BLOCKS, rt_prio=None):
+                 wd_blocks=PLUG_WD_BLOCKS, rt_prio=None, force_pow2=None):
         if nch not in (1, 2) or not 0 < block <= PLUG_MAXB:
             raise ValueError("plugin insert: 1 or 2 channels, block <= %d" % PLUG_MAXB)
         self.uri, self.nch, self.B, self.rate = str(uri), nch, block, rate
@@ -306,6 +317,8 @@ class PluginHost:
         self.rt_prio = rt_prio             # None = the module's RT_CEILING, read at each spawn
         self.rt_asked = 0                  # ceiling passed to the running host
         self.cpu = -1                      # dedicated core of the running host (-1 = the console's cores)
+        # block adapter forced by the exception list (lv2_categories.json « block_pow2 »); the host detects the others
+        self.force_pow2 = _force_pow2(self.uri) if force_pow2 is None else bool(force_pow2)
         self.exits = {}                    # {"SIGXCPU": n, "SIGKILL": n, "code 1": n…} how hosts ended
         self.rt_kills = 0                  # ended by the real-time guard (SIGXCPU, or a SIGKILL nobody here sent)
         self.last_exit = None
@@ -379,7 +392,8 @@ class PluginHost:
         self._kill_sent = False
         if self not in _LIVE:
             _LIVE.append(self)
-        self.proc = subprocess.Popen([self.host_bin, "run", str(self.fd), self.uri, str(self.rt_asked), str(self.cpu)],
+        self.proc = subprocess.Popen([self.host_bin, "run", str(self.fd), self.uri, str(self.rt_asked), str(self.cpu),
+                                      "pow2" if self.force_pow2 else "-"],
                                      pass_fds=(self.fd,), env=env,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                      close_fds=True)
@@ -458,6 +472,10 @@ class PluginHost:
                 # the COST verdict of the interface: the block's duration and the plugin's budget inside it
                 "block_us": self.B * 1e6 / self.rate, "budget_us": self.budget_ns / 1000.0,
                 "audio_io": [min(self._u32(PO_PLUG_AIN), 64), min(self._u32(PO_PLUG_AOUT), 64)],
+                # BLOCK ADAPTER: the block length the plugin runs at, and the latency the adapter adds (already counted in
+                # latency_declared, so « Compenser » covers it)
+                "plugin_block": self._u32(PO_PLUG_BLOCK) if 0 < self._u32(PO_PLUG_BLOCK) <= PLUG_MAXB else self.B,
+                "reblock_latency": min(self._u32(PO_REBLOCK_LAT), PLUG_MAXB),
                 "errmsg": _cstr(bytes(self.mm[PO_ERRMSG:PO_ERRMSG + PLUG_ERR]), PLUG_ERR - 1) if self.error else "",
                 "counts": self.counts, "rt_max_us": int(self.pst[PST_RT_MAX]) / 1000.0, "restarts": self.restarts,
                 "sched": self.sched(), "rt_kills": self.rt_kills, "last_exit": self.last_exit, "exits": dict(self.exits),

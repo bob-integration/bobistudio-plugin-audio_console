@@ -43,8 +43,18 @@ def table():
             order=list(t["order"]),
             strip_re=rx(t["channel_strip"]["name_re"]), strip_uris=set(t["channel_strip"].get("uris") or []),
             uris=[(rx(r), c) for r, c in t["uris"]], classes=[(k, c) for k, c in t["classes"]],
-            names=[(rx(r), c) for r, c in t["names"]], generic=[(k, c) for k, c in t["generic_classes"]])
+            names=[(rx(r), c) for r, c in t["names"]], generic=[(k, c) for k, c in t["generic_classes"]],
+            block_pow2=set(t.get("block_pow2") or []))
     return _TABLE
+
+
+def force_pow2(uri):
+    """True when the exception list (lv2_categories.json « block_pow2 ») says this plugin must run on power-of-two blocks
+    — for a plugin the host's own detection cannot see (see _block_pow2_doc)."""
+    try:
+        return str(uri or "") in table()["block_pow2"]
+    except (OSError, ValueError, KeyError):
+        return False
 
 
 def short_classes(classes):
