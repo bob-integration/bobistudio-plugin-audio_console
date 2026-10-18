@@ -273,11 +273,61 @@
     CTLS.forEach((c) => { try { c.destroy(); } catch (e) { /* already gone */ } });
     CTLS = []; SYNC = []; METERS = []; READS = []; TEXTS = []; GRAPHS = [];
   }
+  // VALUE UNCHANGED -> NOTHING PAINTED (2026-10-18). Every document sync (~1.5 s) re-set every control of the view
+  // (1 745 in the classic view at 60 strips) and each set() repainted it: knob SVG rebuilt, value text, aria. The
+  // comparison is made against the CONTROL'S OWN value (inst.get(): what it shows), never against what the document
+  // said last time — so a refused write (the control shows the dragged value, the document comes back with the old
+  // one) still repaints, and so does any outside change (another operator, scene recall, macro, undo). A control
+  // being written or dragged is protected upstream (`writing(path)`, `state.dragging` in the library), unchanged.
+  // Meters are not concerned (their value is an object that changes at every /state).
+  const SAME_KINDS = { knob: 1, fader: 1, toggle: 1, buttons: 1, select: 1, readout: 1 };
+  function sameAsShown(inst, v) {
+    let cur;
+    try { cur = inst.get(); } catch (e) { return false; }
+    switch (inst.kind) {
+      case "knob": case "fader": {
+        const p = typeof v === "number" ? v : typeof v === "string" ? parseFloat(v) : NaN;
+        if (p !== p) return false;                                     // NaN / junk: let set() decide (it ignores it)
+        const c = inst.scale && inst.scale.clamp ? inst.scale.clamp(p) : p;
+        return c === cur;                                              // -Infinity === -Infinity: an empty fader stays put
+      }
+      case "toggle": return !!v === cur;
+      case "readout": return typeof v === "number" && typeof cur === "number" && (v === cur || (v !== v && cur !== cur));
+      case "select": return v != null && cur != null && String(v) === String(cur);
+      case "buttons": {
+        if (inst.opts && inst.opts.multiple) {
+          if (!Array.isArray(v) || !Array.isArray(cur) || v.length !== cur.length) return false;
+          return v.every((x, i) => String(x) === String(cur[i]));
+        }
+        return (v == null && cur == null) || (v != null && cur != null && String(v) === String(cur));
+      }
+      default: return false;
+    }
+  }
   function mk(kind, host, opts) {
     const inst = BC().create(kind, host, opts);
     if (PUBLIC || CURDIS) inst.setDisabled(true);
+    if (SAME_KINDS[kind] && typeof inst.set === "function" && typeof inst.get === "function") {
+      const paint = inst.set;
+      inst.set = (v) => { if (!sameAsShown(inst, v)) paint(v); };
+    }
     CTLS.push(inst);
     return inst;
+  }
+  // Same markup as last painted by this helper -> no write (a sync repainted these each poll, unchanged).
+  function htmlIf(el, html) {
+    if (el._acHtml === html) return false;
+    el._acHtml = html; el.innerHTML = html;
+    return true;
+  }
+  // Same for one attribute / one property: a sync re-posting an unchanged aria-pressed still goes through the
+  // browser's attribute-change steps (mutation record, style invalidation check).
+  function attrIf(el, k, v) { v = String(v); if (el.getAttribute(k) !== v) el.setAttribute(k, v); }
+  function propIf(el, k, v) { if (el[k] !== v) el[k] = v; }
+  function textIf(el, t) { t = String(t); if (el.textContent !== t) el.textContent = t; }
+  function cssIf(el, prop, v) {             // only these paints write these properties: the last written value is kept on the node
+    const m = el._acCss || (el._acCss = {}); if (m[prop] === v) return; m[prop] = v;
+    if (prop.indexOf("--") === 0) el.style.setProperty(prop, v); else el.style[prop] = v;
   }
   function div(cls, parent, html) {
     const d = document.createElement("div");
@@ -917,7 +967,13 @@
   // new nodes with the same classes, in the same order).
   function scrollKeep() {
     const k = { x: window.scrollX, y: window.scrollY, els: {} }, rank = {};
-    ELV.querySelectorAll("*").forEach((e) => {
+    const all = ELV.querySelectorAll("*");
+    // most rebuilds have NOTHING scrolled inside the view: the class ranking (a split per element, 8 600 in the classic
+    // view at 20 strips) is only done when something is
+    let any = false;
+    for (let j = 0; j < all.length && !any; j++) any = !!(all[j].scrollTop || all[j].scrollLeft);
+    if (!any) return k;
+    all.forEach((e) => {
       const c = e.className && typeof e.className === "string" ? e.className.split(" ")[0] : "";
       if (!c) return;
       const i = rank[c] = (rank[c] || 0) + 1;
@@ -1121,7 +1177,7 @@
       });
       // a band switched off shows dimmed; turning one of its knobs switches it on (a traditional EQ has no band switch)
       const paintB = () => bb.forEach((x, i) => { const p = bp(BANDS[i], "enabled");
-        x.setAttribute("aria-pressed", has && BANDS[i] === band() ? "true" : "false");
+        attrIf(x, "aria-pressed", has && BANDS[i] === band() ? "true" : "false");
         x.classList.toggle("ac-cl-band--off", has && !(p && getAt(DOC, p))); });
       paintB(); syncs.push(paintB); SYNC.push(paintB);
       const wake = () => { const p = bp(band(), "enabled"); if (p && !getAt(DOC, p)) { sendSet(p, true); paintB(); } };
@@ -1137,7 +1193,7 @@
       bypassable(cv, it, cur, () => toolOpen(cv, it, "eq", cur()));
       cv.addEventListener("click", () => toolOpen(cv, it, "eq", cur()));
       c.appendChild(cv);
-      const draw = () => { const m = cur(); cv.innerHTML = m ? eqSvg(getAt(DOC, base + ".chain." + m.id), null, 120, 26, { mini: true }) : ""; };
+      const draw = () => { const m = cur(); htmlIf(cv, m ? eqSvg(getAt(DOC, base + ".chain." + m.id), null, 120, 26, { mini: true }) : ""); };
       draw(); SYNC.push(draw); syncs.push(draw);
     },
     dyn(c, it, base) {
@@ -1227,9 +1283,9 @@
         b.textContent = t0.bus.short || (busKindLabel(t0.bus.kind).charAt(0).toUpperCase() + (same.findIndex((x) => x.id === t0.bus.id) + 1));
         b.title = t0.bus.label || t0.bus.id;
         const paint = () => { const t = live();
-          b.className = "ac-asg-btn ac-cl-asgb " + KIND_CLS[t0.bus.kind] + (t.on ? " on" : "");
-          b.setAttribute("aria-pressed", t.on ? "true" : "false");
-          b.disabled = PUBLIC || CURDIS || (!t.path && !canBuild()); };
+          propIf(b, "className", "ac-asg-btn ac-cl-asgb " + KIND_CLS[t0.bus.kind] + (t.on ? " on" : ""));
+          attrIf(b, "aria-pressed", t.on ? "true" : "false");
+          propIf(b, "disabled", PUBLIC || CURDIS || (!t.path && !canBuild())); };
         paint(); SYNC.push(paint);
         b.addEventListener("click", () => { const t = live(); assignSet(it, t, !t.on); paint(); });
         g.appendChild(b);
@@ -1263,10 +1319,10 @@
     const b = document.createElement("button");
     b.type = "button"; b.className = "ac-cl-sideb ac-cl-sideb--" + kind; b.textContent = short; b.dataset.kind = kind;
     const paint = () => { const on = isOn();
-      b.setAttribute("aria-pressed", on ? "true" : "false");
-      b.setAttribute("aria-label", full + " · " + (on ? T("cl.member", "membre") : T("cl.not_member", "non membre")));
-      b.title = b.getAttribute("aria-label") + (canBuild() ? "" : " · " + BUILD_ONLY());
-      b.disabled = PUBLIC || !canBuild(); };
+      attrIf(b, "aria-pressed", on ? "true" : "false");
+      attrIf(b, "aria-label", full + " · " + (on ? T("cl.member", "membre") : T("cl.not_member", "non membre")));
+      propIf(b, "title", b.getAttribute("aria-label") + (canBuild() ? "" : " · " + BUILD_ONLY()));
+      propIf(b, "disabled", PUBLIC || !canBuild()); };
     paint(); SYNC.push(paint);
     b.addEventListener("click", () => { if (!PUBLIC && canBuild()) toggle(isOn()); });
     host.appendChild(b);
@@ -1944,8 +2000,8 @@
       const fo = ((it.t === "strip" ? DOC.strips : DOC.buses) || []).find((x) => x.id === it.o.id) || it.o;
       const now = assignTargets({ t: it.t, o: fo }), rows = {};
       now.forEach((t) => (rows[t.bus.kind] = rows[t.bus.kind] || []).push(t));
-      b.innerHTML = Object.keys(rows).map((k) => '<span class="ac-asg-row">' + rows[k].map((t) =>
-        '<span class="ac-asg-sq ' + KIND_CLS[k] + (t.on ? " on" : "") + '" title="' + esc(t.bus.label || t.bus.id) + '"></span>').join("") + "</span>").join("");
+      htmlIf(b, Object.keys(rows).map((k) => '<span class="ac-asg-row">' + rows[k].map((t) =>
+        '<span class="ac-asg-sq ' + KIND_CLS[k] + (t.on ? " on" : "") + '" title="' + esc(t.bus.label || t.bus.id) + '"></span>').join("") + "</span>").join(""));
     };
     paint(); SYNC.push(paint);
     b.addEventListener("click", () => assignPop(b, it));
@@ -2166,8 +2222,12 @@
     const box = div("ac-vca-pills", host);
     const paint = () => {
       const o = vcaLive(it), l = vcaIdsOf(o);
+      const pills = l.map((vid) => { const [, mu] = vcaEffect([vid]); return [mu && !o.mute_safe, vcaName(vid)]; });
+      const sig = JSON.stringify(pills);                 // unchanged since the last paint: nothing rebuilt (each sync did)
+      if (box._acSig === sig) return;
+      box._acSig = sig;
       box.innerHTML = "";
-      l.forEach((vid) => { const [, mu] = vcaEffect([vid]); div("ac-vca-pill" + (mu && !o.mute_safe ? " muted" : ""), box, esc(vcaName(vid))); });
+      pills.forEach(([muted, name]) => div("ac-vca-pill" + (muted ? " muted" : ""), box, esc(name)));
       if (!l.length) div("ac-vca-pill ac-vca-pill--none", box, "—");
     };
     paint(); SYNC.push(paint);
@@ -2219,10 +2279,10 @@
     if (!l.length) return;
     const ch = div("ac-vca-chip", host);
     const paint = () => { const [tot, muted] = vcaEffect(l); const cut = muted && !o.mute_safe;
-      ch.textContent = l.map(vcaName).join(" · ") + (cut ? " · M" : "");
+      textIf(ch, l.map(vcaName).join(" · ") + (cut ? " · M" : ""));
       ch.classList.toggle("muted", cut);
-      ch.title = fmt(T("vca.member_of", "Membre des VCA : {v}"), { v: l.map(vcaFull).join(", ") }) + (tot === null ? " · −∞" : " · " + (tot > 0 ? "+" : "") + tot.toFixed(1) + " dB")
-        + (o.mute_safe ? " · " + T("vca.mute_safe", "Mute Safe") : ""); };
+      propIf(ch, "title", fmt(T("vca.member_of", "Membre des VCA : {v}"), { v: l.map(vcaFull).join(", ") }) + (tot === null ? " · −∞" : " · " + (tot > 0 ? "+" : "") + tot.toFixed(1) + " dB")
+        + (o.mute_safe ? " · " + T("vca.mute_safe", "Mute Safe") : "")); };
     paint(); SYNC.push(paint);
   }
   // the VCA columns of the Console view, before the strips; their cells follow the layout's rows
@@ -2259,9 +2319,9 @@
     const paint = () => {
       const g = fromWire(getAt(DOC, path), SP_FADER), [tot] = vcaEffect(vcaIdsOf(o));
       const eff = tot === null || g === -Infinity ? -Infinity : Math.min(10, g + tot);
-      m.hidden = tot === 0 || !vcaIdsOf(o).length;
-      m.style.setProperty("--ctl-tp", fi.scale.toPos(Math.max(fi.scale.min, eff)).toFixed(5));
-      m.title = fmt(T("vca.effective", "Niveau réel avec les VCA : {v}"), { v: eff === -Infinity ? "−∞" : eff.toFixed(1) + " dB" });
+      propIf(m, "hidden", tot === 0 || !vcaIdsOf(o).length);
+      cssIf(m, "--ctl-tp", fi.scale.toPos(Math.max(fi.scale.min, eff)).toFixed(5));
+      propIf(m, "title", fmt(T("vca.effective", "Niveau réel avec les VCA : {v}"), { v: eff === -Infinity ? "−∞" : eff.toFixed(1) + " dB" }));
     };
     paint(); SYNC.push(paint);
   }
@@ -2346,11 +2406,11 @@
       const m = ((STATE && STATE.meters && STATE.meters.strips) || {})[o.id];
       const db = m && typeof m.automix_db === "number" ? m.automix_db : null, off = !g || !g.on;
       const att = off || db === null ? null : Math.round(-db);
-      ch.textContent = T("automix.short", "AUTO") + (att ? " \u2212" + att : "");
+      textIf(ch, T("automix.short", "AUTO") + (att ? " \u2212" + att : ""));
       ch.classList.toggle("off", off);
-      ch.style.setProperty("--am-depth", att ? Math.min(1, att / Math.max(3, g.range_db || 15)).toFixed(2) : "0");
-      ch.title = fmt(T("automix.chip", "Mixage automatique {g} : {v}"), { g: amName(o.automix),
-        v: off ? T("automix.off", "arrêté") : db === null ? "—" : db.toFixed(1) + " dB" });
+      cssIf(ch, "--am-depth", att ? Math.min(1, att / Math.max(3, g.range_db || 15)).toFixed(2) : "0");
+      propIf(ch, "title", fmt(T("automix.chip", "Mixage automatique {g} : {v}"), { g: amName(o.automix),
+        v: off ? T("automix.off", "arrêté") : db === null ? "—" : db.toFixed(1) + " dB" }));
     };
     paint(); TEXTS.push(paint); SYNC.push(paint);
   }
@@ -2390,10 +2450,10 @@
     bar.setAttribute("aria-hidden", "true");
     const paint = (st) => {
       const S = st || STATE, v = amGainOf(o, ((S && S.meters && S.meters.strips) || {})[o.id]);
-      f.style.width = (v.frac * 100).toFixed(1) + "%";
+      cssIf(f, "width", (v.frac * 100).toFixed(1) + "%");
       bar.classList.toggle("off", v.off);
-      val.textContent = v.off ? T("automix.off", "arrêté") : v.role === "override" ? "0.0 dB" : v.role === "mute" ? "\u2212\u221e"
-        : v.db === null ? "—" : v.db.toFixed(1) + " dB";
+      textIf(val, v.off ? T("automix.off", "arrêté") : v.role === "override" ? "0.0 dB" : v.role === "mute" ? "\u2212\u221e"
+        : v.db === null ? "—" : v.db.toFixed(1) + " dB");
     };
     paint(); GRAPHS.push(paint); SYNC.push(() => paint());
     return val;
@@ -2415,14 +2475,14 @@
     const val = member ? amGainLine(b, o) : null;
     const paint = () => {
       const s = live(), role = s.automix_mode || "auto";
-      g.textContent = s.automix ? amName(s.automix) : T("automix.short", "AUTO") + " —";
-      r.hidden = !s.automix || role === "auto";
-      r.textContent = AM_ROLE()[role] || role;
-      r.className = "ac-am-btn-r" + (role === "mute" ? " ac-am-btn-r--mute" : "");
-      b.setAttribute("aria-label", fmt(T("automix.cell", "Mixage automatique de {n} : {g}"), { n: o.label || o.id,
+      textIf(g, s.automix ? amName(s.automix) : T("automix.short", "AUTO") + " —");
+      propIf(r, "hidden", !s.automix || role === "auto");
+      textIf(r, AM_ROLE()[role] || role);
+      propIf(r, "className", "ac-am-btn-r" + (role === "mute" ? " ac-am-btn-r--mute" : ""));
+      attrIf(b, "aria-label", fmt(T("automix.cell", "Mixage automatique de {n} : {g}"), { n: o.label || o.id,
         g: s.automix ? amName(s.automix) + " · " + T("automix.role", "Rôle") + " " + (AM_ROLE()[role] || role) + (val ? " · " + val.textContent : "")
           : T("automix.no_group", "aucun groupe") }) + " · " + T("tool.open", "ouvrir les réglages"));
-      b.title = b.getAttribute("aria-label");
+      propIf(b, "title", b.getAttribute("aria-label"));
     };
     paint(); SYNC.push(paint);
     b.addEventListener("click", () => { if (!PUBLIC) toolOpen(b, it, "automix"); });
@@ -4132,8 +4192,8 @@
       b.className = "ctl-push ctl-push--led ctl-push--small ctl-push--ok ac-chipbtn";   // l'habillage du catalogue : l'état se lit sur aria-pressed
       const sp = document.createElement("span"); sp.textContent = label; b.appendChild(sp);
       const paint = () => { const off = !!getAt(DOC, bp);
-        b.setAttribute("aria-pressed", off ? "false" : "true");
-        b.setAttribute("aria-label", label + " · " + (off ? T("state.off", "inactif") : T("state.on", "actif")) + " · " + T("tool.open", "ouvrir les réglages")); };
+        attrIf(b, "aria-pressed", off ? "false" : "true");
+        attrIf(b, "aria-label", label + " · " + (off ? T("state.off", "inactif") : T("state.on", "actif")) + " · " + T("tool.open", "ouvrir les réglages")); };
       paint(); SYNC.push(paint);
       bypassable(b, it, m, () => toolOpen(b, it, section, m));
       b.addEventListener("click", () => toolOpen(b, it, section, m));
@@ -4285,8 +4345,8 @@
         const pf = plugFmtOfUri((e.params || {}).uri);
         const sp = document.createElement("span"); sp.textContent = nm; b.appendChild(sp); b.title = nm + (pf ? " · " + pf : "");
         const bp = base + ".chain." + e.id + ".params.bypass";
-        const paint = () => { const off = !!getAt(DOC, bp); b.setAttribute("aria-pressed", off ? "false" : "true");
-          b.setAttribute("aria-label", nm + " · " + (off ? T("state.off", "inactif") : T("state.on", "actif")) + " · " + T("tool.open", "ouvrir les réglages")); };
+        const paint = () => { const off = !!getAt(DOC, bp); attrIf(b, "aria-pressed", off ? "false" : "true");
+          attrIf(b, "aria-label", nm + " · " + (off ? T("state.off", "inactif") : T("state.on", "actif")) + " · " + T("tool.open", "ouvrir les réglages")); };
         paint(); SYNC.push(paint);
         bypassable(b, it, e, () => toolOpen(b, it, "plug", e));
         b.addEventListener("click", () => toolOpen(b, it, "plug", e));
@@ -8102,10 +8162,10 @@
     const paint = () => {
       const on = !!getAt(DOC, base + ".on"), open = !!getAt(DOC, base + ".open"), en = getAt(DOC, "afv.enabled") !== false;
       const closed = en && on && !open;
-      ch.hidden = !on;
-      ch.textContent = T("afv.chip", "AFV") + (closed ? " · " + T("afv.state_closed", "fermée") : "");
+      propIf(ch, "hidden", !on);
+      textIf(ch, T("afv.chip", "AFV") + (closed ? " · " + T("afv.state_closed", "fermée") : ""));
       ch.classList.toggle("muted", closed);
-      ch.title = T("afv.title", "Audio suit la vidéo") + " · " + (closed ? T("afv.state_closed", "fermée") : T("afv.state_open", "ouverte"));
+      propIf(ch, "title", T("afv.title", "Audio suit la vidéo") + " · " + (closed ? T("afv.state_closed", "fermée") : T("afv.state_open", "ouverte")));
     };
     paint(); SYNC.push(paint);
   }
@@ -12801,7 +12861,7 @@
       tb.title = T("src.text_hint", "Annonce vocale (nom ou texte réglé dans la fiche)");
     }
     const paint = () => { const k = st(); row.querySelectorAll(".ac-srcsel-b").forEach((b) => {
-      const on = b.dataset.k === k; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); }); };
+      const on = b.dataset.k === k; b.classList.toggle("on", on); const ap = on ? "true" : "false"; if (b.getAttribute("aria-pressed") !== ap) b.setAttribute("aria-pressed", ap); }); };
     paint(); SYNC.push(paint);
   }
   function srcCell(c, o) {
