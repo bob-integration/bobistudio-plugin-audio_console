@@ -832,9 +832,18 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .ac-mtr-peak { position: absolute; top: 0; bottom: 0; width: 2px; left: 0; background: var(--text); }
 .ac-mtr-scale { position: relative; height: 1.1em; font-size: 0.7em; color: var(--text-muted); }
 .ac-mtr-sct { position: absolute; transform: translateX(-50%); white-space: nowrap; }
-.ac-mtr-spec { display: flex; align-items: flex-end; gap: 2px; height: 7rem; padding: 4px; background: var(--bg-input, var(--bg)); border-radius: 4px; }
-.ac-mtr-spec-c { flex: 1; height: 100%; display: flex; align-items: flex-end; }
-.ac-mtr-spec-f { width: 100%; height: 0; background: var(--accent); border-radius: 2px 2px 0 0; }
+.ac-mtr-spec { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 9rem; min-height: 44px; padding: 4px 4px 4px 1.9rem; background: var(--bg-input, var(--bg)); border-radius: 4px; touch-action: manipulation; cursor: pointer; }
+.ac-mtr-spec-grid { position: absolute; inset: 4px 4px 4px 0; pointer-events: none; }
+.ac-mtr-spec-gl { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed var(--border-soft, var(--border)); font-size: 0.65em; line-height: 1; color: var(--text-muted); padding-left: 2px; transform: translateY(-50%); }
+.ac-mtr-spec-c { position: relative; flex: 1; min-width: 0; height: 100%; display: flex; align-items: flex-end; border-radius: 2px; }
+.ac-mtr-spec-c.sel { background: var(--bg-hover, var(--border-soft, transparent)); }
+.ac-mtr-spec-f { position: relative; width: 100%; height: 0; background: var(--accent); border-radius: 2px 2px 0 0; }
+.ac-mtr-spec-f.warm { background: var(--status-warning-fg); }
+.ac-mtr-spec-f.hot { background: var(--status-error-fg); }
+.ac-mtr-spec-pk { position: absolute; left: 0; right: 0; height: 2px; bottom: 0; background: var(--text); }
+.ac-mtr-spec-ax { display: flex; gap: 2px; padding: 0 4px 0 1.9rem; font-size: 0.65em; color: var(--text-muted); }
+.ac-mtr-spec-axl { flex: 1; min-width: 0; text-align: center; white-space: nowrap; overflow: visible; }
+.ac-mtr-spec-ro { margin: 4px 0; font-variant-numeric: tabular-nums; color: var(--text); min-height: 1.4em; }
 
 /* Vue d'ensemble (2026-10-17) : miniatures touchables — historique de réduction de gain, départs aux en barres
    alignés bus par bus, sorties directes */
@@ -1296,10 +1305,14 @@ button.ac-hist { cursor: pointer; }
 .ac-seg-lab { display: none; }
 .ac-seg--labels .ac-seg-b { width: auto; min-width: 64px; height: auto; min-height: 44px; flex-direction: column; gap: 2px; padding: 4px 8px; }
 .ac-seg--labels .ac-seg-lab { display: block; font-size: 0.66em; font-weight: 600; line-height: 1.1; white-space: nowrap; }
+/* the top bar's tool buttons (construction, multi-selection) show their name too when the view names are shown */
+.ac-top--labels .ac-ib--lab { width: auto; min-width: 64px; height: auto; min-height: 44px; flex-direction: column; gap: 2px; padding: 4px 8px; }
+.ac-top--labels .ac-ib--lab .ac-seg-lab { display: block; font-size: 0.66em; font-weight: 600; line-height: 1.1; white-space: nowrap; }
 .ac-seg-fold { align-self: stretch; min-width: 22px; padding: 0 4px; border: 0; border-left: 1px solid var(--border); background: transparent;
   color: var(--text-muted); font: inherit; font-size: 1.1em; cursor: pointer; }
 .ac-seg-fold:hover, .ac-seg-fold:focus-visible { color: var(--accent); }
 @media (pointer: coarse) { .ac-seg-fold { min-width: 32px; } }
+@media (max-width: 700px) { .ac-top--labels .ac-ib--lab .ac-seg-lab { display: none; } .ac-top--labels .ac-ib--lab { min-width: 44px; padding: 0; } }
 @media (max-width: 700px) { .ac-seg--labels .ac-seg-lab { display: none; } .ac-seg--labels .ac-seg-b { min-width: 44px; padding: 0; } }   /* téléphone : icônes seules */
 /* SYNOPTIQUE LIBRE (18/10) : barre de disposition (mode, commune / personnelle, Afficher, magnétisme, lasso, zones),
    lignes d'information des éléments, zones titrées (couleur = jeton --ident-* via data-color), sélection multiple,

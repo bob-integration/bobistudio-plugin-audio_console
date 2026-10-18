@@ -507,8 +507,11 @@ class Control:
             meta = plugin_host.describe(h.uri, engine.PLUGIN_LV2_PATH, h.host_bin) if h.params else {}
             mp = meta.get("ports") or {}
             params = [dict(p, meta=mp[p["symbol"]]) if p["symbol"] in mp else p for p in h.params]
+            # atom_out : ports de messages vers SA propre interface (x42 EBU R128…) — sans port de sortie de contrôle,
+            # la fiche le dit au lieu de paraître morte (2026-10-18)
             return 200, {"id": eid, "uri": h.uri, "ready": h.ready(), "params": params, "values": h.values(),
-                         "groups": meta.get("groups") or {}, "main_input": meta.get("main_input") or []}
+                         "groups": meta.get("groups") or {}, "main_input": meta.get("main_input") or [],
+                         "atom_out": sum(1 for a in h.atom_ports() if a["output"])}
         if path == "/clips":                          # journal des saturations, 24 h (2026-10-17)
             q = dict(kv.split("=", 1) for kv in query.split("&") if "=" in kv)
             try:

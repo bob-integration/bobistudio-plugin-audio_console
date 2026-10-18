@@ -168,8 +168,24 @@ impl Mapped {
             i.set_param(k, v);
         }
     }
+    /// An INPUT is the same on both halves of a dual mono (set_param writes both). An OUTPUT (a meter, a gain
+    /// reduction, an analyser band) is what the BUSIER half publishes: the one farther from the port's rest value.
+    /// Reading the first instance only showed the left channel alone — measured 2026-10-18: x42 1/3-octave spectrum
+    /// (mono) on a stereo insert, a 1 kHz tone on the right channel read −100 dB in every band.
     pub fn get_param(&self, k: usize) -> f32 {
-        self.inst[0].get_param(k)
+        let v0 = self.inst[0].get_param(k);
+        if self.inst.len() < 2 {
+            return v0;
+        }
+        let p = match self.inst[0].params().get(k) {
+            Some(p) if p.is_output() => p,
+            _ => return v0,
+        };
+        let v1 = self.inst[1].get_param(k);
+        if !v1.is_finite() {
+            return v0;
+        }
+        if !v0.is_finite() || (v1 - p.def).abs() > (v0 - p.def).abs() { v1 } else { v0 }
     }
     /// The plugin's own latency, plus the adapter's when there is one.
     pub fn latency(&self) -> i32 {

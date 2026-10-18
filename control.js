@@ -711,6 +711,13 @@
     };
   })();
   // Bouton-icône de 44 px. `pressed` : bascule (aria-pressed), sinon simple bouton.
+  // a tool button of the top bar that also shows its NAME under the icon when the view names are shown (2026-10-18)
+  function labIconBtn(parent, icon, label, onClick, pressed, name) {
+    const b = iconBtn(parent, icon, label, onClick, pressed);
+    b.classList.add("ac-ib--lab");
+    const lab = document.createElement("span"); lab.className = "ac-seg-lab"; lab.textContent = name || label; b.appendChild(lab);
+    return b;
+  }
   function iconBtn(parent, icon, label, onClick, pressed) {
     const b = document.createElement("button");
     b.type = "button"; b.className = "ac-ib"; b.innerHTML = ICON[icon] || "";
@@ -759,7 +766,7 @@
       const lab = document.createElement("span"); lab.className = "ac-seg-lab"; lab.textContent = v.label; b.appendChild(lab); });
     const fold = document.createElement("button");
     fold.type = "button"; fold.className = "ac-seg-fold";
-    const foldPaint = () => { const on = segLabels(); seg.classList.toggle("ac-seg--labels", on);
+    const foldPaint = () => { const on = segLabels(); seg.classList.toggle("ac-seg--labels", on); top.classList.toggle("ac-top--labels", on);
       fold.textContent = on ? "‹" : "›";
       fold.title = on ? T("view.fold", "Réduire : icônes seules") : T("view.unfold", "Afficher les noms des vues");
       fold.setAttribute("aria-label", fold.title); fold.setAttribute("aria-expanded", on ? "true" : "false"); };
@@ -3446,7 +3453,7 @@
   const findIn = (nd, id) => (nd.strips || []).concat(nd.buses || []).find((x) => x.id === id);
   function consBar(bar) {
     if (!canBuild()) return;
-    iconBtn(bar, "build", T("cons.mode_t", "Construction"), () => { CONS.on = !CONS.on; if (!CONS.on) { CONS.pending = []; CONS.batch = false; } closePop(); render(); }, CONS.on);
+    labIconBtn(bar, "build", T("cons.mode_t", "Construction"), () => { CONS.on = !CONS.on; if (!CONS.on) { CONS.pending = []; CONS.batch = false; } closePop(); render(); }, CONS.on);
     if (!CONS.on) return;
     const bt = mk("toggle", div("", bar), { label: T("cons.batch", "Regrouper les changements"), size: "small", value: CONS.batch });
     bt.on("change", (v) => { CONS.batch = !!v; if (!CONS.batch && CONS.pending.length) consApply(); render(); });
@@ -3761,7 +3768,7 @@
     return MULTI.sel.map((id) => all.find((x) => x.o.id === id)).filter((x) => x && canOperate(x.o.id));
   }
   function multiBar(bar) {
-    iconBtn(bar, "multi", T("multi.mode_t", "Sélection multiple"), () => setMulti(!MULTI.on), MULTI.on);
+    labIconBtn(bar, "multi", T("multi.mode_t", "Sélection multiple"), () => setMulti(!MULTI.on), MULTI.on, T("multi.mode_short", "Multi-sélection"));
     if (!MULTI.on) return;
     const saved = MULTI.mine.map((x) => ({ x, which: "mine" })).concat(MULTI.shared.map((x) => ({ x, which: "shared" })));
     if (saved.length) div("ac-multi-k", bar, esc(T("multi.saved", "Sélections")));
@@ -4993,6 +5000,31 @@
   // bar meters (K-meter, true peak): published value -> dBFS as the plugin GUI reads it (gui/kmeter.c: floor -90 dB);
   // no calibration there (src/meters.cc applies rlgain to the needles only). ≤ −500 = the plugin's UI handshake: no reading.
   const puiBarDb = (v) => (typeof v !== "number" || v <= -500 ? null : (v > 0.000031623 ? 20 * Math.log10(v) : -90));
+  // x42 1/3-octave spectrum (meters.lv2 spectr30*): the plugin publishes each band in dB, sine-calibrated (a 1 kHz tone
+  // at −20 dBFS reads −20 in its band, pink noise at −20 dBFS RMS about −33 per band: a band is ~15 dB under the whole).
+  // Its own GUI (gui/dpm.c, log_meter) draws them on the IEC 60268-18 law, −70 dB at the floor, +6 dB at the top, after
+  // adding its display gain (port UIgain, which the DSP never reads). Same law here: drawn on the port range linearly
+  // (−100…+6), the bands of a real programme sat in the lower half and barely moved. Fraction 0…1.
+  function puiIecDeflect(db) {
+    if (typeof db !== "number" || !isFinite(db)) return 0;
+    let d;
+    if (db < -70) d = 0;
+    else if (db < -60) d = (db + 70) * 0.25;
+    else if (db < -50) d = (db + 60) * 0.5 + 2.5;
+    else if (db < -40) d = (db + 50) * 0.75 + 7.5;
+    else if (db < -30) d = (db + 40) * 1.5 + 15;
+    else if (db < -20) d = (db + 30) * 2 + 30;
+    else if (db < 6) d = (db + 20) * 2.5 + 50;
+    else d = 115;
+    return d / 115;
+  }
+  // band label from its SYMBOL (band25, band31, band1250 — the plugin's own names say « 2.5Hz » for 2.5 kHz)
+  function puiBandLabel(sym) {
+    const m = /^band(\d+)$/.exec(sym || "");
+    if (!m) return sym || "";
+    const f = Number(m[1]) === 31 ? 31.5 : Number(m[1]);
+    return f >= 1000 ? String(f / 1000) + "k" : String(f);
+  }
   // ═══ END PLUGIN UI PURE ═══
   // ═══ PLUGIN UI (DOM) ═══════════════════════════════════════════════════════════════════════════════════════
   // Generic interface of a third-party plugin (every plugin) and the dedicated views of a few (PUI_VIEWS). Values are
@@ -5082,7 +5114,11 @@
       sec.items.forEach((p) => puiControl(body, vbase + p.symbol, p));
     });
     if (model.meters.length) puiReadouts(puiSection(ctl, uri, "meters", T("pui.meters", "Mesures"), true, 0), model.meters, live);
-    if (!model.sections.length && !model.meters.length) div("ac-out-sub", ctl, esc(T("plug.no_params", "Ce plugin n'a pas de réglage.")));
+    // nothing to set nor to read: a plugin whose measures go to ITS OWN interface only (atom ports — x42 EBU R128,
+    // histograms, scopes) says so, otherwise its fiche looked dead
+    if (!model.sections.length && !model.meters.length)
+      div("ac-out-sub", ctl, esc(r.atom_out > 0 ? T("plug.gui_only", "Ce plugin n'a aucun réglage ni mesure lisible ici : il ne parle qu'à sa propre interface, visible seulement dans son interface native.")
+        : T("plug.no_params", "Ce plugin n'a pas de réglage.")));
   }
   // output ports as read-outs (their unit, their precision), refreshed by the live read
   function puiReadouts(host, meters, live) {
@@ -5276,15 +5312,81 @@
     }));
     if (by.ref && by.ref.kind !== "hidden") puiControl(div("ac-pui-grid", s), vbase + "ref", by.ref);   // « Reference Level 0dBu »
   }
-  function puiSpectrumView(s, model, live) {
+  // graduations of the spectrum view (dB, the levels its own GUI rules)
+  const PUI_SPEC_LINES = [0, -3, -9, -18, -30, -40, -50, -60];
+  const puiSpecDb = (v) => (v <= -99.5 ? "−∞" : v.toFixed(1).replace("-", "−")) + " dB";
+  // x42 1/3-octave spectrum: bars on the plugin GUI's law (puiIecDeflect) after its display gain, its peak-hold ports
+  // (max*, ≤ −500 = the plugin's reset handshake), dB graduations, band frequencies, the read value of one band (touched,
+  // or the loudest), the display gain and the peak reset its GUI offers
+  function puiSpectrumView(s, vbase, model, live) {
+    const by = puiBy(model);
     const bands = model.all.filter((p) => p.output && /^band\d+$/.test(p.symbol)).sort((a, b) => a.index - b.index);
-    const box = div("ac-mtr-spec", s), cols = bands.map((p) => { const c = div("ac-mtr-spec-c", box); c.title = p.name || p.symbol; return { p, f: div("ac-mtr-spec-f", c) }; });
-    live.push((out) => cols.forEach((c) => {
-      const v = out[c.p.symbol];
-      if (typeof v !== "number") return;
-      const lo = Math.min(c.p.min, c.p.max), hi = Math.max(c.p.min, c.p.max);
-      c.f.style.height = (Math.max(0, Math.min(1, (v - lo) / ((hi - lo) || 1))) * 100).toFixed(1) + "%";
-    }));
+    const gainOf = () => { const g = getAt(DOC, vbase + "UIgain"); return typeof g === "number" && isFinite(g) ? g : 0; };
+    const box = div("ac-mtr-spec", s), grid = div("ac-mtr-spec-grid", box);
+    const cols = bands.map((p) => {
+      const c = div("ac-mtr-spec-c", box), pk = by["max" + p.symbol.slice(4)] || null;
+      c.title = puiBandLabel(p.symbol) + " Hz";
+      return { p, pk, c, f: div("ac-mtr-spec-f", c), m: pk && pk.output ? div("ac-mtr-spec-pk", c) : null, v: null, pv: null };
+    });
+    const axis = div("ac-mtr-spec-ax", s);
+    cols.forEach((c, i) => div("ac-mtr-spec-axl", axis, i % 3 === 1 ? esc(puiBandLabel(c.p.symbol)) : ""));
+    const ro = div("ac-mtr-spec-ro", s, "—");
+    let sel = -1, gDrawn = null;
+    const drawGrid = (g) => {
+      grid.innerHTML = "";
+      PUI_SPEC_LINES.forEach((db) => {
+        const y = puiIecDeflect(db + g);
+        if (y <= 0.015 || y > 1) return;
+        const l = div("ac-mtr-spec-gl", grid, esc(String(db).replace("-", "−")));
+        l.style.bottom = (y * 100).toFixed(1) + "%";
+      });
+      gDrawn = g;
+    };
+    const readout = () => {
+      let i = sel;
+      if (i < 0) { let best = -Infinity; cols.forEach((c, k) => { if (c.v != null && c.v > best) { best = c.v; i = k; } }); }
+      const c = cols[i];
+      if (!c || c.v == null) { ro.textContent = "—"; return; }
+      ro.textContent = (sel < 0 ? T("pui.spec_loudest", "Bande la plus forte") + " · " : "") + puiBandLabel(c.p.symbol) + " Hz : "
+        + puiSpecDb(c.v) + (c.pv != null ? " · " + T("pui.spec_peak", "crête") + " " + puiSpecDb(c.pv) : "");
+    };
+    // a touch picks the band under the finger (the columns are narrow: picked by position, not by target), again = back
+    // to the loudest band
+    box.addEventListener("pointerdown", (e) => {
+      const r = box.getBoundingClientRect(), k = Math.floor(((e.clientX - r.left) / (r.width || 1)) * cols.length);
+      sel = k === sel || k < 0 || k >= cols.length ? -1 : k;
+      cols.forEach((c, j) => c.c.classList.toggle("sel", j === sel));
+      readout();
+    });
+    live.push((out) => {
+      const g = gainOf();
+      if (g !== gDrawn) drawGrid(g);
+      cols.forEach((c) => {
+        const v = out[c.p.symbol];
+        if (typeof v === "number" && v > -500) {
+          c.v = v;
+          c.f.style.height = (puiIecDeflect(v + g) * 100).toFixed(1) + "%";
+          c.f.classList.toggle("warm", v > -9 && v <= -3);
+          c.f.classList.toggle("hot", v > -3);
+        }
+        const pv = c.m ? out[c.pk.symbol] : undefined;
+        if (typeof pv !== "number") return;
+        if (pv <= -500) { c.pv = null; c.m.hidden = true; return; }   // peaks being reset
+        c.pv = pv; c.m.hidden = false;
+        c.m.style.bottom = (puiIecDeflect(pv + g) * 100).toFixed(1) + "%";
+      });
+      readout();
+    });
+    const row = div("ac-pui-grid", s);
+    if (by.UIgain) puiControl(row, vbase + "UIgain", Object.assign({}, by.UIgain, { kind: "knob", name: T("pui.spec_gain", "Gain d'affichage"), unit: { sym: "dB", k: "db" }, pts: [] }));
+    if (by.UIreset && !PUBLIC && !CURDIS) {
+      // the plugin resets its peaks when this port changes to a value under 3 in magnitude: 1 and −1 in turn
+      const b = document.createElement("button"); b.type = "button"; b.className = "ac-fiche-btn";
+      b.textContent = T("pui.spec_reset", "Remettre les crêtes à zéro");
+      b.addEventListener("click", () => { const cur = getAt(DOC, vbase + "UIreset"); sendSet(vbase + "UIreset", cur === 1 ? -1 : 1); });
+      div("ac-frow", s).appendChild(b);
+    }
+    div("ac-out-sub", s, esc(T("pui.spec_hint", "Niveau de chaque tiers d'octave, étalonné sur un sinus : un bruit rose à −20 dBFS donne environ −33 dB par bande. La version stéréo mesure (G + D) / 2.")));
   }
   // dedicated view of a plugin (PUI_VIEWS), always with a way to the generic interface
   function pluginView(ctl, vbase, r, model, view, live) {
@@ -5292,7 +5394,7 @@
     if (view.kind === "eq") puiEqView(ctl, vbase, model, view);
     else if (view.kind === "dyn") puiDynView(ctl, vbase, model, view, live);
     else if (view.kind === "meter") puiMeterView(ctl, vbase, model, view, live);
-    else if (view.kind === "spectrum") puiSpectrumView(ctl, model, live);
+    else if (view.kind === "spectrum") puiSpectrumView(ctl, vbase, model, live);
   }
   // ═══ NATIVE INTERFACE (plugin_gui, 2026-10-18) ═════════════════════════════════════════════════════════════
   // The plugin's OWN interface, shown by a plugin_gui container (a separate plugin: the display stack never enters

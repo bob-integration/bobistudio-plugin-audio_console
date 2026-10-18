@@ -1878,5 +1878,12 @@
   "plugin.audio_console.cl.on": "ON",
   "plugin.audio_console.cl.add_send": "Send to {b}",
   "plugin.audio_console.cl.member": "member",
-  "plugin.audio_console.cl.not_member": "not a member"
+  "plugin.audio_console.cl.not_member": "not a member",
+  "plugin.audio_console.plug.gui_only": "This plugin has no setting and no measure readable here: it only talks to its own interface, visible in its native interface only.",
+  "plugin.audio_console.pui.spec_loudest": "Loudest band",
+  "plugin.audio_console.pui.spec_peak": "peak",
+  "plugin.audio_console.pui.spec_gain": "Display gain",
+  "plugin.audio_console.pui.spec_reset": "Reset the peaks",
+  "plugin.audio_console.pui.spec_hint": "Level of each third-octave band, sine-calibrated: pink noise at −20 dBFS reads about −33 dB per band. The stereo version measures (L + R) / 2.",
+  "plugin.audio_console.multi.mode_short": "Multi-select"
 }

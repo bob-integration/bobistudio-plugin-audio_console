@@ -1878,5 +1878,12 @@
   "plugin.audio_console.cl.on": "ON",
   "plugin.audio_console.cl.add_send": "Départ vers {b}",
   "plugin.audio_console.cl.member": "membre",
-  "plugin.audio_console.cl.not_member": "non membre"
+  "plugin.audio_console.cl.not_member": "non membre",
+  "plugin.audio_console.plug.gui_only": "Ce plugin n'a aucun réglage ni mesure lisible ici : il ne parle qu'à sa propre interface, visible seulement dans son interface native.",
+  "plugin.audio_console.pui.spec_loudest": "Bande la plus forte",
+  "plugin.audio_console.pui.spec_peak": "crête",
+  "plugin.audio_console.pui.spec_gain": "Gain d'affichage",
+  "plugin.audio_console.pui.spec_reset": "Remettre les crêtes à zéro",
+  "plugin.audio_console.pui.spec_hint": "Niveau de chaque tiers d'octave, étalonné sur un sinus : un bruit rose à −20 dBFS donne environ −33 dB par bande. La version stéréo mesure (G + D) / 2.",
+  "plugin.audio_console.multi.mode_short": "Multi-sélection"
 }

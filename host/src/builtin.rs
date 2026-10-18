@@ -99,7 +99,8 @@ pub fn make(uri: &str) -> Option<Builtin> {
     let (params, ai, ao) = match kind.as_str() {
         "gain" => (vec![p("gain", "Gain", 0.0, 2.0, 0.5, 0), p("invert", "Invert", 0.0, 1.0, 0.0, PF_TOGGLED),
                         p("level", "Level", 0.0, 10.0, 0.0, PF_OUTPUT)], 2, 2),
-        "gain-mono" => (vec![p("gain", "Gain", 0.0, 2.0, 0.5, 0)], 1, 1),
+        // « level » (block peak, an OUTPUT): what a dual mono on a stereo insert publishes is tested with it
+        "gain-mono" => (vec![p("gain", "Gain", 0.0, 2.0, 0.5, 0), p("level", "Level", 0.0, 10.0, 0.0, PF_OUTPUT)], 1, 1),
         "lowpass" => (vec![p("coef", "Coefficient", 0.0, 1.0, 0.1, 0)], 2, 2),
         "delay" => (vec![p("samples", "Samples", 0.0, 4800.0, 64.0, PF_INTEGER),
                          p("declared_offset", "Declared offset", -100.0, 100.0, 0.0, PF_INTEGER)], 2, 2),
