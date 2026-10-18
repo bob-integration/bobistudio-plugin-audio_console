@@ -587,7 +587,10 @@
     }).catch(() => { CLIP.server = false; }).finally(() => { CLIP.loading = false; });
   }
   function clipRecompute() {
-    const now = Date.now() - (CLIP.skew || 0), lim = clipMode() === "ack" ? clipAckAt() - (CLIP.skew || 0) : now - clipSecs() * 1000;
+    // an acknowledgement holds in BOTH modes (0.4.145): in « a few seconds » mode an acknowledged clip used to come back at
+    // the next /state for the rest of its seconds — the operator had to press again. Only a clip ending AFTER it is shown.
+    const now = Date.now() - (CLIP.skew || 0), ack = clipAckAt() - (CLIP.skew || 0);
+    const lim = clipMode() === "ack" ? ack : Math.max(ack, now - clipSecs() * 1000);
     const items = {};
     CLIP.ev.forEach((e) => { if (e.end > lim) { const it = items[e.id]; if (!it || e.end > it.last) items[e.id] = { id: e.id, label: e.label, first: e.start, last: e.end, max: e.max }; } });
     CLIP.items = items;
@@ -598,6 +601,7 @@
   function clipTrack(M) {
     if (CLIP.server) { clipRecompute(); return; }          // le journal de la console fait foi
     const now = Date.now();
+    if (now - clipAckAt() < 250) { clipPaint(); return; }  // a meter window that began before the acknowledgement is not a new clip
     [["strips", DOC.strips], ["buses", DOC.buses]].forEach(([k, list]) => {
       Object.entries(M[k] || {}).forEach(([id, g]) => {
         const pk = g.peak_db_ch || [g.peak_db];
@@ -631,23 +635,32 @@
   // date et heure précises (à la milliseconde) d'un instant du journal, dans l'heure locale du poste
   const clipWhen = (ms) => { const d = new Date(ms + (CLIP.skew || 0)), p2 = (n) => String(n).padStart(2, "0");
     return p2(d.getDate()) + "/" + p2(d.getMonth() + 1) + " " + p2(d.getHours()) + ":" + p2(d.getMinutes()) + ":" + p2(d.getSeconds()) + "." + String(d.getMilliseconds()).padStart(3, "0"); };
+  // The pop-over is BUILT ONCE and only its list is refreshed (0.4.145). It used to be rebuilt from scratch at every /state
+  // (10 per second): the « Acquitter » button pressed was destroyed before the release, the click never came — the
+  // operator had to press several times. The button now lives as long as the pop-over; the 24 h log is redrawn only
+  // when the console announces a new one (clip_rev).
   function clipPopFill() {
-    const P = CLIP.pop; P.innerHTML = "";
-    div("ac-pop-t", P, esc(T("clip.title", "Saturation atteinte")));
+    const P = CLIP.pop;
+    if (!P.amList) {
+      div("ac-pop-t", P, esc(T("clip.title", "Saturation atteinte")));
+      P.amList = div("ac-clip-list", P); P.amLog = div("ac-clip-logbox", P); P.amRev = undefined;
+      const a = document.createElement("button");
+      a.type = "button"; a.className = "ac-fiche-btn ac-fiche-btn--wide ac-clip-ack"; a.textContent = T("clip.ack", "Acquitter");
+      a.addEventListener("click", clipAck);
+      P.appendChild(a);
+      div("ac-clip-mode", P, esc(clipMode() === "ack" ? T("clip.mode_ack", "Retenu jusqu'à acquittement (Réglages › Affichage)")
+        : fmt(T("clip.mode_secs", "Retenu {s} s (Réglages › Affichage)"), { s: clipSecs() })));
+    }
+    const L = P.amList; L.innerHTML = "";
     const now = Date.now() - (CLIP.skew || 0), list = Object.values(CLIP.items).sort((a, b) => b.last - a.last);
-    if (!list.length) div("ac-empty", P, esc(T("clip.none", "Plus aucune saturation retenue.")));
+    if (!list.length) div("ac-empty", L, esc(T("clip.none", "Plus aucune saturation retenue.")));
     list.forEach((it) => {
-      const r = div("ac-clip-row", P);
+      const r = div("ac-clip-row", L);
       div("ac-clip-n", r, esc(it.label));
       div("ac-clip-t", r, esc(fmt(T("clip.ago", "il y a {s} s · max {m} dBFS"), { s: Math.round((now - it.last) / 1000), m: (it.max || 0).toFixed(1) })));
     });
-    if (CLIP.server && CLIP.ev.length) clipLogInto(P);   // le journal des 24 h, le plus récent d'abord
-    const a = document.createElement("button");
-    a.type = "button"; a.className = "ac-fiche-btn ac-fiche-btn--wide"; a.textContent = T("clip.ack", "Acquitter");
-    a.addEventListener("click", clipAck);
-    P.appendChild(a);
-    div("ac-clip-mode", P, esc(clipMode() === "ack" ? T("clip.mode_ack", "Retenu jusqu'à acquittement (Réglages › Affichage)")
-      : fmt(T("clip.mode_secs", "Retenu {s} s (Réglages › Affichage)"), { s: clipSecs() })));
+    const rev = CLIP.server ? String(CLIP.rev) + ":" + CLIP.ev.length : "";
+    if (P.amRev !== rev) { P.amRev = rev; P.amLog.innerHTML = ""; if (CLIP.server && CLIP.ev.length) clipLogInto(P.amLog); }   // le journal des 24 h, le plus récent d'abord
   }
   function clipLogInto(host) {
     div("ac-fsec-k", host, esc(fmt(T("clip.log", "Journal · 24 h · {n} événement(s)"), { n: CLIP.ev.length })));
@@ -933,7 +946,7 @@
   //   * the « Blocs » bar hides a block on every strip; kept per browser (localStorage, like the other display
   //     preferences of the operator: labels of the views, legend, width of the fiche).
   // No N-1, no ducker, no Trim A / B here (operator's decision): those stay in the fiche.
-  const CL_BLOCKS = [["src", "Source"], ["gen", "Générateur"], ["trim", "Trim"], ["hpf", "Filtre"], ["eq", "EQ"], ["dyn", "Dynamique"],
+  const CL_BLOCKS = [["src", "Source"], ["gen", "Générateur"], ["trim", "Trim"], ["hpf", "Filtre"], ["eq", "EQ"], ["dyn", "Dynamique"], ["am", "Automix"],
     ["dly", "Delay"], ["ins", "Inserts et plugins"], ["aux", "Aux"], ["pan", "Pan"], ["asg", "Affect."], ["mute", "Mute · PFL · Ordre"], ["fad", "Niveau"]];
   const CL_HIDE_KEY = "ac.classic_hide";
   const CLV = { inst: {}, band: {} };                 // chosen instance per node and tool, chosen EQ band per module
@@ -1049,6 +1062,7 @@
     limiter_tp: [["ceiling_db", "ceil", "Plaf."], ["release_ms", "rel", "Rel."]],
     filter: [["freq", "freq", "Fréq"]], delay: [["ms", "ms", "ms"]] };
   const CLB = {
+    am(c, it) { amCell(c, it); },                     // AUTOMIX (0.4.145): the same module as the row of the Console view
     src(c, it, base) {
       const o = it.o;
       if (it.t === "strip") { srcSelCell(c, o, base); return; }
@@ -1228,12 +1242,12 @@
       compactCell(div("ac-cl-fm", row), { k: "fader" }, it, 0, [], lbus);
       const side = div("ac-cl-side", row);
       if (vcaList().length && vcaCanMember(it)) {
-        div("ac-cl-side-t", side, "VCA");
+        div("ac-cl-side-t k-vca-t", side, "VCA");
         vcaList().forEach((v) => clSideBtn(side, v.short || v.label || v.id, v.label || v.id, "vca",
           () => vcaIdsOf(vcaLive(it)).indexOf(v.id) >= 0, (on) => vcaToggle(it, v.id, !on)));
       }
       if (it.t === "strip" && amList().length) {
-        div("ac-cl-side-t", side, esc(T("automix.short", "AUTO")));
+        div("ac-cl-side-t k-am-t", side, esc(T("automix.short", "AUTO")));
         amList().forEach((g) => clSideBtn(side, g.short || g.label || g.id, g.label || g.id, "am",
           () => { const s = (DOC.strips || []).find((x) => x.id === it.o.id) || it.o; return s.automix === g.id; },
           (on) => editItem("strips", it.o.id, (x) => { const nv = on ? null : g.id; if ((x.automix || null) === nv) return false; x.automix = nv; if (!nv) delete x.automix_weight; delete x.automix_mode; })));
@@ -1302,6 +1316,7 @@
       return b;
     };
     CL_BLOCKS.forEach(([k]) => {
+      if (k === "am" && !amList().length) return;      // no automix group: nothing to show or hide
       const on = hidden.indexOf(k) < 0;
       const b = btn("ac-cl-blkbtn", clLabel(k), on, () => { const h = clHidden(), i = h.indexOf(k); if (i >= 0) h.splice(i, 1); else h.push(k); clSetHidden(h); });
       b.dataset.k = k;
@@ -1323,7 +1338,7 @@
     clBlockBar(ELV, hidden);
     const auxes = (DOC.buses || []).filter((b) => b.kind === "aux");
     const hasMatrix = (DOC.buses || []).some((b) => b.kind === "matrix");
-    const blocks = CL_BLOCKS.map((b) => b[0]).filter((k) => hidden.indexOf(k) < 0 && (k !== "aux" || auxes.length || hasMatrix));
+    const blocks = CL_BLOCKS.map((b) => b[0]).filter((k) => hidden.indexOf(k) < 0 && (k !== "aux" || auxes.length || hasMatrix) && (k !== "am" || amList().length));
     let list;
     if (AV) list = AV.list;
     else if (SPILL.id) { const sp = new Set(vcaMembers(SPILL.id).map((x) => x.o.id));
@@ -1517,6 +1532,7 @@
       else if (r.k === "talk") { if (hasTalk) rows.push(r); }
       else if (r.k === "src") { if (srcHasPorts()) rows.push(r); }   // only when a port has a status-publishing producer
       else if (r.k === "vca") { if (vcaList().length) rows.push(r); }   // only when the console has VCAs
+      else if (r.k === "automix") { if (amList().length) rows.push(r); }   // only when the console has automix groups
       else rows.push(r);
     });
     if (CONS.on && canBuild()) {            // construction: rows to add an aux row, a direct out, a mix-minus
@@ -1559,12 +1575,12 @@
     const lg = showLegend ? div("ac-st ac-st--legend", grid) : document.createElement("div");
     const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau"), pfl: (((lbus && lbus.mode) || "auto") === "auto" ? "PFL · AFL" : ((lbus && lbus.mode) || "pfl").toUpperCase()),
       talk: T("legend.talk", "Ordre"), gen: T("legend.gen", "Générateur"), input: T("legend.input", "Entrée"), eq: T("legend.eq", "EQ"), dyn: T("legend.dyn", "Dynamique"),
-      assign: T("legend.assign", "Affect."), src: T("legend.player", "Lecteur"), srcsel: T("legend.srcsel", "Source"), ins: T("legend.ins_plug", "Inserts et plugins"), auxbars: T("legend.auxbars", "Aux"), dout: T("legend.dout", "Direct out"), lvlhist: T("legend.hist", "Historique"), vca: "VCA" };
+      assign: T("legend.assign", "Affect."), src: T("legend.player", "Lecteur"), srcsel: T("legend.srcsel", "Source"), ins: T("legend.ins_plug", "Inserts et plugins"), auxbars: T("legend.auxbars", "Aux"), dout: T("legend.dout", "Direct out"), lvlhist: T("legend.hist", "Historique"), vca: "VCA", automix: T("legend.automix", "Automix") };
     const CLG = { c_do: "Direct Out", c_nm: T("asg.nm", "N-1") };
     rows.forEach((r) => {
       if (r.k === "c_aux") { const c = div("ac-cell ac-lg", lg); plusBtn(c, T("cons.aux", "Aux"), "k-aux", () => (CONS.batch ? build("Aux", (nd) => { addBusTo(nd, "aux", 2); }) : addBus("aux", 2))); return; }
       const t = r.k === "send" ? busLabel(r.o) : (CLG[r.k] || LG[r.k] || "");
-      const c = div("ac-cell ac-lg" + (r.k === "send" ? " ac-lg--aux" : ""), lg, esc(t)); if (t) c.title = t;
+      const c = div("ac-cell ac-lg" + (r.k === "send" ? " ac-lg--aux" : r.k === "automix" ? " ac-lg--am" : ""), lg, esc(t)); if (t) c.title = t;
     });
     if (SPILL.id && !vcaList().some((v) => v.id === SPILL.id)) SPILL.id = null;
     const AV = SPILL.id ? null : arrView();  // arrangement mode: the current page + the master (ARRANGEMENTS)
@@ -1606,7 +1622,7 @@
     return same.length > 1 ? name + " " + (same.findIndex((b) => b.id === o.id) + 1) : name;
   }
   const CELL_CLS = { hpf: "ac-cell--chip", src: "ac-cell--src", c_do: "ac-cell--cons", c_nm: "ac-cell--cons", name: "ac-cell--label", eq: "ac-cell--chip", dyn: "ac-cell--chip", fader: "ac-cell--fader", num: "ac-cell--num",
-    ins: "ac-cell--chip ac-cell--ins", auxbars: "ac-cell--chip", dout: "ac-cell--cons", lvlhist: "ac-cell--chip", vca: "ac-cell--chip" };
+    ins: "ac-cell--chip ac-cell--ins", auxbars: "ac-cell--chip", dout: "ac-cell--cons", lvlhist: "ac-cell--chip", vca: "ac-cell--chip", automix: "ac-cell--chip" };
   // Selecting = touching the strip's NUMBER (at the bottom, under the thumb) or its name.
   function selectStrip(id) { CUR = id; DOCK_OPEN = true; SEL = null; render(); }
   function compactCell(c, r, it, n, list, lbus) {
@@ -1648,6 +1664,7 @@
         return;
       case "assign": assignCell(c, it); return;
       case "vca": vcaCell(c, it); return;
+      case "automix": amCell(c, it); return;
       case "send": { const x = (o.sends || []).find((q) => q.bus === r.o);
         if (x) bindSend(div("", c), base, x, "");
         else if (CONS.on && it.t === "strip") { const bb = (DOC.buses || []).find((q) => q.id === r.o); if (bb) plusBtn(c, "", "k-aux", () => consAddSend(it, bb)); }
@@ -1788,7 +1805,8 @@
       { k: "name" }, { k: "srcsel" }, { k: "trim" }, { k: "hpf", items: [{ el: "hpf.curve" }] }, { k: "eq", items: [{ el: "curve" }] },
       { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.hist" }, { el: "gate.on" }, { el: "gate.gr" }, { el: "lim.on" }, { el: "lim.gr" },
         { el: "limtp.on" }, { el: "limtp.gr" }] },
-      { k: "ins" }, { k: "auxbars" }, { k: "talk" }, { k: "dout" }, { k: "pan" }, { k: "assign" }, { k: "vca" }, { k: "mute" }, { k: "pfl" }, { k: "src" }, { k: "lvlhist" }, { k: "fader" }, { k: "num" }] },
+      // AUTOMIX (0.4.145) juste après la dynamique : n'apparaît que sur une console qui a des groupes d'automix
+      { k: "automix" }, { k: "ins" }, { k: "auxbars" }, { k: "talk" }, { k: "dout" }, { k: "pan" }, { k: "assign" }, { k: "vca" }, { k: "mute" }, { k: "pfl" }, { k: "src" }, { k: "lvlhist" }, { k: "fader" }, { k: "num" }] },
     { id: "phone", builtin: true, width: "narrow", auto_min: null, auto_max: 600, rows: [
       { k: "name" }, { k: "mute" }, { k: "pfl" }, { k: "fader" }, { k: "num" }] },
   ];
@@ -1812,10 +1830,11 @@
     src: {},                                 // LECTEUR : fichier chargé ou en cours de la source (titre, durée / décompte, intro / fin)
     srcsel: {},                              // SOURCE : A / B / GÉN / TEXTE, un seul actif (2026-10-18), en plus de la rangée A / B
     vca: {},                                 // les VCA de l'élément (pastilles), un toucher ouvre les cases (18/10)
+    automix: {},                             // AUTOMIX (0.4.145) : groupe + rôle (un toucher règle), poids, gain attribué
   };
   const ROW_LABEL = (k) => T("lay.row." + k, ({ name: "Nom", input: "Entrée A / B", trim: "Trim", hpf: "Filtre", eq: "Égaliseur", assign: "Affectations",
     dyn: "Dynamique", auxes: "Départs aux", send: "Départ", pan: "Pan", mute: "Mute", pfl: "PFL", talk: "Ordre",
-    gen: "Générateur", fader: "Niveau", num: "Numéro", ins: "Inserts · plugins", auxbars: "Départs aux (barres)", dout: "Sorties directes", lvlhist: "Historique du niveau", src: "Lecteur (fichier chargé ou en cours)", srcsel: "Source (A / B / GÉN / TEXTE)", vca: "VCA" })[k] || k);
+    gen: "Générateur", fader: "Niveau", num: "Numéro", ins: "Inserts · plugins", auxbars: "Départs aux (barres)", dout: "Sorties directes", lvlhist: "Historique du niveau", src: "Lecteur (fichier chargé ou en cours)", srcsel: "Source (A / B / GÉN / TEXTE)", vca: "VCA", automix: "Automix (groupe, poids, rôle)" })[k] || k);
   const MODKEY = { comp: "comp", gate: "gate", lim: "limiter", limtp: "limiter_tp", hpf: "filter" };
   const elLabel = (el) => {
     const [a, b] = el.split(".");
@@ -2360,6 +2379,53 @@
     };
     paint(); GRAPHS.push(paint);
     return bar;
+  }
+  // the attributed gain as a HORIZONTAL bar + its value (row / block « Automix », automix tool): same reading as the bar
+  // next to the VU meter (amGainOf), fed by /state through GRAPHS and by the document sync (role changed elsewhere)
+  function amGainLine(host, o) {
+    const bar = div("ac-amh", host), f = div("ac-amh-f", bar), val = div("ac-am-btn-v", host);
+    bar.setAttribute("aria-hidden", "true");
+    const paint = (st) => {
+      const S = st || STATE, v = amGainOf(o, ((S && S.meters && S.meters.strips) || {})[o.id]);
+      f.style.width = (v.frac * 100).toFixed(1) + "%";
+      bar.classList.toggle("off", v.off);
+      val.textContent = v.off ? T("automix.off", "arrêté") : v.role === "override" ? "0.0 dB" : v.role === "mute" ? "\u2212\u221e"
+        : v.db === null ? "—" : v.db.toFixed(1) + " dB";
+    };
+    paint(); GRAPHS.push(paint); SYNC.push(() => paint());
+    return val;
+  }
+  // MODULE « AUTOMIX » (0.4.145, asked by the operator: « voir sur la tranche directement quel automix est choisi, et le
+  // régler, notamment la pondération »): row `automix` of the Console view, block `am` of the Classic view. One button
+  // carries the group and the role (a touch opens the automix tool: group — console.build, as the fiche —, weight, role),
+  // the attributed gain as a bar under them; the WEIGHT as a knob (live /set, zones, journalled and in param_tree like
+  // every setting). Strips only, and only when the console has automix groups. All in --k-amg.
+  const AM_ROLE = () => ({ auto: T("automix.role_auto", "Auto"), override: T("automix.role_override", "Plein"), mute: T("automix.role_mute", "Coupé") });
+  function amCell(c, it) {
+    if (it.t !== "strip" || !amList().length) return null;
+    const o = it.o, live = () => (DOC.strips || []).find((x) => x.id === o.id) || o;
+    const box = div("ac-amcell", c), member = !!live().automix;
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-am-btn" + (member ? "" : " ac-am-btn--none"); b.dataset.id = o.id;
+    b.disabled = PUBLIC;
+    const t = div("ac-am-btn-t", b), g = div("ac-am-btn-g", t), r = div("ac-am-btn-r", t);
+    const val = member ? amGainLine(b, o) : null;
+    const paint = () => {
+      const s = live(), role = s.automix_mode || "auto";
+      g.textContent = s.automix ? amName(s.automix) : T("automix.short", "AUTO") + " —";
+      r.hidden = !s.automix || role === "auto";
+      r.textContent = AM_ROLE()[role] || role;
+      r.className = "ac-am-btn-r" + (role === "mute" ? " ac-am-btn-r--mute" : "");
+      b.setAttribute("aria-label", fmt(T("automix.cell", "Mixage automatique de {n} : {g}"), { n: o.label || o.id,
+        g: s.automix ? amName(s.automix) + " · " + T("automix.role", "Rôle") + " " + (AM_ROLE()[role] || role) + (val ? " · " + val.textContent : "")
+          : T("automix.no_group", "aucun groupe") }) + " · " + T("tool.open", "ouvrir les réglages"));
+      b.title = b.getAttribute("aria-label");
+    };
+    paint(); SYNC.push(paint);
+    b.addEventListener("click", () => { if (!PUBLIC) toolOpen(b, it, "automix"); });
+    box.appendChild(b);
+    if (member) bindParam("knob", div("", box), knobOpts(SP_AMW, { label: T("automix.weight", "Poids") }), "strips." + o.id + ".automix_weight", SP_AMW);
+    return box;
   }
   function addAutomix(nd) {
     const taken = idsOf(nd);
@@ -4097,6 +4163,7 @@
     if (sec === "sends") return T("fiche.aux", "Aux");
     if (sec === "outs") return T("fiche.outs", "Sorties");
     if (sec === "hist") return T("hist.title", "Historique du niveau");
+    if (sec === "automix") return T("automix.title", "Mixage automatique");
     return m ? MOD_LABEL(m.type) : "";
   }
   function toolBuild() {
@@ -4131,6 +4198,7 @@
       else if (c.sec === "plug" && m) fichePlugin(body, it, base, m);
       else if (c.sec === "outs") ficheOutputs(body, it, base);
       else if (c.sec === "hist") histPanel(body, o.id);
+      else if (c.sec === "automix") { ficheAutomix(body, it); if (o.automix) amGainLine(div("ac-frow ac-frow--wrap ac-amcell", body), o); }
       else if (c.sec === "sends") {
         const r = div("ac-frow ac-frow--wrap", body);
         (o.sends || []).filter((q) => !isAssign(q) && !q.mirror).forEach((q) => bindSend(div("", r), base, q, busLabel(q.bus)));
@@ -4572,7 +4640,8 @@
       if (x.k === "flt") ficheFilter(sec, it, base, x.m); else ficheEq(sec, it, base, x.m); });
     dyns.forEach((m) => { const same = dyns.filter((x) => x.type === m.type);
       ficheDyn(section("dyn", MOD_LABEL(m.type) + (same.length > 1 ? " " + (same.indexOf(m) + 1) : "")), it, base, m); });
-    if (hasAm) ficheAutomix(section("dyn", T("automix.title", "Mixage automatique")), it);
+    if (hasAm) { const ams = section("dyn", T("automix.title", "Mixage automatique")); ams.classList.add("ac-fsec--am"); anchors.automix = ams;
+      ficheAutomix(ams, it); if (o.automix) amGainLine(div("ac-frow ac-frow--wrap ac-amcell", ams), o); }
     plugs.forEach((m) => fichePlugin(section("plug", pluginName((m.params || {}).uri)), it, base, m));
     if (it.t === "strip" && canBuild() && (DOC.strips || []).length > 1) {
       const ds = section("dyn", T("ducker.title", "Ducker"));

@@ -2131,5 +2131,10 @@
   "plugin.audio_console.byp.mark": "BYP",
   "plugin.audio_console.byp.menu_restore": "Rétablir",
   "plugin.audio_console.byp.menu_bypass": "Bypass",
-  "plugin.audio_console.byp.menu_open": "Ouvrir les réglages"
+  "plugin.audio_console.byp.menu_open": "Ouvrir les réglages",
+  "plugin.audio_console.automix.cell": "Mixage automatique de {n} : {g}",
+  "plugin.audio_console.automix.no_group": "aucun groupe",
+  "plugin.audio_console.legend.automix": "Automix",
+  "plugin.audio_console.lay.row.automix": "Automix (groupe, poids, rôle)",
+  "plugin.audio_console.cl.blk.am": "Automix"
 }

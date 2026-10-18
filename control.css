@@ -737,13 +737,14 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .ac-vca-pfl.on { color: #19191c; background: var(--warn, #e8a33d); border-color: var(--warn, #e8a33d); }
 .ac-vca-pfl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Mixage automatique (2026-10-16) : vert d'eau ; témoin = atténuation courante, d'autant plus marqué qu'elle est forte */
-.ac-root { --k-am: #8fd6a8; }
+/* 0.4.145 : l'automix a UNE couleur dans toute l'interface, le rose de sa barre de gain (--k-amg, définie plus bas) —
+   puce, cartes des groupes, colonne AUTO de la vue classique, rangée Automix, fiche (l'exploitant : « pour s'y retrouver ») */
 .ac-am-chip { margin-top: 2px; font-size: 0.62em; font-weight: 700; padding: 0 4px; border-radius: 3px; white-space: nowrap;
-  color: var(--k-am); border: 1px solid color-mix(in srgb, var(--k-am) 60%, transparent);
-  background: color-mix(in srgb, var(--k-am) calc(var(--am-depth, 0) * 45%), transparent); font-variant-numeric: tabular-nums; }
+  color: var(--k-amg); border: 1px solid color-mix(in srgb, var(--k-amg) 60%, transparent);
+  background: color-mix(in srgb, var(--k-amg) calc(var(--am-depth, 0) * 45%), transparent); font-variant-numeric: tabular-nums; }
 .ac-am-chip.off { opacity: 0.45; }
-.k-am-t { color: var(--k-am); }
-.ac-card--am { border-color: color-mix(in srgb, var(--k-am) 45%, transparent); }
+.k-am-t { color: var(--k-amg); }
+.ac-card--am { border-color: color-mix(in srgb, var(--k-amg) 45%, transparent); }
 .ac-am-knobs { display: flex; flex-wrap: wrap; gap: 6px; }
 .ac-am-amb { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
 /* Barre de GAIN AUTOMIX (0.4.141) à côté du vumètre : sa propre couleur (--k-amg, ni vert / jaune / rouge du vumètre
@@ -759,6 +760,35 @@ html.ac-light .ac-root, html.ac-light .ac-pop { --k-amg: var(--ident-pink); }
 .ac-amg.mu { outline: 1px dashed var(--k-amg); outline-offset: -1px; }
 .ac-syn-vu-t--am { width: 3px; }
 .ac-syn-vu-b.ac-syn-amg { background: var(--k-amg); }
+/* Rangée / bloc « Automix » (0.4.145) : sur la tranche, le groupe choisi et le rôle (un toucher ouvre le réglage), le
+   poids en rotatif et le gain attribué en barre horizontale, tout en --k-amg. Cible de 44 px au doigt. */
+.ac-amcell { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 100%; min-width: 0; }
+.ac-am-btn { all: unset; box-sizing: border-box; cursor: pointer; width: 100%; min-height: 28px; padding: 2px 4px; display: flex; flex-direction: column;
+  align-items: stretch; gap: 2px; border-radius: var(--radius-small); border: 1px solid color-mix(in srgb, var(--k-amg) 55%, transparent);
+  background: color-mix(in srgb, var(--k-amg) 10%, var(--bg-input)); }
+.ac-am-btn--none { border-style: dashed; border-color: var(--border); background: transparent; }
+.ac-am-btn:disabled { cursor: default; }
+.ac-am-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ac-am-btn-t { display: flex; gap: 4px; justify-content: center; align-items: baseline; min-width: 0; font-size: 0.66em; font-weight: 700; }
+.ac-am-btn-g { color: var(--k-amg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ac-am-btn--none .ac-am-btn-g { color: var(--text-muted); }
+.ac-am-btn-r { flex: none; padding: 0 3px; border-radius: 3px; color: var(--bg); background: var(--k-amg); }
+.ac-am-btn-r--mute { color: var(--k-amg); background: transparent; outline: 1px dashed var(--k-amg); outline-offset: -1px; }
+.ac-amh { position: relative; height: 4px; border-radius: 2px; background: var(--ctl-off, var(--border-soft)); overflow: hidden; contain: layout paint; }
+.ac-amh-f { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: var(--k-amg); transition: width 60ms linear; }
+.ac-amh.off .ac-amh-f { opacity: 0.35; }
+.ac-am-btn-v { font-size: 0.6em; text-align: center; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (pointer: coarse) { .ac-am-btn { min-height: 44px; } }
+/* colonne VCA / AUTO le long du fader (vue classique) : chaque genre dans sa couleur, comme ailleurs */
+.ac-cl-side-t.k-am-t, .ac-cl-side-t.k-vca-t { color: var(--k); }
+.ac-cl-side-t.k-am-t { --k: var(--k-amg); } .ac-cl-side-t.k-vca-t { --k: var(--k-vca); }
+.ac-cl-sideb--am { border-color: color-mix(in srgb, var(--k-amg) 45%, var(--border)); }
+.ac-cl-sideb--am[aria-pressed="true"] { color: var(--k-amg); border-color: var(--k-amg); background: color-mix(in srgb, var(--k-amg) 20%, var(--bg-input)); }
+.ac-cl-sideb--vca[aria-pressed="true"] { color: var(--k-vca); border-color: var(--k-vca); background: color-mix(in srgb, var(--k-vca) 20%, var(--bg-input)); }
+/* fiche : la section Mixage automatique porte la couleur de l'automix */
+.ac-fsec--am { border-color: color-mix(in srgb, var(--k-amg) 45%, transparent); }
+.ac-fsec--am > .ac-fsec-title { color: var(--k-amg); }
+.ac-lg--am, .ac-clb--am.ac-cl-lg > * { color: var(--k-amg); }
 /* Audio follow video (AFV, 2026-10-16) : bloc de la carte d'une tranche / d'un groupe / d'un aux, réglages console */
 .ac-afv { display: flex; flex-direction: column; gap: 4px; padding: 6px 0 2px; border-top: 1px solid var(--border); }
 .ac-afv-top, .ac-afv-src, .ac-afv-add, .ac-afv-knobs, .ac-afv-cons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -956,6 +986,8 @@ html.ac-light .ac-auxbar--none .ac-auxbar-t { outline-color: var(--border); }
   color: var(--bg); background: var(--status-error-fg); border: 0; border-radius: var(--radius-small); }
 .ac-clip-pop { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); }
 .ac-clip-row { display: flex; justify-content: space-between; gap: var(--space-2, 0.5rem); }
+.ac-clip-list, .ac-clip-logbox { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); }
+.ac-clip-logbox:empty { display: none; }
 .ac-clip-n { font-weight: 600; }
 .ac-clip-t, .ac-clip-mode { font-size: 0.82em; color: var(--text-muted); }
 /* Historique de niveau : aire rms, ligne de crête, repères -6 / -18 dBFS */
@@ -1463,12 +1495,12 @@ button.ac-hist { cursor: pointer; }
 .ac-cl { --ctl-len: 14rem; --cl-w: 10rem; --cl-btn: 22px; --cl-pad: 8px;
   --clh-head: 4.4rem; --clh-src: 4.6rem; --clh-gen: 4.2rem; --clh-trim: 4.2rem; --clh-hpf: 4.2rem; --clh-eq: 11.2rem; --clh-dyn: 17.6rem; --clh-dynhd: 1.9rem; --clh-dynrow: 3.6rem;
   --clh-dly: 4.2rem; --clh-insrow: 1.75rem; --clh-auxrow: 5.4rem; --clh-asgrow: 1.75rem; --clh-pan: 4.2rem; --clh-mute: 2.4rem;
-  --clh-fad: 17rem; --clh-num: 3rem;
+  --clh-fad: 17rem; --clh-num: 3rem; --clh-am: 6.8rem;
   display: flex; align-items: flex-start; gap: 2px; width: max-content; }
 @media (pointer: coarse) {
   .ac-cl { --cl-w: 11.5rem; --cl-btn: 44px; --clh-head: 4.6rem; --clh-src: 6.6rem; --clh-gen: 4.8rem; --clh-trim: 4.4rem; --clh-hpf: 4.8rem;
     --clh-eq: 13.4rem; --clh-dyn: 20.6rem; --clh-dynhd: 2.9rem; --clh-dynrow: 4rem; --clh-dly: 4.8rem; --clh-insrow: 3rem; --clh-auxrow: 7rem; --clh-asgrow: 3rem; --clh-pan: 4.4rem;
-    --clh-mute: 3.6rem; --clh-fad: 18rem; --clh-num: 3.6rem; }
+    --clh-mute: 3.6rem; --clh-fad: 18rem; --clh-num: 3.6rem; --clh-am: 8.2rem; }
   .ac-cl .ctl-push { min-height: 44px; }
 }
 .ac-cl-st { flex: none; width: var(--cl-w); display: flex; flex-direction: column; box-sizing: border-box; min-width: 0;
@@ -1487,6 +1519,7 @@ button.ac-hist { cursor: pointer; }
 .ac-clb--hpf { height: var(--clh-hpf); justify-content: center; }
 .ac-clb--eq { height: var(--clh-eq); }
 .ac-clb--dyn { height: var(--clh-dyn); }
+.ac-clb--am { height: var(--clh-am); justify-content: center; }
 .ac-clb--dly { height: var(--clh-dly); justify-content: center; }
 .ac-clb--ins { height: calc(var(--cl-ins-rows, 2) * var(--clh-insrow) + var(--cl-pad)); overflow-y: auto; }
 .ac-clb--aux { height: calc(var(--cl-aux-rows, 1) * var(--clh-auxrow) + var(--cl-pad)); }
