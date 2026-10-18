@@ -1292,3 +1292,12 @@ button.ac-hist { cursor: pointer; }
 .ac-srcsel-b:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (pointer: coarse) { .ac-srcsel-b { min-height: 44px; } }
 .ac-src--idle .ac-src-t { color: var(--text-muted); font-style: italic; white-space: normal; }   /* lecteur branché, rien de chargé : « Connecté, pas de média chargé », sur deux lignes si besoin */
+/* BARRE DES VUES avec libellés (2026-10-18) : nom sous l'icône par défaut, « ‹ » réduit aux icônes seules */
+.ac-seg-lab { display: none; }
+.ac-seg--labels .ac-seg-b { width: auto; min-width: 64px; height: auto; min-height: 44px; flex-direction: column; gap: 2px; padding: 4px 8px; }
+.ac-seg--labels .ac-seg-lab { display: block; font-size: 0.66em; font-weight: 600; line-height: 1.1; white-space: nowrap; }
+.ac-seg-fold { align-self: stretch; min-width: 22px; padding: 0 4px; border: 0; border-left: 1px solid var(--border); background: transparent;
+  color: var(--text-muted); font: inherit; font-size: 1.1em; cursor: pointer; }
+.ac-seg-fold:hover, .ac-seg-fold:focus-visible { color: var(--accent); }
+@media (pointer: coarse) { .ac-seg-fold { min-width: 32px; } }
+@media (max-width: 700px) { .ac-seg--labels .ac-seg-lab { display: none; } .ac-seg--labels .ac-seg-b { min-width: 44px; padding: 0; } }   /* téléphone : icônes seules */

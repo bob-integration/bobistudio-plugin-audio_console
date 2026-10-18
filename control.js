@@ -750,7 +750,20 @@
     if (!PUBLIC) nm.classList.add("ac-sr");
     const seg = div("ac-seg", top);
     seg.setAttribute("role", "tablist"); seg.setAttribute("aria-label", T("view.label", "Vue"));
-    VIEWS().forEach((v) => { const b = iconBtn(seg, v.icon || v.value, v.label, () => setView(v.value)); b.classList.add("ac-seg-b"); b.setAttribute("role", "tab"); b.dataset.v = v.value; });
+    // LIBELLÉS sous les icônes par défaut (2026-10-18) ; un bouton au bout de la barre la réduit aux icônes seules
+    // (l'ancien rendu). Choix mémorisé par navigateur.
+    const SEGK = "ac.seglabels";
+    const segLabels = () => { try { return localStorage.getItem(SEGK) !== "0"; } catch (e) { return true; } };
+    VIEWS().forEach((v) => { const b = iconBtn(seg, v.icon || v.value, v.label, () => setView(v.value)); b.classList.add("ac-seg-b"); b.setAttribute("role", "tab"); b.dataset.v = v.value;
+      const lab = document.createElement("span"); lab.className = "ac-seg-lab"; lab.textContent = v.label; b.appendChild(lab); });
+    const fold = document.createElement("button");
+    fold.type = "button"; fold.className = "ac-seg-fold";
+    const foldPaint = () => { const on = segLabels(); seg.classList.toggle("ac-seg--labels", on);
+      fold.textContent = on ? "‹" : "›";
+      fold.title = on ? T("view.fold", "Réduire : icônes seules") : T("view.unfold", "Afficher les noms des vues");
+      fold.setAttribute("aria-label", fold.title); fold.setAttribute("aria-expanded", on ? "true" : "false"); };
+    fold.addEventListener("click", () => { try { localStorage.setItem(SEGK, segLabels() ? "0" : "1"); } catch (e) { /* private window */ } foldPaint(); });
+    seg.appendChild(fold); foldPaint();
     shell.seg = seg; segSync();
     shell.tools = div("ac-top-tools", top);            // outils de la vue courante, reconstruits à chaque rendu
     div("ac-top-sp", top);

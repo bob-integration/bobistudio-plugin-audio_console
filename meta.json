@@ -1,6 +1,7 @@
 {
   "version": "0.4.48",
   "changelog": [
+    {"version": "0.4.122", "date": "2026-10-18", "notes": "BARRE DES VUES : le nom de chaque vue s'affiche sous son icône par défaut ; un bouton au bout de la barre la réduit aux icônes seules (choix mémorisé par navigateur) ; au téléphone, icônes seules."},
     {"version": "0.4.121", "date": "2026-10-18", "notes": "INSERTS ET PLUGINS : « + Insert » n'apparaît plus qu'en mode construction (un insert externe se pose rarement) ; « + Plugin » reste toujours proposé."},
     {"version": "0.4.120", "date": "2026-10-18", "notes": "RANGÉE LECTEUR : contenu centré ; lecteur branché mais vide = « Connecté, pas de média chargé » (au lieu de « rien de chargé »), sur deux lignes si la colonne est étroite."},
     {"version": "0.4.119", "date": "2026-10-18", "notes": "FADER START : la section « Fader start » de la carte d'une tranche s'affiche toujours ; sans lecteur dans un même projet que la console, elle le dit (placer console et cartouchier ou player dans un même projet) au lieu de disparaître sans un mot."},
