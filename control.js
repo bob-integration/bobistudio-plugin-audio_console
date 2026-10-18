@@ -6516,7 +6516,7 @@
     const cols = inCols(), flat = [];
     cols.forEach((g) => g.subs.forEach((c, k) => {
       if (c.w === 2) [0, 1].forEach((lr) => flat.push(Object.assign({ g, first: k === 0 && lr === 0, idx: flat.length }, c,
-        { lr, label: c.label + " " + (lr ? "R" : "L"), title: (c.title || c.label) + " · " + (lr ? T("patch.right", "droite") : T("patch.left", "gauche")) })));
+        { lr, side: lr ? "R" : "L", base: c.label, label: c.label + " · " + (lr ? "R" : "L"), title: (c.title || c.label) + " · " + (lr ? T("patch.right", "droite") : T("patch.left", "gauche")) })));
       else flat.push(Object.assign({ g, first: k === 0, idx: flat.length }, c));
     }));
     if (!flat.length) { div("ac-empty", box, esc(T("patch.none", "Rien à afficher avec ces filtres."))); return; }
@@ -6532,7 +6532,8 @@
     });
     flat.forEach((c) => {
       const act = c.gen && c.g.active === (c.key === "input" ? "a" : "b");
-      const h = div("ac-ph ac-ps" + (c.first ? " ac-first" : "") + (c.lr === 1 ? " ac-ps--r" : "") + (act ? " ac-ps--" + (c.key === "input" ? "a" : "b") : ""), grid, esc(c.label));
+      const h = div("ac-ph ac-ps" + (c.first ? " ac-first" : "") + (c.lr === 1 ? " ac-ps--r" : "") + (act ? " ac-ps--" + (c.key === "input" ? "a" : "b") : ""), grid,
+        c.lr == null ? esc(c.label) : esc(c.base) + '<span class="ac-ps-sep">·</span><span class="ac-ps-lr">' + c.side + "</span>");
       h.title = c.g.label + " · " + (c.title || c.label) + (act ? " · " + T("cfg.active", "active") : "");
     });
     const sec = (t) => { const x = div("ac-psec", grid, esc(t)); x.style.gridColumn = "span " + (flat.length + 1); };

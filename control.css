@@ -1235,3 +1235,5 @@ button.ac-hist { cursor: pointer; }
 .ac-stab-q { min-height: 44px; flex: 1 1 14rem; max-width: 22rem; }
 .ac-stab-filters { display: flex; flex-wrap: wrap; gap: var(--space-1, 0.25rem); }
 .ac-ps--r { border-left: 1px dashed var(--border); }   /* L | R d'une destination stéréo : une paire */
+.ac-ps-sep { margin-inline: 0.3em; opacity: 0.5; }   /* « A · L » : le côté se détache du nom de l'entrée */
+.ac-ps-lr { font-weight: 700; }
