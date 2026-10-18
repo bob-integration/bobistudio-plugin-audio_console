@@ -5440,7 +5440,7 @@
       btns.forEach((b, i) => {
         const type = MOD_ORDER[i];
         b.draggable = !COARSE();
-        b.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/plain", "mod:" + type); ev.dataTransfer.effectAllowed = "copy"; });
+        b.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/plain", "mod:" + type); ev.dataTransfer.effectAllowed = "copy"; dragKind("mod"); });
         if (COARSE()) pointerDraggable(b, "mod:" + type, MOD_LABEL(type));
         b.addEventListener("click", () => { pb.set([]); insertModule(type, null); });
       });
@@ -5532,11 +5532,21 @@
     };
     const dropOnBlock = (node, after) => {
       node.dataset.drop = after;
-      node.addEventListener("dragover", (ev) => { if (PUBLIC) return; ev.preventDefault(); node.classList.add("over"); });
-      node.addEventListener("dragleave", () => node.classList.remove("over"));
+      // un BLOC déplacé (ou un module de la palette) ne se lâche pas SUR un bloc mais ENTRE deux (2026-10-18 : le bloc survolé
+      // s'allumait, on croyait pouvoir lâcher là) : on allume la fente la plus proche, et lâcher sur le bloc pose dans cette fente
+      const nearGap = (ev) => { const r = node.getBoundingClientRect(), left = ev.clientX < r.left + r.width / 2;
+        let g = left ? node.previousElementSibling : node.nextElementSibling;
+        while (g && !g.classList.contains("ac-gap")) g = left ? g.previousElementSibling : g.nextElementSibling;
+        return g; };
+      const clearGaps = () => { (node.parentNode ? node.parentNode.querySelectorAll(".ac-gap.over") : []).forEach((x) => x.classList.remove("over")); };
+      node.addEventListener("dragover", (ev) => { if (PUBLIC) return; ev.preventDefault();
+        if (DRAGK === "blk" || DRAGK === "mod") { clearGaps(); const g = nearGap(ev); if (g) g.classList.add("over"); return; }
+        node.classList.add("over"); });
+      node.addEventListener("dragleave", () => { node.classList.remove("over"); clearGaps(); });
       node.addEventListener("drop", (ev) => {
         ev.preventDefault(); node.classList.remove("over");
         const d = ev.dataTransfer.getData("text/plain");
+        if (d.startsWith("blk:") || d.startsWith("mod:")) { const g = nearGap(ev); clearGaps(); if (g) dropPayload(d, { gap: Number(g.dataset.gap) }); return; }
         if (d.startsWith("tap:")) moveTap(d.slice(4), after);
         else if (d.startsWith("dout:")) moveDirect(d.slice(5), after);
         else if (d.startsWith("vu:")) moveMeter(after);
@@ -5620,7 +5630,7 @@
         else if (ev.altKey && ev.key === "ArrowLeft") { ev.preventDefault(); moveBlock(e.id, -1); }
         else if (ev.altKey && ev.key === "ArrowRight") { ev.preventDefault(); moveBlock(e.id, +1); }
       });
-      blk.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/plain", "blk:" + e.id); ev.dataTransfer.effectAllowed = "move"; });
+      blk.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/plain", "blk:" + e.id); ev.dataTransfer.effectAllowed = "move"; dragKind("blk"); });
       dropOnBlock(blk, e.id);
       colb.appendChild(blk);
       tapsUnder(colb, e.id);
@@ -5941,6 +5951,11 @@
       { value: "post", label: T("vu.post", "Fin de chaîne") }, { value: "pre", label: T("vu.pre", "Pré-fader") }] },
       PATHS.stripMeter, { k: "strip_meter", type: "enum" });
   }
+  // genre de l'élément en cours de glisser (les données d'un dragover ne sont pas lisibles) ; la page le montre (fentes)
+  let DRAGK = "";
+  function dragKind(k) { DRAGK = k; if (ELV) ELV.classList.toggle("ac-dragk-blk", k === "blk" || k === "mod");
+    const end = () => { DRAGK = ""; if (ELV) ELV.classList.remove("ac-dragk-blk"); document.removeEventListener("dragend", end, true); };
+    document.addEventListener("dragend", end, true); }
   function onDropGap(ev, idx) { dropPayload(ev.dataTransfer.getData("text/plain"), { gap: idx }); }
   function dropPayload(d, where) {
     if (where.gap != null) {

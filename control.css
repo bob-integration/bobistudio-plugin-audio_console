@@ -1368,3 +1368,7 @@ button.ac-hist { cursor: pointer; }
 .ac-fiche-src { margin-block: var(--space-1, 0.25rem); }
 .ac-fiche-src .ac-src { align-items: flex-start; text-align: left; font-size: 1.15em; }
 .ac-fiche-src .ac-src-t { white-space: normal; text-align: left; }
+/* Ordre du signal (2026-10-18) : pendant le glisser d'un bloc, les FENTES entre les blocs se montrent — c'est là qu'on lâche */
+.ac-dragk-blk .ac-gap::before { border-top: 2px dashed var(--accent); }
+.ac-dragk-blk .ac-gap.over { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.ac-dragk-blk .ac-blk.over { border-color: var(--border); background: transparent; }
