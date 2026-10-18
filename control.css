@@ -343,6 +343,7 @@
   background: transparent; border: 1px solid var(--border); border-radius: var(--radius-small); }
 .ac-fiche-btn:hover:not(:disabled), .ac-fiche-btn:focus-visible { border-color: var(--accent); color: var(--accent); }
 .ac-fiche-btn:disabled { opacity: 0.4; cursor: default; }
+.ac-fiche-btn--danger { color: var(--status-error-fg); border-color: var(--status-error-fg); }
 .ac-fiche-btn--wide { font-size: 0.85em; }
 .ac-fiche-title { display: flex; align-items: baseline; gap: var(--space-2, 0.5rem); flex-wrap: wrap; }
 .ac-fiche-name { font-size: 1.3em; font-weight: 700; color: var(--text-strong); }

@@ -1623,5 +1623,10 @@
   "plugin.audio_console.ng.err.forbidden": "Droit manquant : exploiter les plugins",
   "plugin.audio_console.ng.err.zone": "Zone non attribuée : vous ne pouvez pas régler cet élément",
   "plugin.audio_console.ng.err.bad_path": "Élément inconnu",
-  "plugin.audio_console.ng.err.unreachable": "Conteneur d'interfaces natives injoignable"
+  "plugin.audio_console.ng.err.unreachable": "Conteneur d'interfaces natives injoignable",
+  "plugin.audio_console.plug.replace": "Remplacer…",
+  "plugin.audio_console.plug.replace_title": "Remplacer {n} par…",
+  "plugin.audio_console.plug.remove": "Retirer",
+  "plugin.audio_console.plug.remove_confirm": "Retirer : toucher encore",
+  "plugin.audio_console.plug.removed": "{p} retiré de {n}"
 }

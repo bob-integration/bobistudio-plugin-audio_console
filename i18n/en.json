@@ -1623,5 +1623,10 @@
   "plugin.audio_console.ng.err.forbidden": "Missing right: operate plugins",
   "plugin.audio_console.ng.err.zone": "Zone not granted: you cannot set this element",
   "plugin.audio_console.ng.err.bad_path": "Unknown element",
-  "plugin.audio_console.ng.err.unreachable": "Native interface container unreachable"
+  "plugin.audio_console.ng.err.unreachable": "Native interface container unreachable",
+  "plugin.audio_console.plug.replace": "Replace…",
+  "plugin.audio_console.plug.replace_title": "Replace {n} with…",
+  "plugin.audio_console.plug.remove": "Remove",
+  "plugin.audio_console.plug.remove_confirm": "Remove: touch again",
+  "plugin.audio_console.plug.removed": "{p} removed from {n}"
 }

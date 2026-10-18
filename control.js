@@ -4224,10 +4224,52 @@
     instantiate: "Le plugin a refusé de démarrer", ports: "Entrées / sorties du plugin inutilisables", state: "État enregistré illisible",
     shm: "Échange avec l'hôte invalide", timeout: "Le plugin ne répond pas au chargement", exited: "Le plugin s'est arrêté",
     no_host: "Hôte de plugins indisponible", no_plugin: "Aucun plugin choisi" };
+  // REPLACE / REMOVE (2026-10-18, « je ne trouve pas comment on change de plugin ») : from the plugin's own fiche, not only
+  // from Configuration. Replace keeps the place in the chain and re-points the taps hanging after it (sends, direct outs,
+  // meter) to the new element; the settings restart from the new plugin's defaults (they do not translate between
+  // plugins). Remove asks a second touch in place (no confirm() in the viewer): removing live cuts the processing.
+  function plugRepoint(o, from, to) {
+    (o.sends || []).forEach((x) => { if (x.after === from) x.after = to; });
+    (o.direct_outs || []).forEach((d) => { if (d.after === from) d.after = to; });
+    if (o.meter_after === from) o.meter_after = to;
+  }
+  function plugSwapBar(head, it, m) {
+    const o = it.o, who = o.short || o.label || o.id;
+    const mk = (label, cls) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-fiche-btn" + (cls ? " " + cls : "");
+      b.textContent = label; head.appendChild(b); return b; };
+    const rep = mk(T("plug.replace", "Remplacer…"));
+    rep.addEventListener("click", () => pluginPicker(rep, who + " · " + T("plug.replace_title", "Remplacer {n} par…").replace("{n}", pluginName((m.params || {}).uri)), (pl) => {
+      const ne = newPluginEl(pl);
+      build(pluginName((m.params || {}).uri) + " → " + pluginName(pl.uri) + " (" + who + ")", (nd) => {
+        const n = findIn(nd, o.id); if (!n) return false;
+        const c = n.chain || [], i = c.findIndex((x) => x.id === m.id); if (i < 0) return false;
+        c.splice(i, 1, ne);
+        plugRepoint(n, m.id, ne.id);
+      });
+      if (TOOL.cur && TOOL.cur.mid === m.id) TOOL.cur.mid = ne.id;   // the open tool follows the new plugin
+    }));
+    const rm = mk(T("plug.remove", "Retirer"), "ac-fiche-btn--danger");
+    let armed = null;
+    rm.addEventListener("click", () => {
+      if (!armed) {
+        rm.textContent = T("plug.remove_confirm", "Retirer : toucher encore");
+        armed = setTimeout(() => { armed = null; rm.textContent = T("plug.remove", "Retirer"); }, 4000);
+        return;
+      }
+      clearTimeout(armed); armed = null;
+      build(T("plug.removed", "{p} retiré de {n}").replace("{p}", pluginName((m.params || {}).uri)).replace("{n}", who), (nd) => {
+        const n = findIn(nd, o.id); if (!n) return false;
+        const c = n.chain || [], i = c.findIndex((x) => x.id === m.id); if (i < 0) return false;
+        plugRepoint(n, m.id, i > 0 ? c[i - 1].id : "input");
+        c.splice(i, 1);
+      });
+    });
+  }
   function fichePlugin(s, it, base, m) {
     const path = base + ".chain." + m.id;
     const head = div("ac-frow ac-frow--wrap", s);
     chipOf(head, it, base, m, "plug");
+    if (!PUBLIC && canBuild() && !CURDIS) plugSwapBar(head, it, m);
     tmBar(s, it, base, m);                                   // TOOL MEMORIES / CLIPBOARD
     const st = div("ac-plug-state", s), lat = div("ac-plug-lat", s);
     const comp = document.createElement("button"); comp.type = "button"; comp.className = "ac-fiche-btn"; comp.hidden = true;
