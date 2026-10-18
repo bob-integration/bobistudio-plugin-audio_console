@@ -86,6 +86,21 @@ cables coloured by type.
   As soon as you listen, an **inset** on the right shows what you are listening to, the monitoring meter and
   its history (peak, 8 s).
 
+**Automatic or Free layout** (synoptic bar). In **Free**, each element is placed by hand: drag with the mouse, with
+the finger by a **long press** then a move; it snaps to a fine grid (**Snap** button, or hold **Alt** during the
+gesture to turn it off) and the cables follow. **Shift + click**, or a long press without moving, adds an element to
+the selection; the **lasso** (button, or Shift + drag on the background, or a long press on the background with the
+finger) takes several; the selection moves as one block, the arrow keys nudge it one step. Dragging the background
+moves the view, the wheel or a pinch zooms, **Fit to screen** reframes. **Zones** (« + Zone ») are titled frames,
+resized by their corner, in an identity colour: moving a zone takes what it holds along. A strip or bus added later
+places itself in its column, under the elements already placed. **Back to the automatic layout** erases positions
+and zones (after confirmation). As for arrangements, there is a **common layout** (changed with the right to
+configure the console, « Make it the common layout ») and a **personal layout** per operator; without that right,
+changing the common one first makes it your copy. The **Show** menu (both modes, kept with the layout) chooses what
+each element displays: long name, short name, levels of the Labels page, a strip's source (port, producer, title
+playing), own latency (+), accumulated up to the element (Σ) and an output's total (⇥), latency at the cables' tap;
+the elements grow accordingly.
+
 ### Strips and buses
 
 The **shape** of the console (right to configure the console). At the top, the choice **General layout**

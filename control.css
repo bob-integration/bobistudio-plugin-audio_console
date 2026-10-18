@@ -1301,3 +1301,56 @@ button.ac-hist { cursor: pointer; }
 .ac-seg-fold:hover, .ac-seg-fold:focus-visible { color: var(--accent); }
 @media (pointer: coarse) { .ac-seg-fold { min-width: 32px; } }
 @media (max-width: 700px) { .ac-seg--labels .ac-seg-lab { display: none; } .ac-seg--labels .ac-seg-b { min-width: 44px; padding: 0; } }   /* téléphone : icônes seules */
+/* SYNOPTIQUE LIBRE (18/10) : barre de disposition (mode, commune / personnelle, Afficher, magnétisme, lasso, zones),
+   lignes d'information des éléments, zones titrées (couleur = jeton --ident-* via data-color), sélection multiple,
+   lasso, grille du magnétisme, latence sur les câbles. Jetons seulement : lisible en thème clair et sombre. */
+.ac-syn-lbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); margin-bottom: var(--space-2, 0.5rem); }
+.ac-syn-seg { display: inline-flex; gap: 0; }
+.ac-syn-seg .ac-syn-chip { border-radius: 0; }
+.ac-syn-seg .ac-syn-chip:first-child { border-radius: var(--radius-small) 0 0 var(--radius-small); }
+.ac-syn-seg .ac-syn-chip:last-child { border-radius: 0 var(--radius-small) var(--radius-small) 0; margin-left: -1px; }
+.ac-syn-use { min-height: 44px; max-width: 16rem; }
+.ac-syn-ro { font-size: 0.85em; color: var(--text-muted); }
+.ac-syn-danger { color: var(--status-error-fg); border-color: var(--status-error-fg); }
+.ac-syn-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); margin-bottom: var(--space-2, 0.5rem);
+  padding: var(--space-2, 0.5rem) var(--space-3, 0.75rem); border: 1px solid var(--status-error-fg); border-radius: var(--radius-small); background: var(--bg-elev); }
+.ac-syn-confirm-t { flex: 1 1 18rem; color: var(--text); }
+.ac-syn-showlist { display: flex; flex-direction: column; gap: 4px; margin-block: var(--space-2, 0.5rem); }
+.ac-syn-showck { text-align: left; min-height: 44px; }
+.ac-syn-swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.ac-syn-sw { width: 44px; height: 44px; box-sizing: border-box; cursor: pointer; border-radius: var(--radius-small); border: 2px solid var(--border);
+  background: var(--ac-ident, var(--bg)); }
+.ac-syn-sw:not([data-color]) { background: repeating-linear-gradient(45deg, var(--bg), var(--bg) 6px, var(--border-soft) 6px, var(--border-soft) 8px); }
+.ac-syn-sw[aria-pressed="true"] { border-color: var(--text-strong, var(--text)); box-shadow: 0 0 0 2px var(--accent); }
+/* lignes d'un élément (« Afficher ») : la hauteur suit (SYN_LINE = 15 px par ligne dans control.js) */
+.ac-syn-node .ac-syn-main { justify-content: flex-start; padding-top: 5px; padding-bottom: 4px; gap: 0; }
+.ac-syn-node:not(:has(.ac-syn-l)) .ac-syn-main { justify-content: center; padding-top: 0; padding-bottom: 0; }
+.ac-syn-l { display: block; font-size: 0.72em; line-height: 15px; height: 15px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-syn-l--short, .ac-syn-l--src { color: var(--text); }
+.ac-syn-l--lat { font-family: var(--font-mono); }
+.ac-syn-lk { font-weight: 700; letter-spacing: .04em; }
+/* mode libre */
+.ac-syn-free { cursor: grab; }
+.ac-syn-free .ac-syn-node { cursor: grab; touch-action: none; }
+.ac-syn-node.lift { box-shadow: 0 6px 18px color-mix(in srgb, var(--text) 30%, transparent); z-index: 3; cursor: grabbing; }
+.ac-syn-node.picked { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ac-syn-canvas.ac-syn-grid { background-image: radial-gradient(circle, var(--border-soft) 1px, transparent 1.2px); background-size: 10px 10px; }
+.ac-syn-lasso { position: absolute; z-index: 4; pointer-events: none; border: 1px dashed var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.ac-syn-wlat { font-family: var(--font-mono); font-size: 10px; fill: var(--text-muted); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+/* zones titrées : le cadre laisse passer les gestes du fond ; seuls la barre de titre et le coin les prennent */
+.ac-syn-zone { position: absolute; box-sizing: border-box; pointer-events: none; border: 2px solid var(--ac-ident, var(--border));
+  border-radius: var(--radius-small); background: color-mix(in srgb, var(--ac-ident, var(--text-muted)) 8%, transparent); }
+.ac-syn-zone.lift { box-shadow: 0 6px 18px color-mix(in srgb, var(--text) 25%, transparent); }
+.ac-syn-zone-h { pointer-events: auto; display: flex; align-items: center; gap: 2px; min-height: 32px; padding: 0 2px 0 8px; cursor: grab; touch-action: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--ac-ident, var(--border)) 40%, transparent); }
+.ac-syn-zone-t { flex: 1 1 auto; min-width: 0; font-weight: 700; font-size: 0.85em; letter-spacing: .04em; color: var(--ac-ident, var(--text-muted));
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-syn-zone-in { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--accent); border-radius: 3px; padding: 2px 4px; }
+.ac-syn-zone-b { all: unset; box-sizing: border-box; cursor: pointer; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center;
+  color: var(--text-muted); border-radius: 3px; }
+.ac-syn-zone-b:hover, .ac-syn-zone-b:focus-visible { color: var(--accent); outline: 2px solid var(--accent); outline-offset: -2px; }
+.ac-syn-zone-dot { color: var(--ac-ident, var(--text-muted)); }
+.ac-syn-zone-rz { all: unset; pointer-events: auto; position: absolute; right: -10px; bottom: -10px; width: 30px; height: 30px; cursor: nwse-resize; touch-action: none; }
+.ac-syn-zone-rz::after { content: ""; position: absolute; right: 12px; bottom: 12px; width: 10px; height: 10px; border-right: 2px solid var(--ac-ident, var(--text-muted));
+  border-bottom: 2px solid var(--ac-ident, var(--text-muted)); }
+.ac-syn-zone-rz:focus-visible::after { border-color: var(--accent); }

@@ -86,6 +86,22 @@ colorés par type.
   Dès qu'on écoute, un **encart** à droite montre ce qu'on écoute, le vu-mètre du monitoring et son
   historique (crête, 8 s).
 
+**Disposition Automatique ou Libre** (barre du synoptique). En **Libre**, chaque élément se place à la main : glisser
+à la souris, au doigt par **appui long** puis déplacement ; il s'aimante sur une grille fine (bouton **Magnétisme**, ou
+touche **Alt** pendant le geste pour le couper) et les câbles suivent. **Maj + clic**, ou un appui long sans bouger,
+ajoute un élément à la sélection ; le **lasso** (bouton, ou Maj + glisser sur le fond, ou appui long sur le fond au
+doigt) en prend plusieurs ; la sélection se déplace d'un bloc, les flèches du clavier la poussent d'un cran. Glisser
+le fond déplace la vue, la molette ou le pincement zoome, **Ajuster à l'écran** recadre. Les **zones** (« + Zone »)
+sont des cadres titrés, redimensionnables par leur coin, d'une couleur d'identité : déplacer une zone emmène ce
+qu'elle contient. Une tranche ou un bus ajouté plus tard se place seul dans sa colonne, sous les éléments déjà
+placés. **Revenir à la disposition automatique** efface positions et zones (après confirmation). Comme les
+répartitions, il y a une **disposition commune** (modifiable avec le droit de configurer la console, « En faire la
+disposition commune ») et une **disposition personnelle** par opérateur ; sans ce droit, modifier la commune en fait
+d'abord votre copie. Le menu **Afficher** (dans les deux modes, gardé avec la disposition) choisit ce que montre
+chaque élément : nom long, nom court, niveaux de la page Libellés, source d'une tranche (prise, producteur, titre en
+cours), latence propre (+), cumulée jusqu'à l'élément (Σ) et total d'une sortie (⇥), latence au prélèvement des câbles ;
+les éléments grandissent en conséquence.
+
 ### Tranches et bus
 
 La **forme** de la console (droit de configurer la console). En haut, le choix **Répartition générale** (la
