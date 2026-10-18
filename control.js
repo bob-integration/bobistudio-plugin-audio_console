@@ -1785,10 +1785,6 @@
       { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.hist" }, { el: "gate.on" }, { el: "gate.gr" }, { el: "lim.on" }, { el: "lim.gr" },
         { el: "limtp.on" }, { el: "limtp.gr" }] },
       { k: "ins" }, { k: "auxbars" }, { k: "talk" }, { k: "dout" }, { k: "pan" }, { k: "assign" }, { k: "vca" }, { k: "mute" }, { k: "pfl" }, { k: "src" }, { k: "lvlhist" }, { k: "fader" }, { k: "num" }] },
-    { id: "stage", builtin: true, width: "normal", auto_min: null, auto_max: null, rows: [
-      { k: "name" }, { k: "input" },
-      { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "comp.threshold", form: "knob" }] },
-      { k: "auxes" }, { k: "mute" }, { k: "pfl" }, { k: "fader" }, { k: "num" }] },
     { id: "phone", builtin: true, width: "narrow", auto_min: null, auto_max: 600, rows: [
       { k: "name" }, { k: "mute" }, { k: "pfl" }, { k: "fader" }, { k: "num" }] },
   ];
@@ -1825,7 +1821,8 @@
   };
   // repli en clair : le catalogue i18n du plugin n'est relu qu'au redémarrage de l'orchestrateur (une disposition
   // fournie nouvelle s'afficherait sinon sous son identifiant)
-  const LAY_BUILTIN_NAME = { std: "Standard", stage: "Son plateau", phone: "Téléphone", overview: "Vue d'ensemble" };
+  // « Son plateau » retirée le 2026-10-18 (un ingé retours n'a pas besoin de faders) : une préférence qui la nommait retombe sur « auto »
+  const LAY_BUILTIN_NAME = { std: "Standard", phone: "Petit écran", overview: "Vue d'ensemble" };
   const layName = (l) => l.builtin ? T("lay.builtin." + l.id, LAY_BUILTIN_NAME[l.id] || l.id) : l.name;
   const layAll = () => LAY.mine.concat(LAY.shared, BUILTIN_LAYOUTS);
   const layKey = () => "ac_layout_" + VMID;
