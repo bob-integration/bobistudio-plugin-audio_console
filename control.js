@@ -473,7 +473,7 @@
       case "comp": return num(p.ratio, { precision: 1 }) + ":1 · " + num(p.threshold, { unit: "dB", precision: 0 });
       case "gate": return num(p.threshold, { unit: "dB", precision: 0 });
       case "duck": return "−" + num(p.range_db, { unit: "dB", precision: 0 }) + " · " + num(p.threshold, { unit: "dB", precision: 0 });
-      case "limiter": return num(p.ceiling_db, { unit: "dBTP", precision: 1 });
+      case "limiter": return num(p.ceiling_db, { unit: "dBFS", precision: 1 });   // crête ÉCHANTILLON (dsp_limiter, sans suréchantillonnage) : pas du dBTP
       case "delay": return num(p.ms, { unit: "ms", precision: 1 });
       case "gain": return num(p.gain_db, { unit: "dB", precision: 1 }) + (p.invert ? " ⌀" : "");
       case "plugin": return pluginName(p.uri);
@@ -1412,14 +1412,14 @@
       // ORDRE DU SIGNAL, de haut en bas (2026-10-17) : source (générateur), trim, filtre, EQ, dynamique, départs aux,
       // ordre, pan, affectations, mute / PFL, puis le fader — la tranche se lit comme le signal la traverse
       { k: "name" }, { k: "src" }, { k: "gen" }, { k: "trim" }, { k: "hpf", items: [{ el: "hpf.on" }, { el: "hpf.freq" }] }, { k: "eq", items: [{ el: "on" }] },
-      { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "gate.on" }, { el: "gate.gr" }] },
+      { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "gate.on" }, { el: "gate.gr" }, { el: "lim.on" }, { el: "lim.gr" }] },
       { k: "auxes" }, { k: "talk" }, { k: "pan" }, { k: "assign" }, { k: "mute" }, { k: "pfl" }, { k: "fader" }, { k: "num" }] },
     // VUE D'ENSEMBLE (2026-10-17) : tout se VOIT (courbe d'EQ, historique de réduction de gain, inserts et plugins,
     // niveaux des départs aux, sorties directes, affectations), un toucher ouvre l'outil (mode popup). Même ordre
     // du signal que Standard ; les départs aux sont alignés bus par bus d'une tranche à l'autre.
     { id: "overview", builtin: true, width: "wide", auto_min: null, auto_max: null, rows: [
       { k: "name" }, { k: "src" }, { k: "gen" }, { k: "trim" }, { k: "hpf", items: [{ el: "hpf.curve" }] }, { k: "eq", items: [{ el: "curve" }] },
-      { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.hist" }, { el: "gate.on" }, { el: "gate.gr" }] },
+      { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.hist" }, { el: "gate.on" }, { el: "gate.gr" }, { el: "lim.on" }, { el: "lim.gr" }] },
       { k: "ins" }, { k: "auxbars" }, { k: "talk" }, { k: "dout" }, { k: "pan" }, { k: "assign" }, { k: "mute" }, { k: "pfl" }, { k: "lvlhist" }, { k: "fader" }, { k: "num" }] },
     { id: "stage", builtin: true, width: "normal", auto_min: null, auto_max: null, rows: [
       { k: "name" }, { k: "input" },
@@ -2812,7 +2812,7 @@
   function toolTitle(sec, o, m) {
     if (sec === "eq" || sec === "flt") return toolLabel(sec);
     if (sec === "plug") return pluginName(((m || {}).params || {}).uri);
-    if (sec === "sends") return T("fiche.sends", "Départs");
+    if (sec === "sends") return T("fiche.aux", "Aux");
     if (sec === "outs") return T("fiche.outs", "Sorties");
     if (sec === "hist") return T("hist.title", "Historique du niveau");
     return m ? MOD_LABEL(m.type) : "";
@@ -2901,7 +2901,7 @@
     if (!auxes.length) return;
     const btn = document.createElement("button");
     btn.type = "button"; btn.className = "ac-auxbars";
-    btn.setAttribute("aria-label", T("fiche.sends", "Départs") + " · " + T("tool.open", "ouvrir les réglages"));
+    btn.setAttribute("aria-label", T("fiche.aux", "Aux") + " · " + T("tool.open", "ouvrir les réglages"));
     btn.addEventListener("click", () => toolOpen(btn, it, "sends"));
     host.appendChild(btn);
     const rows = auxes.map((bus) => {
@@ -3230,9 +3230,13 @@
     if (dyns.length) secs.push(["dyn", T("fiche.tab.dyn", "DYN")]);
     if (plugs.length) secs.push(["plug", T("fiche.tab.plug", "PLUGINS")]);
     const hasAsg = assignTargets(it).length > 0 || o.kind === "matrix";   // une matrice garde son onglet SOURCES (niveaux)
+    // AUX avant AFFECT. (2026-10-18) : l'ordre de la tranche (départs aux, puis affectations), et « Aux » plutôt que
+    // « Départs » — c'est ce que l'exploitant y gère
+    const plainSends = (o.sends || []).filter((x) => !isAssign(x) && !x.mirror);   // assignments: own section ; mirrors: driven
+    const hasAux = plainSends.length > 0 || auxMissingList(it).length > 0;
+    if (hasAux) secs.push(["sends", T("fiche.tab.aux", "AUX")]);
     if (hasAsg) secs.push(["assign", o.kind === "matrix" ? T("fiche.tab.sources", "SOURCES") : T("fiche.tab.assign", "AFFECT.")]);
     if (it.t === "strip") secs.push(["outs", T("fiche.tab.outs", "SORTIES")]);
-    if ((o.sends || []).length) secs.push(["sends", T("fiche.tab.sends", "DÉPARTS")]);
     const tabs = div("ac-fiche-tabs", f), body = div("ac-fiche-body", f), anchors = {};
     secs.forEach(([k, txt]) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-fiche-tab"; b.textContent = txt;
       b.addEventListener("click", () => { if (anchors[k]) anchors[k].scrollIntoView({ block: "start", behavior: "smooth" }); }); tabs.appendChild(b); });
@@ -3261,16 +3265,15 @@
       div("ac-out-sub", ds, esc(T("ducker.hint", "Baisser cette tranche d'une profondeur fixe quand une autre parle (le key est l'autre tranche).")));
       plusBtn(div("ac-frow", ds), T("ducker.add", "Ducker…"), "", (ev, b) => duckerMenu(b, it));
     }
-    if (hasAsg && o.kind !== "matrix") assignControls(section("assign", T("fiche.assign", "Affectations")), it);
-    if (o.kind === "matrix") ficheSources(section("assign", T("fiche.sources", "Sources")), it, base);
-    if (it.t === "strip") ficheOutputs(section("outs", T("fiche.outs", "Sorties")), it, base);
-    const plainSends = (o.sends || []).filter((x) => !isAssign(x) && !x.mirror);   // assignments: own section ; mirrors: driven
-    if (plainSends.length || auxMissingList(it).length) {
-      const s = section("sends", T("fiche.sends", "Départs"));
+    if (hasAux) {
+      const s = section("sends", T("fiche.aux", "Aux"));
       const r = div("ac-frow ac-frow--wrap", s);
       plainSends.forEach((x) => bindSend(div("", r), base, x, busLabel(x.bus)));
       auxMissing(s, it);
     }
+    if (hasAsg && o.kind !== "matrix") assignControls(section("assign", T("fiche.assign", "Affectations")), it);
+    if (o.kind === "matrix") ficheSources(section("assign", T("fiche.sources", "Sources")), it, base);
+    if (it.t === "strip") ficheOutputs(section("outs", T("fiche.outs", "Sorties")), it, base);
     insertsOf(body, o, base);
     const foot = div("ac-fiche-foot", f);
     const mute = elOf(o, "mute");
@@ -4991,7 +4994,7 @@
     const miss = auxMissingList(it);
     if (!miss.length || PUBLIC) return;
     const r = div("ac-frow ac-frow--wrap ac-aux-miss", host);
-    div("ac-aux-miss-t", r, esc(T("send.add_hint", "Ajouter un départ :")));
+    div("ac-aux-miss-t", r, esc(T("send.add_aux_hint", "Ajouter un départ vers un Aux :")));
     miss.forEach((b) => {
       const btn = document.createElement("button");
       btn.type = "button"; btn.className = "ac-fiche-btn"; btn.textContent = "+ " + (b.label || b.id);

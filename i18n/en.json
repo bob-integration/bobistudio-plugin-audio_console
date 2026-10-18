@@ -1693,5 +1693,8 @@
   "plugin.audio_console.lat.f_minimal": "Minimal",
   "plugin.audio_console.lat.f_pad": "With alignment",
   "plugin.audio_console.lat.f_path": "With processing",
-  "plugin.audio_console.lat.count": "{n} of {t} output(s)"
+  "plugin.audio_console.lat.count": "{n} of {t} output(s)",
+  "plugin.audio_console.fiche.aux": "Aux",
+  "plugin.audio_console.fiche.tab.aux": "AUX",
+  "plugin.audio_console.send.add_aux_hint": "Add a send to an aux:"
 }
