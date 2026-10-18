@@ -428,6 +428,7 @@ class Plan:
         lib = self.lib
         lp = cm.latency_plan(self.doc, lib, self.fs, self.B, lib["console"]["read_margin_samples"])
         self._lp = lp
+        self._direct = set(lp.get("direct") or ())    # bus « direct » : aucun retard d'alignement à leur entrée
         self.margin = lp["M"]
         self._out_path = {oid: (o["mode"], o["pad"]) for oid, o in lp["outputs"].items()}
         for oid, o in lp["outputs"].items():          # latence de traitement (sans B + M), pire groupe
@@ -441,7 +442,9 @@ class Plan:
         return self._lp["bus_in"][bid][G]
 
     def _bus_route_dl(self, dst, src):
-        """Retard de la route bus `src` → bus `dst` (même valeur pour tous les groupes de `src`)."""
+        """Retard de la route bus `src` → bus `dst` (même valeur pour tous les groupes de `src`). Bus direct : 0."""
+        if dst in self._direct:
+            return 0
         G = self._grp(src)
         return self._lp["bus_in"][dst][G] - self._lp["bus_out"][src][G]
 
@@ -1897,7 +1900,7 @@ class Plan:
         `late` : départ coupé d'une tranche de retour qui fermerait une boucle (cm.compute_order) — calculé après
         son bus, sans alignement ; nul tant qu'il est coupé, et le rallumer est refusé (Console._loop_guard)."""
         bid = bus["id"]
-        if late:
+        if late or bid in self._direct:           # bus direct : la source entre avec la latence de son chemin
             dl = 0
         else:
             dl = self._in_lat(bid, grp) - lat
@@ -2090,6 +2093,8 @@ class Plan:
         grp = self._lp["group_of"][owner] if path.startswith("strips.") else self._grp(owner)
         dl = self._in_lat(first["id"], grp) - lat
         ops, src = [], cur
+        if all(lb["id"] in self._direct for lb in self._listens):
+            dl = 0                                 # écoutes toutes directes : aucune prise retardée
         if dl > 0:
             src = self._buf(cur.nch)
             pre = self._delay_run(owner + "/" + tap + "/align", cur, src, dl)
@@ -2100,7 +2105,7 @@ class Plan:
             g = self._st(key, ("gain",), lambda lb=lb: Gain(self._solo_target(lb, owner, tap, same)))
             g.target = self._solo_target(lb, owner, tap, same)
             self._solo_gains.setdefault(lid, []).append((owner, tap, same, g))
-            ops.append(self._mix_op("pfl", "%s.%s@%s" % (path, tap, lid), src, lb, g))
+            ops.append(self._mix_op("pfl", "%s.%s@%s" % (path, tap, lid), cur if lid in self._direct else src, lb, g))
         if not afl:
             fid = first["id"]
             self._ctl_add(path, _Redirect(node, {"pfl": (first["solo"], owner)}), {"pfl": self.lib["fields"]["pfl"]},

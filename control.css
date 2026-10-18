@@ -1297,6 +1297,7 @@ button.ac-hist { cursor: pointer; }
 .ac-stab-act { text-align: right; white-space: nowrap; width: 1%; }
 .ac-stab-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ac-stab-strong { font-weight: 700; }
+.ac-stab-sub td { color: var(--text-muted); }
 .ac-stab-link { cursor: pointer; }
 .ac-stab-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ac-plat { margin-left: 0.4em; font-size: 0.8em; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }

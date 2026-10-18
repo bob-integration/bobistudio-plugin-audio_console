@@ -390,6 +390,16 @@ pas l'insert d'un micro du plateau. **Libre** = un groupe à elle seule. Par dé
 (« Principal »). Une sortie a donc une latence par groupe. Un avertissement signale une même source entrée
 dans deux groupes (filtre en peigne possible).
 
+**Latence d'un bus** (carte du bus, Tranches et bus) : **aligné** — en phase avec le programme, la sortie attend
+la latence de toute la console ; **minimal** — rien en sortie, mais les sources du bus attendent la plus lente
+d'entre elles ; **direct** (aux et écoutes) — aucun calage : chaque source arrive avec la latence de son propre
+chemin, une tranche à insert externe ne retarde plus les autres (retours casque, ear-monitor). Le bus n'a plus un
+seul chiffre : l'onglet **Latences** donne la plus rapide et la plus lente, puis chaque source. Risque : une même
+tranche qui atteint le bus direct par deux chemins de latences différentes (départ direct + tranche de retour,
+deux départs à deux prises) sonne en filtre en peigne — la carte du bus et l'onglet Latences le signalent. Dans
+une écoute directe, écouter ensemble une tranche et le groupe qui la porte produit le même effet. Comme toute
+latence, c'est une modification de structure (saut de latence confirmé), jamais un réglage de macro.
+
 ### VCA, mixage automatique, audio suit la vidéo
 
 - **VCA** : groupes de commande sans signal, en colonnes à gauche de la vue Console. **VCA n** déploie ses

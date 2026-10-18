@@ -227,7 +227,11 @@ ASSIGN_KINDS = ("group", "master")
 FOLLOW_KINDS = ("master", "group", "aux")                    # ce qu'un N-1 peut suivre (`follow`)
 MATRIX_SOURCES = ("master", "group", "aux")
 SLOT_ELEMENTS = ("trim", "mute", "fader", "pan")           # éléments uniques
-COMPENSATIONS = ("aligned", "minimal")
+COMPENSATIONS = ("aligned", "minimal", "direct")
+# « direct » (2026-10-18) : AUCUN calage dans le bus — chaque source y entre avec la latence de SON chemin, rien en
+# sortie. Réservé aux bus qui ne reviennent pas au programme et dont la latence compte plus que la phase : retours
+# casque / ear-monitor (aux) et écoute. Un groupe nourrit un master (le programme) : pas de « direct ».
+DIRECT_KINDS = ("aux", "listen")
 PFL_KINDS = ("group", "master", "aux", "matrix")          # bus qui portent `pfl` (une chaîne, donc un fader)
 GEN_KINDS = ("group", "master", "aux", "matrix")          # bus qui portent une surimpression `gen` (en sortie)
 GEN_FIELDS = ("on", "sig", "level_dbfs", "say", "text", "lang")
@@ -369,10 +373,13 @@ def _check_id(v, prefix, path, errs, seen):
     seen.add(v)
 
 
-def _check_compensation(obj, allow_minimal, path, errs):
+def _check_compensation(obj, allow_minimal, path, errs, allow_direct=False):
     c = obj.get("compensation", "aligned")
     if c not in COMPENSATIONS:
-        _err(errs, "bad_compensation", path + ".compensation", "aligned|minimal attendu")
+        _err(errs, "bad_compensation", path + ".compensation", "aligned|minimal|direct attendu")
+    elif c == "direct" and not allow_direct:
+        _err(errs, "direct_not_allowed", path + ".compensation",
+             "« direct » réservé aux aux et aux bus d'écoute")
     elif c == "minimal" and not allow_minimal:
         _err(errs, "compensation_not_allowed", path + ".compensation",
              "« minimal » réservé aux sorties qui ne reviennent pas au programme "
@@ -683,7 +690,7 @@ def validate(doc, library):
     pfl_without_listen_bus, bad_talkback, talkback_channels, unknown_bus_kind, send_bus_unknown, send_target_kind, send_tap_unknown, out_tap_unknown, meter_tap_unknown, bad_direct_out, bad_insert,
     route_target_unknown, route_target_kind, route_to_not_allowed, matrix_source_unknown,
     matrix_source_kind, mixminus_has_chain, mixminus_bus_output, mixminus_out_without_send,
-    mixminus_out_target_kind, bad_compensation, compensation_not_allowed, zone_member_unknown, bad_short, bad_color, bad_label_levels,
+    mixminus_out_target_kind, bad_compensation, compensation_not_allowed, direct_not_allowed, zone_member_unknown, bad_short, bad_color, bad_label_levels,
     bad_output, output_channels, patch_channel, patch_duplicate, patch_source_unknown, expose_not_allowed,
     bad_input_port, input_src_unknown, assign_shape, mixminus_follow_kind, send_mirror_unknown,
     bad_vca, vca_unknown, vca_member_kind, vca_member_no_fader, vca_cycle, vca_too_deep, bad_input_mode,
@@ -755,7 +762,7 @@ def validate(doc, library):
                      "les sorties N-1 sont par tranche (mixminus_out)")
         else:
             _check_chain(_chain_items(b), p + ".chain", "bus", library, errs, seen)
-            _check_compensation(b, kind in ("aux", "group", LISTEN), p, errs)
+            _check_compensation(b, kind in ("aux", "group", LISTEN), p, errs, kind in DIRECT_KINDS)
         if "gen" in b:
             if kind not in GEN_KINDS:
                 _err(errs, "gen_not_allowed", p + ".gen", "%s ne porte pas de générateur", kind)
@@ -2299,9 +2306,16 @@ def latency_plan(doc, library, sample_rate=48000, block_samples=None, read_margi
     Calculée DANS le bloc, après son bus (compute_order) : aucun bloc de latence ajouté. Un départ « en retard »
     (coupé, qui fermerait une boucle) ne compte pas.
 
+    Bus « direct » (aux, écoute ; 2026-10-18) : AUCUN calage à l'entrée — chaque source y arrive avec la latence de
+    son propre chemin (le moteur ne pose pas de retard d'alignement), rien en sortie. Le bus n'a donc plus UNE
+    latence : sa sortie liste ses `sources` [{id, via, latency {G: n}}] et sa `latency` par groupe est celle de la
+    source la plus lente. Pour l'aval (tranche de retour qui le relit), bus_in / bus_out restent la valeur nominale
+    d'avant (la plus tardive) : rien ne change hors du bus. `warnings` : une même tranche qui atteint un bus direct
+    par deux chemins de latences différentes (filtre en peigne) — code dual_path.
+
     Retour : {B, M, group_of {sid: G}, O {G: n}, Z, bus_in {bid: {G: n}}, bus_out {bid: {G: n}},
-              strip_in {sid: {G: n}}, input_pad {sid: {"input" | "input_b": n}}, order, late,
-              outputs {oid: {mode, paths {G: n}, pad, latency {G: n}}}} (n en échantillons).
+              strip_in {sid: {G: n}}, input_pad {sid: {"input" | "input_b": n}}, order, late, direct [bid],
+              outputs {oid: {mode, paths {G: n}, pad, latency {G: n}, sources?}}, warnings} (n en échantillons).
     group_of d'une tranche de retour = le premier de ses groupes (référence de ses retards, comme un bus)."""
     B = block_samples or doc.get("block_samples") or library["console"]["block_samples"]["default"]
     M = library["console"]["read_margin_samples"] if read_margin_samples is None else read_margin_samples
@@ -2430,11 +2444,128 @@ def latency_plan(doc, library, sample_rate=48000, block_samples=None, read_margi
             if e.get("kind") == INSERT:
                 outs.append(("%s/%s" % (s["id"], e["id"]), "minimal", {G: v + pre for G, v in si.items()}))
             pre += ml(e)
+    direct = sorted(bid for bid, b in buses.items() if b.get("compensation") == "direct" and b.get("kind") in DIRECT_KINDS)
+
+    def direct_sources(bid):
+        """Entrées d'un bus direct, chacune à SA latence d'arrivée (aucun calage) : [(id, via, {G: n})]. Mêmes
+        entrées que bus_in."""
+        b, src = buses[bid], []
+        for s in strips:
+            if s.get("id") in rets:
+                continue
+            G = group_of[s["id"]]
+            for x in s.get("sends", []):
+                if x.get("bus") == bid:
+                    src.append((s["id"], "send", {G: tap(s, x["after"])}))
+        for r in rets.values():
+            for x in r.get("sends", []):
+                if x.get("bus") == bid and ("send", r["id"], x.get("id")) not in late:
+                    t = tap(r, x["after"])
+                    src.append((r["id"], "send", {G: v + t for G, v in strip_in(r["id"]).items()}))
+        if b["kind"] == LISTEN:
+            for s in strips:
+                for via, tp in (("pfl", pfl_tap), ("afl", afl_tap)):
+                    if via == "afl" and tp(s.get("chain")) == pfl_tap(s.get("chain")):
+                        continue            # même prise : une seule ligne
+                    t = tap(s, tp(s.get("chain")))
+                    src.append((s["id"], via, {G: v + t for G, v in strip_in(s["id"]).items()}))
+            for o in buses.values():
+                if o["kind"] in PFL_KINDS:
+                    for via, tp in (("pfl", pfl_tap), ("afl", afl_tap)):
+                        if via == "afl" and tp(o.get("chain")) == pfl_tap(o.get("chain")):
+                            continue
+                        u = sum(ml(e) for e in _upto(o.get("chain"), tp(o.get("chain"))))
+                        src.append((o["id"], via, {G: v + u for G, v in bus_in(o["id"]).items()}))
+            if b.get("fallback") in buses:
+                src.append((b["fallback"], "fallback", dict(bus_out(b["fallback"]))))
+        return src
+
+    def at(d, G):
+        """Latence de l'entrée `d` ramenée au groupe G (écart commun entre groupes, cf. la règle multi-groupe)."""
+        return d[G] if G in d else max(v - O[H] for H, v in d.items()) + O[G]
+
+    memo_pad = {}
+
+    def pads_of(sid):
+        """Retard d'entrée d'une tranche de retour (chaque entrée amenée à la latence commune de la tranche)."""
+        if sid not in memo_pad:
+            s, G = rets[sid], group_of[sid]
+            top = strip_in(sid)[G]
+            memo_pad[sid] = {}
+            for k in ("input", "input_b"):
+                i = s.get(k) or {}
+                src = i.get("bus") if i.get("kind") == "bus" and i.get("bus") in buses else None
+                memo_pad[sid][k] = max(0, top - (at(bus_out(src), G) if src else 0))
+        return memo_pad[sid]
+
+    memo_org = {}
+
+    def origins(bid, stack=()):
+        """{tranche d'origine: {latences à la SORTIE du bus}} : par où chaque tranche atteint ce bus. Bus calé : toutes
+        ses origines à sa latence nominale ; bus direct : chacune à celle de son chemin."""
+        if bid in memo_org:
+            return memo_org[bid]
+        if bid in stack:
+            return {}
+        out = {}
+
+        def put(o, n):
+            out.setdefault(o, set()).add(n)
+        b = buses[bid]
+        add = 0 if b["kind"] == "mixminus" else lat(b.get("chain"))
+        dr = bid in direct
+        for s in strips:
+            if s.get("id") in rets:
+                continue
+            for x in s.get("sends", []):
+                if x.get("bus") == bid:
+                    put(s["id"], (tap(s, x["after"]) if dr else at(bus_in(bid), group_of[s["id"]])) + add)
+        for r in rets.values():
+            for x in r.get("sends", []):
+                if x.get("bus") != bid or ("send", r["id"], x.get("id")) in late:
+                    continue
+                t = tap(r, x["after"])
+                for k in ("input", "input_b"):
+                    i = r.get(k) or {}
+                    if i.get("kind") != "bus" or i.get("bus") not in buses:
+                        continue
+                    pad = pads_of(r["id"]).get(k, 0)
+                    for o, ns in origins(i["bus"], stack + (bid,)).items():
+                        for n in ns:
+                            put(o, (n + pad + t if dr else at(bus_in(bid), group_of.get(o, default))) + add)
+        ups = [x["bus"] for x in b.get("sources", []) if x.get("bus") in buses and ("src", bid, x["bus"]) not in late] \
+            if b["kind"] == "matrix" else list(groups_to.get(bid, []))
+        for u in ups:                    # matrice, routes de groupes : jamais vers un bus direct (aux, écoute)
+            for o in origins(u, stack + (bid,)):
+                put(o, at(bus_in(bid), group_of.get(o, default)) + add)
+        memo_org[bid] = out
+        return out
+
+    warnings = []
+    for bid in direct:
+        if buses[bid]["kind"] == LISTEN:     # PFL / AFL choisis à l'écoute, repli coupé par un PFL : pas de chemin double fixe
+            continue
+        for o, ns in sorted(origins(bid).items()):
+            if len(ns) > 1:
+                warnings.append({"code": "dual_path", "bus": bid, "origin": o, "latencies": sorted(ns)})
+
     Z = max((p - O[G] for _, m, ps in outs if m == "aligned" for G, p in ps.items()), default=None)
     if Z is None:                   # aucune sortie alignée : D_G n'a pas d'usage, on le pose à B + M + O_G
         Z = 0
     outputs = {}
     for oid, mode, ps in outs:
+        if mode == "direct" and oid in direct:
+            add = lat(buses[oid].get("chain"))
+            srcs = [{"id": i, "via": v, "latency": {G: B + M + n + add for G, n in d.items()}}
+                    for i, v, d in direct_sources(oid)]
+            ln = {}
+            for x in srcs:
+                for G, n in x["latency"].items():
+                    ln[G] = max(ln.get(G, n), n)
+            ln = ln or {G: B + M + p for G, p in ps.items()}
+            outputs[oid] = {"mode": mode, "paths": {G: n - B - M for G, n in ln.items()}, "pad": 0, "latency": ln,
+                            "sources": srcs}
+            continue
         if mode == "aligned":
             G0 = next(iter(ps))
             pad = O[G0] + Z - ps[G0]
@@ -2444,19 +2575,8 @@ def latency_plan(doc, library, sample_rate=48000, block_samples=None, read_margi
             ln = {G: B + M + p for G, p in ps.items()}
         outputs[oid] = {"mode": mode, "paths": ps, "pad": pad, "latency": ln}
 
-    def at(d, G):
-        """Latence de l'entrée `d` ramenée au groupe G (écart commun entre groupes, cf. la règle multi-groupe)."""
-        return d[G] if G in d else max(v - O[H] for H, v in d.items()) + O[G]
-    pads = {}
-    for sid, s in rets.items():     # retard d'entrée : chaque entrée amenée à la latence commune de la tranche
-        G = group_of[sid]
-        top = strip_in(sid)[G]
-        pads[sid] = {}
-        for k in ("input", "input_b"):
-            i = s.get(k) or {}
-            src = i.get("bus") if i.get("kind") == "bus" and i.get("bus") in buses else None
-            pads[sid][k] = max(0, top - (at(bus_out(src), G) if src else 0))
-    return {"B": B, "M": M, "group_of": group_of, "O": O, "Z": Z, "default": default,
+    pads = {sid: pads_of(sid) for sid in rets}     # retard d'entrée des tranches de retour
+    return {"direct": direct, "warnings": warnings, "B": B, "M": M, "group_of": group_of, "O": O, "Z": Z, "default": default,
             "bus_in": {bid: bus_in(bid) for bid in buses}, "bus_out": {bid: bus_out(bid) for bid in buses},
             "strip_in": {s["id"]: strip_in(s["id"]) for s in strips}, "input_pad": pads,
             "order": co["order"], "late": late, "outputs": outputs}
@@ -2476,6 +2596,9 @@ def latency_report(doc, library, sample_rate=48000, block_samples=None, read_mar
         n = max(o["latency"].values())
         rep[oid] = {"mode": o["mode"], "latency_samples": n, "latency_ms": ms(n),
                     "groups": {G: {"latency_samples": v, "latency_ms": ms(v)} for G, v in o["latency"].items()}}
+        if o.get("sources"):            # bus direct : la plus RAPIDE de ses sources aussi (la plus lente = latency)
+            lo = min(max(x["latency"].values()) for x in o["sources"])
+            rep[oid].update(min_samples=lo, min_ms=ms(lo))
     return rep
 
 
@@ -2483,9 +2606,11 @@ def latency_detail(doc, library, sample_rate=48000, block_samples=None, read_mar
     """Détail des latences pour l'onglet « Latences » des réglages (2026-10-18, lecture seule) : d'où vient le
     total de chaque sortie. Même source que le moteur (`latency_plan`), rien de recalculé à part.
 
-    {fs, B, M, groups {sid: G}, outputs {oid: {mode, latency {G: n}, path {G: n}, pad}},
+    {fs, B, M, groups {sid: G}, outputs {oid: {mode, latency {G: n}, path {G: n}, pad, sources?, min?, max?, slowest?}},
      elements {id: [{id, kind, type, uri, label, samples}]}  (éléments de chaîne à latence NON nulle),
-     bus_in {bid: {G: n}}, strip_in {sid: {G: n}}}  — n en échantillons."""
+     bus_in {bid: {G: n}}, strip_in {sid: {G: n}}, warnings [{code, bus, origin, latencies}]}  — n en échantillons.
+    Bus « direct » : `sources` [{id, via, latency}] (chaque source à SA latence), `min` / `max` (totaux extrêmes) et
+    `slowest` (id de la source la plus lente) — le bus n'a plus un seul chiffre."""
     B = block_samples or doc.get("block_samples") or library["console"]["block_samples"]["default"]
     M = library["console"]["read_margin_samples"] if read_margin_samples is None else read_margin_samples
     lp = latency_plan(doc, library, sample_rate, B, M)
@@ -2500,10 +2625,19 @@ def latency_detail(doc, library, sample_rate=48000, block_samples=None, read_mar
                             "samples": int(n)})
         if row:
             els[o["id"]] = row
-    outs = {oid: {"mode": o["mode"], "latency": dict(o["latency"]), "path": dict(o.get("paths") or {}), "pad": o.get("pad")}
-            for oid, o in lp["outputs"].items()}
+    outs = {}
+    for oid, o in lp["outputs"].items():
+        r = {"mode": o["mode"], "latency": dict(o["latency"]), "path": dict(o.get("paths") or {}), "pad": o.get("pad")}
+        if "sources" in o:
+            r["sources"] = [dict(x, latency=dict(x["latency"])) for x in o["sources"]]
+            tot = [(max(x["latency"].values()), x["id"]) for x in o["sources"] if x["latency"]]
+            if tot:
+                r["min"], r["max"] = min(tot)[0], max(tot)[0]
+                r["slowest"] = max(tot, key=lambda t: t[0])[1]
+        outs[oid] = r
     return {"fs": sample_rate, "B": int(B), "M": int(M), "groups": dict(lp.get("group_of") or {}), "outputs": outs,
-            "elements": els, "bus_in": dict(lp.get("bus_in") or {}), "strip_in": dict(lp.get("strip_in") or {})}
+            "elements": els, "bus_in": dict(lp.get("bus_in") or {}), "strip_in": dict(lp.get("strip_in") or {}),
+            "warnings": [dict(w) for w in lp.get("warnings") or []]}
 
 
 # ───────────────────────── adressage ─────────────────────────

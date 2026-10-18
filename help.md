@@ -373,6 +373,16 @@ and adds no delay **between** groups: an independent source (remote, phone, play
 studio microphone's insert. **Free** = a group on its own. By default, a single group ("Main"). An output
 therefore has one latency per group. A warning flags a source entering two groups (possible comb filtering).
 
+**Bus latency** (bus card, Strips and buses): **aligned** — in phase with the programme, the output waits for the
+whole console's latency; **minimal** — nothing at the output, but the bus sources wait for the slowest of them;
+**direct** (aux and listen buses) — no alignment: each source arrives with the latency of its own path, a strip
+with an external insert no longer delays the others (headphone and in-ear returns). The bus has no single figure
+any more: the **Latencies** tab shows the fastest and the slowest, then each source. Risk: a strip that reaches the
+direct bus by two paths of different latency (direct send + return strip, two sends at two taps) sounds
+comb-filtered — the bus card and the Latencies tab flag it. In a direct listen bus, soloing a strip together with
+the group that carries it does the same. Like any latency, it is a structure change (latency jump confirmed),
+never a macro setting.
+
 ### VCAs, automatic mixing, audio follow video
 
 - **VCA**: control groups with no signal, as columns on the left of the Console view. **VCA n** spills its

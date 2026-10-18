@@ -453,7 +453,10 @@
   const findItem = (id) => itemsOf().find((i) => i.o.id === id);
   const elOf = (o, kind) => (o.chain || []).find((e) => e.kind === kind);
   const busLabel = (id) => { const b = (DOC.buses || []).find((x) => x.id === id); return b ? (b.label || b.id) : id; };
-  const compLabel = (m) => T("comp." + (m || "aligned"), ({ aligned: "aligné", minimal: "direct" })[m || "aligned"] || m);
+  const compLabel = (m) => T("comp." + (m || "aligned"), ({ aligned: "aligné", minimal: "minimal", direct: "direct" })[m || "aligned"] || m);
+  // latency of a report entry (/state latency) in words: one figure, or min–max for a "direct" bus (each source at its own)
+  const latText = (r) => r.min_ms != null && r.min_ms !== r.latency_ms
+    ? num(r.min_ms, { precision: 1 }) + "–" + num(r.latency_ms, { unit: "ms", precision: 1 }) : num(r.latency_ms, { unit: "ms", precision: 1 });
   const busKindLabel = (k) => T("bus." + k, ({ group: "groupe", master: "master", aux: "aux", matrix: "matrice", mixminus: "N-1", listen: "écoute" })[k] || k);
   const rid = (p) => p + "_" + Math.random().toString(36).slice(2, 7);
   // A direct output's name: its own label, else « Sortie directe N » (its rank on the strip).
@@ -6077,7 +6080,7 @@
     TEXTS.push(() => {
       const d0 = (o.direct_outs || [])[0];
       const L = STATE && STATE.latency, r = L && (L[o.id] || (d0 && L[o.id + "/" + d0.id]) || L[o.id + "/mixminus_out"]);
-      lat.textContent = r ? compLabel(r.mode) + " · " + num(r.latency_ms, { unit: "ms", precision: 1 }) : "";
+      lat.textContent = r ? compLabel(r.mode) + " · " + latText(r) : "";
     });
 
     // Module palette (drag onto a gap, or click to insert after the selection / at the end).
@@ -6777,6 +6780,29 @@
   const CFG = { page: "strips", size: 8, block: 0, spage: 0, kind: null, show: "short", sel: new Set(), add: null, series: null, tray: [], tpl: null, tplOpen: false };
   const BUS_ORDER = ["master", "aux", "group", "matrix", "mixminus", "listen"];
   const COMP_KINDS = ["aux", "group", "listen"];             // buses that may run "minimal" (console_model)
+  const DIRECT_KINDS = ["aux", "listen"];                    // buses that may run "direct" (console_model.DIRECT_KINDS)
+  // The trade-off of the bus compensation, in one line, under its selector; for "direct", the dual-path warnings of
+  // this bus (console_model.latency_plan, read from GET /latency — never recomputed here).
+  function compHint(host, b) {
+    const m = b.compensation || "aligned";
+    div("ac-cfg-hint", host, esc(m === "direct"
+      ? T("cfg.comp_hint_direct", "Direct : chaque source arrive avec la latence de son propre chemin (rien n'attend la plus lente). Risque : une même source qui atteint ce bus par deux chemins de latences différentes sonne en filtre en peigne.")
+      : m === "minimal" ? T("cfg.comp_hint_minimal", "Minimal : pas de retard en sortie, mais les sources du bus attendent la plus lente d'entre elles.")
+      : T("cfg.comp_hint_aligned", "Aligné : en phase avec le programme ; la sortie attend la latence de toute la console.")));
+    if (m !== "direct" || b.kind === "listen") return;
+    const ver = DOC && DOC.version, wkey = () => JSON.stringify((LATV.data && LATV.data.warnings) || []);
+    if ((!LATV.data || LATV.ver !== ver) && !LATV.busy) {    // once per applied structure; repaint only if the warnings moved
+      const before = wkey();
+      LATV.busy = true; LATV.ver = ver;
+      getJSON("/latency").then((r) => { LATV.data = r; }).catch(() => { LATV.data = LATV.data || { error: true }; })
+        .finally(() => { LATV.busy = false; LATV.at = Date.now(); if (alive && VIEW === "settings" && wkey() !== before) render(); });
+    }
+    ((LATV.data && LATV.data.warnings) || []).filter((w) => w.code === "dual_path" && w.bus === b.id).forEach((w) => {
+      const n = DOC && findIn(DOC, w.origin), fs = (LATV.data && LATV.data.fs) || 48000;
+      div("ac-card-st ac-kt-wait", host, esc(fmt(T("cfg.comp_dual", "⚠ {s} arrive ici par deux chemins ({l}) : filtre en peigne"),
+        { s: n ? (n.label || n.id) : w.origin, l: w.latencies.map((x) => num(x * 1000 / fs, { unit: "ms", precision: 1 })).join(" / ") })));
+    });
+  }
   function idsOf(nd) {
     const out = new Set();
     (function walk(o) {
@@ -8608,8 +8634,8 @@
       const lab = div("ac-pl" + (st ? " ac-pl--fold" : ""), grid, (st ? '<span class="ac-pfold">' + (open ? "▾" : "▸") + "</span> " : "")
         + '<span class="ac-pbadge">' + esc(r.badge) + "</span> " + esc(r.label) + (st ? ' <span class="ac-pst">ST</span>' : "")
         // latence EN CLAIR (2026-10-18) : au survol seul, elle était invisible au doigt
-        + (L ? ' <span class="ac-plat">' + esc(num(L.latency_ms, { unit: "ms", precision: 1 })) + "</span>" : ""));
-      lab.title = r.label + (L ? " · " + compLabel(L.mode) + " " + num(L.latency_ms, { unit: "ms", precision: 1 }) : "");
+        + (L ? ' <span class="ac-plat">' + esc(latText(L)) + "</span>" : ""));
+      lab.title = r.label + (L ? " · " + compLabel(L.mode) + " " + latText(L) : "");
       if (st) {
         lab.setAttribute("role", "button"); lab.tabIndex = 0; lab.setAttribute("aria-expanded", open ? "true" : "false");
         const tog = () => { if (open) PATCH.oopen.delete(r.id); else PATCH.oopen.add(r.id); render(); };
@@ -8768,9 +8794,11 @@
       wd.on("change", (v) => { v = Number(v); if (v && v !== b.width) editItem("buses", b.id, (x) => { x.width = v; }); });
     }
     if (COMP_KINDS.indexOf(b.kind) >= 0) {
-      const cp = mk("buttons", div("", main), { label: T("cfg.comp", "Latence"), value: b.compensation || "aligned",
-        options: [{ value: "aligned", label: compLabel("aligned") }, { value: "minimal", label: compLabel("minimal") }] });
+      const opts = [{ value: "aligned", label: compLabel("aligned") }, { value: "minimal", label: compLabel("minimal") }];
+      if (DIRECT_KINDS.indexOf(b.kind) >= 0) opts.push({ value: "direct", label: compLabel("direct") });
+      const cp = mk("buttons", div("", main), { label: T("cfg.comp", "Latence"), value: b.compensation || "aligned", options: opts });
       cp.on("change", (v) => { if (v && v !== (b.compensation || "aligned")) editItem("buses", b.id, (x) => { x.compensation = v; }); });
+      compHint(main, b);
     }
     if ((b.kind === "group" || b.kind === "aux") && vcaList().length) {
       div("ac-sec", main, esc("VCA")); vcaChecks(main, { t: "bus", o: b });
@@ -9556,6 +9584,7 @@
     const sec = div("ac-mon-sec", host);
     div("ac-zones-title", sec, esc(T("lat.title", "Latences des sorties")));
     div("ac-zones-note", sec, esc(T("lat.note", "Total = base de la console (un bloc + la marge de lecture) + traitements sur le chemin + calage. Le calage retarde une sortie alignée pour qu'elle parte en phase avec la plus tardive de son groupe ; une sortie minimale n'en a pas.")));
+    div("ac-zones-note", sec, esc(T("lat.direct_note", "Un bus direct n'a pas un seul chiffre : chaque source y arrive avec la latence de son chemin. On donne la plus rapide et la plus lente, puis chaque source.")));
     if (!LATV.data || Date.now() - LATV.at > 5000) {
       if (!LATV.busy) { LATV.busy = true; getJSON("/latency").then((r) => { LATV.data = r; LATV.at = Date.now(); }).catch(() => { LATV.data = LATV.data || { error: true }; })
         .finally(() => { LATV.busy = false; if (alive && VIEW === "settings" && CFGP.tab === "latency") render(); }); }
@@ -9579,6 +9608,7 @@
     q.value = LATV.q || ""; tools.appendChild(q);
     const fl = div("ac-stab-filters", tools); fl.setAttribute("role", "radiogroup"); fl.setAttribute("aria-label", T("lat.filter", "Filtrer"));
     const FILTERS = [["all", T("lat.f_all", "Toutes")], ["aligned", T("lat.f_aligned", "Alignées")], ["minimal", T("lat.f_minimal", "Minimales")],
+      ["direct", T("lat.f_direct", "Directes")],
       ["pad", T("lat.f_pad", "Avec calage")], ["path", T("lat.f_path", "Avec traitements")]];
     const fbtn = {};
     FILTERS.forEach(([k, lab]) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-plug-cat"; b.setAttribute("role", "radio");
@@ -9592,7 +9622,7 @@
       const o = L.outputs[oid], f = LATV.f || "all", txt = (LATV.q || "").trim().toLowerCase();
       if (txt && latOutLabel(oid).toLowerCase().indexOf(txt) < 0) return false;
       const gs = Object.keys(o.latency || {});
-      if (f === "aligned" || f === "minimal") return o.mode === f;
+      if (f === "aligned" || f === "minimal" || f === "direct") return o.mode === f;
       if (f === "pad") return gs.some((G) => o.latency[G] - base - ((o.path || {})[G] || 0) > 0);
       if (f === "path") return gs.some((G) => ((o.path || {})[G] || 0) > 0);
       return true;
@@ -9605,18 +9635,52 @@
       shown.forEach(row);
     }
     q.addEventListener("input", () => { LATV.q = q.value; paint(); });
+    const modeName = (m) => m === "aligned" ? T("lat.aligned", "alignée") : m === "direct" ? T("lat.direct_mode", "directe") : T("lat.minimal", "minimale");
     function row(oid) {
       const o = L.outputs[oid], gs = Object.keys(o.latency || {});
+      if (o.sources) { directRows(oid, o); return; }
       gs.forEach((G, gi) => {
         const r = body.insertRow(), tot = o.latency[G], path = (o.path || {})[G] || 0, pad = Math.max(0, tot - base - path);
         const c0 = r.insertCell(); c0.textContent = gi === 0 ? latOutLabel(oid) : "";
-        r.insertCell().textContent = gi === 0 ? (o.mode === "aligned" ? T("lat.aligned", "alignée") : T("lat.minimal", "minimale")) : "";
+        r.insertCell().textContent = gi === 0 ? modeName(o.mode) : "";
         if (multi) r.insertCell().textContent = G;
         [base, path, pad].forEach((n) => { const c = r.insertCell(); c.className = "ac-stab-num"; c.textContent = n ? ms(n) : "—"; });
         const ct = r.insertCell(); ct.className = "ac-stab-num ac-stab-strong"; ct.textContent = ms(tot);
       });
     }
+    // DIRECT bus (2026-10-18): one line for the bus (fastest–slowest), then one per source, the slowest named — the
+    // bus has no single figure any more. Sources: GET /latency outputs[oid].sources (the engine's own plan).
+    function directRows(oid, o) {
+      const r = body.insertRow(), sn = o.slowest && DOC && findIn(DOC, o.slowest);
+      r.insertCell().textContent = latOutLabel(oid) + (o.slowest && o.min !== o.max
+        ? " · " + fmt(T("lat.slowest", "plus lente : {s}"), { s: sn ? (sn.label || sn.id) : o.slowest }) : "");
+      r.insertCell().textContent = modeName(o.mode);
+      if (multi) r.insertCell().textContent = "";
+      [base, 0, 0].forEach((v) => { const c = r.insertCell(); c.className = "ac-stab-num"; c.textContent = v ? ms(v) : "—"; });
+      const ct = r.insertCell(); ct.className = "ac-stab-num ac-stab-strong";
+      ct.textContent = o.min != null && o.min !== o.max ? ms(o.min) + " – " + ms(o.max) : ms(o.max != null ? o.max : Math.max(...Object.values(o.latency)));
+      const VIA = { pfl: "PFL", afl: "AFL", fallback: T("lat.via_fallback", "repli"), send: "" };
+      o.sources.slice().sort((a, b) => Math.max(...Object.values(b.latency)) - Math.max(...Object.values(a.latency))).forEach((x) => {
+        const n = DOC && findIn(DOC, x.id), tot = Math.max(...Object.values(x.latency));
+        const rr = body.insertRow(); rr.className = "ac-stab-sub";
+        rr.insertCell().textContent = "   ↳ " + (n ? (n.label || n.id) : x.id) + (VIA[x.via] ? " · " + VIA[x.via] : "");
+        rr.insertCell().textContent = x.id === o.slowest && o.min !== o.max ? T("lat.sources", "source") + " ▲" : T("lat.sources", "source");
+        if (multi) rr.insertCell().textContent = Object.keys(x.latency).join(", ");
+        [base, tot - base, 0].forEach((v) => { const c = rr.insertCell(); c.className = "ac-stab-num"; c.textContent = v ? ms(v) : "—"; });
+        const c = rr.insertCell(); c.className = "ac-stab-num"; c.textContent = ms(tot);
+      });
+    }
     paint();
+    const warns = (L.warnings || []).filter((w) => w.code === "dual_path");
+    if (warns.length) {
+      const sw = div("ac-mon-sec", host);
+      div("ac-zones-title", sw, esc(T("lat.dual_title", "Chemins doubles vers un bus direct")));
+      warns.forEach((w) => {
+        const b = DOC && findIn(DOC, w.bus), n = DOC && findIn(DOC, w.origin);
+        div("ac-zgrants-err", sw, esc(fmt(T("lat.dual", "⚠ {s} atteint {b} par deux chemins ({l}) : filtre en peigne. Retirez un des chemins ou repassez le bus en minimal."),
+          { s: n ? (n.label || n.id) : w.origin, b: b ? (b.label || b.id) : w.bus, l: w.latencies.map(ms).join(" / ") })));
+      });
+    }
     const sec2 = div("ac-mon-sec", host);
     div("ac-zones-title", sec2, esc(T("lat.elements", "Ce qui ajoute de la latence")));
     const ids = Object.keys(L.elements || {});
