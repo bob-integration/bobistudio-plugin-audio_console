@@ -191,8 +191,9 @@ offers earlier, later, remove, IN, and its structure settings (lookahead, delay)
 
 ### Plugins
 
-The console hosts audio plugins in the LV2 format, installed on the orchestrator (Settings → Audio plugins,
-right to manage audio plugins).
+The console hosts audio plugins in the LV2, CLAP and VST3 (Linux) formats, installed on the orchestrator
+(Settings → Audio plugins, right to manage audio plugins). The three formats are handled alike: same sandbox,
+same real time, declared latency, saved state; the picker shows each plugin's format discreetly.
 
 - **Add**: **+ Plugin** in the Inserts · plugins row, or **Plugin…** in Construction mode and in Signal order.
   At the top of the list, a row of **families** with the number of plugins in each: **All**, **Dynamics**,

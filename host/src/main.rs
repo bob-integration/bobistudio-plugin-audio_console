@@ -8,30 +8,41 @@
 //                                    cpu = dedicated plugin core to pin to (-1 = stay where started),
 //                                    flags = « pow2 »: run the plugin through the block adapter (exception list)
 //   bobi_plugin_host list            installed LV2 plugins (JSON lines), listed inside the sandbox
+//   bobi_plugin_host list-file <path>
+//                                    the plugins of ONE CLAP file (.clap) or VST3 bundle (.vst3), JSON lines, inside the
+//                                    sandbox — one process per file, so that a binary that crashes at load only loses itself
 //   bobi_plugin_host describe <uri>  metadata of its control ports (units, scale points, groups…), inside the sandbox
+//                                    (LV2 URI, clap:<file>#<id>, vst3:<bundle>#<class id> — see plugin.rs)
 //   bobi_plugin_host layout          offsets of the shared segment (JSON), compared to plugin_shm.h by the test
 //   bobi_plugin_host probe [--control] [--rt N] [dir…]
 //                                    apply the sandbox, then try what a hostile plugin would try (JSON verdict)
 mod atoms;
 mod builtin;
+mod clap;
 mod host;
 mod lv2;
 mod plugin;
 mod sandbox;
 mod shm;
 mod sys;
+mod vst3;
 
 use std::ffi::{CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use sys::*;
 
-/// The only variable that survives the re-exec (where lilv looks for bundles).
-const ENV_KEEP: &[&str] = &["LV2_PATH"];
+/// The only variables that survive the re-exec: where the plugins are (lilv's LV2_PATH, CLAP_PATH, VST3_PATH).
+const ENV_KEEP: &[&str] = &["LV2_PATH", "CLAP_PATH", "VST3_PATH"];
+/// HOME is SET, never inherited: some plugins (JUCE, Surge) abort when it is missing. It names a directory that
+/// does not exist and that Landlock would refuse anyway — a plugin looking for its settings finds none.
+const HOME: &str = "/nonexistent";
 
 /// Empty the environment by RE-EXECUTING (clearenv() leaves the strings on the initial stack, readable by
 /// third-party code). Returns when the environment is already clean.
 fn ensure_clean_env() -> bool {
-    let dirty = std::env::vars_os().any(|(k, _)| !ENV_KEEP.iter().any(|w| OsStr::new(w) == k));
+    let home_ok = std::env::var_os("HOME").map(|h| h == OsStr::new(HOME)).unwrap_or(false);
+    let dirty = !home_ok
+        || std::env::vars_os().any(|(k, _)| k != OsStr::new("HOME") && !ENV_KEEP.iter().any(|w| OsStr::new(w) == k));
     if !dirty {
         return true;
     }
@@ -47,6 +58,8 @@ fn ensure_clean_env() -> bool {
             CString::new(b).unwrap_or_default()
         })
         .collect();
+    let mut envs = envs;
+    envs.push(cstr(&format!("HOME={}", HOME)));
     let mut envp: Vec<*const std::os::raw::c_char> = envs.iter().map(|e| e.as_ptr()).collect();
     envp.push(std::ptr::null());
     unsafe { execve(cstr("/proc/self/exe").as_ptr(), argv.as_ptr(), envp.as_ptr()) };
@@ -168,8 +181,7 @@ fn probe(dirs: &[String], control: bool, rt: u32) -> i32 {
 /// `list`: installed LV2 plugins, one JSON object per line, listed INSIDE the sandbox.
 fn list_plugins() -> i32 {
     let clean = ensure_clean_env();
-    let dirs: Vec<String> = std::env::var("LV2_PATH").unwrap_or_default()
-        .split(':').filter(|d| d.starts_with('/')).map(|d| d.to_string()).collect();
+    let dirs: Vec<String> = plugin::all_roots();
     let rep = sandbox::apply(-1, &dirs, clean, 0);
     if !rep.ok() {
         println!("{{\"error\":\"sandbox\",\"missing\":{}}}", rep.missing());
@@ -182,14 +194,40 @@ fn list_plugins() -> i32 {
             4
         }
         Ok(v) => {
-            for p in v {
-                let miss: Vec<String> = p.missing.iter().map(|m| format!("\"{}\"", jesc(m))).collect();
-                let cls: Vec<String> = p.classes.iter().map(|c| format!("\"{}\"", jesc(c))).collect();
-                println!("{{\"uri\":\"{}\",\"name\":\"{}\",\"class\":\"{}\",\"classes\":[{}],\"library\":\"{}\",\
-                          \"audio_in\":{},\"audio_out\":{},\"controls\":{},\"usable\":{},\"reason\":\"{}\",\"missing\":[{}]}}",
-                         jesc(&p.uri), jesc(&p.name), jesc(&p.class), cls.join(","), jesc(&p.library), p.audio_in,
-                         p.audio_out, p.controls, p.usable, p.reason, miss.join(","));
-            }
+            print_listed(&v);
+            0
+        }
+    }
+}
+
+fn print_listed(v: &[plugin::Listed]) {
+    for p in v {
+        let miss: Vec<String> = p.missing.iter().map(|m| format!("\"{}\"", jesc(m))).collect();
+        let cls: Vec<String> = p.classes.iter().map(|c| format!("\"{}\"", jesc(c))).collect();
+        println!("{{\"uri\":\"{}\",\"name\":\"{}\",\"class\":\"{}\",\"classes\":[{}],\"library\":\"{}\",\
+                  \"audio_in\":{},\"audio_out\":{},\"controls\":{},\"usable\":{},\"reason\":\"{}\",\"missing\":[{}],\
+                  \"format\":\"{}\",\"vendor\":\"{}\"}}",
+                 jesc(&p.uri), jesc(&p.name), jesc(&p.class), cls.join(","), jesc(&p.library), p.audio_in,
+                 p.audio_out, p.controls, p.usable, p.reason, miss.join(","), p.format, jesc(&p.vendor));
+    }
+}
+
+/// `list-file <path>`: the plugins of one CLAP file or VST3 bundle, listed INSIDE the sandbox (their code runs to
+/// answer: instantiation tells the audio ports and parameters).
+fn list_file(path: &str) -> i32 {
+    let clean = ensure_clean_env();
+    let rep = sandbox::apply(-1, &plugin::all_roots(), clean, 0);
+    if !rep.ok() {
+        println!("{{\"error\":\"sandbox\",\"missing\":{}}}", rep.missing());
+        return 3;
+    }
+    match plugin::list_file(path) {
+        Err((st, msg)) => {
+            println!("{{\"error\":\"list\",\"status\":{},\"message\":\"{}\"}}", st, jesc(&msg));
+            4
+        }
+        Ok(v) => {
+            print_listed(&v);
             0
         }
     }
@@ -198,14 +236,13 @@ fn list_plugins() -> i32 {
 /// `describe <uri>`: metadata of the plugin's control ports (one JSON object), read INSIDE the sandbox.
 fn describe_plugin(uri: &str) -> i32 {
     let clean = ensure_clean_env();
-    let dirs: Vec<String> = std::env::var("LV2_PATH").unwrap_or_default()
-        .split(':').filter(|d| d.starts_with('/')).map(|d| d.to_string()).collect();
+    let dirs: Vec<String> = plugin::all_roots();
     let rep = sandbox::apply(-1, &dirs, clean, 0);
     if !rep.ok() {
         println!("{{\"error\":\"sandbox\",\"missing\":{}}}", rep.missing());
         return 3;
     }
-    match lv2::describe(uri) {
+    match plugin::describe(uri) {
         Err((st, msg)) => {
             println!("{{\"error\":\"{}\",\"status\":{},\"message\":\"{}\"}}",
                      if st == shm::ST_ERR_LILV { "lilv" } else { "describe" }, st, jesc(&msg));
@@ -240,6 +277,7 @@ fn main() {
         }
         Some("list") => list_plugins(),
         Some("describe") if args.len() == 3 => describe_plugin(&args[2]),
+        Some("list-file") if args.len() == 3 => list_file(&args[2]),
         Some("probe") => {
             let mut rest: Vec<String> = args[2..].to_vec();
             let control = rest.first().map(|s| s.as_str()) == Some("--control");
@@ -254,7 +292,7 @@ fn main() {
             probe(&rest, control, rt)
         }
         _ => {
-            elog("usage: bobi_plugin_host layout | list | describe <uri> | run <fd> <uri> [rt [cpu [flags]]] | probe [--control] [--rt N] [dir…]");
+            elog("usage: bobi_plugin_host layout | list | list-file <path> | describe <uri> | run <fd> <uri> [rt [cpu [flags]]] | probe [--control] [--rt N] [dir…]");
             2
         }
     };

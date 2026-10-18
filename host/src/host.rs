@@ -6,7 +6,7 @@
 //   measured by impulse) -> host_ready = gen -> serve blocks and commands until the engine kills us.
 // The engine trusts NOTHING written here (see the trust rule of plugin_shm.h): this loop only has to be
 // correct, not to defend the engine.
-use crate::plugin::{Mapped, Plugin};
+use crate::plugin::{self, Mapped, Plugin};
 use crate::shm::*;
 use crate::{atoms, builtin, lv2, sandbox, sys};
 use std::os::raw::c_void;
@@ -34,21 +34,18 @@ fn fail(shm: &Shm, status: u32, msg: &str) -> i32 {
 }
 
 fn make_plugin(uri: &str, rate: f64, block: usize) -> Result<Box<dyn Plugin>, (u32, String)> {
-    if let Some(b) = builtin::make(uri) {
-        return Ok(Box::new(b));
-    }
-    if uri.starts_with(builtin::PREFIX) {
-        return Err((ST_ERR_NOT_FOUND, format!("unknown built-in plugin {}", uri)));
-    }
-    Ok(Box::new(lv2::make(uri, rate, block)?))
+    plugin::make(uri, rate, block)
 }
 
 /// Does the plugin say it wants power-of-two blocks (LV2 buf-size:powerOf2BlockLength, required or optional)?
+/// CLAP and VST3 have no such declaration (any block up to the maximum given at activation): only the exception
+/// list and the pass-through detection can put them through the adapter.
 fn declares_pow2(uri: &str) -> bool {
-    if uri.starts_with(builtin::PREFIX) {
-        return builtin::wants_pow2(uri);
+    match plugin::format_of(uri) {
+        plugin::Format::Builtin => builtin::wants_pow2(uri),
+        plugin::Format::Lv2 => lv2::wants_pow2(uri),
+        plugin::Format::Clap | plugin::Format::Vst3 => false,
     }
-    lv2::wants_pow2(uri)
 }
 
 /// Blocks of deterministic noise through the plugin (n samples each, without the adapter): true when EVERY output
@@ -215,9 +212,8 @@ pub fn run(fd: i32, uri: &str, env_clean: bool, rt_prio: u32, cpu: i32, force_po
         || b == 0 || b > MAXB || !(1..=MAXCH).contains(&nch) || !(8000.0..=384000.0).contains(&rate) {
         return fail(&shm, ST_ERR_SHM, "segment header invalid (magic, protocol, size, block, channels or rate)");
     }
-    // Sandbox BEFORE any third-party code. Plugin directories come from LV2_PATH (read-only).
-    let dirs: Vec<String> = std::env::var("LV2_PATH").unwrap_or_default()
-        .split(':').filter(|d| d.starts_with('/')).map(|d| d.to_string()).collect();
+    // Sandbox BEFORE any third-party code. Plugin directories come from LV2_PATH, CLAP_PATH and VST3_PATH (read-only).
+    let dirs: Vec<String> = plugin::all_roots();
     // Dedicated plugin core: pinned BEFORE the plugin exists (its threads inherit it) and before the sandbox, which
     // then denies sched_setaffinity. Refused: logged, the host serves where it is (the engine reads the real affinity).
     if cpu >= 0 {
@@ -321,6 +317,7 @@ pub fn run(fd: i32, uri: &str, env_clean: bool, rt_prio: u32, cpu: i32, force_po
     }
     m.activate();
     qualify(&shm, &mut m, nch, b);
+    m.idle(); // what the qualification made the plugin report (meters, latency change) is read before publishing
     shm.put32(O_PARAMS_ACK, shm.get32(O_PARAMS_GEN));
     publish_params(&shm, &m);
     shm.a32(O_LATENCY).store(m.latency() as u32, std::sync::atomic::Ordering::Release);
@@ -338,6 +335,7 @@ pub fn run(fd: i32, uri: &str, env_clean: bool, rt_prio: u32, cpu: i32, force_po
                 apply_values(&shm, &mut m);
                 shm.put32(O_PARAMS_ACK, pg);
             }
+            m.idle();
             sys::futex_wait(shm.a32(O_REQ).as_ptr(), last, IDLE_WAIT_NS);
             continue;
         }
@@ -367,5 +365,8 @@ pub fn run(fd: i32, uri: &str, env_clean: bool, rt_prio: u32, cpu: i32, force_po
         // Atom transport, AFTER the block is returned (never in the engine's wait): interface messages staged for
         // the next run, the plugin's messages copied out while an interface is subscribed (atoms.rs).
         atoms::after_block(&shm, &mut m, sys::now_ns());
+        // What the plugin asked for « on the main thread » (CLAP callbacks, latency change, VST3 restart, values it
+        // reported), AFTER the block is returned: never in the engine's wait.
+        m.idle();
     }
 }

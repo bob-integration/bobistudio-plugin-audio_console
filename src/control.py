@@ -116,12 +116,22 @@ _CATALOG = {"at": 0.0, "data": None, "sig": None}
 _CATALOG_LOCK = threading.Lock()
 
 
-def library_signature(roots=None):
-    """What changes when a plugin is installed, updated or removed: the bundles present under each LV2 root and their
-    modification time (a few dozen stat calls). The catalogue is kept while it does not change (2026-10-18 : relire
-    les 250 plugins prenait 3,3 s à chaque ouverture du sélecteur passé 5 minutes)."""
+def plugin_roots():
+    """Every plugin folder the host reads: LV2_PATH, CLAP_PATH, VST3_PATH (absolute entries, in that order)."""
     out = []
-    for d in roots if roots is not None else [d for d in engine.PLUGIN_LV2_PATH.split(":") if d.startswith("/")]:
+    for var in (engine.PLUGIN_LV2_PATH, plugin_host.CLAP_PATH, plugin_host.VST3_PATH):
+        for d in var.split(":"):
+            if d.startswith("/") and d not in out:
+                out.append(d)
+    return out
+
+
+def library_signature(roots=None):
+    """What changes when a plugin is installed, updated or removed: the bundles / files present under each plugin root
+    (LV2, CLAP, VST3) and their modification time (a few dozen stat calls). The catalogue is kept while it does not
+    change (2026-10-18 : relire les 250 plugins prenait 3,3 s à chaque ouverture du sélecteur passé 5 minutes)."""
+    out = []
+    for d in roots if roots is not None else plugin_roots():
         try:
             with os.scandir(d) as it:
                 out.append((d, tuple(sorted((e.name, e.stat(follow_symlinks=True).st_mtime_ns) for e in it))))
@@ -136,9 +146,12 @@ def catalog_entry(o, roots, clean):
          "class": clean(o.get("class"), 60), "audio_in": int(o.get("audio_in") or 0),
          "audio_out": int(o.get("audio_out") or 0), "controls": int(o.get("controls") or 0),
          "usable": bool(o.get("usable")), "reason": clean(o.get("reason"), 40),
-         "missing": [clean(m, 200) for m in (o.get("missing") or [])[:20]]}
+         "missing": [clean(m, 200) for m in (o.get("missing") or [])[:20]],
+         "format": o.get("format") if o.get("format") in ("lv2", "clap", "vst3") else "lv2",
+         "vendor": clean(o.get("vendor") or "", 80)}
     # Family: EVERY rdf:type the plugin declares (the host's `class` is plain "Plugin" for all of them: lilv lacks
-    # lv2core's class hierarchy) + the one table, lv2_categories.json (src/plugin_catalog.py).
+    # lv2core's class hierarchy) — for CLAP its features (clap:…), for VST3 its sub-categories (vst3:…) — + the one
+    # table, lv2_categories.json (src/plugin_catalog.py).
     e["classes"] = [clean(c, 200) for c in pcat.short_classes(o.get("classes"))[:32]]
     e["category"] = pcat.classify(e["name"], e["uri"], o.get("classes"), e["audio_in"])
     # A binary needing a library the image lacks lists fine, then fails at instantiation: not usable.
@@ -165,12 +178,12 @@ def _plugin_catalog(refresh):
         return _CATALOG["data"]
     clean = lambda v, n=200: "".join(ch for ch in str(v) if ch.isprintable())[:n]
     try:
-        r = subprocess.run([plugin_host.HOST_BIN, "list"], env={"LV2_PATH": engine.PLUGIN_LV2_PATH},
+        r = subprocess.run([plugin_host.HOST_BIN, "list"], env=plugin_host.host_env(engine.PLUGIN_LV2_PATH),
                            capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"plugins": [], "error": "host_unavailable", "message": clean(e)}
     out, err = [], None
-    roots = [d for d in engine.PLUGIN_LV2_PATH.split(":") if d.startswith("/")]
+    roots = plugin_roots()
     for line in r.stdout.decode("utf-8", "replace").splitlines()[:5000]:
         try:
             o = json.loads(line)
@@ -180,10 +193,123 @@ def _plugin_catalog(refresh):
             err = clean(o["error"], 40)
             continue
         out.append(catalog_entry(o, roots, clean))
-    data = {"plugins": out, "error": err, "lv2_path": engine.PLUGIN_LV2_PATH,
-            "categories": list(pcat.table()["order"])}
+    out.extend(format_entries(roots, clean, refresh))
+    data = {"plugins": out, "error": err, "lv2_path": engine.PLUGIN_LV2_PATH, "clap_path": plugin_host.CLAP_PATH,
+            "vst3_path": plugin_host.VST3_PATH, "categories": list(pcat.table()["order"])}
     _CATALOG.update(at=now, data=data, sig=sig)
     return data
+
+
+# ------------------------------------------------------------------ CLAP / VST3 (2026-10-18)
+# A CLAP file or a VST3 bundle holds compiled code, and the only way to know what it offers is to run it: the host
+# lists ONE file per process (`bobi_plugin_host list-file`), inside its sandbox, so that a binary that crashes or
+# hangs at load costs its own line of the catalogue and nothing else. Read once per file and kept while the file
+# does not change (size and modification times).
+FORMAT_LIST_TIMEOUT_S = 60
+_FORMAT_FILES = {}                       # path -> (signature, [entries])
+
+
+def format_files():
+    """[(format, path)]: every *.clap under CLAP_PATH and every *.vst3 under VST3_PATH (3 folder levels down, hidden
+    entries skipped), in a stable order."""
+    out = []
+    for fmt, var in (("clap", plugin_host.CLAP_PATH), ("vst3", plugin_host.VST3_PATH)):
+        ext = "." + fmt
+        for root in [d for d in var.split(":") if d.startswith("/")]:
+            stack = [(root, 0)]
+            while stack:
+                d, depth = stack.pop()
+                try:
+                    names = sorted(os.listdir(d))
+                except OSError:
+                    continue
+                for n in names:
+                    if n.startswith("."):
+                        continue
+                    path = os.path.join(d, n)
+                    if n.endswith(ext) and len(n) > len(ext):
+                        out.append((fmt, path))
+                    elif depth < 3 and os.path.isdir(path):
+                        stack.append((path, depth + 1))
+    return out
+
+
+def _file_signature(path):
+    """Size and modification time of a .clap file, or of every file of a .vst3 bundle (2000 at most)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    if not os.path.isdir(path):
+        return (st.st_size, st.st_mtime_ns)
+    acc, n = [st.st_mtime_ns], 0
+    for dp, dirs, files in os.walk(path):
+        dirs.sort()
+        for f in sorted(files):
+            try:
+                x = os.stat(os.path.join(dp, f))
+                acc.append((os.path.relpath(os.path.join(dp, f), path), x.st_size, x.st_mtime_ns))
+            except OSError:
+                pass
+            n += 1
+        if n > 2000:
+            break
+    return tuple(acc)
+
+
+def _rel_to_root(fmt, path):
+    var = plugin_host.CLAP_PATH if fmt == "clap" else plugin_host.VST3_PATH
+    for r in [d.rstrip("/") for d in var.split(":") if d.startswith("/")]:
+        if path.startswith(r + "/"):
+            return path[len(r) + 1:]
+    return os.path.basename(path)
+
+
+def format_entries(roots, clean, refresh=False):
+    """Catalogue entries of the CLAP files and VST3 bundles installed. A file the host could not list gives ONE
+    entry, not usable, reason « list_failed » and the host's message: the operator sees the file and why."""
+    out, seen = [], set()
+    for fmt, path in format_files():
+        seen.add(path)
+        sig = _file_signature(path)
+        c = _FORMAT_FILES.get(path)
+        if c and c[0] == sig and not refresh:
+            out.extend(c[1])
+            continue
+        ents, why = [], ""
+        try:
+            r = subprocess.run([plugin_host.HOST_BIN, "list-file", path], env=plugin_host.host_env(engine.PLUGIN_LV2_PATH),
+                               capture_output=True, timeout=FORMAT_LIST_TIMEOUT_S, stdin=subprocess.DEVNULL)
+            for line in r.stdout.decode("utf-8", "replace").splitlines()[:5000]:
+                try:
+                    o = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(o, dict):
+                    continue
+                if "error" in o:
+                    why = clean(o.get("message") or o.get("error"), 200)
+                    continue
+                if o.get("format") != fmt:
+                    continue                         # a file listed as what it is not: ignored
+                ents.append(catalog_entry(o, roots, clean))
+            if not ents and not why:
+                why = "host exit %s" % r.returncode
+        except subprocess.TimeoutExpired:
+            why = "timeout"
+        except OSError as e:
+            why = clean(e, 200)
+        if not ents:
+            ents = [{"uri": "%s:%s#" % (fmt, _rel_to_root(fmt, path)), "name": clean(os.path.basename(path), 120),
+                     "class": "", "classes": [], "category": "utility", "audio_in": 0, "audio_out": 0, "controls": 0,
+                     "usable": False, "reason": "list_failed", "missing": [why], "format": fmt, "vendor": ""}]
+            print("[catalog] %s not listed: %s" % (path, why), flush=True)
+        _FORMAT_FILES[path] = (sig, ents)
+        out.extend(ents)
+    for p in list(_FORMAT_FILES):
+        if p not in seen:
+            del _FORMAT_FILES[p]
+    return out
 
 
 def warm_catalog():

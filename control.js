@@ -2536,13 +2536,18 @@
     saturation: "Saturation", spatial: "Spatial", channel_strip: "Channel strip", meter: "Mesure", utility: "Utilitaires", generator: "Générateurs" };
   const plugCatLabel = (c) => T("plug.cat." + c, PLUG_CAT_FB[c] || c);
   const PLUG_CAT_KEY = "ac.plugcat";
+  // FORMAT (2026-10-18, CLAP / VST3 hosted like LV2): shown discreetly on each line of the picker — the format's
+  // name only, never a logo. An entry without `format` is an LV2 one (older console).
+  const PLUG_FORMATS = { lv2: "LV2", clap: "CLAP", vst3: "VST3" };
+  const plugFormat = (x) => PLUG_FORMATS[(x && x.format) || "lv2"] || String(x.format || "").toUpperCase();
   const plugCatGet = () => { try { return localStorage.getItem(PLUG_CAT_KEY) || "all"; } catch (e) { return "all"; } };
   const plugCatSet = (c) => { try { localStorage.setItem(PLUG_CAT_KEY, c); } catch (e) { /* private window */ } };
   // Usable plugins matching the search, counted per family and grouped in the families' order (pure: tested).
   function pluginGroups(catalog, cat, filter) {
     const f = String(filter || "").trim().toLowerCase();
     const order = PLUG_CATS.slice();
-    const items = (catalog || []).filter((x) => x.usable && (!f || ((x.name || "") + " " + (x.uri || "")).toLowerCase().indexOf(f) >= 0));
+    const items = (catalog || []).filter((x) => x.usable && (!f || ((x.name || "") + " " + (x.uri || "") + " " + (x.vendor || "") + " "
+      + plugFormat(x)).toLowerCase().indexOf(f) >= 0));
     const counts = { all: items.length };
     items.forEach((x) => { const c = order.indexOf(x.category) >= 0 ? x.category : "utility"; counts[c] = (counts[c] || 0) + 1; });
     const groups = order.filter((c) => counts[c] && (cat === "all" || cat === c)).map((c) => ({ cat: c,
@@ -2595,7 +2600,8 @@
           const b = document.createElement("button"); b.type = "button"; b.className = "ac-plug-item";
           b.dataset.cat = grp.cat;
           b.innerHTML = '<span class="ac-plug-name">' + esc(x.name || x.uri) + '</span><span class="ac-plug-io">'
-            + esc((x.audio_in === 1 ? T("mono", "mono") : x.audio_in + " → " + x.audio_out) + " · " + fmt(T("plug.n_ctl", "{n} réglage(s)"), { n: x.controls })) + "</span>";
+            + esc((x.audio_in === 1 ? T("mono", "mono") : x.audio_in + " → " + x.audio_out) + " · " + fmt(T("plug.n_ctl", "{n} réglage(s)"), { n: x.controls }))
+            + '</span><span class="ac-plug-fmt">' + esc(plugFormat(x)) + "</span>";
           b.title = x.uri;
           b.addEventListener("click", () => { closePop(); onPick(x); });
           list.appendChild(b);

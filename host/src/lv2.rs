@@ -17,7 +17,7 @@
 #![allow(non_camel_case_types)]
 
 use crate::atoms::AtomPort;
-use crate::plugin::{ParamInfo, Plugin, MAX_AUDIO};
+use crate::plugin::{Listed, ParamInfo, Plugin, MAX_AUDIO};
 use crate::shm::*;
 use crate::sys;
 use std::ffi::{CStr, CString};
@@ -841,25 +841,6 @@ impl Plugin for Lv2 {
     }
 }
 
-/// One installed plugin, as the catalogue shows it. `usable` = the host can run it as a console insert;
-/// otherwise `reason` says why (a code, translated by the interface).
-pub struct Listed {
-    pub uri: String,
-    pub name: String,
-    pub class: String,
-    /// EVERY rdf:type the plugin declares (full URIs, in lilv's order). `class` alone is useless for sorting:
-    /// lilv only resolves a class it has the hierarchy of (lv2core's own bundle), absent from LV2_PATH, so every
-    /// plugin comes back as plain "Plugin" — the console classifies from this list (src/plugin_catalog.py).
-    pub classes: Vec<String>,
-    /// lv2:binary as a file URI: the console checks its shared-library dependencies (missing_library).
-    pub library: String,
-    pub audio_in: usize,
-    pub audio_out: usize,
-    pub controls: usize,
-    pub usable: bool,
-    pub reason: &'static str,
-    pub missing: Vec<String>,
-}
 
 /// Installed LV2 plugins (bundles under LV2_PATH). Runs INSIDE the sandbox, like a load: listing reads
 /// third-party Turtle files, and lilv's parser is code we do not want to trust with the container either.
@@ -930,7 +911,7 @@ pub fn list() -> Result<Vec<Listed>, (u32, String)> {
             ""
         };
         out.push(Listed { uri, name, class, classes, library, audio_in: ai, audio_out: ao, controls: ctl, usable: reason.is_empty(),
-                          reason, missing });
+                          reason, missing, format: "lv2", vendor: String::new() });
     }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(out)

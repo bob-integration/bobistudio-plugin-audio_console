@@ -230,6 +230,32 @@ def proc_sched(pid):
 
 HOST_BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build", "bobi_plugin_host")
 _SYM_RE = re.compile(r"[^A-Za-z0-9_]")
+# CLAP and VST3 (2026-10-18): where the host looks for them, Linux conventions (/usr/lib/<format>) plus the folder the
+# orchestrator mounts read-only from its library (/usr/local/lib/<format>, app/lv2_plugins.py). Read-only for the
+# sandbox like LV2_PATH. A plugin's URI names its file relative to one of these (clap:<file>#<id>, vst3:<bundle>#<cid>).
+CLAP_PATH = os.environ.get("BOBI_CLAP_PATH", "/usr/lib/clap:/usr/local/lib/clap")
+VST3_PATH = os.environ.get("BOBI_VST3_PATH", "/usr/lib/vst3:/usr/local/lib/vst3")
+# The host sets HOME to this itself (some plugins abort without HOME); giving it already saves a re-exec.
+HOST_HOME = "/nonexistent"
+
+
+def host_env(lv2_path="", clap_path=None, vst3_path=None):
+    """Environment of a host process: the plugin folders of the three formats, nothing else (the host empties its
+    environment anyway, see main.rs ENV_KEEP)."""
+    env = {"HOME": HOST_HOME}
+    if lv2_path:
+        env["LV2_PATH"] = lv2_path
+    for k, v, d in (("CLAP_PATH", clap_path, CLAP_PATH), ("VST3_PATH", vst3_path, VST3_PATH)):
+        v = d if v is None else v
+        if v:
+            env[k] = v
+    return env
+
+
+def plugin_format(uri):
+    """'clap', 'vst3' or 'lv2' (built-in test plugins count as lv2: same catalogue rules)."""
+    u = str(uri or "")
+    return "clap" if u.startswith("clap:") else "vst3" if u.startswith("vst3:") else "lv2"
 
 
 class _Timespec(ctypes.Structure):
@@ -300,7 +326,7 @@ def describe(uri, lv2_path="", host_bin=None, refresh=False):
         return c[1]
     out = {}
     try:
-        r = subprocess.run([host_bin or HOST_BIN, "describe", str(uri)], env={"LV2_PATH": lv2_path} if lv2_path else {},
+        r = subprocess.run([host_bin or HOST_BIN, "describe", str(uri)], env=host_env(lv2_path),
                            capture_output=True, timeout=20, stdin=subprocess.DEVNULL)
         o = json.loads(r.stdout.decode("utf-8", "replace").strip().splitlines()[-1] or "{}")
         if isinstance(o, dict) and "ports" in o:
@@ -529,7 +555,7 @@ class PluginHost:
         self.mm[PO_STATE:PO_STATE + len(state)] = state
         self._put32(PO_STATE_LEN, len(state))
         self._last_values.update(values or {})       # the description phase reads the LATEST values
-        env = {"LV2_PATH": self.lv2_path} if self.lv2_path else {}
+        env = host_env(self.lv2_path)
         self.rt_asked = int(RT_CEILING if self.rt_prio is None else self.rt_prio)
         self.cpu = pick_cpu(self)
         self._kill_sent = False

@@ -198,8 +198,10 @@ module offre avancer, reculer, retirer, IN, et ses réglages de structure (antic
 
 ### Plugins
 
-La console accueille des plugins audio au format LV2, installés sur l'orchestrateur (Réglages → Plugins
-audio, droit de gérer les plugins audio).
+La console accueille des plugins audio aux formats LV2, CLAP et VST3 (Linux), installés sur l'orchestrateur
+(Réglages → Plugins audio, droit de gérer les plugins audio). Les trois formats sont traités de la même façon :
+même bac à sable, même temps réel, latence déclarée, état enregistré ; le sélecteur indique discrètement le
+format de chaque plugin.
 
 - **Ajouter** : **+ Plugin** dans la rangée Inserts · plugins, ou **Plugin…** dans le mode Construction et
   dans l'Ordre du signal. En tête de la liste, une rangée de **familles** avec le nombre de plugins de

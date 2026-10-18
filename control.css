@@ -777,6 +777,9 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .ac-plug-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ac-plug-name { font-weight: 600; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ac-plug-io { flex: none; font-size: 0.8em; color: var(--text-muted); font-family: var(--font-mono); }
+/* format of the plugin (LV2 / CLAP / VST3): discreet, the name only */
+.ac-plug-fmt { flex: none; font-size: 0.68em; color: var(--text-muted); font-family: var(--font-mono); letter-spacing: 0.04em;
+  padding: 0 4px; border: 1px solid var(--border-soft); border-radius: var(--radius-small); }
 .ac-plug-state { font-size: 0.85em; color: var(--text-muted); margin-block: var(--space-2); }
 .ac-plug-state.ok { color: var(--status-running-fg); }
 .ac-plug-state.err { color: var(--status-error-fg); }

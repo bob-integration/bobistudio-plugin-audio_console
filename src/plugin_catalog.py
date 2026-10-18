@@ -44,6 +44,8 @@ def table():
             strip_re=rx(t["channel_strip"]["name_re"]), strip_uris=set(t["channel_strip"].get("uris") or []),
             uris=[(rx(r), c) for r, c in t["uris"]], classes=[(k, c) for k, c in t["classes"]],
             names=[(rx(r), c) for r, c in t["names"]], generic=[(k, c) for k, c in t["generic_classes"]],
+            formats=[("clap:" + k, c) for k, c in t.get("clap_features") or []]
+            + [("vst3:" + k, c) for k, c in t.get("vst3_subcategories") or []],
             block_pow2=set(t.get("block_pow2") or []))
     return _TABLE
 
@@ -83,6 +85,11 @@ def classify(name, uri, classes, audio_in=1):
             return c
     for k, c in t["classes"]:
         if k in loc:
+            return c
+    # CLAP features / VST3 sub-categories, compared without case (« Reverb », « reverb »), table order
+    low = set(x.lower() for x in loc)
+    for k, c in t.get("formats") or []:
+        if k.lower() in low:
             return c
     for r, c in t["names"]:
         if r.search(name):
