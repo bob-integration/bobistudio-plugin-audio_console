@@ -12,7 +12,7 @@ the move, or **tap then tap** (tap the object, then its destination). Targets ar
 
 One line, from left to right:
 
-- **The views**, as icons (the name shows on hover): **Console**, **Detailed view**, **Signal order**,
+- **The views**, as icons (the name shows on hover): **Console**, **Classic view**, **Signal order**,
   **Synoptic**, **Strips and buses**, **I/O**.
 - **The tools of the current view.** In the Console view:
     - the **Strip view** menu: which rows to show and in which order (see below);
@@ -68,6 +68,28 @@ The strip **panel** opens on the right: tabs **INPUT**, **FILTER**, **EQ**, **DY
   remembered by the browser.
 - **Detach** opens the panel in another window (second screen). It **Follows the selection** or stays
   **Locked** on its strip; **Attach** puts it back in the console.
+
+### The classic view
+
+Traditional console strips: one knob or one push per parameter, everything shown from the start. From top to
+bottom: name and **Player** line, **Source** (A / B / GEN / TEXT), **Generator** (1 kHz, pink, text, level),
+**Trim**, **Filter**, **EQ** (band LF / LMF / HMF / HF, then Freq / Gain / Q and the curve; adjusting a band that
+is off turns it on), **Dynamics** (compressor, gate, limiter, true-peak limiter, with their gain reduction),
+**Delay**, **Inserts and plugins** (one button per element, **⋯** opens its settings, **+ Plugin**), **Aux** (a
+knob and ON per aux), **Pan**, **Assign**, **Mute · PFL · Talk**, then the fader and its meter, with a **VCA**
+column along the fader (one button per VCA, lit when the strip is a member) and an **AUTO** column (one button
+per automatic mixing group); a touch adds or removes.
+
+- The blocks have the same height on every strip: the knobs line up in rows, named in the left column. Buses
+  show the blocks that concern them; a master carries its loudness (LUFS M and integrated measurement) instead of
+  the source, a matrix the levels of its sources instead of the aux.
+- **Absent tool**: dashed knobs, without needle or value, and **+ COMP** (+ HPF, + DELAY…) which adds the
+  processing, for whoever may configure the console.
+- **Two instances** of a tool: **1 · 2** in the block head picks the one being adjusted.
+- The **Blocks** bar hides a block on every strip; **Show all** brings them back. The choice is kept by the
+  browser.
+- The view follows **On-screen view** and its pages, like the Console view. A strip's name or number opens its
+  fiche. No mix-minus, no ducker, no Trim A / B here: they stay in the fiche.
 
 ### The synoptic
 
@@ -388,7 +410,7 @@ every mix-minus return.
   No short clip is lost.
 - **Clipping log**: Settings › **Logs**, a sliding 24 hours, with exact date and time, peak and duration of
   each event.
-- **Loudness (R128)**: on each master, in the detailed view, the momentary loudness (LUFS M) and the integrated
+- **Loudness (R128)**: on each master, in the classic view, the momentary loudness (LUFS M) and the integrated
   measurement: **INT** starts or stops it, ↺ resets it. The integrated measurement never runs continuously.
 
 ## Memories

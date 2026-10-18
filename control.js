@@ -693,7 +693,8 @@
     const st = 'fill="none" stroke="currentColor" stroke-width="1.6"';
     return {
       console: sv(20, '<path d="M4 3v14M10 3v14M16 3v14" ' + st + '/><rect x="2" y="11" width="4" height="3" rx="1" fill="currentColor"/><rect x="8" y="6" width="4" height="3" rx="1" fill="currentColor"/><rect x="14" y="9" width="4" height="3" rx="1" fill="currentColor"/>'),
-      detail: sv(20, '<rect x="3" y="3" width="14" height="14" rx="2" ' + st + '/><path d="M6 13c2-6 4 2 8-6" ' + st + '/>'),
+      // VUE CLASSIQUE (2026-10-18, choisie par l'exploitant) : un cadre de tranche, trois rotatifs sans aiguille, trois faders
+      classic: sv(20, '<path d="M2 2h16v16H2zM6.9 5.6a1.6 1.6 0 1 1-3.2 0a1.6 1.6 0 1 1 3.2 0M11.6 5.6a1.6 1.6 0 1 1-3.2 0a1.6 1.6 0 1 1 3.2 0M16.3 5.6a1.6 1.6 0 1 1-3.2 0a1.6 1.6 0 1 1 3.2 0M5.3 9.5v6.5M10 9.5v6.5M14.7 9.5v6.5" ' + st + '/><path d="M3.7 13.4h3.2v1.8H3.7zM8.4 10.2h3.2v1.8H8.4zM13.1 11.8h3.2v1.8h-3.2z" fill="currentColor"/>'),
       chain: sv(20, '<rect x="1.5" y="7" width="4.5" height="6" rx="1" ' + st + '/><rect x="7.75" y="7" width="4.5" height="6" rx="1" ' + st + '/><rect x="14" y="7" width="4.5" height="6" rx="1" ' + st + '/>'),
       synoptic: sv(20, '<circle cx="4" cy="5" r="2" ' + st + '/><circle cx="4" cy="15" r="2" ' + st + '/><circle cx="16" cy="10" r="2" ' + st + '/><path d="M6 5c5 0 5 5 8 5M6 15c5 0 5-5 8-5" ' + st + '/>'),
       config: sv(20, '<path d="M3 6h14M3 14h14" ' + st + '/><circle cx="8" cy="6" r="2.2" fill="var(--bg, transparent)" stroke="currentColor" stroke-width="1.6"/><circle cx="13" cy="14" r="2.2" fill="var(--bg, transparent)" stroke="currentColor" stroke-width="1.6"/>'),
@@ -721,7 +722,7 @@
   }
   const VIEWS = () => [
     { value: "console", label: T("view.console", "Console") },
-    { value: "detail", label: T("view.detail", "Vue détaillée") },
+    { value: "detail", label: T("view.detail", "Vue classique"), icon: "classic" },   // valeur interne "detail" gardée (vue mémorisée, liens)
     { value: "chain", label: T("view.chain", "Ordre du signal") },
     { value: "synoptic", label: T("view.synoptic", "Synoptique") }].concat(PUBLIC ? [] : [
     // l'ancienne « Configuration » scindée (2026-10-17) : la FORME de la console (tranches, bus) et ses I/O (patch,
@@ -911,16 +912,442 @@
     if (window.scrollX !== k.x || window.scrollY !== k.y) window.scrollTo(k.x, k.y);
   }
 
-  // ═══ View D — console ═════════════════════════════════════════════════════════════════════════
-  function renderDetail() {
-    const wrap = div("ac-cons ctl-dense", ELV);
-    const strips = div("ac-cons-group", wrap), buses = div("ac-cons-group ac-cons-buses", wrap);
-    (DOC.strips || []).forEach((s) => column(strips, { t: "strip", o: s }));
-    (DOC.buses || []).forEach((b) => column(buses, { t: "bus", o: b }));
-    CURDIS = false;
-    if (!(DOC.strips || []).length && !(DOC.buses || []).length)
-      div("ac-empty", wrap, esc(T("empty", "La console est vide.")));
+  // ═══ CLASSIC VIEW (2026-10-18) ═══ it replaces the former « Vue détaillée » (the internal value stays "detail": the
+  // stored view and the links keep working). Traditional console strips, after the mockup the operator approved: one knob
+  // or one push per parameter, everything shown, no text beyond the values. Blocks have a FIXED height, the same on every
+  // strip (control.css, --clh-*), so the knobs line up in rows; a legend column on the left names them.
+  //   * an absent tool: dashed « ghost » knobs (no needle, no value) and a dashed « + COMP » that really adds the module
+  //     (console.build, the same insertion as « + traitement ») for whoever may configure the console;
+  //   * several instances of a tool: 1 · 2 in the block head, the knobs then drive the chosen one (no rebuild: the
+  //     bindings read the chosen instance at every gesture and every sync);
+  //   * the « Blocs » bar hides a block on every strip; kept per browser (localStorage, like the other display
+  //     preferences of the operator: labels of the views, legend, width of the fiche).
+  // No N-1, no ducker, no Trim A / B here (operator's decision): those stay in the fiche.
+  const CL_BLOCKS = [["src", "Source"], ["gen", "Générateur"], ["trim", "Trim"], ["hpf", "Filtre"], ["eq", "EQ"], ["dyn", "Dynamique"],
+    ["dly", "Delay"], ["ins", "Inserts et plugins"], ["aux", "Aux"], ["pan", "Pan"], ["asg", "Affect."], ["mute", "Mute · PFL · Ordre"], ["fad", "Niveau"]];
+  const CL_HIDE_KEY = "ac.classic_hide";
+  const CLV = { inst: {}, band: {} };                 // chosen instance per node and tool, chosen EQ band per module
+  const clLabel = (k) => { const b = CL_BLOCKS.find((x) => x[0] === k); return T("cl.blk." + k, b ? b[1] : k); };
+  function clHidden() {
+    try { const v = JSON.parse(localStorage.getItem(CL_HIDE_KEY) || "[]");
+      return Array.isArray(v) ? v.filter((k) => CL_BLOCKS.some((b) => b[0] === k)) : []; } catch (e) { return []; }
   }
+  function clSetHidden(list) { try { localStorage.setItem(CL_HIDE_KEY, JSON.stringify(list)); } catch (e) { /* private window */ } render(); }
+  // nodes that carry processing (strips, groups, masters, aux, matrices — the same kinds as « + traitement »)
+  const clTools = (it) => it.t === "strip" || (it.t === "bus" && ["group", "master", "aux", "matrix"].indexOf(it.o.kind) >= 0);
+  const clMods = (o, type) => (o.chain || []).filter((e) => e.kind === "module" && e.type === type);
+  function clPick(o, type) {
+    const l = clMods(o, type);
+    return l.length ? l[Math.min(CLV.inst[o.id + ":" + type] || 0, l.length - 1)] : null;
+  }
+  // where a tool added from this view goes: in the library order (filter, EQ, comp, gate, limiters, delay), before the
+  // first module that comes later in that order, and always before pan / mute / fader (pre-fader processing)
+  function clModAt(c, type) {
+    const r = MOD_ORDER.indexOf(type);
+    const i = c.findIndex((e) => e.kind === "pan" || e.kind === "mute" || e.kind === "fader" || (e.kind === "module" && MOD_ORDER.indexOf(e.type) > r));
+    return i >= 0 ? i : c.length;
+  }
+  function clAddModule(it, type) {
+    const o = it.o, spec = MODS[type];
+    if (!spec) return;
+    build(MOD_LABEL(type) + " → " + (o.short || o.label || o.id), (nd) => {
+      const n = findIn(nd, o.id); if (!n) return false;
+      const params = {};
+      if (spec.bands) spec.bands.forEach((b) => { params[b] = {}; spec.params.forEach((sp) => { params[b][sp.k] = sp.def; }); });
+      else spec.params.forEach((sp) => { params[sp.k] = sp.def; });
+      const c = n.chain = n.chain || [];
+      c.splice(clModAt(c, type), 0, { id: rid("m"), kind: "module", type, params });
+    });
+  }
+  // « + COMP »: dashed, like the ghost knobs beside it; inert without the right to configure
+  function clAdd(host, it, type, label) {
+    const b = plusBtn(host, label, "ac-cl-add", () => clAddModule(it, type));
+    b.dataset.add = type;
+    if (!canBuild()) { b.disabled = true; b.title = BUILD_ONLY(); }
+    return b;
+  }
+  function clGhost(host, label) {
+    const g = div("ac-clg", host);
+    div("ac-clg-n", g, esc(label));
+    div("ac-clg-d", g).setAttribute("aria-hidden", "true");
+    div("ac-clg-v", g);
+    g.setAttribute("role", "img");
+    g.setAttribute("aria-label", label + " · " + T("cl.absent", "absent"));
+    return g;
+  }
+  // bindings whose PATH follows the chosen instance / band: read at every gesture and every sync
+  function clKnob(host, sp, label, pathFn, extra, after) {
+    const p0 = pathFn(), v0 = p0 ? getAt(DOC, p0) : undefined, o = knobOpts(sp, Object.assign({ label }, extra || {}));
+    if (v0 !== undefined) o.value = fromWire(v0, sp);
+    const inst = mk("knob", host, o);
+    if (sp.structural) inst.on("change", (v) => { const p = pathFn(); if (p) editStructure((nd) => { setAt(nd, p, toWire(v, sp)); }); });
+    else inst.on("input", (v) => { const p = pathFn(); if (!p) return; sendSet(p, toWire(v, sp)); if (after) after(); });
+    const sync = () => { const p = pathFn(); if (!p || writing(p)) return; const v = getAt(DOC, p); if (v !== undefined) inst.set(fromWire(v, sp)); };
+    SYNC.push(sync);
+    return sync;
+  }
+  function clFlag(host, opts, pathFn, sp) {
+    const p0 = pathFn();
+    const inst = mk("toggle", host, Object.assign({ size: "small", value: !!fromWire(p0 ? getAt(DOC, p0) : undefined, sp) }, opts));
+    inst.on("change", (v) => { const p = pathFn(); if (p) sendSet(p, toWire(!!v, sp)); });
+    const sync = () => { const p = pathFn(); if (!p || writing(p)) return; const v = getAt(DOC, p); if (v !== undefined) inst.set(!!fromWire(v, sp)); };
+    SYNC.push(sync);
+    return sync;
+  }
+  // 1 · 2 when the node carries the tool more than once; nothing otherwise
+  function clInst(host, it, type, onPick) {
+    const l = clMods(it.o, type);
+    if (l.length < 2) return;
+    const box = div("ac-cl-inst", host);
+    box.setAttribute("role", "group"); box.setAttribute("aria-label", fmt(T("cl.inst", "Exemplaire de {t}"), { t: MOD_LABEL(type) }));
+    const paint = () => { const cur = clPick(it.o, type); btns.forEach((b, i) => b.setAttribute("aria-pressed", l[i] === cur ? "true" : "false")); };
+    const btns = l.map((m, i) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "ac-cl-inst-b"; b.textContent = String(i + 1); b.dataset.i = String(i);
+      b.setAttribute("aria-label", MOD_LABEL(type) + " " + (i + 1));
+      b.addEventListener("click", () => { CLV.inst[it.o.id + ":" + type] = i; paint(); onPick(); });
+      box.appendChild(b);
+      return b;
+    });
+    paint();
+  }
+  // head of a tool: its on / off push (module « in » = NOT bypass) and 1 · 2, or « + TOOL » when absent (false)
+  function clToolHead(host, it, base, type, label, syncs) {
+    if (!clPick(it.o, type)) { clAdd(host, it, type, label); return false; }
+    syncs.push(clFlag(div("ac-cl-on", host), { label, tone: "ok" }, () => { const x = clPick(it.o, type); return x && base + ".chain." + x.id + ".params.bypass"; }, SP_IN));
+    clInst(host, it, type, () => syncs.forEach((f) => f()));
+    return true;
+  }
+  function clToolKnobs(host, it, base, type, keys, syncs, has) {
+    keys.forEach(([k, lk, fb]) => {
+      const lab = T("cl.p." + lk, fb), sp = MODS[type].params.find((x) => x.k === k);
+      if (!has) { clGhost(host, lab); return; }
+      syncs.push(clKnob(div("ac-cl-k", host), sp, lab, () => { const x = clPick(it.o, type); return x && base + ".chain." + x.id + ".params." + k; }));
+    });
+  }
+  function clGr(host, it, type, cls) {
+    const g = mk("grmeter", div("ac-cl-gr" + (cls ? " " + cls : ""), host), { orientation: "horizontal", max: 20, readout: false, ticks: [], label: T("gr", "Réduction") });
+    METERS.push({ inst: g, kind: it.t, id: it.o.id, gr: true, field: GR_FIELD[type], get mod() { const m = clPick(it.o, type); return m ? m.id : null; } });
+  }
+  const CL_P = {
+    comp: [["threshold", "thr", "Seuil"], ["ratio", "ratio", "Ratio"], ["attack_ms", "att", "Att."], ["release_ms", "rel", "Rel."]],
+    gate: [["threshold", "thr", "Seuil"], ["range_db", "range", "Prof."]],
+    limiter: [["ceiling_db", "ceil", "Plaf."], ["release_ms", "rel", "Rel."]],
+    limiter_tp: [["ceiling_db", "ceil", "Plaf."], ["release_ms", "rel", "Rel."]],
+    filter: [["freq", "freq", "Fréq"]], delay: [["ms", "ms", "ms"]] };
+  const CLB = {
+    src(c, it, base) {
+      const o = it.o;
+      if (it.t === "strip") { srcSelCell(c, o, base); return; }
+      if (o.kind === "master") {          // a master's loudness (was in the former detailed view)
+        const l = mk("readout", div("", c), { label: "LUFS M", unit: "LUFS", precision: 1, value: -120 });
+        READS.push({ inst: l, f: (s) => { const m = s.meters && s.meters.buses && s.meters.buses[o.id]; return m && m.lufs_m != null ? m.lufs_m : -Infinity; } });
+        integratedControls(div("ac-integ", c), o);
+      } else if (o.width === 2 && it.t === "bus") {
+        const r = mk("readout", div("", c), { label: T("corr", "Corrélation"), precision: 2, value: 0 });
+        READS.push({ inst: r, f: (s) => { const m = s.meters && s.meters.buses && s.meters.buses[o.id]; return m && m.correlation != null ? m.correlation : 0; } });
+      }
+    },
+    gen(c, it, base) {
+      const o = it.o;
+      if (!o.gen) return;
+      const row = div("ac-cl-row", c);
+      const sig = bindParam("buttons", div("ac-cl-gensig", row), { label: "", value: "tone", options: [
+        { value: "tone", label: T("cl.gen.tone", "1 kHz") }, { value: "pink", label: T("cl.gen.pink", "Rose") }, { value: "voice", label: T("cl.gen.text", "Texte") }] },
+      base + ".gen.sig", { k: "sig", type: "enum" });
+      sig.on("input", (v) => {
+        if (v !== "voice") return;
+        if (TTS_OK === false) toastErr(T("ident.err_tts_not_installed", "Synthèse vocale non installée") + " — " + T("ident.install_hint", "Réglages → Synthèse vocale"));
+        else { setAt(DOC, base + ".gen.sig", "voice"); identPush(o.id); }
+      });
+      bindParam("knob", div("ac-cl-k", row), knobOpts({ min: -60, max: 0, step: 0.1, unit: "dBFS", def: -18 }, { label: T("gen.level", "Niveau") }),
+        base + ".gen.level_dbfs", { k: "level_dbfs" });
+    },
+    trim(c, it, base) {
+      const tr = elOf(it.o, "trim");
+      if (tr) bindParam("knob", div("ac-cl-k", c), knobOpts(SP_TRIM, { label: "" }), base + ".chain." + tr.id + ".params.gain_db", SP_TRIM);
+    },
+    hpf(c, it, base) {
+      if (!clTools(it)) return;
+      const syncs = [], m = clPick(it.o, "filter"), row = div("ac-cl-row", c), hd = div("ac-cl-hd", row);
+      const has = clToolHead(hd, it, base, "filter", m && (m.params || {}).mode === "lpf" ? "LPF" : T("chip.filter", "HPF"), syncs);
+      clToolKnobs(row, it, base, "filter", CL_P.filter, syncs, has);
+    },
+    eq(c, it, base) {
+      if (!clTools(it)) return;
+      const o = it.o, syncs = [], h = div("ac-cl-row", c);
+      const has = clToolHead(div("ac-cl-hd", h), it, base, "eq4", T("chip.eq4", "EQ"), syncs);
+      div("ac-cl-cap", h, esc(T("cl.band", "Bande")));
+      const cur = () => clPick(o, "eq4"), bkey = () => { const m = cur(); return o.id + ":" + (m ? m.id : ""); };
+      const band = () => BANDS[Math.min(3, CLV.band[bkey()] || 0)];
+      const bp = (b, k) => { const m = cur(); return m && base + ".chain." + m.id + ".params." + b + "." + k; };
+      const bands = div("ac-cl-bands", c);
+      const bb = BANDS.map((b, i) => {
+        const x = document.createElement("button");
+        x.type = "button"; x.className = "ac-cl-band"; x.textContent = T("cl.band." + b, ["LF", "LMF", "HMF", "HF"][i]); x.disabled = !has; x.dataset.b = b;
+        x.addEventListener("click", () => { CLV.band[bkey()] = i; syncs.forEach((f) => f()); });
+        bands.appendChild(x);
+        return x;
+      });
+      // a band switched off shows dimmed; turning one of its knobs switches it on (a traditional EQ has no band switch)
+      const paintB = () => bb.forEach((x, i) => { const p = bp(BANDS[i], "enabled");
+        x.setAttribute("aria-pressed", has && BANDS[i] === band() ? "true" : "false");
+        x.classList.toggle("ac-cl-band--off", has && !(p && getAt(DOC, p))); });
+      paintB(); syncs.push(paintB); SYNC.push(paintB);
+      const wake = () => { const p = bp(band(), "enabled"); if (p && !getAt(DOC, p)) { sendSet(p, true); paintB(); } };
+      const kn = div("ac-cl-row ac-cl-row--k3", c);
+      [["freq", "Fréq"], ["gain", "Gain"], ["q", "Q"]].forEach(([k, fb]) => {
+        const lab = T("cl.p." + k, fb), sp = MODS.eq4.params.find((x) => x.k === k);
+        if (!has) { clGhost(kn, lab); return; }
+        syncs.push(clKnob(div("ac-cl-k", kn), sp, lab, () => bp(band(), k), k === "gain" ? { zero: 0 } : null, wake));
+      });
+      if (!has) { div("ac-cl-curve ac-cl-curve--ghost", c).setAttribute("aria-hidden", "true"); return; }
+      const cv = document.createElement("button");
+      cv.type = "button"; cv.className = "ac-cl-curve"; cv.setAttribute("aria-label", toolLabel("eq") + " · " + T("tool.open", "ouvrir les réglages"));
+      cv.addEventListener("click", () => toolOpen(cv, it, "eq", cur()));
+      c.appendChild(cv);
+      const draw = () => { const m = cur(); cv.innerHTML = m ? eqSvg(getAt(DOC, base + ".chain." + m.id), null, 120, 26, { mini: true }) : ""; };
+      draw(); SYNC.push(draw); syncs.push(draw);
+    },
+    dyn(c, it, base) {
+      if (!clTools(it)) return;
+      const syncs = [], h = div("ac-cl-row", c);
+      const has = clToolHead(div("ac-cl-hd", h), it, base, "comp", T("chip.comp", "COMP"), syncs);
+      if (has) clGr(h, it, "comp"); else div("ac-cl-gr ac-cl-gr--ghost", h);
+      clToolKnobs(div("ac-cl-row ac-cl-row--k4", c), it, base, "comp", CL_P.comp, syncs, has);
+      [["gate", "GATE"], ["limiter", "LIM"], ["limiter_tp", "LIM TP"]].forEach(([type, chip]) => {
+        const s2 = [], r = div("ac-cl-row ac-cl-row--tool", c), hd = div("ac-cl-hd ac-cl-hd--col", r);
+        const ok = clToolHead(hd, it, base, type, T("chip." + type, chip), s2);
+        if (ok && type !== "gate") clGr(hd, it, type, "ac-cl-gr--mini");
+        clToolKnobs(r, it, base, type, CL_P[type], s2, ok);
+      });
+    },
+    dly(c, it, base) {
+      if (!clTools(it)) return;
+      const syncs = [], row = div("ac-cl-row", c);
+      const has = clToolHead(div("ac-cl-hd", row), it, base, "delay", T("cl.delay", "DELAY"), syncs);
+      clToolKnobs(row, it, base, "delay", CL_P.delay, syncs, has);
+    },
+    ins(c, it, base) {
+      if (!clTools(it)) return;
+      const o = it.o;
+      (o.chain || []).forEach((e) => {
+        const plug = e.kind === "module" && e.type === "plugin";
+        if (!plug && e.kind !== "insert") return;
+        const r = div("ac-cl-insrow", c), nm = plug ? pluginName((e.params || {}).uri) : insName(o, e);
+        if (plug) bindParam("toggle", div("ac-cl-insb", r), { label: nm, size: "small", tone: "ok" }, base + ".chain." + e.id + ".params.bypass", SP_IN);
+        else bindParam("toggle", div("ac-cl-insb", r), { label: nm, size: "small", tone: "ok" }, base + ".chain." + e.id + ".params.on", { k: "on", type: "bool" });
+        const more = document.createElement("button");
+        more.type = "button"; more.className = "ac-cl-more"; more.textContent = "⋯";
+        more.setAttribute("aria-label", fmt(T("cl.open", "Réglages de {n}"), { n: nm })); more.title = more.getAttribute("aria-label");
+        // a plugin opens in the tool pop-up (or the fiche, per the touch mode); an insert in the fiche (on / off, return)
+        more.addEventListener("click", () => { if (plug) toolOpen(more, it, "plug", e); else { CUR = o.id; DOCK_OPEN = true; FICHE.jump = null; render(); } });
+        r.appendChild(more);
+      });
+      if (PUBLIC) return;
+      const add = plusBtn(c, T("mod.plugin_short", "Plugin"), "ac-cl-add ac-ins-add", (ev, bt) => pluginPicker(bt, (o.label || o.id) + " · " + T("mod.plugin_add", "Plugin…"), (pl) =>
+        build(pluginName(pl.uri) + " → " + (o.short || o.label || o.id), (nd) => {
+          const n = findIn(nd, o.id); if (!n) return false;
+          const ch = n.chain = n.chain || [], fi = ch.findIndex((x) => x.kind === "mute" || x.kind === "fader");
+          ch.splice(fi >= 0 ? fi : ch.length, 0, newPluginEl(pl));
+        })));
+      add.title = T("mod.plugin_add", "Plugin…");
+      if (!canBuild()) { add.disabled = true; add.title = BUILD_ONLY(); }
+    },
+    aux(c, it, base) {
+      const o = it.o, g = div("ac-cl-aux", c);
+      if (o.kind === "matrix") {           // a matrix: the levels of its sources (was in the former detailed view)
+        (o.sources || []).forEach((src) => bindParam("knob", div("ac-cl-auxk", g), knobOpts(SP_SEND, { label: busLabel(src.bus) }), base + ".sources." + src.bus + ".level_db", SP_SEND));
+        return;
+      }
+      (DOC.buses || []).filter((b) => b.kind === "aux").forEach((bus) => {
+        const cell = div("ac-cl-auxk", g), lab = bus.short || bus.label || bus.id;
+        const x = (o.sends || []).find((q) => q.bus === bus.id && !q.mirror);
+        if (x) {
+          bindParam("knob", div("ac-cl-k", cell), knobOpts(SP_SEND, { label: lab }), base + ".sends." + x.id + ".level_db", SP_SEND);
+          const onp = base + ".sends." + x.id + ".on";          // absent = on (a send is on until switched off)
+          const t = mk("toggle", div("ac-cl-auxon", cell), { label: T("cl.on", "ON"), size: "small", tone: "warn", value: getAt(DOC, onp) !== false });
+          t.on("change", (v) => sendSet(onp, !!v));
+          SYNC.push(() => { if (!writing(onp)) t.set(getAt(DOC, onp) !== false); });
+        } else if (it.t === "strip") {
+          clGhost(cell, lab);
+          const b = plusBtn(cell, "", "k-aux ac-cl-add", () => consAddSend(it, bus));
+          b.setAttribute("aria-label", fmt(T("cl.add_send", "Départ vers {b}"), { b: lab }));
+          if (!canBuild()) { b.disabled = true; b.title = BUILD_ONLY(); }
+        }
+      });
+    },
+    pan(c, it, base) {
+      const pan = elOf(it.o, "pan");
+      if (pan) bindParam("knob", div("ac-cl-k", c), knobOpts(SP_PAN, { label: "", zero: 0 }), base + ".chain." + pan.id + ".params.pos", SP_PAN);
+    },
+    asg(c, it) {
+      const g = div("ac-cl-asg", c);
+      assignTargets(it).forEach((t0) => {
+        const live = () => { const fo = ((it.t === "strip" ? DOC.strips : DOC.buses) || []).find((x) => x.id === it.o.id);
+          return (fo && assignTargets({ t: it.t, o: fo }).find((x) => x.bus.id === t0.bus.id)) || t0; };
+        const same = (DOC.buses || []).filter((b) => b.kind === t0.bus.kind);
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = t0.bus.short || (busKindLabel(t0.bus.kind).charAt(0).toUpperCase() + (same.findIndex((x) => x.id === t0.bus.id) + 1));
+        b.title = t0.bus.label || t0.bus.id;
+        const paint = () => { const t = live();
+          b.className = "ac-asg-btn ac-cl-asgb " + KIND_CLS[t0.bus.kind] + (t.on ? " on" : "");
+          b.setAttribute("aria-pressed", t.on ? "true" : "false");
+          b.disabled = PUBLIC || CURDIS || (!t.path && !canBuild()); };
+        paint(); SYNC.push(paint);
+        b.addEventListener("click", () => { const t = live(); assignSet(it, t, !t.on); paint(); });
+        g.appendChild(b);
+      });
+    },
+    mute(c, it, base, lbus) {
+      const row = div("ac-cl-row ac-cl-row--mute", c);
+      // PFL / AFL only when there is a monitoring to listen in (as the Console view: no listen bus, no PFL row)
+      ["mute"].concat(lbus ? ["pfl"] : [], ["talk"]).forEach((k) => compactCell(div("", row), { k }, it, 0, [], lbus));
+    },
+    fad(c, it, base, lbus) {
+      const row = div("ac-cl-fadrow", c);
+      compactCell(div("ac-cl-fm", row), { k: "fader" }, it, 0, [], lbus);
+      const side = div("ac-cl-side", row);
+      if (vcaList().length && vcaCanMember(it)) {
+        div("ac-cl-side-t", side, "VCA");
+        vcaList().forEach((v) => clSideBtn(side, v.short || v.label || v.id, v.label || v.id, "vca",
+          () => vcaIdsOf(vcaLive(it)).indexOf(v.id) >= 0, (on) => vcaToggle(it, v.id, !on)));
+      }
+      if (it.t === "strip" && amList().length) {
+        div("ac-cl-side-t", side, esc(T("automix.short", "AUTO")));
+        amList().forEach((g) => clSideBtn(side, g.short || g.label || g.id, g.label || g.id, "am",
+          () => { const s = (DOC.strips || []).find((x) => x.id === it.o.id) || it.o; return s.automix === g.id; },
+          (on) => editItem("strips", it.o.id, (x) => { const nv = on ? null : g.id; if ((x.automix || null) === nv) return false; x.automix = nv; if (!nv) delete x.automix_weight; })));
+      }
+    },
+  };
+  // VCA / AUTOMIX column along the fader: one button per VCA (per automix group), lit when member; a touch adds or
+  // removes (structure: the right to configure)
+  function clSideBtn(host, short, full, kind, isOn, toggle) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-cl-sideb ac-cl-sideb--" + kind; b.textContent = short; b.dataset.kind = kind;
+    const paint = () => { const on = isOn();
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+      b.setAttribute("aria-label", full + " · " + (on ? T("cl.member", "membre") : T("cl.not_member", "non membre")));
+      b.title = b.getAttribute("aria-label") + (canBuild() ? "" : " · " + BUILD_ONLY());
+      b.disabled = PUBLIC || !canBuild(); };
+    paint(); SYNC.push(paint);
+    b.addEventListener("click", () => { if (!PUBLIC && canBuild()) toggle(isOn()); });
+    host.appendChild(b);
+    return b;
+  }
+  function clHead(c, it) {
+    const o = it.o;
+    const lb = document.createElement("button");
+    lb.type = "button"; lb.className = "ac-st-label ac-cl-name"; lb.dataset.id = o.id; lb.textContent = o.label || o.id;
+    if (it.t !== "vca") lb.addEventListener("click", () => selectStrip(o.id));
+    c.appendChild(lb);
+    const w = o.width === 2 ? T("stereo", "stéréo") : T("mono", "mono");
+    const sub = it.t === "vca" ? "VCA" : it.t === "strip"
+      ? [busInputText(DOC, o.input) || (o.input && o.input.flow) || (o.input && o.input.kind === "generator" ? T("generator", "Générateur") : ""), w].filter(Boolean).join(" · ")
+      : busKindLabel(o.kind) + " · " + w;
+    div("ac-st-sub", c, esc(sub)).title = sub;
+    if (it.t === "strip") srcCell(c, o);              // the player line: file loaded or playing (srcPaint)
+  }
+  function clNum(c, it, n) {
+    const o = it.o, b = document.createElement("button");
+    b.type = "button"; b.className = "ac-st-num ac-cl-num" + (o.id === CUR || (it.t === "vca" && SPILL.id === o.id) ? " sel" : "");
+    if (it.t === "vca") {
+      b.textContent = "VCA " + (vcaList().findIndex((v) => v.id === o.id) + 1);
+      b.setAttribute("aria-label", fmt(T("vca.spill", "Déployer le VCA {v} (seuls ses membres)"), { v: o.label || o.id }));
+      b.addEventListener("click", () => { SPILL.id = SPILL.id === o.id ? null : o.id; render(); });
+    } else {
+      b.textContent = it.t === "strip" ? String(n) : busNumLabel(o);
+      b.setAttribute("aria-label", fmt(T("lay.select", "Sélectionner {n}"), { n: o.label || o.id }));
+      b.addEventListener("click", () => selectStrip(o.id));
+    }
+    c.appendChild(b);
+  }
+  // a VCA master in the classic view: mute and fader in their blocks, the others empty (same heights)
+  function clVcaBlock(c, k, it) {
+    const v = it.o;
+    if (k === "mute") bindFlag(div("", div("ac-cl-row ac-cl-row--mute", c)), "vcas." + v.id + ".mute", { label: FIXED_LABEL("mute").toUpperCase(), tone: "danger", size: "small" }, null);
+    else if (k === "fad") bindParam("fader", div("ac-fm-fader ac-vca-fader", div("ac-fm", div("ac-cl-fadrow", c))),
+      { min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: "", ticks: [10, 0, -10, -30, -Infinity] }, "vcas." + v.id + ".level_db", SP_VCA);
+  }
+  function clBlockBar(host, hidden) {
+    const bar = div("ac-cl-blocks", host);
+    bar.setAttribute("role", "group"); bar.setAttribute("aria-label", T("cl.blocks", "Blocs"));
+    div("ac-cl-blocks-t", bar, esc(T("cl.blocks", "Blocs")));
+    const btn = (cls, label, pressed, fn) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "ctl-push ctl-push--small " + cls;
+      const s = document.createElement("span"); s.textContent = label; b.appendChild(s);
+      if (pressed !== null) b.setAttribute("aria-pressed", pressed ? "true" : "false");
+      b.addEventListener("click", fn); bar.appendChild(b);
+      return b;
+    };
+    CL_BLOCKS.forEach(([k]) => {
+      const on = hidden.indexOf(k) < 0;
+      const b = btn("ac-cl-blkbtn", clLabel(k), on, () => { const h = clHidden(), i = h.indexOf(k); if (i >= 0) h.splice(i, 1); else h.push(k); clSetHidden(h); });
+      b.dataset.k = k;
+      b.title = fmt(on ? T("cl.hide", "Masquer « {b} » sur toutes les tranches") : T("cl.show", "Afficher « {b} »"), { b: clLabel(k) });
+    });
+    btn("ac-cl-blkall", T("cl.show_all", "Tout afficher"), null, () => clSetHidden([])).disabled = !hidden.length;
+  }
+  function renderDetail() {
+    const bar = shell.tools || div("ac-laybar", ELV);
+    if (!PUBLIC) scrMenu(bar);                 // what this screen shows: whole console / an arrangement
+    if (SPILL.id && !vcaList().find((v) => v.id === SPILL.id)) SPILL.id = null;   // a VCA gone: the whole console
+    const AV = SPILL.id ? null : arrView();    // arrangement mode: the current page + the master, as the Console view
+    if (AV) arrPageBar(bar, AV);
+    if (SPILL.id) {
+      const sb = mk("toggle", div("ac-fw-chip", bar), { label: fmt(T("vca.spilled", "VCA {v} déployé"), { v: vcaName(SPILL.id) }) + " · " + T("vca.unspill", "Tout"), mode: "momentary", size: "small" });
+      sb.on("change", (on) => { if (on) { SPILL.id = null; render(); } });
+    }
+    const hidden = clHidden();
+    clBlockBar(ELV, hidden);
+    const auxes = (DOC.buses || []).filter((b) => b.kind === "aux");
+    const hasMatrix = (DOC.buses || []).some((b) => b.kind === "matrix");
+    const blocks = CL_BLOCKS.map((b) => b[0]).filter((k) => hidden.indexOf(k) < 0 && (k !== "aux" || auxes.length || hasMatrix));
+    let list;
+    if (AV) list = AV.list;
+    else if (SPILL.id) { const sp = new Set(vcaMembers(SPILL.id).map((x) => x.o.id));
+      list = [{ t: "vca", o: vcaList().find((v) => v.id === SPILL.id) }].concat(itemsOf().filter((it) => sp.has(it.o.id))); }
+    else {                                     // whole console: strips, the VCA masters, then the buses (as the Console view)
+      const all = itemsOf();
+      list = all.filter((x) => x.t === "strip").concat(vcaList().map((v) => ({ t: "vca", o: v })), all.filter((x) => x.t === "bus"));
+    }
+    const wrap = div("ac-cw", ELV), scroll = div("ac-cm-scroll ac-cl-scroll", wrap);
+    const grid = div("ac-cl ctl-dense", scroll);
+    // the blocks whose height follows the CONSOLE (not the strip): the same on every strip
+    const real = list.filter((x) => x && x.t !== "vca");
+    const insN = Math.max(0, ...real.map((x) => (x.o.chain || []).filter((e) => e.kind === "insert" || (e.kind === "module" && e.type === "plugin")).length));
+    grid.style.setProperty("--cl-ins-rows", String(Math.min(5, Math.max(1, insN + (PUBLIC ? 0 : 1)))));
+    grid.style.setProperty("--cl-aux-rows", String(Math.max(1, Math.ceil(Math.max(auxes.length,
+      ...real.filter((x) => x.o.kind === "matrix").map((x) => (x.o.sources || []).length)) / 3))));
+    grid.style.setProperty("--cl-asg-rows", String(Math.min(3, Math.max(1, Math.ceil(Math.max(0, ...real.map((x) => assignTargets(x).length)) / 4)))));
+    const lg = div("ac-cl-st ac-cl-st--legend", grid);
+    lg.setAttribute("aria-hidden", "true");
+    div("ac-clb ac-clb--head", lg);
+    blocks.forEach((k) => { const c = div("ac-clb ac-clb--" + k + " ac-cl-lg", lg); div("ac-cl-lg-t", c, esc(clLabel(k))); });
+    div("ac-clb ac-clb--num", lg);
+    const lbus = listenBus();
+    list.forEach((it, n) => {
+      if (!it || !it.o) { div("ac-cl-st ac-cl-st--gap", grid).setAttribute("aria-hidden", "true"); return; }   // empty slot of the arrangement
+      const o = it.o, base = it.t === "vca" ? "vcas." + o.id : baseOf(it);
+      CURDIS = !canOperate(o.id);
+      const col = div("ac-cl-st ac-cl-st--" + it.t + (o.id === CUR && it.t !== "vca" ? " sel" : "") + (CURDIS ? " ac-cl-st--dim" : "")
+        + (it.m ? " ac-cl-st--master" : "") + (it.t === "bus" && list[n - 1] && list[n - 1].t !== "bus" ? " ac-cl-st--first-bus" : ""), grid);
+      col.dataset.id = o.id;
+      clHead(div("ac-clb ac-clb--head", col), it);
+      blocks.forEach((k) => {
+        const c = div("ac-clb ac-clb--" + k, col);
+        if (it.t === "vca") clVcaBlock(c, k, it); else CLB[k](c, it, base, lbus);
+      });
+      clNum(div("ac-clb ac-clb--num", col), it, (DOC.strips || []).indexOf(o) + 1);
+    });
+    CURDIS = false;
+    if (!list.length) div("ac-empty", scroll, esc(T("empty", "La console est vide.")));
+    if (CUR && findItem(CUR) && DOCK_OPEN && !FW.detached) ficheSide(wrap);
+  }
+  // ═══ END CLASSIC VIEW
 
   // ═══ RETURN STRIPS (2026-10-17) ═══ a strip whose SOURCE is a bus of this console — the effect return: aux →
   // reverb on the strip → master. Mirror of console_model.INPUT_BUS_KINDS (never an N-1 nor a monitoring); a loop
@@ -1047,130 +1474,6 @@
       if (document.activeElement !== txt) txt.value = gg.text || "";
     };
     sync(); SYNC.push(sync);
-  }
-
-  function column(parent, it) {
-    const o = it.o, base = baseOf(it);
-    CURDIS = !canOperate(o.id);
-    const col = div("ac-col ac-col--" + it.t + (CURDIS ? " ac-col--dim" : ""), parent);
-    col.dataset.id = o.id;
-    const head = div("ac-col-head", col);
-    const title = document.createElement("button");
-    title.type = "button"; title.className = "ac-col-title";
-    title.textContent = o.label || o.id;
-    title.title = T("open_chain", "Ouvrir l'ordre du signal");
-    title.addEventListener("click", () => setView("chain", o.id));
-    head.appendChild(title);
-    const sub = it.t === "strip"
-      ? (o.input && o.input.kind === "bus" ? busInputText(DOC, o.input)        // return strip: the bus by name
-         : o.input && o.input.flow ? o.input.flow + (o.input.channels ? " · " + o.input.channels.map((c) => c + 1).join("-") : "")
-         : (o.input && o.input.kind === "generator" ? T("generator", "Générateur") + " " + (o.input.gen || "") : ""))
-      : busKindLabel(o.kind) + (o.output ? " · " + T("out", "sortie") : "");
-    div("ac-col-sub", head, esc(sub));
-    zoneMarker(head, o.id);
-
-    if (it.t === "strip" && o.input) {
-      const ab = div("ac-gen", col);
-      div("ac-sec", ab, esc(T("in.active", "Entrée en service")));
-      bindParam("buttons", div("", ab), { label: "", value: "a", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] },
-        base + ".input_active", { k: "input_active", type: "enum" }).el.title = "A · " + srcText(o.input) + " / B · " + srcText(o.input_b);
-    }
-    if (o.gen) genControls(col, base);
-    div("ac-sec", col, esc(T("chain", "Chaîne")));
-    const chain = div("ac-chain", col);
-    const taps = (after) => {
-      (o.sends || []).filter((x) => x.after === after).forEach((x) => {
-        const row = div("ac-tap ac-tap--send", chain);
-        div("ac-tap-lbl", row, "↳ " + esc(busLabel(x.bus)));
-        bindSend(div("ac-tap-ctl", row), base, x, "");
-      });
-      (o.direct_outs || []).filter((d) => d.after === after).forEach((d) => {
-        div("ac-tap ac-tap--direct", chain, '<span class="ac-tap-lbl">↳ ' + esc(doutName(o, d)) + "</span>");
-      });
-    };
-    taps("input");
-    (o.chain || []).forEach((e) => {
-      if (e.kind === "module") {
-        const row = div("ac-mod", chain);
-        const b = document.createElement("button");
-        b.type = "button"; b.className = "ac-mod-btn";
-        b.innerHTML = '<span class="ac-mod-name">' + esc(MOD_LABEL(e.type)) + '</span><span class="ac-mod-sum"></span>';
-        b.addEventListener("click", () => { setView("chain", o.id); selectBlock(e.id); });
-        row.appendChild(b);
-        const sumEl = b.querySelector(".ac-mod-sum");
-        TEXTS.push(() => { const cur = getAt(DOC, base + ".chain." + e.id); if (cur) sumEl.textContent = summary(cur); });
-        if (e.type === "comp" || e.type === "gate" || e.type === "duck") {
-          const g = mk("grmeter", div("ac-mod-gr", row), { orientation: "horizontal", max: 20, readout: false, ticks: [0, 6, 12, 20],
-            label: T("gr", "Réduction") });
-          METERS.push({ inst: g, kind: it.t, id: o.id, field: e.type === "comp" ? "gr_db" : e.type + "_db", gr: true, mod: e.id });
-        }
-      } else {
-        const row = div("ac-fixed ac-fixed--" + e.kind, chain);
-        div("ac-fixed-lbl", row, esc(elName(o, e)));
-        if (e.kind === "trim") {
-          bindParam("knob", div("ac-fixed-ctl", row), knobOpts(SP_TRIM, { label: "" }), base + ".chain." + e.id + ".params.gain_db", SP_TRIM);
-        } else {
-          const v = div("ac-fixed-val", row);
-          TEXTS.push(() => { const cur = getAt(DOC, base + ".chain." + e.id); if (cur) v.textContent = fixedText(cur); });
-        }
-      }
-      taps(e.id);
-    });
-    div("ac-grow", col);
-
-    // N-1 output box (strips with a mix-minus output): talkback button when present.
-    if (o.mixminus_out) {
-      const nb = div("ac-nm", col);
-      div("ac-sec", nb, esc(T("mixminus", "Sortie N-1")));
-      div("ac-nm-to", nb, esc(busLabel(o.mixminus_out.bus)) + " · " + esc(compLabel(o.mixminus_out.compensation)));
-      const tp = base + ".mixminus_out.talk";
-      bindMomentary(div("", nb), tp, { label: T("talkback", "ORDRE"), tone: "warn", needsTalk: true });
-      if (!talkOk()) nb.title = T("talkback_na", "Ordre indisponible : entrée talkback non câblée");
-    }
-
-    // Fixed places: pan, mute, fader + meter at the bottom.
-    const pan = elOf(o, "pan"), mute = elOf(o, "mute"), fad = elOf(o, "fader");
-    const fx = div("ac-fixedzone", col);
-    const panHost = div("ac-slot ac-slot--pan", fx);
-    if (pan) bindParam("knob", panHost, knobOpts(SP_PAN, { label: FIXED_LABEL("pan"), zero: 0 }), base + ".chain." + pan.id + ".params.pos", SP_PAN);
-    const muteHost = div("ac-slot ac-slot--mute", fx);
-    if (mute) {
-      const mp = base + ".chain." + mute.id + ".params.on";
-      const m = mk("toggle", muteHost, { label: FIXED_LABEL("mute").toUpperCase(), tone: "danger", value: !!getAt(DOC, mp) });
-      m.on("change", (on) => { if (PUBLIC) return; setAt(DOC, mp, on); mutePending[o.id] = Date.now();
-        post("/mute", { id: o.id, on }).then((r) => { if (writeRefused(r)) fetchDoc(true); else if (!r.ok) { toastErr(T("err.mute", "Mute refusé")); fetchDoc(true); } }); });
-      SYNC.push(() => { if (Date.now() - (mutePending[o.id] || 0) < 800) return; const v = getAt(DOC, mp); if (v !== undefined) m.set(!!v); });
-    }
-    const fz = div("ac-faderrow", col);
-    const mh = div("ac-meter", fz);
-    METERS.push({ inst: mk("meter", mh, { channels: o.width === 2 ? 2 : 1, floor: -60, ceil: 0, warnAt: -12, errAt: -3, readout: false, holdMs: 1500,
-      label: T("meter", "Niveau") }), kind: it.t, id: o.id });
-    const fh = div("ac-fader", fz);
-    if (fad) bindParam("fader", fh, { min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: "" },
-      base + ".chain." + fad.id + ".params.gain_db", SP_FADER);
-
-    if (it.t === "bus") {
-      const rd = div("ac-busread", col);
-      if (o.kind === "master") {
-        const l = mk("readout", div("", rd), { label: "LUFS M", unit: "LUFS", precision: 1, value: -120 });
-        READS.push({ inst: l, f: (s) => { const m = s.meters && s.meters.buses && s.meters.buses[o.id]; return m && m.lufs_m != null ? m.lufs_m : -Infinity; } });
-        integratedControls(div("ac-integ", rd), o);
-      }
-      if (o.width === 2) {
-        const c = mk("readout", div("", rd), { label: T("corr", "Corrélation"), precision: 2, value: 0 });
-        READS.push({ inst: c, f: (s) => { const m = s.meters && s.meters.buses && s.meters.buses[o.id]; return m && m.correlation != null ? m.correlation : 0; } });
-      }
-      (o.sources || []).forEach((src) => {
-        const sp = Object.assign({}, SP_SEND, { k: "level_db" });
-        bindParam("knob", div("ac-src", rd), knobOpts(sp, { label: busLabel(src.bus) }), base + ".sources." + src.bus + ".level_db", sp);
-      });
-    }
-    const mm = ((STATE && STATE.missing) || {})[o.id];
-    if (it.t === "strip") {
-      const mi = div("ac-missing", col);
-      TEXTS.push(() => { const k = ((STATE && STATE.missing) || {})[o.id] || 0; mi.textContent = k ? fmt(T("missing", "{n} bloc(s) manquant(s)"), { n: k }) : ""; mi.hidden = !k; });
-    }
-    void mm;
   }
 
   // ═══ View "console" — compact, the DEFAULT ═══════════════════════════════════════════════════
@@ -10855,7 +11158,7 @@
     if (!ELV || !DOC) return;
     const col = {};
     (DOC.strips || []).concat(DOC.buses || []).forEach((o) => { if (o && o.id) col[o.id] = o.color || ""; });
-    ELV.querySelectorAll(".ac-st[data-id], .ac-col[data-id], .ac-syn-node[data-id], .ac-card[data-id], .ac-mini[data-id]").forEach((n) => {
+    ELV.querySelectorAll(".ac-st[data-id], .ac-cl-st[data-id], .ac-col[data-id], .ac-syn-node[data-id], .ac-card[data-id], .ac-mini[data-id]").forEach((n) => {
       const c = col[n.dataset.id];
       if (c) { if (n.dataset.color !== c) n.dataset.color = c; } else if (n.dataset.color) delete n.dataset.color;
     });

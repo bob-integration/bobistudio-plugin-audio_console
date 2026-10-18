@@ -12,7 +12,7 @@ déplacement, ou par **toucher puis toucher** (toucher l'objet, puis sa destinat
 
 Une seule ligne, de gauche à droite :
 
-- **Les vues**, en icônes (le nom s'affiche au survol) : **Console**, **Vue détaillée**, **Ordre du signal**,
+- **Les vues**, en icônes (le nom s'affiche au survol) : **Console**, **Vue classique**, **Ordre du signal**,
   **Synoptique**, **Tranches et bus**, **I/O**.
 - **Les outils de la vue en cours.** Dans la vue Console :
     - le menu **Vue des tranches** : quelles rangées montrer et dans quel ordre (voir plus bas) ;
@@ -68,6 +68,28 @@ la tranche voisine, **✕ Fermer** la replie.
   s'élargissent. La largeur est retenue par le navigateur.
 - **Décrocher** ouvre la fiche dans une autre fenêtre (2e écran). Elle **Suit la sélection** ou reste
   **Verrouillée** sur sa tranche ; **Rattacher** la remet dans la console.
+
+### La vue classique
+
+Des tranches de console traditionnelles : un rotatif ou un poussoir par paramètre, tout affiché d'office. De haut
+en bas : nom et ligne **Lecteur**, **Source** (A / B / GÉN / TEXTE), **Générateur** (1 kHz, rose, texte, niveau),
+**Trim**, **Filtre**, **EQ** (bande LF / LMF / HMF / HF, puis Fréq / Gain / Q et la courbe ; régler une bande
+éteinte l'allume), **Dynamique** (compresseur, gate, limiteur, limiteur TP, avec leur réduction de gain),
+**Delay**, **Inserts et plugins** (un bouton par élément, **⋯** ouvre ses réglages, **+ Plugin**), **Aux** (un
+rotatif et ON par aux), **Pan**, **Affectations**, **Mute · PFL · Ordre**, puis le fader et son vumètre, avec le
+long du fader une colonne **VCA** (un bouton par VCA, allumé si la tranche en est membre) et une colonne
+**AUTO** (un bouton par groupe de mixage automatique) ; un toucher ajoute ou retire.
+
+- Les blocs ont la même hauteur sur toutes les tranches : les rotatifs s'alignent en lignes, nommées dans la
+  colonne de gauche. Les bus montrent les blocs qui les concernent ; un master porte sa sonie (LUFS M et mesure
+  intégrée) à la place de la source, une matrice les niveaux de ses sources à la place des aux.
+- **Outil absent** : rotatifs en pointillés, sans aiguille ni valeur, et **+ COMP** (+ HPF, + DELAY…) qui ajoute
+  le traitement, pour qui a le droit de configurer la console.
+- **Deux exemplaires** d'un outil : **1 · 2** dans l'en-tête du bloc choisit celui qu'on règle.
+- La barre **Blocs** masque un bloc sur toutes les tranches ; **Tout afficher** les rétablit. Le choix est
+  retenu par le navigateur.
+- La vue suit **Vue à l'écran** et ses pages, comme la vue Console. Le nom ou le numéro d'une tranche ouvre sa
+  fiche. Ni N-1, ni ducker, ni Trim A / B ici : ils restent dans la fiche.
 
 ### Le synoptique
 
@@ -409,7 +431,7 @@ existe aussi sur chaque retour N-1.
   réglable, 3 s par défaut) ou **Jusqu'à acquittement**. Aucune saturation brève n'est perdue.
 - **Journal des saturations** : Réglages › **Journaux**, 24 heures glissantes, avec date et heure précises,
   crête et durée de chaque événement.
-- **Sonie (R128)** : sur chaque master, en vue détaillée, la sonie momentanée (LUFS M) et la mesure intégrée :
+- **Sonie (R128)** : sur chaque master, en vue classique, la sonie momentanée (LUFS M) et la mesure intégrée :
   **INT** la démarre ou l'arrête, ↺ la remet à zéro. La mesure intégrée ne tourne jamais en continu.
 
 ## Mémoires
