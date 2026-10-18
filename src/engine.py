@@ -38,8 +38,9 @@ Conventions
   et le retard d'alignement (l'ordre n'est jamais retardé ni traité), juste avant le témoin « over ».
   Mono → stéréo : loi centrale −3 dB comme partout. Pas de source câblée : aucune opération (silence).
 - Audio suit la vidéo (`afv`, tranches / groupes / aux) : une position t ∈ [0, 1] par nœud, avancée d'un pas par
-  bloc avant l'exécuteur (Python et C entendent le même fondu), facteur console_model.afv_gain multiplié dans la
-  cible du FADER — comme un VCA, `gain_db` du fader n'est jamais écrit. Aucune opération C (cf. _afv_*).
+  bloc en tête du plan (OP_AFV_STEP : attente puis pas, propres au sens — transition réglable, 2026-10-18), facteur
+  console_model.afv_gain (niveau fermé + loi de courbe) multiplié dans la cible du FADER — comme un VCA, `gain_db`
+  du fader n'est jamais écrit (cf. _afv_*).
 - Mesures par canal : slot de 16 doubles, cf. SLOT_N.
 - Verrou : `process` et `set` se sérialisent (le C relâche le GIL ; un coefficient modifié en
   cours d'appel serait lu déchiré).
@@ -83,7 +84,7 @@ WEB_FLOW = "@web_talkback"                      # flux d'entrée fictif de l'ord
 VOICE_PREFIX = "@voice:"                        # flux fictif de l'identification vocale d'un nœud (runtime : clip en boucle)
 GEN_SEL = {"tone": 0.0, "pink": 1.0, "voice": 2.0}
 MONO_K = float(np.float32(2.0 ** -0.5))         # moniteur MONO : (L+R)·k, loi −3 dB du moteur
-PLAN_ABI = 13                                   # doit égaler dsp_plan_abi_version() du .so
+PLAN_ABI = 14                                   # doit égaler dsp_plan_abi_version() du .so
 SLOT_N = 16        # slot de mesure : 0 crête, 1 Σ², 2 n, 3 GR comp, 4 gate, 5-6 crête/canal, 7-8 Σ²/canal, 9-10 GR comp/canal,
                    # 11-12 gate/canal, 13 GR limiteur, 14-15 GR limiteur/canal (séparé du compresseur depuis l'ABI 6)
 # Réduction de gain : chaque module de dynamique écrit dans SON slot (mêmes indices) ; meters() les replie
@@ -613,9 +614,13 @@ class Plan:
     # rampe intra-bloc cur → cible. Compté en blocs, pas en temps : Python et C, ou deux exécutions, entendent
     # le même fondu au même bloc.
     # Depuis l'ABI 11 (0.4.54) ce pas est une opération du plan (OP_AFV_STEP puis OP_AFV_APPLY), plus du Python :
-    #   - commande par nœud `st["cmd"]` double[6] {séquence, cible, pas, niveau fermé linéaire, -, bougé} ;
-    #     Python écrit cible / pas / niveau fermé (verrou de séquence : cf. audio_plan.c, cmd_read), le C
-    #     avance `t` tant que t ≠ cible et pose `bougé` ;
+    #   - commande par nœud `st["cmd"]` double[9] {séquence, cible, pas d'ouverture, niveau fermé linéaire, loi,
+    #     bougé, pas de fermeture, attente d'ouverture, attente de fermeture} (TRANSITION RÉGLABLE, PLAN_ABI 14,
+    #     2026-10-18 ; attentes en BLOCS) ; Python écrit tout sauf `bougé` (verrou de séquence : cf. audio_plan.c,
+    #     cmd_read), le C avance `t` tant que t ≠ cible et pose `bougé` ;
+    #   - état par nœud `st["t"]` double[3] {position, cible armée, blocs d'attente restants} : écrit par le C
+    #     SEUL (après l'initialisation). Une cible qui change arme l'attente de SON sens (ouverture / fermeture) :
+    #     la position ne bouge pas avant qu'elle soit écoulée ;
     #   - par fader `fb` double[3] {base, génération, appliquée} : Python écrit la base (fader × VCA, sans AFV)
     #     et incrémente la génération ; le C pose cible = base × cm.afv_gain(t) quand le nœud a bougé OU qu'une
     #     génération n'est pas encore appliquée (« appliquée » n'est écrite que par le C).
@@ -632,9 +637,11 @@ class Plan:
     def _afv_entry(self, o, coll):
         st = self._afv.get(o["id"])
         if st is None:
-            t = self._st("afv:" + o["id"], ("afv",), lambda: np.array([cm.afv_target(self.doc, o)], np.float64))
-            st = self._afv[o["id"]] = {"o": o, "coll": coll, "t": t, "refresh": [], "cmd": np.zeros(6, np.float64),
+            t = self._st("afv2:" + o["id"], ("afv",),
+                         lambda: np.array([cm.afv_target(self.doc, o)] * 2 + [0.0], np.float64))
+            st = self._afv[o["id"]] = {"o": o, "coll": coll, "t": t, "refresh": [], "cmd": np.zeros(9, np.float64),
                                        "faders": []}
+            st["mine"] = {k: o["afv"].get(k) for k in cm.AFV_TRANSITION}
             self._afv_sync(st)
             self._pre["afv"].append(lambda st=st: [_row(OP_AFV_STEP, (), (), (_addr(st["t"]), _addr(st["cmd"])))]
                                     + [_row(OP_AFV_APPLY, (), (), (_addr(st["cmd"]), _addr(st["t"]), _addr(g.a), _addr(fb)))
@@ -642,22 +649,51 @@ class Plan:
         return st
 
     def _afv_sync(self, st):
-        """Écrit la commande du nœud (cible, pas, niveau fermé) selon le document ; verrou de séquence."""
+        """Écrit la commande du nœud (cible, transition effective) selon le document ; verrou de séquence."""
         c, o = st["cmd"], st["o"]
+        tr = cm.afv_transition(self.doc, o)
+        si, so, wi, wo = self._afv_timing(tr)
         c[0] += 1.0
-        c[1], c[2], c[3] = cm.afv_target(self.doc, o), self._afv_step(o), cm.afv_closed(o)
+        c[1], c[2], c[3], c[4] = cm.afv_target(self.doc, o), si, cm.afv_closed_lin(tr["closed_db"]), \
+            float(cm.AFV_SHAPES.index(tr["shape"]))
+        c[6], c[7], c[8] = so, wi, wo
         c[0] += 1.0
 
-    def _afv_step(self, o):
-        a = o["afv"]
-        ms = float(a.get("ramp_ms") or 0.0) or float(a.get("fade_ms", 0.0))
-        return 1.0 / max(1, int(round(ms * self.fs / 1000.0 / self.B)))
+    def _afv_blocks(self, ms):
+        return int(round(max(0.0, float(ms)) * self.fs / 1000.0 / self.B))
+
+    def _afv_step(self, ms):
+        """Pas de position par bloc pour une durée (ms) : t parcourt [0, 1] en round(ms·fs/1000/B) blocs, au moins un."""
+        return 1.0 / max(1, self._afv_blocks(ms))
+
+    def _afv_timing(self, tr):
+        """(pas d'ouverture, pas de fermeture, attente d'ouverture, attente de fermeture) — attentes en BLOCS, une
+        attente négative (avant la coupe : mode « pgm_pvw » seulement, la source s'ouvre en préparation) comptée 0.
+        `ramp_ms` (ancien contrat) n'entre plus en compte : la transition est toujours celle qui est réglée."""
+        return (self._afv_step(tr["in_ms"]), self._afv_step(tr["out_ms"]),
+                float(self._afv_blocks(tr["in_delay_ms"])), float(self._afv_blocks(tr["out_delay_ms"])))
 
     def _afv_kick(self, oid):
         """Après un réglage (`open`, `on`, niveau fermé, interrupteur général) : republie la commande du nœud (le
         C le met en mouvement s'il n'est pas à sa position visée) et applique tout de suite un niveau fermé changé
         (rampe d'un bloc)."""
         st = self._afv[oid]
+        a = st["o"]["afv"]
+        if "fade_ms" in a:                             # ANCIEN chemin `afv.fade_ms` (macros d'avant) : alias des deux durées
+            f = float(a.pop("fade_ms"))
+            a.update(in_ms=f, out_ms=f)
+        mine = {k: a.get(k) for k in cm.AFV_TRANSITION}
+        last = st.get("mine")
+        if not a.get("own") and last is not None and mine != last:
+            # ★ un champ de transition du NŒUD réglé à chaud (macro, ancien chemin `closed_db` / `fade_ms`) alors qu'il
+            # suit la console : il prend SA transition — celle de la console, plus ce champ. Jamais un réglage sans effet.
+            dtr = cm.afv_transition(self.doc, {})
+            for k in cm.AFV_TRANSITION:
+                if mine[k] == last[k]:
+                    a[k] = dtr[k]
+            a["own"] = True
+            mine = {k: a.get(k) for k in cm.AFV_TRANSITION}
+        st["mine"] = mine
         self._afv_sync(st)
         for r in st["refresh"]:
             r()
@@ -665,7 +701,7 @@ class Plan:
     def _afv_controls(self, d):
         """Chemins à chaud : `<coll>.<id>.afv.<champ>` (nœuds à fader) et `afv.<champ>` (document)."""
         lib = self.lib
-        specs = {k: lib["fields"]["afv." + k] for k in cm.AFV_LIVE}
+        specs = {k: lib["fields"]["afv." + k] for k in cm.AFV_LIVE + cm.AFV_LEGACY_NODE}
         for oid, st in self._afv.items():
             self.ctl["%s.%s.afv" % (st["coll"], oid)] = _Ctl(st["o"]["afv"], specs,
                                                              lambda oid=oid: self._afv_kick(oid), strip_params=False)
@@ -675,22 +711,22 @@ class Plan:
                                    lambda: [self._afv_kick(oid) for oid in self._afv], strip_params=False)
 
     def afv_state(self):
-        """{enabled, mode, follow_transition, nodes: {id: {on, open, t, gain_db, moving, sources}}} — nœuds qui
-        suivent la vidéo ou ont des sources ; lu par l'orchestrateur et les conditions de macro."""
+        """{enabled, mode, nodes: {id: {on, open, t, gain_db, moving, waiting, sources}}} — nœuds qui suivent la
+        vidéo ou ont des sources ; lu par l'orchestrateur et les conditions de macro."""
         d = self.doc
         a = d.get("afv") or {}
         nodes = {}
         for oid, st in self._afv.items():
             o = st["o"]
             n = o["afv"]
-            if not (n.get("on") or n.get("sources")):
+            if not (n.get("on") or n.get("sources") or n.get("follow")):
                 continue
-            g = cm.afv_gain(o, float(st["t"][0]))
+            g = cm.afv_gain(o, float(st["t"][0]), d)
             nodes[oid] = {"kind": st["coll"][:-1], "on": bool(n.get("on")), "open": bool(n.get("open")),
                           "t": round(float(st["t"][0]), 4), "gain_db": _dbfs(g) if g < 1.0 else 0.0,
-                          "moving": float(st["t"][0]) != float(st["cmd"][1]), "sources": len(n.get("sources") or [])}
-        return {"enabled": bool(a.get("enabled", True)), "mode": a.get("mode", "pgm"),
-                "follow_transition": bool(a.get("follow_transition", True)), "nodes": nodes}
+                          "moving": float(st["t"][0]) != float(st["cmd"][1]), "waiting": float(st["t"][2]) > 0.0,
+                          "sources": len(n.get("sources") or []) + len(n.get("follow") or [])}
+        return {"enabled": bool(a.get("enabled", True)), "mode": a.get("mode", "pgm"), "nodes": nodes}
 
     def _chain(self, chain, cur, path, slot, tap_cb=None, lat=0):
         """Opérations d'une chaîne ; retourne (ops, tampon courant, latence cumulée).
@@ -729,7 +765,7 @@ class Plan:
                 base = tgt
                 if afv is not None:                      # AFV : couche de gain pliée ICI, fader du nœud jamais écrit
                     st = self._afv_entry(afv, path.split(".", 1)[0])
-                    tgt = lambda base=tgt, o=afv, st=st: base() * cm.afv_gain(o, st["t"][0])
+                    tgt = lambda base=tgt, o=afv, st=st: base() * cm.afv_gain(o, st["t"][0], self.doc)
                 g = self._st(eid, ("gain",), lambda tgt=tgt: Gain(tgt()))
                 if afv is not None:
                     fb = np.zeros(3, np.float64)         # {base, génération, appliquée} : cf. OP_AFV_APPLY

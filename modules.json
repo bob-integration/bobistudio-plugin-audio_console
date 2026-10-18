@@ -371,6 +371,52 @@
    "unit": "ms",
    "default": 0.0
   },
+  "afv.own": {
+   "type": "bool",
+   "default": false
+  },
+  "afv.in_delay_ms": {
+   "type": "float",
+   "min": -2000,
+   "max": 5000,
+   "step": 10,
+   "unit": "ms",
+   "default": 0.0
+  },
+  "afv.in_ms": {
+   "type": "float",
+   "min": 0,
+   "max": 10000,
+   "step": 10,
+   "unit": "ms",
+   "default": 300.0
+  },
+  "afv.out_delay_ms": {
+   "type": "float",
+   "min": -2000,
+   "max": 5000,
+   "step": 10,
+   "unit": "ms",
+   "default": 0.0
+  },
+  "afv.out_ms": {
+   "type": "float",
+   "min": 0,
+   "max": 10000,
+   "step": 10,
+   "unit": "ms",
+   "default": 300.0
+  },
+  "afv.shape": {
+   "type": "enum",
+   "options": [
+    "classic",
+    "linear",
+    "power",
+    "scurve"
+   ],
+   "default": "classic"
+  },
   "afv.input": {
    "type": "int",
    "min": 1,
@@ -388,10 +434,6 @@
     "pgm_pvw"
    ],
    "default": "pgm"
-  },
-  "afv.follow_transition": {
-   "type": "bool",
-   "default": true
   }
  },
  "modules": {

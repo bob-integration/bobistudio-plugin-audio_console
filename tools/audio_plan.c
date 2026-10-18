@@ -22,7 +22,7 @@
 #include "audio_dsp.h"
 #include "plugin_shm.h"
 
-#define PLAN_ABI 13   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
+#define PLAN_ABI 14   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
                         3 : slots de mesure à 13 doubles (par canal), OP_BP_SAVE/OP_BP_MIX (bypass),
                             OP_MIXF (ordre vers une sortie N-1), canal et drapeau bypass dans OP_COMP/GATE/LIMITER ;
                         4 : OP_MONO (moniteur d'écoute) ;
@@ -37,7 +37,10 @@
                             (échéance commune des plugins), dsp_plan_exec ; 0.4.54 ;
                         12 : OP_DYN_DET i1 = 2 : ducker (dsp_duck_det, réduction dans les cases du gate du slot du module) ;
                             0.4.70 ;
-                        13 : OP_LIMTP, limiteur true peak (dsp_limtp), mêmes champs que OP_LIMITER ; 0.4.103 */
+                        13 : OP_LIMTP, limiteur true peak (dsp_limtp), mêmes champs que OP_LIMITER ; 0.4.103 ;
+                        14 : TRANSITION AFV RÉGLABLE (2026-10-18) — OP_AFV_STEP : état double[3] {t, cible armée,
+                            attente}, commande double[9] (pas et attente PROPRES au sens ouverture / fermeture) ;
+                            OP_AFV_APPLY : loi de courbe (classic t², linear, power, scurve) */
 /* Slot de mesure (double[16]) : 0 crête, 1 Σ², 2 n, 3 GR compresseur max, 4 gate max,
  * 5..6 crête par canal, 7..8 Σ² par canal, 9..10 GR compresseur par canal, 11..12 gate par canal,
  * 13 GR limiteur max, 14..15 GR limiteur par canal. */
@@ -687,24 +690,35 @@ static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr
             if (t == fin) slot[4] = c[1];                              /* accusé : cette génération de commande est finie */
             break;
         }
-        case OP_AFV_STEP: {                    /* p0 position t (double), p1 commande double[6] {seq, cible, pas, fermé, -, bougé} */
-            double *tv = PD(0), *slot = PD(1), c[4];
-            if (!cmd_read(slot, 4, c)) break;                          /* écriture en cours : on garde la position, bougé inchangé */
-            double t = *tv, tgt = c[1];
-            if (t == tgt) { slot[5] = 0.0; break; }
-            t = tgt > t ? (t + c[2] < tgt ? t + c[2] : tgt) : (t - c[2] > tgt ? t - c[2] : tgt);
+        case OP_AFV_STEP: {                    /* p0 état double[3] {t, cible armée, attente (blocs)}, p1 commande double[9]
+                                                  {seq, cible, pas ouv., fermé, loi, bougé, pas ferm., attente ouv., attente ferm.} */
+            double *tv = PD(0), *slot = PD(1), c[9];
+            if (!cmd_read(slot, 9, c)) break;                          /* écriture en cours : on garde la position, bougé inchangé */
+            double t = tv[0], tgt = c[1];
+            if (tgt != tv[1]) {                                        /* nouvel ordre : arme l'attente de SON sens */
+                tv[1] = tgt;
+                tv[2] = tgt > t ? c[7] : (tgt < t ? c[8] : 0.0);
+            }
+            if (t == tgt) { tv[2] = 0.0; slot[5] = 0.0; break; }
+            if (tv[2] > 0.0) { tv[2] -= 1.0; slot[5] = 0.0; break; }  /* attente : la position ne bouge pas */
+            double step = tgt > t ? c[2] : c[6];
+            t = tgt > t ? (t + step < tgt ? t + step : tgt) : (t - step > tgt ? t - step : tgt);
             if (fabs(t - tgt) < 1e-9) t = tgt;                         /* 1 − 10 × 0,1 ≠ 0 en flottant : sans cela, un bloc de trop */
-            *tv = t;
+            tv[0] = t;
             slot[5] = 1.0;
             break;
         }
         case OP_AFV_APPLY: {                   /* p0 commande AFV, p1 position, p2 gain du fader, p3 double[3] {base, génération, appliquée} */
             const double *slot = PD(0), *fb = PD(3);
-            double *g = PD(2), *ap = PD(3) + 2, t = *PD(1), c[4];
+            double *g = PD(2), *ap = PD(3) + 2, t = *PD(1), c[5];
             double gen;
             __atomic_load(&fb[1], &gen, __ATOMIC_ACQUIRE);
-            if (!(slot[5] != 0.0 || gen != *ap) || !cmd_read(slot, 4, c)) break;
-            double lay = t >= 1.0 ? 1.0 : c[3] + (1.0 - c[3]) * t * t;  /* miroir de console_model.afv_gain */
+            if (!(slot[5] != 0.0 || gen != *ap) || !cmd_read(slot, 5, c)) break;
+            /* miroir EXACT de console_model.afv_curve / afv_gain : mêmes opérations, même ordre, libm des deux côtés */
+            const double PI_ = 3.14159265358979323846;
+            int shape = (int)c[4];
+            double f = shape == 1 ? t : shape == 2 ? sin(t * (PI_ / 2.0)) : shape == 3 ? 0.5 * (1.0 - cos(PI_ * t)) : t * t;
+            double lay = t >= 1.0 ? 1.0 : c[3] + (1.0 - c[3]) * f;
             g[1] = fb[0] * lay;
             *ap = gen;
             break;

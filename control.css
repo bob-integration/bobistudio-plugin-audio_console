@@ -1377,6 +1377,36 @@ button.ac-hist { cursor: pointer; }
 .ac-afv-tab .ac-afv-srcs { color: var(--text-muted, var(--text)); max-width: 20rem; }
 .ac-afv-tsrc { color: var(--text-muted, var(--text)); }
 .ac-afv-st.is-closed { color: var(--text-muted, var(--text)); border-style: dashed; }
+/* AFV TRANSITION editor (2026-10-18): two curves in dB around the cut, presets, sliders, shape. Theme tokens only —
+   incoming = identity orange, outgoing = identity blue (base.css, readable on the three themes). 44 px targets. */
+.ac-afvx { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); margin-block: var(--space-2, 0.5rem); min-width: 0; }
+.ac-afvx-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); }
+.ac-afvx-in { --afv-c: var(--ident-orange, var(--accent)); }
+.ac-afvx-out { --afv-c: var(--ident-blue, var(--text)); }
+.ac-afvx-graph { border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--bg-elev); padding: 8px 10px;
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ac-afvx-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 0.85em; color: var(--text); }
+.ac-afvx-legend span > i { display: inline-block; width: 18px; height: 3px; margin-right: 6px; vertical-align: middle; background: var(--afv-c); }
+.ac-afvx-gap { margin-left: auto; font-family: var(--font-mono); }
+.ac-afvx-gap.is-hole { color: var(--status-error-fg); }
+.ac-afvx-gap.is-over { color: var(--status-warning-fg); }
+.ac-afvx-gap.is-tight { color: var(--status-running-fg); }
+.ac-afvx-graph svg { display: block; width: 100%; height: auto; max-height: 18rem; }
+.ac-afvx-grid { stroke: var(--border-soft); stroke-width: 1; }
+.ac-afvx-axis { fill: var(--text-muted); font-family: var(--font-mono); font-size: 11px; }
+.ac-afvx-cutlab { fill: var(--text-strong, var(--text)); }
+.ac-afvx-cut { stroke: var(--text-strong, var(--text)); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.ac-afvx-curve { fill: none; stroke: var(--afv-c); stroke-width: 3; }
+.ac-afvx-dot { fill: var(--afv-c); }
+.ac-afvx-val { fill: var(--afv-c); font-family: var(--font-mono); font-size: 12px; }
+.ac-afvx-note { color: var(--status-warning-fg); font-size: 0.85em; }
+.ac-afvx-note:empty { display: none; }
+.ac-afvx-sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 8px 24px; }
+.ac-afvx-sliders .ctl-fader--horizontal { width: 100%; flex-wrap: wrap; }
+.ac-afvx-sliders .ctl-fader--horizontal .ctl-ui-label { flex: 1 0 100%; }
+.ac-afvx-sliders .ctl-fader--horizontal .ctl-fader__body { flex: 1 1 auto; width: auto; min-width: 8rem; height: 44px; }
+.ac-afvx-sliders .ac-afvx-in .ctl-ui-label, .ac-afvx-sliders .ac-afvx-out .ctl-ui-label { color: var(--afv-c); }
+.ac-afvx-sliders .ac-afvx-in .ctl-fader__fill, .ac-afvx-sliders .ac-afvx-out .ctl-fader__fill { background: var(--afv-c); }
 /* fiche › Lecteur : l'état du lecteur (même boîte que la rangée Lecteur), en plus grand, aligné à gauche */
 .ac-fiche-src { margin-block: var(--space-1, 0.25rem); }
 .ac-fiche-src .ac-src { align-items: flex-start; text-align: left; font-size: 1.15em; }

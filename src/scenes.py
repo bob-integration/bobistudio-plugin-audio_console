@@ -3,8 +3,8 @@
 A scene is the console's VALUES, not its structure: everything `Plan.set` accepts hot (faders, mutes, pans, trims,
 sends level + on, EQ, dynamics, filters, generator, VCA level / mute, A/B input choice, module / plugin bypass,
 third-party plugin parameters by symbol, automix) plus labels and colors (written in place, no recompile).
-Momentary or personal states are never captured: PFL / solo, talkback, monitoring controls, AFV (driven by the
-orchestrator), the meter point.
+Momentary or personal states are never captured: PFL / solo, talkback, monitoring controls, AFV open / follow
+(driven by the orchestrator), the meter point. A node's own AFV TRANSITION (2026-10-18) is a value and is captured.
 
 Stored shape, in `doc.scenes[]` (cf. console_model._canon_scenes):
     {id "q_…", number, name, fade_ms, switch_at "end"|"start", scope null|[ids],
@@ -92,6 +92,13 @@ def excluded(doc, coll, oid, rel):
     if rel == "pfl" or rel.startswith("solo.") or rel.endswith("mixminus_out.talk") or rel == "mixminus_out.talk":
         return True
     if rel.startswith("afv."):
+        # AFV : `open` / `on` / `ramp_ms` sont pilotés par l'orchestrateur ou par l'exploitant, jamais par une scène.
+        # La TRANSITION d'un nœud (2026-10-18) en fait partie : `own`, et ses champs quand il a la sienne (un nœud
+        # qui suit la console n'a pas de valeurs propres à rappeler).
+        f = rel[4:]
+        if f == "own" or f in cm.AFV_TRANSITION:
+            o = next((x for x in doc.get(coll) or [] if isinstance(x, dict) and x.get("id") == oid), None)
+            return not ((o or {}).get("afv") or {}).get("own")
         return True
     if coll == "buses":
         b = next((x for x in doc.get("buses") or [] if x.get("id") == oid), None)

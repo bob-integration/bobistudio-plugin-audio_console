@@ -7346,13 +7346,14 @@
   }
 
   // ── audio follow video (AFV, 2026-10-16) ──
-  // The MAPPING (sources: mixer + input) is structure — editStructure, like every other document field;
-  // `on`, the fade and the closed level are live settings (/set). `open` is driven by the orchestrator
-  // (app/afv.py) and only SHOWN here. Mixers come from the orchestrator (/api/afv/mixers); unavailable (public
-  // page, older orchestrator) → the mapping is shown read-only with the raw reference.
-  const AFV = { mixers: null, loading: false, add: {}, open: {} };
-  const SP_AFV_FADE = { k: "fade_ms", type: "number", min: 0, max: 10000, step: 10, unit: "ms", def: 300 };
-  const SP_AFV_CLOSED = { k: "closed_db", min: -Infinity, max: 0, scale: "db", unit: "dB", def: -Infinity, inf: true };
+  // (2026-10-18: what is followed = a VIDEO SOURCE's tally ; the TRANSITION is adjustable)
+  // WHAT A NODE FOLLOWS is structure (editStructure, console.build): the TALLY of a VIDEO SOURCE on a chosen level —
+  // the video source the Labels page links to the strip's audio input (`parent_shm`, resolved by the orchestrator:
+  // /api/afv/catalog) and/or video sources chosen here (`afv.follow` = stable references of the tally model: flow name
+  // or "port:<id>", never a vmid). Older `sources` [{mixer, input}] are still followed, shown and removable. `on` and
+  // the TRANSITION are live settings (/set, zones). `open` is driven by the orchestrator (app/afv.py), only SHOWN here.
+  // Unavailable catalog (public page, older orchestrator) → raw references, read-only.
+  const AFV = { mixers: null, loading: false, add: {}, open: {}, cat: null, catLoading: false };
   function afvMixers() {
     if (AFV.mixers || AFV.loading || PUBLIC) return AFV.mixers || [];
     AFV.loading = true;
@@ -7361,7 +7362,32 @@
       .catch(() => { AFV.mixers = []; }).finally(() => { AFV.loading = false; });
     return [];
   }
+  function afvCatalog() {
+    if (AFV.cat || AFV.catLoading || PUBLIC) return AFV.cat;
+    AFV.catLoading = true;
+    fetch("/api/afv/catalog", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null))
+      .then((j) => { AFV.cat = j || { videos: [], parents: {}, labels: {} }; render(); })
+      .catch(() => { AFV.cat = { videos: [], parents: {}, labels: {} }; }).finally(() => { AFV.catLoading = false; });
+    return null;
+  }
   const afvHasFader = (o) => (o.chain || []).some((e) => e.kind === "fader");
+  const afvVideoLabel = (ref) => ((AFV.cat && AFV.cat.labels) || {})[ref] || ref;
+  // video sources the Labels page links to the strip's inputs A / B: [{ref, flow}]
+  function afvLinked(o) {
+    const c = AFV.cat, out = [];
+    if (!c || !o) return out;
+    ["input", "input_b"].forEach((k) => {
+      const i = o[k], p = i && i.kind === "flow" && i.flow ? (c.parents || {})[i.flow] : null;
+      if (p && !out.some((x) => x.ref === p)) out.push({ ref: p, flow: i.flow });
+    });
+    return out;
+  }
+  const afvFollowRefs = (o) => ((o && o.afv && o.afv.follow) || []);
+  const afvFollowCount = (o) => ((o.afv && o.afv.sources) || []).length + afvFollowRefs(o).length + afvLinked(o).length;
+  function afvFollowLabels(o) {
+    return afvLinked(o).map((x) => afvVideoLabel(x.ref) + " (" + T("afv.linked_short", "Libellés") + ")")
+      .concat(afvFollowRefs(o).map(afvVideoLabel)).concat(((o.afv && o.afv.sources) || []).map(afvSourceLabel));
+  }
   function afvSourceLabel(x) {
     const m = (AFV.mixers || []).find((q) => q.ref === x.mixer);
     if (!m) return fmt(T("afv.unknown_mixer", "mélangeur introuvable ({r})"), { r: x.mixer }) + " · " + fmt(T("afv.input_n", "Entrée {n}"), { n: x.input });
@@ -7370,62 +7396,230 @@
   }
   function afvRow(host, coll, o) {
     if (!o.afv || !afvHasFader(o)) return;
-    const a = o.afv, base = coll + "." + o.id + ".afv", srcs = a.sources || [];
+    const a = o.afv, base = coll + "." + o.id + ".afv", srcs = a.sources || [], fol = a.follow || [];
+    const cat = afvCatalog(), linked = coll === "strips" ? afvLinked(o) : [];
+    if (srcs.length) afvMixers();
     const box = div("ac-afv", host);
     const top = div("ac-afv-top", box);
     const tg = bindParam("toggle", top, { label: T("afv.follow", "Suit la vidéo"), size: "small", tone: "ok" }, base + ".on", { k: "on", type: "bool" });
-    tg.el.title = T("afv.follow_hint", "La tranche s'ouvre quand une de ses sources passe au programme du mélangeur, et se referme quand elle le quitte. Le fader n'est jamais déplacé.");
-    if (a.on && srcs.length) {
+    tg.el.title = T("afv.follow_hint2", "La tranche s'ouvre quand sa source vidéo passe à l'antenne (tally, sur le niveau choisi), et se referme quand elle la quitte. Le fader n'est jamais déplacé.");
+    const any = srcs.length + fol.length + linked.length;
+    if (a.on && any) {
       const st = div("ac-afv-st", top);
       const paint = () => { const v = getAt(DOC, base + ".open"); st.textContent = v ? T("afv.state_open", "ouverte") : T("afv.state_closed", "fermée");
         st.className = "ac-afv-st " + (v ? "is-open" : "is-closed"); };
       paint(); SYNC.push(paint);
     }
     const key = coll + "." + o.id;
-    // the MAPPING is structure (console.build) ; `on`, the fade and the closed level are live (zones) — the fiche shows
-    // the mapping to everyone, editable only with the right to configure the console (2026-10-18)
     const canMap = !PUBLIC && !CURDIS && canBuild();
-    if (!a.on && !srcs.length && !AFV.open[key]) {   // nothing mapped, not following: keep the section light
-      if (canMap) cfgBtn(top, T("afv.sources", "Sources vidéo") + "…", () => { AFV.open[key] = true; render(); });
-      else div("ac-out-sub", box, esc(T("afv.none", "Aucune source vidéo.")));
+    if (!a.on && !any && !AFV.open[key]) {           // nothing followed, not following: keep the section light
+      if (canMap) cfgBtn(top, T("afv.follow_video", "Suivre une source vidéo…"), () => { AFV.open[key] = true; render(); });
+      else div("ac-out-sub", box, esc(T("afv.none2", "Aucune source vidéo suivie.")));
       return;
     }
-    const ml = afvMixers();
+    // FOLLOWED video sources: linked in Labels (read-only here: it is the Labels page's link), chosen, older form
+    linked.forEach((x) => {
+      const r = div("ac-afv-src", box);
+      div("ac-out-sub", r, esc(fmt(T("afv.followed_linked", "Source vidéo suivie : {l} (liée dans Libellés)"), { l: afvVideoLabel(x.ref) })));
+    });
+    fol.forEach((ref, k) => {
+      const r = div("ac-afv-src", box);
+      div("ac-out-sub", r, esc(fmt(T("afv.followed", "Source vidéo suivie : {l}"), { l: afvVideoLabel(ref) })));
+      if (canMap) cfgBtn(r, "✕", () => editItem(coll, o.id, (y) => { y.afv.follow = (y.afv.follow || []).filter((_, i) => i !== k); }),
+        "danger", T("afv.remove_source", "Retirer cette source"));
+    });
     srcs.forEach((x, k) => {
       const r = div("ac-afv-src", box);
-      div("ac-out-sub", r, esc(afvSourceLabel(x)));
+      div("ac-out-sub", r, esc(fmt(T("afv.followed_legacy", "{l} (mélangeur et entrée, ancienne forme)"), { l: afvSourceLabel(x) })));
       if (canMap) cfgBtn(r, "✕", () => editItem(coll, o.id, (y) => { y.afv.sources = (y.afv.sources || []).filter((_, i) => i !== k); }),
         "danger", T("afv.remove_source", "Retirer cette source"));
     });
-    if (srcs.length) div("ac-out-sub ac-afv-tsrc", box, esc(T("afv.tally_src", "Source du tally") + " : " + afvTallyLabel(afvTallyOf(o), true)));
-    if (canMap) {
-      if (!ml.length && AFV.mixers) div("ac-out-sub", box, esc(T("afv.no_mixer", "Aucun mélangeur vidéo connu de l'orchestrateur.")));
-      else if (ml.length) {
-        const cur = AFV.add[key] || { mixer: ml[0].ref, input: 1 };
+    if (!any) div("ac-out-sub", box, esc(T("afv.none_linked", "Aucune source vidéo liée dans Libellés à l'entrée de cette tranche.")));
+    if (canMap && cat) {
+      const taken = linked.map((x) => x.ref).concat(fol);
+      const opts = (cat.videos || []).filter((v) => taken.indexOf(v.ref) < 0);
+      if (!opts.length) div("ac-out-sub", box, esc(T("afv.no_video", "Aucune autre source vidéo connue de l'orchestrateur.")));
+      else {
+        const cur = AFV.add[key] && opts.some((v) => v.ref === AFV.add[key]) ? AFV.add[key] : opts[0].ref;
         AFV.add[key] = cur;
         const r = div("ac-afv-add", box);
-        const msel = mk("select", div("", r), { label: T("afv.mixer", "Mélangeur"), value: cur.mixer, options: ml.map((m) => ({ value: m.ref, label: m.label })) });
-        msel.on("change", (v) => { cur.mixer = v; cur.input = 1; render(); });
-        const m = ml.find((q) => q.ref === cur.mixer) || ml[0];
-        const isel = mk("select", div("", r), { label: T("afv.input", "Entrée"), value: String(cur.input),
-          options: (m.inputs || []).map((i) => ({ value: String(i.n), label: fmt(T("afv.input_n", "Entrée {n}"), { n: i.n }) + (i.label ? " — " + i.label : "") })) });
-        isel.on("change", (v) => { cur.input = Number(v) || 1; });
-        cfgBtn(r, "+ " + T("afv.add_source", "Ajouter une source"), () => editItem(coll, o.id, (y) => {
-          const l = (y.afv.sources = y.afv.sources || []);
-          if (l.some((q) => q.mixer === cur.mixer && q.input === cur.input)) return false;
-          l.push({ mixer: cur.mixer, input: cur.input });
+        const vsel = mk("select", div("", r), { label: T("afv.follow_video", "Suivre une source vidéo…"), value: cur,
+          options: opts.map((v) => ({ value: v.ref, label: v.label })) });
+        vsel.on("change", (v) => { AFV.add[key] = v; });
+        cfgBtn(r, "+ " + T("afv.add_follow", "Suivre"), () => editItem(coll, o.id, (y) => {
+          const l = (y.afv.follow = y.afv.follow || []), v = AFV.add[key];
+          if (!v || l.indexOf(v) >= 0) return false;
+          l.push(v);
         }), "ok");
       }
     }
-    const kn = div("ac-afv-knobs", box);
-    bindParam("knob", kn, knobOpts(SP_AFV_FADE, { label: T("afv.fade_ms", "Fondu (ms)") }), base + ".fade_ms", SP_AFV_FADE);
-    bindParam("knob", kn, knobOpts(SP_AFV_CLOSED, { label: T("afv.closed_db", "Niveau fermé (dB)") }), base + ".closed_db", SP_AFV_CLOSED);
+    // TALLY LEVEL (structure): console's by default, or this node's
+    const tv = afvTallyOf(o);
+    const ts = div("ac-afv-add", box);
+    const tsel = mkBuild("select", div("", ts), { label: T("afv.tally_level", "Niveau de tally"), value: tv, options: afvTallyOptions(tv, true) });
+    tsel.el.classList.add("ac-afv-tally-node");
+    tsel.on("change", (v) => { if (!canBuild() || v === tv) return;
+      editItem(coll, o.id, (y) => { if (!y.afv || (y.afv.tally || "") === v) return false; if (v) y.afv.tally = v; else delete y.afv.tally; }); });
+    div("ac-out-sub ac-afv-tsrc", box, esc(T("afv.tally_level", "Niveau de tally") + " : " + afvTallyLabel(tv, true)));
+    // TRANSITION: the console's, or this node's own
+    afvTransitionBlock(box, base, true);
   }
-  // ── TALLY SOURCE of AFV (2026-10-18): where « on air » comes from. `afv.tally` (console default) and
-  // `<node>.afv.tally` ("" = the console's): "mixer" = the /state of each source's mixer (transitions included, the
-  // behaviour before) ; "level:<uuid>" = a LEVEL of the orchestrator's tally model (TSL from a broadcast controller,
-  // IS-07, mixers that emit tally — cumulated): on air when the signal of the mixer input is red there. Structure
-  // (console.build), read by the orchestrator only (app/afv.py). Levels: GET /api/tally/levels.
+
+  // ═══ AFV TRANSITION (2026-10-18) ══════════════════════════════════════════════════════════════════════════════════
+  // Opening (incoming) and closing (outgoing) each have a START relative to the cut (ms; negative = before the cut, only
+  // meaningful in mode « au programme et en préparation » where the source opens as soon as it goes to preview — the
+  // console counts it 0, and in « au programme » the editor says why) and a DURATION ; plus the closed level and the
+  // curve SHAPE. Console defaults (`afv.<field>`, Réglages › Suivi vidéo) ; a node uses them unless `own` (fiche).
+  // All live settings (/set) — macros reach them through param_tree. Mirror of console_model.afv_curve / afv_gain.
+  const AFV_TR_KEYS = ["in_delay_ms", "in_ms", "out_delay_ms", "out_ms", "shape", "closed_db"];
+  const AFV_TR_DEF = { in_delay_ms: 0, in_ms: 300, out_delay_ms: 0, out_ms: 300, shape: "classic", closed_db: -120 };
+  const SP_AFV_TR = {
+    in_delay_ms: { k: "in_delay_ms", type: "number", min: -1000, max: 3000, step: 10, unit: "ms", def: 0 },
+    in_ms: { k: "in_ms", type: "number", min: 0, max: 5000, step: 10, unit: "ms", def: 300 },
+    out_delay_ms: { k: "out_delay_ms", type: "number", min: -1000, max: 3000, step: 10, unit: "ms", def: 0 },
+    out_ms: { k: "out_ms", type: "number", min: 0, max: 5000, step: 10, unit: "ms", def: 300 },
+    closed_db: { k: "closed_db", type: "number", min: -120, max: 0, step: 1, unit: "dB", def: -120 },
+  };
+  function afvTr(base) {
+    const out = {};
+    AFV_TR_KEYS.forEach((k) => { const v = getAt(DOC, base + "." + k); out[k] = v === undefined ? AFV_TR_DEF[k] : v; });
+    return out;
+  }
+  function afvCurve(shape, t) {
+    if (shape === "linear") return t;
+    if (shape === "power") return Math.sin(t * (Math.PI / 2));
+    if (shape === "scurve") return 0.5 * (1 - Math.cos(Math.PI * t));
+    return t * t;
+  }
+  const afvMs = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(Math.round(v)) + " ms";
+  const afvDb = (v) => (v <= -120 ? "−∞" : (v < 0 ? "−" : "") + Math.abs(Math.round(v)) + " dB");
+  const afvShapeLabel = (s) => ({ classic: T("afv.shape_classic", "Classique"), linear: T("afv.shape_linear", "Linéaire"),
+    power: T("afv.shape_power", "Puissance constante"), scurve: T("afv.shape_scurve", "Courbe en S") })[s] || s;
+  function afvTrSummary(tr) {
+    return fmt(T("afv.tr_summary", "ouverture {a} / {b}, fermeture {c} / {d}, {s}, fermé {f}"),
+      { a: afvMs(tr.in_delay_ms), b: Math.round(tr.in_ms) + " ms", c: afvMs(tr.out_delay_ms), d: Math.round(tr.out_ms) + " ms",
+        s: afvShapeLabel(tr.shape), f: afvDb(tr.closed_db) });
+  }
+  // `own` on: the node starts from the console's values (then edited) ; off: it follows the console again
+  function afvSetOwn(base, on) {
+    if (on) { const c = afvTr("afv"); AFV_TR_KEYS.forEach((k) => sendSet(base + "." + k, c[k])); }
+    sendSet(base + ".own", !!on);
+    render();
+  }
+  function afvTransitionBlock(host, base, isNode) {
+    if (isNode) {
+      const own = !!getAt(DOC, base + ".own");
+      const r = div("ac-afv-top", host);
+      const tg = mk("toggle", div("", r), { label: T("afv.own", "Transition propre"), size: "small", value: own });
+      tg.el.title = T("afv.own_hint", "Sinon, la tranche suit la transition de la console (Réglages › Suivi vidéo).");
+      tg.on("change", (on) => afvSetOwn(base, !!on));
+      SYNC.push(() => { if (!writing(base + ".own")) tg.set(!!getAt(DOC, base + ".own")); });
+      if (!own) { div("ac-out-sub", r, esc(T("afv.own_off", "Celle de la console") + " : " + afvTrSummary(afvTr("afv")))); return; }
+    }
+    afvTransitionEditor(host, base);
+  }
+  // the editor: presets, the two curves around the cut, sliders (44 px), shape — every write is a /set
+  const AFV_PRESETS = [
+    ["simul", "afv.p_simul", "Simultané", { in_delay_ms: 0, in_ms: 400, out_delay_ms: 0, out_ms: 400 }],
+    ["open_first", "afv.p_open_first", "Ouvrir puis fermer", { in_delay_ms: 0, in_ms: 300, out_delay_ms: 200, out_ms: 500 }],
+    ["close_first", "afv.p_close_first", "Fermer puis ouvrir", { in_delay_ms: 300, in_ms: 300, out_delay_ms: 0, out_ms: 250 }],
+    ["cut", "afv.p_cut", "Coupe sèche", { in_delay_ms: 0, in_ms: 0, out_delay_ms: 0, out_ms: 0 }],
+  ];
+  const SVGNS = "http://www.w3.org/2000/svg";
+  function svgEl(tag, attrs, parent) {
+    const e = document.createElementNS(SVGNS, tag);
+    Object.keys(attrs || {}).forEach((k) => e.setAttribute(k, attrs[k]));
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function afvTransitionEditor(host, base) {
+    const ed = div("ac-afvx", host);
+    const pre = div("ac-afvx-row", ed);
+    pre.setAttribute("role", "group"); pre.setAttribute("aria-label", T("afv.presets", "Préréglages"));
+    const pbtn = AFV_PRESETS.map(([id, key, fb, v]) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "ac-plug-cat"; b.textContent = T(key, fb);
+      b.disabled = PUBLIC || CURDIS;
+      b.addEventListener("click", () => { Object.keys(v).forEach((k) => sendSet(base + "." + k, v[k])); redraw(); });
+      pre.appendChild(b);
+      return { b, v };
+    });
+    const gbox = div("ac-afvx-graph", ed);
+    const leg = div("ac-afvx-legend", gbox);
+    leg.innerHTML = '<span class="ac-afvx-in"><i></i>' + esc(T("afv.leg_in", "Source entrante (s'ouvre)")) + '</span>'
+      + '<span class="ac-afvx-out"><i></i>' + esc(T("afv.leg_out", "Source sortante (se ferme)")) + '</span>';
+    const gap = document.createElement("span"); gap.className = "ac-afvx-gap"; leg.appendChild(gap);
+    const svg = svgEl("svg", { viewBox: "0 0 1000 250", role: "img", "aria-label": T("afv.graph_aria", "Courbes de niveau des deux sources autour de la coupe") }, gbox);
+    const note = div("ac-afvx-note", ed);
+    const sl = div("ac-afvx-sliders", ed);
+    const slide = (k, label, cls) => {
+      const inst = bindParam("hfader", div(cls || "", sl), Object.assign(knobOpts(SP_AFV_TR[k]), { label }), base + "." + k, SP_AFV_TR[k]);
+      inst.on("input", () => redraw());
+      return inst;
+    };
+    slide("in_delay_ms", T("afv.in_delay", "Entrante : début d'ouverture"), "ac-afvx-in");
+    slide("in_ms", T("afv.in_ms", "Entrante : durée d'ouverture"), "ac-afvx-in");
+    slide("closed_db", T("afv.closed_db2", "Niveau fermé (−120 = −∞)"));
+    slide("out_delay_ms", T("afv.out_delay", "Sortante : début de fermeture"), "ac-afvx-out");
+    slide("out_ms", T("afv.out_ms", "Sortante : durée de fermeture"), "ac-afvx-out");
+    const shp = div("ac-afvx-row", ed);
+    bindParam("buttons", shp, { label: T("afv.shape", "Forme des courbes"), value: "classic",
+      options: ["classic", "linear", "power", "scurve"].map((s) => ({ value: s, label: afvShapeLabel(s) })) },
+      base + ".shape", { k: "shape", type: "enum" }).on("input", () => redraw());
+    function redraw() {
+      const tr = afvTr(base), pgm = (getAt(DOC, "afv.mode") || "pgm") === "pgm";
+      pbtn.forEach(({ b, v }) => { const on = Object.keys(v).every((k) => Number(tr[k]) === v[k]); b.className = "ac-plug-cat" + (on ? " on" : ""); b.setAttribute("aria-pressed", on ? "true" : "false"); });
+      const neg = tr.in_delay_ms < 0 || tr.out_delay_ms < 0;
+      const di = pgm ? Math.max(0, tr.in_delay_ms) : tr.in_delay_ms, dout = pgm ? Math.max(0, tr.out_delay_ms) : tr.out_delay_ms;
+      note.textContent = neg ? (pgm ? T("afv.neg_pgm", "Un début avant la coupe (temps négatif) n'est possible qu'en mode « au programme et en préparation » : ici, il compte 0.")
+        : T("afv.neg_pvw", "Début avant la coupe : la source s'ouvre dès qu'elle passe en préparation.")) : "";
+      const end = Math.max(di + tr.in_ms, dout + tr.out_ms, 0);
+      const T0 = Math.min(-200, Math.min(di, dout) - 100), T1 = Math.max(1000, end * 1.15 + 100);
+      const X0 = 56, X1 = 990, Y0 = 12, Y1 = 212, FLOOR = -60;
+      const tx = (t) => X0 + (t - T0) / (T1 - T0) * (X1 - X0);
+      const ty = (db) => Y0 + (Math.min(0, Math.max(FLOOR, db)) / FLOOR) * (Y1 - Y0);
+      const c = tr.closed_db <= -120 ? 0 : Math.pow(10, tr.closed_db / 20);
+      const lin2db = (g) => (g <= 0.001 ? FLOOR : Math.max(FLOOR, 20 * Math.log10(g)));
+      const pos = (t, d, ms) => (t <= d ? 0 : ms <= 0 || t >= d + ms ? 1 : (t - d) / ms);
+      const gIn = (t) => { const u = pos(t, di, tr.in_ms); return u >= 1 ? 1 : c + (1 - c) * afvCurve(tr.shape, u); };
+      const gOut = (t) => { const u = 1 - pos(t, dout, tr.out_ms); return u >= 1 ? 1 : c + (1 - c) * afvCurve(tr.shape, u); };
+      while (svg.firstChild) svg.removeChild(svg.firstChild);
+      [0, -6, -20, -40, -60].forEach((db) => {
+        svgEl("line", { x1: X0, x2: X1, y1: ty(db), y2: ty(db), class: "ac-afvx-grid" }, svg);
+        svgEl("text", { x: X0 - 6, y: ty(db) + 4, "text-anchor": "end", class: "ac-afvx-axis" }, svg).textContent = db === -60 ? "−∞" : db === 0 ? "0 dB" : "−" + (-db);
+      });
+      const span = T1 - T0, st0 = [100, 200, 250, 500, 1000, 2000].find((s) => span / s <= 8) || 5000;
+      for (let t = Math.ceil(T0 / st0) * st0; t <= T1; t += st0) {
+        svgEl("line", { x1: tx(t), x2: tx(t), y1: Y0, y2: Y1, class: "ac-afvx-grid" }, svg);
+        svgEl("text", { x: tx(t), y: Y1 + 16, "text-anchor": "middle", class: "ac-afvx-axis" }, svg).textContent = afvMs(t);
+      }
+      svgEl("line", { x1: tx(0), x2: tx(0), y1: Y0 - 6, y2: Y1 + 2, class: "ac-afvx-cut" }, svg);
+      svgEl("text", { x: tx(0), y: Y1 + 34, "text-anchor": "middle", class: "ac-afvx-axis ac-afvx-cutlab" }, svg).textContent = T("afv.cut", "coupe");
+      const path = (g) => { let d = ""; for (let i = 0; i <= 240; i++) { const t = T0 + (T1 - T0) * i / 240; d += (i ? "L" : "M") + tx(t).toFixed(1) + " " + ty(lin2db(g(t))).toFixed(1); } return d; };
+      const yc = ty(lin2db(c)), yo = ty(0);
+      [["ac-afvx-out", gOut, [[dout, yo, afvMs(dout)], [dout + tr.out_ms, yc, Math.round(tr.out_ms) + " ms"]]],
+        ["ac-afvx-in", gIn, [[di, yc, afvMs(di)], [di + tr.in_ms, yo, Math.round(tr.in_ms) + " ms"]]]].forEach(([cls, g, pts]) => {
+        const grp = svgEl("g", { class: cls }, svg);
+        svgEl("path", { d: path(g), class: "ac-afvx-curve" }, grp);
+        pts.forEach(([t, y, txt], k) => {
+          svgEl("circle", { cx: tx(t), cy: y, r: 6, class: "ac-afvx-dot" }, grp);
+          svgEl("text", { x: tx(t) + (k ? 8 : -8), y: y + (y < (Y0 + Y1) / 2 ? 18 : -10), "text-anchor": k ? "start" : "end", class: "ac-afvx-val" }, grp).textContent = txt;
+        });
+      });
+      // gap / overlap: both below −20 dB (a hole) or both above −6 dB (both heard)
+      let hole = 0, over = 0;
+      for (let t = T0; t <= T1; t += 5) { const a = lin2db(gIn(t)), b = lin2db(gOut(t)); if (t >= Math.min(di, dout, 0) && a < -20 && b < -20) hole += 5; if (a > -6 && b > -6) over += 5; }
+      gap.textContent = hole > 0 ? fmt(T("afv.gap_hole", "trou : {n} ms sous −20 dB"), { n: hole })
+        : over > 0 ? fmt(T("afv.gap_over", "chevauchement : {n} ms au-dessus de −6 dB"), { n: over }) : T("afv.gap_tight", "enchaînement serré");
+      gap.className = "ac-afvx-gap " + (hole > 0 ? "is-hole" : over > 0 ? "is-over" : "is-tight");
+    }
+    redraw(); SYNC.push(redraw);
+  }
+  // ── TALLY LEVEL of AFV (2026-10-18): where « on air » comes from. `afv.tally` (console default) and
+  // `<node>.afv.tally` ("" = the console's): "level:<uuid>" = a LEVEL of the orchestrator's tally model (TSL from a
+  // broadcast controller, IS-07, our own mixers that emit tally — all writers of the same model): on air when the
+  // followed video source is red there ; "mixer" = direct reading of the video mixers' /state (the behaviour before,
+  // and the only path of the older `sources`). Structure (console.build), read by the orchestrator only (app/afv.py).
+  // Levels: GET /api/tally/levels.
   const AFVT = { levels: null, loading: false, q: "", f: "all" };
   function afvLevels() {
     if (AFVT.levels || AFVT.loading || PUBLIC) return AFVT.levels || [];
@@ -7444,14 +7638,14 @@
   // `resolve`: "" is shown as what it resolves to (the console's choice), marked as inherited
   function afvTallyLabel(v, resolve) {
     if (!v) return resolve ? afvTallyLabel(afvConsoleTally()) + " · " + T("afv.tally_inherited", "celle de la console") : T("afv.tally_inherit", "Celle de la console");
-    if (v === "mixer") return T("afv.tally_mixer", "Mélangeur de chaque source");
+    if (v === "mixer") return T("afv.tally_mixer_direct", "Lecture directe des mélangeurs vidéo");
     const id = v.slice(6), l = afvLevels().find((x) => x.uuid === id);
     return l ? afvLevelLabel(l) : fmt(T("afv.tally_level_unknown", "niveau de tally introuvable ({r})"), { r: id });
   }
   function afvTallyOptions(cur, withInherit) {
     const opts = (withInherit ? [{ value: "", label: T("afv.tally_inherit", "Celle de la console") + " · " + afvTallyLabel(afvConsoleTally()) }] : [])
-      .concat([{ value: "mixer", label: T("afv.tally_mixer", "Mélangeur de chaque source") }])
-      .concat(afvLevels().map((l) => ({ value: "level:" + l.uuid, label: afvLevelLabel(l) })));
+      .concat(afvLevels().map((l) => ({ value: "level:" + l.uuid, label: afvLevelLabel(l) })))
+      .concat([{ value: "mixer", label: T("afv.tally_mixer_direct", "Lecture directe des mélangeurs vidéo") }]);
     if (cur && !opts.some((x) => x.value === cur)) opts.push({ value: cur, label: afvTallyLabel(cur) });   // a deleted level stays visible
     return opts;
   }
@@ -7519,7 +7713,7 @@
   // "off" (not following / nothing mapped / no fader), "disabled" (console's switch off), "open", "closed"
   function afvRowState(n) {
     const a = n.o.afv;
-    if (!a || !afvHasFader(n.o) || !getAt(DOC, n.coll + "." + n.o.id + ".afv.on") || !(a.sources || []).length) return "off";
+    if (!a || !afvHasFader(n.o) || !getAt(DOC, n.coll + "." + n.o.id + ".afv.on") || !afvFollowCount(n.o)) return "off";
     if (getAt(DOC, "afv.enabled") === false) return "disabled";
     return getAt(DOC, n.coll + "." + n.o.id + ".afv.open") ? "open" : "closed";
   }
@@ -7527,7 +7721,7 @@
   function afvRowKeep(n, f, q) {
     const st = afvRowState(n);
     if (q) {
-      const txt = (n.name + " " + ((n.o.afv && n.o.afv.sources) || []).map(afvSourceLabel).join(" ")).toLowerCase();
+      const txt = (n.name + " " + afvFollowLabels(n.o).join(" ")).toLowerCase();
       if (txt.indexOf(q) < 0) return false;
     }
     if (f === "follow") return st !== "off";
@@ -7537,10 +7731,11 @@
   function renderAfvTab(host) {
     if (!DOC) return;
     const dis0 = CURDIS, can = canBuild();
-    afvMixers(); afvLevels();
+    afvCatalog(); afvLevels();
+    if ((DOC.strips || []).concat(DOC.buses || []).some((o) => o.afv && (o.afv.sources || []).length)) afvMixers();
     const sec = div("ac-mon-sec", host);
     div("ac-zones-title", sec, esc(T("afv.title", "Audio suit la vidéo")));
-    div("ac-zones-note", sec, esc(T("afv.tab_note", "Une tranche qui suit la vidéo s'ouvre quand une de ses sources passe à l'antenne et se referme quand elle la quitte ; le fader ne bouge jamais. Les sources se choisissent dans la fiche de chaque tranche.")));
+    div("ac-zones-note", sec, esc(T("afv.tab_note2", "Une tranche qui suit la vidéo s'ouvre quand sa source vidéo passe à l'antenne (tally, sur le niveau choisi) et se referme quand elle la quitte ; le fader ne bouge jamais. La source vidéo est celle que la page Libellés lie à l'entrée de la tranche, ou celle choisie dans sa fiche.")));
     if (!can) div("ac-scn-note", sec, esc(T("afv.read_only", "Lecture seule : modifier demande le droit de configurer la console.")));
     CURDIS = dis0 || !can;
     try {
@@ -7551,19 +7746,23 @@
         bindParam("buttons", div("", rules), { label: T("afv.mode", "Ouvrir"), value: "pgm", options: [
           { value: "pgm", label: T("afv.mode_pgm", "au programme") }, { value: "pgm_pvw", label: T("afv.mode_pgm_pvw", "au programme et en préparation") }] },
           "afv.mode", { k: "mode", type: "enum" });
-        const ft = bindParam("toggle", div("", rules), { label: T("afv.follow_transition", "Fondu calé sur la transition vidéo"), size: "small" }, "afv.follow_transition", { k: "follow_transition", type: "bool" });
-        ft.el.title = T("afv.follow_transition_hint", "Pendant un fondu enchaîné du mélangeur, l'audio entrant s'ouvre et le sortant se ferme sur la même durée.");
       }
-      // DEFAULT TALLY SOURCE of the console
+      // DEFAULT TALLY LEVEL of the console
       const ts = div("ac-afv-tsel", sec);
       const cur = (DOC.afv && DOC.afv.tally) || "mixer";
-      const dsel = mk("select", div("", ts), { label: T("afv.tally_default", "Source du tally (par défaut)"), value: cur, options: afvTallyOptions(cur, false) });
+      const dsel = mk("select", div("", ts), { label: T("afv.tally_level_default", "Niveau de tally (par défaut)"), value: cur, options: afvTallyOptions(cur, false) });
       dsel.el.classList.add("ac-afv-tally-default");
       dsel.on("change", (v) => { if (!can || !v || v === cur) return;
         editStructure((nd) => { nd.afv = nd.afv || {}; if ((nd.afv.tally || "mixer") === v) return false; if (v === "mixer") delete nd.afv.tally; else nd.afv.tally = v; },
-          T("afv.tally_default", "Source du tally (par défaut)") + " → " + afvTallyLabel(v)); });
-      div("ac-zones-note", ts, esc(T("afv.tally_note", "Mélangeur de chaque source : son programme, fondus compris. Niveau de tally : l'information « à l'antenne » de l'orchestrateur (contrôleur broadcast en TSL, IS-07, mélangeurs qui émettent) ; la tranche s'ouvre quand le signal de l'entrée y est rouge, avec le fondu de la console. Chaque tranche peut en choisir une autre dans le tableau.")));
+          T("afv.tally_level_default", "Niveau de tally (par défaut)") + " → " + afvTallyLabel(v)); });
+      div("ac-zones-note", ts, esc(T("afv.tally_note2", "Niveau de tally : l'information « à l'antenne » de l'orchestrateur (contrôleur broadcast en TSL, IS-07, nos mélangeurs qui émettent) ; la tranche s'ouvre quand sa source vidéo y est rouge. Lecture directe des mélangeurs vidéo : leur programme (le comportement d'avant). Chaque tranche peut en choisir un autre dans le tableau ou dans sa fiche.")));
       if (AFVT.levels && !AFVT.levels.length) div("ac-zones-note", ts, esc(T("afv.no_levels", "Aucun niveau de tally défini dans l'orchestrateur (Réglages › Tally).")));
+
+      // THE TRANSITION (console default ; a strip may have its own, in its fiche)
+      const xsec = div("ac-mon-sec", host);
+      div("ac-zones-title", xsec, esc(T("afv.tr_title", "Transition entre deux sources")));
+      div("ac-zones-note", xsec, esc(T("afv.tr_note", "Par défaut de la console ; chaque tranche peut avoir la sienne dans sa fiche. Les temps sont comptés depuis la coupe : la transition est toujours celle qui est réglée.")));
+      if (DOC.afv) afvTransitionEditor(xsec, "afv");
 
       // THE TABLE
       const tsec = div("ac-mon-sec", host);
@@ -7580,7 +7779,7 @@
       const count = div("ac-zones-note", tsec);
       const w = div("ac-stab-wrap", tsec), tb = document.createElement("table"); tb.className = "ac-stab ac-afv-tab"; w.appendChild(tb);
       const hr = tb.createTHead().insertRow();
-      [T("afv.col_node", "Tranche / bus"), T("afv.col_follow", "Suit la vidéo"), T("afv.col_sources", "Sources vidéo"), T("afv.col_tally", "Source du tally"),
+      [T("afv.col_node", "Tranche / bus"), T("afv.col_follow", "Suit la vidéo"), T("afv.col_sources2", "Source vidéo suivie"), T("afv.col_tally2", "Niveau de tally"),
         T("afv.col_state", "État"), ""].forEach((h) => { const th = document.createElement("th"); th.scope = "col"; th.textContent = h; hr.appendChild(th); });
       const body = tb.createTBody();
       const rows = afvTabNodes().map((n) => {
@@ -7590,12 +7789,12 @@
         const cf = r.insertCell();
         if (fader) bindParam("toggle", div("", cf), { label: T("afv.follow", "Suit la vidéo"), size: "small", tone: "ok" }, base + ".on", { k: "on", type: "bool" });
         else cf.textContent = T("afv.no_fader", "sans fader");
-        const srcs = (a && a.sources) || [];
-        const cs = r.insertCell(); cs.className = "ac-afv-srcs"; cs.textContent = srcs.length ? srcs.map(afvSourceLabel).join(" ; ") : "—";
+        const fl = a ? afvFollowLabels(n.o) : [];
+        const cs = r.insertCell(); cs.className = "ac-afv-srcs"; cs.textContent = fl.length ? fl.join(" ; ") : "—";
         const ct = r.insertCell();
         if (fader) {
           const tv = afvTallyOf(n.o);
-          const sel = mk("select", div("", ct), { label: n.name + " · " + T("afv.col_tally", "Source du tally"), value: tv, options: afvTallyOptions(tv, true) });
+          const sel = mk("select", div("", ct), { label: n.name + " · " + T("afv.col_tally2", "Niveau de tally"), value: tv, options: afvTallyOptions(tv, true) });
           sel.el.classList.add("ac-afv-tally-node");
           sel.on("change", (v) => { if (!can || v === tv) return;
             editItem(n.coll, n.o.id, (y) => { if (!y.afv || (y.afv.tally || "") === v) return false; if (v) y.afv.tally = v; else delete y.afv.tally; }); });
@@ -7628,7 +7827,9 @@
   // Console view: a chip on a strip that follows video — the fader does not move when AFV closes it, so the
   // operator must SEE why the strip is silent. Live (paint at each /doc), never a structure change.
   function afvChip(host, coll, o) {
-    if (!o.afv || !(o.afv.sources || []).length) return;
+    if (!o.afv) return;
+    if (o.afv.on && coll === "strips") afvCatalog();          // the Labels link (audio input → its video source)
+    if (!afvFollowCount(o)) return;
     const base = coll + "." + o.id + ".afv";
     const ch = div("ac-vca-chip ac-afv-chip", host);
     const paint = () => {
@@ -7641,8 +7842,8 @@
     };
     paint(); SYNC.push(paint);
   }
-  // (console-level rules — enabled, mode, follow_transition — moved from the Configuration toolbar to Réglages › Suivi
-  // vidéo (AFV), renderAfvTab, 2026-10-18)
+  // (console-level rules — enabled, mode, default tally level and transition — live in Réglages › Suivi vidéo (AFV),
+  // renderAfvTab, 2026-10-18 ; « fondu calé sur la transition vidéo » retired the same day)
 
   // ── buses page ──
   function renderBusPage(box, head) {

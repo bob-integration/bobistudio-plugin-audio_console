@@ -392,16 +392,22 @@ dans deux groupes (filtre en peigne possible).
   d'un micro), dans sa fiche, section **DYN** (un gain qui suit le niveau, comme la dynamique et le ducker).
   Témoin « AUTO −n » sous le nom.
 - **Audio suit la vidéo** (**Suit la vidéo**, section **AFV** de la fiche d'une tranche, d'un groupe ou d'un
-  aux) : la tranche s'ouvre en fondu quand une de ses sources vidéo passe à l'antenne, et se referme quand elle la
-  quitte. Le fader ne bouge jamais. Choisir les sources vidéo demande le droit de configurer la console ; Suit la
-  vidéo, fondu et niveau fermé sont des réglages à chaud.
-  **Réglages › Suivi vidéo (AFV)** : toutes les tranches en tableau (suit ou non, sources, source du tally,
-  ouverte / fermée, lien vers la fiche), avec recherche et filtre ; les règles générales (en service, ouvrir aussi
-  en préparation, fondu calé sur la transition) et la **source du tally** : **Mélangeur de chaque source** (son
-  programme, fondus compris — par défaut) ou un **niveau de tally** de l'orchestrateur (ce que dit un contrôleur
-  broadcast en TSL, IS-07, les mélangeurs qui émettent) : la tranche s'ouvre quand le signal de l'entrée y est
-  rouge, avec le fondu de la console. Un choix pour la console, et chaque tranche peut en prendre un autre.
-  Lecture seule sans le droit de configurer la console.
+  aux) : la tranche s'ouvre quand sa **source vidéo** passe à l'antenne — son **tally**, sur le **niveau de tally**
+  choisi — et se referme quand elle la quitte. Le fader ne bouge jamais. La source vidéo suivie est celle que la page
+  **Libellés** lie au flux audio de l'entrée de la tranche (« Source vidéo suivie : … (liée dans Libellés) ») ; sinon,
+  **Suivre une source vidéo…** la choisit dans la liste, par libellé (plusieurs possibles : ouverte si l'une est à
+  l'antenne). Le choix des sources et du niveau demande le droit de configurer la console.
+  **Transition** : début et durée d'**ouverture** (source entrante) et de **fermeture** (source sortante), comptés
+  depuis la coupe, niveau fermé et **forme des courbes** (classique, linéaire, puissance constante, courbe en S) ;
+  préréglages Simultané, Ouvrir puis fermer, Fermer puis ouvrir, Coupe sèche. Le graphique montre les deux courbes
+  et signale un trou ou un chevauchement. Un début avant la coupe (temps négatif) n'a de sens qu'en mode « au
+  programme et en préparation » (la source s'ouvre dès qu'elle passe en préparation) ; en « au programme », il
+  compte 0. Celle de la console par défaut, ou **Transition propre** dans la fiche. Réglages à chaud (macros).
+  **Réglages › Suivi vidéo (AFV)** : toutes les tranches en tableau (suit ou non, source vidéo suivie, niveau de
+  tally, ouverte / fermée, lien vers la fiche), avec recherche et filtre ; les règles générales (en service, ouvrir
+  aussi en préparation), le **niveau de tally** par défaut (un niveau de l'orchestrateur : contrôleur broadcast en
+  TSL, IS-07, nos mélangeurs qui émettent ; ou la lecture directe des mélangeurs vidéo) et la **transition** de la
+  console. Lecture seule sans le droit de configurer la console.
 
 ## Écoute
 
@@ -609,7 +615,7 @@ ma surface** reste grisée tant qu'aucune surface ne vous est rattachée.
 - **Bibliothèques** : favoris, dossiers, étiquettes, tri, export et partage de tout ce que la console garde.
 - **Cartouchier** : les cartouchiers proposés dans le panneau.
 - **Opérateurs** (réservé à qui attribue les droits) : monitoring de chaque opérateur.
-- **Suivi vidéo (AFV)** : toutes les tranches qui peuvent suivre la vidéo, les règles générales et la source du tally.
+- **Suivi vidéo (AFV)** : toutes les tranches qui peuvent suivre la vidéo, les règles générales, le niveau de tally et la transition.
 - **Journaux** : saturations des 24 dernières heures.
 
 ## Bon à savoir

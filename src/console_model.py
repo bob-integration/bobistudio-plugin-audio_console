@@ -88,22 +88,36 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
              fader ; bus : remplace sa sortie, après sa chaîne (niveau fixe). Fondu de 20 ms ; coupé, rien
              n'est calculé. Le câblage reste en place : on identifie une tranche ou un départ sans rien débrancher.
   strip_meter : "post" | "pre" — point de mesure des tranches dont `meter_after` est null (réglage à chaud)
-  afv      : AUDIO SUIT LA VIDÉO (2026-10-16). Tranche, groupe, aux : {on, open, fade_ms, closed_db, ramp_ms, sources[]}.
-             `sources` = [{mixer, input}] : `mixer` = référence OPAQUE d'un mélangeur vidéo pour l'orchestrateur
-             ("role:<clé d'emplacement>" ou "uuid:<instance_uuid>"), `input` = son entrée 1..64 ; la console ne
-             l'interprète pas (c'est l'orchestrateur, app/afv.py, qui suit le PGM et pousse `open`). Une tranche
-             suit plusieurs sources (ouverte si L'UNE est à l'antenne), une source ouvre plusieurs tranches.
-             `on` : la tranche suit (sinon AFV sans effet) ; `open` (MOMENTANÉ) : ouverte / fermée ; `closed_db` :
-             niveau fermé (−120 = −∞) ; `fade_ms` : durée du fondu ; `ramp_ms` (MOMENTANÉ, 0 = fade_ms) : durée du
-             mouvement EN COURS (l'orchestrateur y met la durée d'un fondu enchaîné vidéo). Le gain se plie dans le
-             fader comme un VCA (fader jamais écrit), compté en blocs (cf. engine.py). Exige un fader.
-             Document : afv = {enabled, mode "pgm"|"pgm_pvw", follow_transition} ; enabled=false rouvre tout
-             (en fondu) ; mode / follow_transition sont lus par l'orchestrateur.
-             SOURCE DE TALLY (2026-10-18, structure, lue par l'orchestrateur seul) : `afv.tally` (console) et
-             `<nœud>.afv.tally` (tranche, groupe, aux). "mixer" = l'état du mélangeur de chaque source (défaut, fondus
-             compris) ; "level:<uuid>" = un NIVEAU du tally de l'orchestrateur (TSL d'un contrôleur broadcast, IS-07,
-             mélangeurs qui émettent) : à l'antenne quand le signal de l'entrée y est rouge. Nœud : "" (ou absent) =
-             celui de la console. Champ facultatif, jamais posé par la forme canonique.
+  afv      : AUDIO SUIT LA VIDÉO (2026-10-16). Tranche, groupe, aux : {on, open, closed_db, ramp_ms, own, in_delay_ms,
+             in_ms, out_delay_ms, out_ms, shape, follow[], sources[]}.
+             CE QUI OUVRE (2026-10-18, structure, lu par l'orchestrateur seul, app/afv.py) : le TALLY d'une SOURCE
+             VIDÉO sur un niveau choisi. `follow` = [référence de source vidéo] — la référence STABLE du modèle de
+             tally et de la page Libellés (nom de flux, ou "port:<id>" d'un port de projet), jamais un vmid. En plus,
+             l'orchestrateur suit d'office la source vidéo à laquelle la page Libellés rattache le flux audio de
+             l'entrée de la tranche (`parent_shm`). `sources` = [{mixer, input}] : ANCIENNE forme (référence de
+             mélangeur "role:…" | "uuid:…" + entrée 1..64), toujours suivie telle quelle. Une tranche suit plusieurs
+             sources (ouverte si L'UNE est à l'antenne). La console n'interprète aucune de ces références.
+             `on` : la tranche suit (sinon AFV sans effet) ; `open` (MOMENTANÉ) : ouverte / fermée, posé par
+             l'orchestrateur ; `ramp_ms` (MOMENTANÉ) : ANCIEN contrat (durée imposée par un fondu vidéo), accepté et
+             IGNORÉ depuis le 2026-10-18 — la transition est TOUJOURS celle qui est réglée.
+             TRANSITION (2026-10-18) : ouverture (entrante) = attente `in_delay_ms` puis montée en `in_ms` ; fermeture
+             (sortante) = attente `out_delay_ms` puis descente en `out_ms` ; `closed_db` niveau fermé (−120 = −∞) ;
+             `shape` loi de la courbe (AFV_SHAPES ; "classic" = t², la loi d'avant). Comptées depuis le changement
+             d'état (la coupe). Une attente NÉGATIVE (commencer avant la coupe) n'a de sens qu'en mode "pgm_pvw" (la
+             source s'ouvre dès qu'elle passe en préparation) : la console l'applique comme 0, et en "pgm" l'interface
+             dit pourquoi. Défauts au niveau du DOCUMENT (`afv.<champ>`) ; `own` = vrai : le nœud a SA transition
+             (ses champs), sinon celle de la console (cf. afv_transition). Migration (canonicalize, idempotente) :
+             l'ancien `fade_ms` devient in_ms = out_ms, attentes 0, loi "classic" — le même fondu qu'avant.
+             Le gain se plie dans le fader comme un VCA (fader jamais écrit), compté en blocs (cf. engine.py).
+             Exige un fader.
+             Document : afv = {enabled, mode "pgm"|"pgm_pvw", tally?, + les défauts de la transition} ;
+             enabled=false rouvre tout (en fondu). `follow_transition` (fondu calé sur la transition vidéo) est
+             RETIRÉ (2026-10-18, décision de l'exploitant : on ne suit pas une transition vidéo) : canonicalize l'ôte.
+             NIVEAU DE TALLY (structure, lu par l'orchestrateur seul) : `afv.tally` (console) et `<nœud>.afv.tally`.
+             "level:<uuid>" = un NIVEAU du modèle de tally de l'orchestrateur (TSL, IS-07, nos mélangeurs qui
+             émettent : tous des écrivains du même modèle) ; "mixer" = lecture directe du /state des mélangeurs
+             (défaut historique, et le seul chemin des anciennes `sources`). Nœud : "" (ou absent) = celui de la
+             console. Champ facultatif, jamais posé par la forme canonique.
   align_groups : [{id g_*, label}] — GROUPES DE CALAGE (2026-10-15), au moins un ; tranche `align` = id d'un
              groupe ou "free" (Libre). La phase est gardée DANS un groupe, aucun retard n'est ajouté ENTRE
              groupes (cf. latency_plan). Défaut : un groupe « g_main » (libellé "" = « Principal » à l'écran),
@@ -174,10 +188,16 @@ VCA_MAX_DEPTH = 3
 # AUDIO SUIT LA VIDÉO (AFV, 2026-10-16) : une COUCHE DE GAIN par tranche / groupe / aux, pliée dans le fader comme
 # les VCA (le fader du membre n'est jamais écrit). Cf. `afv_gain` et engine.py (_afv_*).
 AFV_KINDS = ("group", "aux")                               # bus qui peuvent suivre la vidéo (et toutes les tranches)
-AFV_LIVE = ("on", "open", "fade_ms", "closed_db", "ramp_ms")   # réglables à chaud (`sources` = structure)
+AFV_TRANSITION = ("in_delay_ms", "in_ms", "out_delay_ms", "out_ms", "shape", "closed_db")   # la transition (2026-10-18)
+AFV_LIVE = ("on", "open", "ramp_ms", "own") + AFV_TRANSITION   # réglables à chaud (`sources`, `follow` = structure)
 AFV_MOMENTARY = ("open", "ramp_ms")                        # pilotés par l'orchestrateur, jamais persistés
-AFV_DOC_FIELDS = ("enabled", "mode", "follow_transition")  # document : interrupteur général + règles du suivi
+AFV_DOC_FIELDS = ("enabled", "mode") + AFV_TRANSITION      # document : interrupteur, règle, défauts de la transition
+AFV_RETIRED_DOC = ("follow_transition",)                   # champs du document retirés (canonicalize les ôte)
+AFV_LEGACY_NODE = ("fade_ms",)                             # ancien champ de nœud, migré (alias à chaud, cf. engine)
+AFV_SHAPES = ("classic", "linear", "power", "scurve")      # code C = rang dans ce tuple (audio_plan.c, OP_AFV_APPLY)
 AFV_MAX_SOURCES = 32
+AFV_REF_RE = re.compile(r"^(?![0-9]+$)[A-Za-z0-9_.:/-]{1,200}$")   # source vidéo suivie : nom de flux, port:<id> — JAMAIS
+#                                                          un nombre seul (un vmid est jetable : refusé)
 AFV_TALLY_RE = re.compile(r"^(mixer|level:[A-Za-z0-9_.-]{1,100})$")   # source de tally (structure ; "" = défaut)
 
 
@@ -528,7 +548,8 @@ def _check_afv(doc, strips, buses, library, errs):
         if not isinstance(a, dict):
             _err(errs, "bad_afv", "afv", "objet attendu")
         else:
-            _check_params(_afv_specs(library, AFV_DOC_FIELDS), {k: v for k, v in a.items() if k != "tally"}, "afv", errs)
+            _check_params(_afv_specs(library, AFV_DOC_FIELDS),
+                          {k: v for k, v in a.items() if k != "tally" and k not in AFV_RETIRED_DOC}, "afv", errs)
             if "tally" in a and not afv_tally_ok(a["tally"]):
                 _err(errs, "bad_afv_tally", "afv.tally", "\"mixer\" ou \"level:<uuid>\" attendu")
     for coll, items in (("strips", strips), ("buses", buses)):
@@ -543,7 +564,17 @@ def _check_afv(doc, strips, buses, library, errs):
             if not isinstance(a, dict):
                 _err(errs, "bad_afv", p, "objet attendu")
                 continue
-            _check_params(_afv_specs(library, AFV_LIVE), {k: v for k, v in a.items() if k not in ("sources", "tally")}, p, errs)
+            _check_params(_afv_specs(library, AFV_LIVE + AFV_LEGACY_NODE),
+                          {k: v for k, v in a.items() if k not in ("sources", "tally", "follow")}, p, errs)
+            fol = a.get("follow", [])
+            if not isinstance(fol, list) or len(fol) > AFV_MAX_SOURCES:
+                _err(errs, "bad_afv_follow", p + ".follow", "liste de %d références au plus attendue", AFV_MAX_SOURCES)
+                fol = []
+            for k, x in enumerate(fol):
+                if not (isinstance(x, str) and AFV_REF_RE.match(x)):
+                    _err(errs, "bad_afv_follow", "%s.follow.%d" % (p, k), "référence de source vidéo attendue")
+                elif x in fol[:k]:
+                    _err(errs, "afv_follow_duplicate", "%s.follow.%d" % (p, k), "source vidéo %s en double", x)
             if "tally" in a and not afv_tally_ok(a["tally"]):
                 _err(errs, "bad_afv_tally", p + ".tally", "\"\", \"mixer\" ou \"level:<uuid>\" attendu")
             src = a.get("sources", [])
@@ -565,27 +596,58 @@ def _check_afv(doc, strips, buses, library, errs):
                 if key in seen_src:
                     _err(errs, "afv_source_duplicate", xp, "source %s · %d en double", x["mixer"], x["input"])
                 seen_src.add(key)
-            if (a.get("on") is True or src) and \
+            if (a.get("on") is True or src or fol) and \
                     not any(isinstance(e, dict) and e.get("kind") == "fader" for e in o.get("chain") or []):
                 _err(errs, "afv_no_fader", p, "le suivi vidéo agit sur le fader : il en faut un")
 
 
-def afv_gain(node, t):
+def afv_transition(doc, node):
+    """Transition EFFECTIVE d'un nœud : {in_delay_ms, in_ms, out_delay_ms, out_ms, shape, closed_db} — la sienne si
+    `own`, sinon celle de la console (`afv.<champ>` du document). Un champ absent prend le défaut d'avant la
+    transition réglable (300 ms, attentes 0, loi "classic", −∞) : un document d'avant donne le fondu d'avant."""
+    a = node.get("afv") or {}
+    src = a if a.get("own") else ((doc or {}).get("afv") or {})
+    dflt = {"in_delay_ms": 0.0, "in_ms": 300.0, "out_delay_ms": 0.0, "out_ms": 300.0, "shape": "classic",
+            "closed_db": -120.0}
+    out = {k: src.get(k, dflt[k]) for k in AFV_TRANSITION}
+    if out["shape"] not in AFV_SHAPES:
+        out["shape"] = "classic"
+    return out
+
+
+def afv_curve(shape, t):
+    """Loi de la courbe, position t ∈ [0, 1] → [0, 1] : "classic" t² (la loi d'avant le 2026-10-18), "linear" t,
+    "power" sin(t·π/2) (puissance constante), "scurve" (1 − cos πt)/2. Miroir EXACT de audio_plan.c (OP_AFV_APPLY,
+    mêmes opérations dans le même ordre : libm des deux côtés)."""
+    if shape == "linear":
+        return t
+    if shape == "power":
+        return math.sin(t * (math.pi / 2.0))
+    if shape == "scurve":
+        return 0.5 * (1.0 - math.cos(math.pi * t))
+    return t * t
+
+
+def afv_gain(node, t, doc=None):
     """Facteur linéaire de la couche AFV d'un nœud à la position `t` (0 = fermé, 1 = ouvert) : niveau fermé +
-    (1 − niveau fermé) · t² — courbe en amplitude proche d'un fondu perceptif, exacte aux deux bouts. UNE
-    fonction pour le moteur, l'interface et les tests."""
+    (1 − niveau fermé) · courbe(t), exact aux deux bouts. UNE fonction pour le moteur, l'interface et les tests.
+    `doc` : le document (transition de la console quand le nœud n'a pas la sienne)."""
     if t >= 1.0:
         return 1.0
-    c = afv_closed(node)
-    return c + (1.0 - c) * t * t
+    tr = afv_transition(doc, node)
+    c = afv_closed_lin(tr["closed_db"])
+    return c + (1.0 - c) * afv_curve(tr["shape"], t)
 
 
-def afv_closed(node):
-    """Niveau fermé linéaire d'un nœud AFV (0 sous −120 dB). Lu par le moteur pour la commande du noyau C
-    (OP_AFV_APPLY recalcule `afv_gain` avec ce nombre) : UNE définition."""
-    a = node.get("afv") or {}
-    cdb = float(a.get("closed_db", -120.0))
+def afv_closed_lin(cdb):
+    cdb = float(cdb)
     return 0.0 if cdb <= -120.0 else 10.0 ** (cdb / 20.0)
+
+
+def afv_closed(node, doc=None):
+    """Niveau fermé linéaire EFFECTIF d'un nœud AFV (0 sous −120 dB). Lu par le moteur pour la commande du noyau C
+    (OP_AFV_APPLY recalcule `afv_gain` avec ce nombre) : UNE définition."""
+    return afv_closed_lin(afv_transition(doc, node)["closed_db"])
 
 
 def afv_target(doc, node):
@@ -620,7 +682,7 @@ def validate(doc, library):
     bad_input_port, input_src_unknown, assign_shape, mixminus_follow_kind, send_mirror_unknown,
     bad_vca, vca_unknown, vca_member_kind, vca_member_no_fader, vca_cycle, vca_too_deep, bad_input_mode,
     bad_key, key_src_unknown, key_required, bad_automix_group, automix_unknown, automix_member_kind, automix_member_no_fader
-    bad_afv, afv_not_allowed, afv_no_fader, bad_afv_source, afv_source_duplicate, bad_afv_tally,
+    bad_afv, afv_not_allowed, afv_no_fader, bad_afv_source, afv_source_duplicate, bad_afv_tally, bad_afv_follow, afv_follow_duplicate,
     input_bus_unknown, input_bus_kind, internal_loop
     (poids `automix_weight` : bad_param_type / param_out_of_range).
     (entrée B : mêmes codes que l'entrée A, chemin `.input_b` ; input_active : bad_enum)
@@ -1840,18 +1902,37 @@ def _canon_automix(d, library, taken):
                 s.setdefault("automix_weight", library["fields"]["automix_weight"]["default"])
 def _canon_afv(d, library):
     """AFV : défauts du document et de chaque tranche / groupe / aux (forme fixe : un objet n'est jamais absent,
-    pour que `on` se pilote à chaud sans édition de structure). Un objet malformé est laissé à validate."""
+    pour que `on` se pilote à chaud sans édition de structure). Un objet malformé est laissé à validate.
+    MIGRATION de la transition réglable (2026-10-18), idempotente : le document perd `follow_transition` ; un nœud
+    d'AVANT (sans `own`, mais avec l'ancien `fade_ms` ou un champ de transition — `closed_db` existait déjà) garde
+    son son : `fade_ms` devient in_ms = out_ms (attentes 0, loi "classic" sauf champ posé), et il ne prend SA
+    transition (`own`) que si elle diffère de celle de la console — sinon il suit la console, au même son."""
     if isinstance(d.setdefault("afv", {}), dict):
+        for k in AFV_RETIRED_DOC:
+            d["afv"].pop(k, None)
         for k in AFV_DOC_FIELDS:
             d["afv"].setdefault(k, library["fields"]["afv." + k]["default"])
+    dtr = afv_transition(d, {}) if isinstance(d.get("afv"), dict) else None
     nodes = [s for s in d.get("strips", []) if isinstance(s, dict)]
     nodes += [b for b in d.get("buses", []) if isinstance(b, dict) and b.get("kind") in AFV_KINDS]
     for o in nodes:
         a = o.setdefault("afv", {})
         if isinstance(a, dict):
+            if "own" not in a and dtr is not None and any(k in a for k in AFV_LEGACY_NODE + AFV_TRANSITION):
+                mine = {k: a.get(k, dtr[k]) for k in AFV_TRANSITION}
+                f = a.get("fade_ms")
+                if isinstance(f, (int, float)) and not isinstance(f, bool):
+                    del a["fade_ms"]
+                    mine["in_ms"] = mine["out_ms"] = float(f)
+                a["own"] = any(mine[k] != dtr[k] for k in AFV_TRANSITION)
+                for k in AFV_TRANSITION:
+                    a.setdefault(k, mine[k])
+                if not a["own"]:
+                    a.update({k: dtr[k] for k in AFV_TRANSITION})
             for k in AFV_LIVE:
                 a.setdefault(k, library["fields"]["afv." + k]["default"])
             a.setdefault("sources", [])
+            a.setdefault("follow", [])
 
 
 def vca_parents(o):
@@ -2442,7 +2523,8 @@ def param_paths(doc):
       buses.<bid>.chain.<eid>.params.<p>         buses.<bid>.sources.<src_bus_id>.level_db | .on
       automix_groups.<aid>.on | range_db | attack_ms | release_ms | threshold_dbfs
       strips.<sid>.automix_weight                (membres d'un mixage automatique)
-      afv.enabled | mode | follow_transition     strips.<sid>.afv.on | open | fade_ms | closed_db | ramp_ms
+      afv.enabled | mode | <transition>          strips.<sid>.afv.on | open | ramp_ms | own | <transition>
+      (<transition> = in_delay_ms | in_ms | out_delay_ms | out_ms | shape | closed_db)
       buses.<bid>.afv.…  (groupes, aux)          — AFV : seulement les nœuds qui ont un fader
     Un module à groupes (eq4) donne params.<groupe>.<p>."""
     out = []

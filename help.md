@@ -372,15 +372,23 @@ therefore has one latency per group. A warning flags a source entering two group
   does not rise. During a silence the last share holds. A strip joins a group, and gets its **Weight** (a
   microphone's priority), in its fiche, **DYN** section (gain that follows level, like the dynamics and the ducker).
   "AUTO −n" indicator under the name.
-- **Audio follow video** (**Follows video**, **AFV** section of the fiche of a strip, group or aux): the strip fades
-  in when one of its video sources goes on air, and closes when it leaves. The fader never moves. Choosing the video
-  sources requires the right to configure the console; Follows video, fade and closed level are live.
-  **Settings › Follow video (AFV)**: every strip in a table (follows or not, sources, tally source, open / closed,
-  link to the fiche), with search and filter; the general rules (enabled, also open on preview, fade matched to the
-  transition) and the **tally source**: **Each source's mixer** (its programme, transitions included — the
-  default) or a **tally level** of the orchestrator (what a broadcast controller says over TSL, IS-07, mixers that
-  emit tally): the strip opens when the input's signal is red on that level, with the console's fade. One choice for
-  the console, and each strip may take another one. Read only without the right to configure the console.
+- **Audio follow video** (**Follows video**, **AFV** section of the fiche of a strip, group or aux): the strip opens
+  when its **video source** goes on air — its **tally**, on the chosen **tally level** — and closes when it leaves.
+  The fader never moves. The followed video source is the one the **Labels** page links to the audio flow of the
+  strip's input ("Followed video source: … (linked in Labels)"); otherwise **Follow a video source…** picks one from
+  the list, by label (several possible: open when one is on air). Choosing sources and level requires the right to
+  configure the console.
+  **Transition**: start and duration of the **opening** (incoming source) and of the **closing** (outgoing source),
+  counted from the cut, closed level and **curve shape** (classic, linear, constant power, S-curve); presets
+  Simultaneous, Open then close, Close then open, Hard cut. The graph shows both curves and flags a gap or an
+  overlap. A start before the cut (negative time) only makes sense in "on program and in preview" mode (the source
+  opens as soon as it goes to preview); in "on program" it counts as 0. The console's by default, or **Own
+  transition** in the fiche. Live settings (macros).
+  **Settings › Follow video (AFV)**: every strip in a table (follows or not, followed video source, tally level,
+  open / closed, link to the fiche), with search and filter; the general rules (enabled, also open on preview), the
+  default **tally level** (an orchestrator level: broadcast controller over TSL, IS-07, our mixers that emit tally;
+  or direct reading of the video mixers) and the console's **transition**. Read only without the right to configure
+  the console.
 
 ## Listening
 
@@ -579,7 +587,7 @@ long as no surface is attached to you.
 - **Libraries**: favourites, folders, tags, sorting, export and sharing of everything the console keeps.
 - **Cart machine**: the cart machines offered in the panel.
 - **Operators** (reserved to whoever grants rights): each operator's monitoring.
-- **Follow video (AFV)**: every strip that can follow video, the general rules and the tally source.
+- **Follow video (AFV)**: every strip that can follow video, the general rules, the tally level and the transition.
 - **Logs**: clipping over the last 24 hours.
 
 ## Good to know
