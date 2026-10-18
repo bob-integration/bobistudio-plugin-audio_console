@@ -8792,6 +8792,8 @@
     if (s.mutes) { /* mute state flows through the document sync */ }
   }
 
+  let RENDERED_WIRE = null;
+  const wireSig = (d) => JSON.stringify([(d.inputs || []).map((i) => [i.id, i.flow || ""]), (d.outputs || []).map((o) => [o.id, o.flow || ""])]);
   async function fetchDoc(force) {
     if (docBusy || !alive) return;
     docBusy = true;
@@ -8802,7 +8804,10 @@
       DOC = d; lastDocAt = Date.now();
       // the general meter setting is live (no new version) but MOVES the meter chips: redraw for it
       const moved = d.strip_meter !== RENDERED_SM && !document.querySelector(".ctl-dragging");
-      if (first || changed || moved) { RENDERED_SM = d.strip_meter; render(); } else syncAll();
+      // BRANCHEMENTS (2026-10-18) : la page Câbles change le flux d'une prise SANS nouvelle version du document ; sans
+      // cette comparaison la console affichait « non branché » sur une prise branchée jusqu'au prochain rendu
+      const wired = wireSig(d), rewired = wired !== RENDERED_WIRE;
+      if (first || changed || moved || rewired) { RENDERED_SM = d.strip_meter; RENDERED_WIRE = wired; render(); } else syncAll();
     } catch (e) { /* the poll shows the connection state */ } finally { docBusy = false; }
   }
 
