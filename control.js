@@ -1026,7 +1026,10 @@
     });
   }
   function clGr(host, it, type, cls) {
-    const g = mk("grmeter", div("ac-cl-gr" + (cls ? " " + cls : ""), host), { orientation: "horizontal", max: 20, readout: false, ticks: [], label: T("gr", "Réduction") });
+    // no visible label: « RÉDUCTION » made the row taller only where the tool exists, so the rows below no longer lined
+    // up from one strip to the next (2026-10-18) — the name stays in the tooltip
+    const gh = div("ac-cl-gr" + (cls ? " " + cls : ""), host); gh.title = T("gr", "Réduction");
+    const g = mk("grmeter", gh, { orientation: "horizontal", max: 20, readout: false, ticks: [], label: "" });
     METERS.push({ inst: g, kind: it.t, id: it.o.id, gr: true, field: GR_FIELD[type], get mod() { const m = clPick(it.o, type); return m ? m.id : null; } });
   }
   const CL_P = {
@@ -1111,7 +1114,7 @@
     },
     dyn(c, it, base) {
       if (!clTools(it)) return;
-      const syncs = [], h = div("ac-cl-row", c);
+      const syncs = [], h = div("ac-cl-row ac-cl-row--dynhd", c);
       const has = clToolHead(div("ac-cl-hd", h), it, base, "comp", T("chip.comp", "COMP"), syncs);
       if (has) clGr(h, it, "comp"); else div("ac-cl-gr ac-cl-gr--ghost", h);
       clToolKnobs(div("ac-cl-row ac-cl-row--k4", c), it, base, "comp", CL_P.comp, syncs, has);
@@ -1162,6 +1165,7 @@
       }
       (DOC.buses || []).filter((b) => b.kind === "aux").forEach((bus) => {
         const cell = div("ac-cl-auxk", g), lab = bus.short || bus.label || bus.id;
+        cell.title = bus.label || lab;             // the label is cut to one line: the full name on hover
         const x = (o.sends || []).find((q) => q.bus === bus.id && !q.mirror);
         if (x) {
           bindParam("knob", div("ac-cl-k", cell), knobOpts(SP_SEND, { label: lab }), base + ".sends." + x.id + ".level_db", SP_SEND);

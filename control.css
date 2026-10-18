@@ -1394,13 +1394,13 @@ button.ac-hist { cursor: pointer; }
 .ac-cl-blocks-t { font-size: 0.66em; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted); margin-right: 4px; }
 .ac-cl-blkall { margin-left: 8px; }
 .ac-cl { --ctl-len: 14rem; --cl-w: 10rem; --cl-btn: 22px; --cl-pad: 8px;
-  --clh-head: 4.4rem; --clh-src: 4.6rem; --clh-gen: 4.2rem; --clh-trim: 4.2rem; --clh-hpf: 4.2rem; --clh-eq: 11.2rem; --clh-dyn: 17rem;
-  --clh-dly: 4.2rem; --clh-insrow: 1.75rem; --clh-auxrow: 5rem; --clh-asgrow: 1.75rem; --clh-pan: 4.2rem; --clh-mute: 2.4rem;
+  --clh-head: 4.4rem; --clh-src: 4.6rem; --clh-gen: 4.2rem; --clh-trim: 4.2rem; --clh-hpf: 4.2rem; --clh-eq: 11.2rem; --clh-dyn: 17.6rem; --clh-dynhd: 1.9rem; --clh-dynrow: 3.6rem;
+  --clh-dly: 4.2rem; --clh-insrow: 1.75rem; --clh-auxrow: 5.4rem; --clh-asgrow: 1.75rem; --clh-pan: 4.2rem; --clh-mute: 2.4rem;
   --clh-fad: 17rem; --clh-num: 3rem;
   display: flex; align-items: flex-start; gap: 2px; width: max-content; }
 @media (pointer: coarse) {
   .ac-cl { --cl-w: 11.5rem; --cl-btn: 44px; --clh-head: 4.6rem; --clh-src: 6.6rem; --clh-gen: 4.8rem; --clh-trim: 4.4rem; --clh-hpf: 4.8rem;
-    --clh-eq: 13.4rem; --clh-dyn: 19.6rem; --clh-dly: 4.8rem; --clh-insrow: 3rem; --clh-auxrow: 6.6rem; --clh-asgrow: 3rem; --clh-pan: 4.4rem;
+    --clh-eq: 13.4rem; --clh-dyn: 20.6rem; --clh-dynhd: 2.9rem; --clh-dynrow: 4rem; --clh-dly: 4.8rem; --clh-insrow: 3rem; --clh-auxrow: 7rem; --clh-asgrow: 3rem; --clh-pan: 4.4rem;
     --clh-mute: 3.6rem; --clh-fad: 18rem; --clh-num: 3.6rem; }
   .ac-cl .ctl-push { min-height: 44px; }
 }
@@ -1492,3 +1492,20 @@ button.ac-hist { cursor: pointer; }
   .ac-clg-d { width: 30px; height: 30px; }
 }
 .ac-cl-inst-b:focus-visible, .ac-cl-band:focus-visible, .ac-cl-more:focus-visible, .ac-cl-sideb:focus-visible, .ac-cl-curve:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Vue classique, corrections du 2026-10-18 (capture de l'exploitant) */
+/* dynamique : chaque rangée (COMP, ses réglages, GATE, LIM, LIM TP) a sa hauteur, outil présent ou non */
+.ac-clb--dyn > .ac-cl-row { flex: none; overflow: hidden; }
+.ac-clb--dyn > .ac-cl-row--dynhd { height: var(--clh-dynhd); }
+.ac-clb--dyn > .ac-cl-row--k4, .ac-clb--dyn > .ac-cl-row--tool { height: var(--clh-dynrow); }
+.ac-cl-hd { flex: none; }                                 /* le bouton COMP ne se fait plus écraser par la jauge */
+.ac-cl-gr .ctl-ui-label { display: none; }
+/* en-tête et numéro alignés avec ou sans couleur */
+.ac-cl-st .ac-clb--head { border-top: 4px solid transparent; }
+.ac-cl-st .ac-cl-num { border-bottom: 4px solid transparent; }
+/* aux : un nom sur une ligne, coupé, jamais par-dessus la colonne voisine */
+.ac-cl-auxk { width: 100%; overflow: hidden; }
+.ac-cl-auxk .ctl-knob-name, .ac-cl-auxk .ac-clg-n { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* barre des blocs : un bloc affiché se voit allumé, un bloc masqué éteint */
+.ac-cl-blkbtn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.ac-cl-blkbtn[aria-pressed="false"] { border-style: dashed; color: var(--text-muted); background: transparent; }
