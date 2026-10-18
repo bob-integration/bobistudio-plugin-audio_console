@@ -316,7 +316,7 @@
   "plugin.audio_console.cfg.input_ab": "Input {x}",
   "plugin.audio_console.cfg.active": "active",
   "plugin.audio_console.cfg.no_src": "— none",
-  "plugin.audio_console.cfg.flows": "Flows",
+  "plugin.audio_console.cfg.flows": "Input / output flows",
   "plugin.audio_console.cfg.in_flows": "Input flows",
   "plugin.audio_console.cfg.port_unwired": "not wired (Cables page)",
   "plugin.audio_console.cfg.port_used": "used by {n} input(s)",
@@ -1699,5 +1699,8 @@
   "plugin.audio_console.send.add_aux_hint": "Add a send to an aux:",
   "plugin.audio_console.mod.insert_short": "Insert",
   "plugin.audio_console.mod.insert_add": "External insert (send / return)",
-  "plugin.audio_console.legend.ins_plug": "Inserts and plugins"
+  "plugin.audio_console.legend.ins_plug": "Inserts and plugins",
+  "plugin.audio_console.applied_what": "Applied: {what}",
+  "plugin.audio_console.applied_any": "Change applied",
+  "plugin.audio_console.send.added": "send {s} → {b}"
 }

@@ -2317,13 +2317,14 @@
   function build(label, fn) {
     if (!canBuild()) { toastErr(T("asg.need_build", "Créer une affectation demande le droit de configurer la console")); return; }
     if (CONS.batch) { CONS.pending.push({ label, fn }); render(); return; }
-    editStructure(fn);
+    editStructure(fn, label);
   }
   function consApply() {
     const todo = CONS.pending.slice();
     if (!todo.length) return;
     CONS.pending = [];
-    editStructure((nd) => { let any = false; todo.forEach((p) => { if (p.fn(nd) !== false) any = true; }); return any ? undefined : false; });
+    editStructure((nd) => { let any = false; todo.forEach((p) => { if (p.fn(nd) !== false) any = true; }); return any ? undefined : false; },
+      todo.map((p) => p.label).filter(Boolean).join(", "));
   }
   const findIn = (nd, id) => (nd.strips || []).concat(nd.buses || []).find((x) => x.id === id);
   function consBar(bar) {
@@ -5025,7 +5026,8 @@
       const fader = c.find((e) => e.kind === "fader");
       const after = other ? other.after : (fader ? fader.id : (c.length ? c[c.length - 1].id : "input"));
       (st.sends = st.sends || []).push({ id: rid("x"), bus, after, level_db: toWire(-Infinity, SP_SEND), on: true });
-    });
+    }, (() => { const st = DOC && findIn(DOC, sid), b = DOC && (DOC.buses || []).find((x) => x.id === bus);
+      return fmt(T("send.added", "départ {s} → {b}"), { s: st ? (st.label || st.id) : sid, b: b ? (b.label || b.id) : bus }); })());
   }
   function addSend(bus) {
     editStructure((nd) => {
@@ -5199,7 +5201,7 @@
   }
 
   // validate -> (ask for latency jumps) -> apply, always with base_version.
-  async function editStructure(mutator) {
+  async function editStructure(mutator, what) {   // what : ce que fait la modification, en mots (« Insert → Entrée 1 »)
     if (PUBLIC || editBusy || !DOC) return;
     const nd = clone(DOC), savedSel = SEL;
     if (mutator(nd) === false) { SEL = savedSel; return; }
@@ -5222,7 +5224,7 @@
       }
       if (!a.ok) return await structureFailure(a, nd);
       selHoldUntil = Date.now() + 3000;
-      showNotice("ok", [fmt(T("applied", "Structure appliquée (version {v})."), { v: a.body.version })]);
+      showNotice("ok", [what ? fmt(T("applied_what", "Appliqué : {what}"), { what }) : T("applied_any", "Modification appliquée")]);
       await fetchDoc(true);
     } catch (e) {
       showNotice("error", [fmt(T("err.network", "Erreur réseau : {m}"), { m: e.message })]);
@@ -5546,7 +5548,7 @@
     if (!PUBLIC && !io && areConfig(box, head)) return;   // ARRANGEMENT EDITOR: mode « Répartition »
     const opts = io ? [
       { value: "patch", label: T("cfg.patch", "Patch") },
-      { value: "flows", label: T("cfg.flows", "Flux") + " · " + ((DOC.inputs || []).length + (DOC.outputs || []).length) }] : [
+      { value: "flows", label: T("cfg.flows", "Flux d'entrée / sortie") + " · " + ((DOC.inputs || []).length + (DOC.outputs || []).length) }] : [
       { value: "strips", label: T("cfg.strips", "Tranches") + " · " + DOC.strips.length },
       { value: "buses", label: T("cfg.buses", "Bus") + " · " + DOC.buses.length }];
     if (!opts.some((o) => o.value === CFG.page)) CFG.page = opts[0].value;
@@ -6830,6 +6832,9 @@
 
   // Notice bar (errors, stale version, latency-jump confirmation).
   function showNotice(kind, lines, buttons) {
+    // purement INFORMATIF (réussite, sans question) : un toast en bas à droite, comme les autres plugins — le bandeau en
+    // tête de page apparaissait puis disparaissait et faisait sauter toute la console (2026-10-18)
+    if (kind === "ok" && !buttons) { TOAST(lines.join(" "), "success"); return; }
     notice = { kind, lines };
     const n = document.getElementById("ac-notice");
     if (!n) return;
