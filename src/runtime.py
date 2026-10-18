@@ -990,6 +990,7 @@ class Console:
             d = cm.canonicalize(self._scenes_source(doc, replace_scenes), self.lib)
         except (TypeError, AttributeError, KeyError) as e:
             return {"ok": False, "errors": [{"code": "bad_document", "path": "", "message": str(e)}]}
+        d.pop(cm.SETUP_FIELD, None)                     # a structure validated here is a configured console (wizard)
         errs = self._check(d)
         if errs:
             return {"ok": False, "errors": errs}
@@ -1023,6 +1024,7 @@ class Console:
             except (TypeError, AttributeError, KeyError) as e:
                 return {"ok": False, "error": "invalid", "errors": [
                     {"code": "bad_document", "path": "", "message": str(e)}]}
+            d.pop(cm.SETUP_FIELD, None)                 # setup « pending » ends with the first applied structure
             errs = self._check(d)
             if errs:
                 return {"ok": False, "error": "invalid", "errors": errs}

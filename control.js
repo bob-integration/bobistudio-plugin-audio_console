@@ -783,12 +783,12 @@
     stat.innerHTML = '<span class="ac-conn" id="ac-conn"></span><span class="ac-ver" id="ac-ver"></span><span class="ac-st-txt" id="ac-st-txt"></span>';
     if (!PUBLIC) {
       const right = div("ac-top-r", top);
-      const scb = iconBtn(right, "scenes", T("scn.title", "Scènes"), () => { SCN.open = !SCN.open; scb.setAttribute("aria-pressed", SCN.open ? "true" : "false");
+      const scb = labIconBtn(right, "scenes", T("scn.title", "Scènes"), () => { SCN.open = !SCN.open; scb.setAttribute("aria-pressed", SCN.open ? "true" : "false");
         if (SCN.open) scnLoad().then(renderScenes); else renderScenes(); }, SCN.open);   // SCENES / SAFE
       // CART PANEL: shown when a cart feeds a port of the console, or is chosen in Réglages → Cartouchier
-      CRBTN = iconBtn(right, "cart", T("cart.title", "Cartouchier"), cartToggle, SRC.open);
+      CRBTN = labIconBtn(right, "cart", T("cart.title", "Cartouchier"), cartToggle, SRC.open);
       CRBTN.hidden = !cartList().length || !window.MXLPluginUI;
-      const zb = iconBtn(right, "zones", T("zones", "Zones"), () => { ZUI.open = !ZUI.open; zb.setAttribute("aria-pressed", ZUI.open ? "true" : "false");
+      const zb = labIconBtn(right, "zones", T("zones", "Zones"), () => { ZUI.open = !ZUI.open; zb.setAttribute("aria-pressed", ZUI.open ? "true" : "false");
         if (ZUI.open) loadZoneData().then(render); else render(); }, ZUI.open);
       // monitoring (listen, talkback) is operators' business: never on a public page
       // RÉGLAGES de la console (2026-10-17) : le panneau s'ouvre sur l'onglet Monitoring (écoute, ordre) ; d'autres
@@ -804,9 +804,9 @@
       // Au retour sur la page, le navigateur (Safari sur iPad d'abord) bloque l'audio jusqu'au premier toucher : ce
       // toucher, s'il tombe sur le casque, REPREND l'écoute — il la coupait aussitôt (le pointerdown la reprenait, le
       // clic du même geste la basculait à l'arrêt ; 2026-10-17).
-      const lb = iconBtn(right, "listen", T("lst.head_off", "Écouter la console"), () => {
+      const lb = labIconBtn(right, "listen", T("lst.head_off", "Écouter la console"), () => {
         if (LST.on && (listenWaiting() || Date.now() - (LST.resumedAt || 0) < 800)) { listenResumeNow(); return; }
-        const on = !LST.on; listenRemember(on); if (on) listenStart(); else listenStop(); }, LST.on);
+        const on = !LST.on; listenRemember(on); if (on) listenStart(); else listenStop(); }, LST.on, T("lst.short", "Écoute"));   // name under the icon when the names are shown (2026-10-18)
       lb.classList.add("ac-ib--listen");
       shell.lstSync = () => {
         const wait = listenWaiting();
@@ -876,7 +876,10 @@
     if (shell.tools) shell.tools.innerHTML = "";
     CURDIS = false;
     if ((VIEW === "config" || VIEW === "io" || VIEW === "settings") && PUBLIC) VIEW = "console";
+    const wm = WIN || PUBLIC || VIEW === "settings" ? null : wizMode(DOC, LAY.loaded, canBuild(), wizLater(), WIZ.open);   // CREATION WIZARD
     if (WIN) renderFicheWin();
+    else if (wm === "wizard") renderWizard(ELV);
+    else if (wm === "waiting") renderWaiting(ELV);
     else if (VIEW === "chain") renderChain(ELV); else if (VIEW === "detail") renderDetail();
     else if (VIEW === "settings") renderSettings(); else if (VIEW === "config" || VIEW === "io") renderConfig(); else if (VIEW === "synoptic") renderSynoptic(); else renderCompact();
     if (FW.ch) { if (WIN) { if (FW.sent !== CUR && !FW.locked) { FW.sent = CUR; fwPost({ t: "sel", id: CUR }); } } else fwSendSel(false); }
@@ -9889,7 +9892,7 @@
     // Répartitions: every operator; Opérateurs: admin only, HIDDEN for the others (plan validated 2026-10-17)
     if (CFGP.tab === "operators" && !ME.can_assign) CFGP.tab = "monitor";
     [["monitor", T("cfgp.monitor", "Monitoring")], ["display", T("cfgp.display", "Affichage")],
-      ["arrangements", T("cfgp.arrangements", "Répartitions")], ["scenes", T("cfgp.scenes", "Scènes")], ["shows", T("cfgp.shows", "Shows")], ["libraries", T("cfgp.libraries", "Bibliothèques")], ["cart", T("cfgp.cart", "Cartouchier")]].concat(ME.can_assign ? [["operators", T("cfgp.operators", "Opérateurs")]] : [],
+      ["arrangements", T("cfgp.arrangements", "Répartitions")], ["scenes", T("cfgp.scenes", "Scènes")], ["shows", T("cfgp.shows", "Shows")], ["console", T("cfgp.console", "Console")], ["libraries", T("cfgp.libraries", "Bibliothèques")], ["cart", T("cfgp.cart", "Cartouchier")]].concat(ME.can_assign ? [["operators", T("cfgp.operators", "Opérateurs")]] : [],
       [["cores", T("cfgp.cores", "Cœurs des plugins")], ["latency", T("cfgp.latency", "Latences")], ["afv", T("cfgp.afv", "Suivi vidéo (AFV)")], ["journals", T("cfgp.journals", "Journaux")]]).forEach(([k, lab]) => {
       const t = document.createElement("button");
       t.type = "button"; t.className = "ac-cfgp-tab" + (CFGP.tab === k ? " on" : ""); t.setAttribute("role", "tab");
@@ -9907,6 +9910,7 @@
     else if (CFGP.tab === "latency") { renderLatencyTab(SETHOST); SETHOST = null; }   // LATENCIES
     else if (CFGP.tab === "afv") { renderAfvTab(SETHOST); SETHOST = null; }   // AUDIO FOLLOW VIDEO
     else if (CFGP.tab === "shows") { renderShowsTab(SETHOST); SETHOST = null; }   // SHOWS
+    else if (CFGP.tab === "console") { renderConsoleTab(SETHOST); SETHOST = null; }   // CREATION WIZARD, MY TEMPLATES
     else if (CFGP.tab === "libraries") { renderLibrariesTab(SETHOST); SETHOST = null; }   // LIBRARIES
     else if (CFGP.tab === "cart") { renderCartSettings(SETHOST); SETHOST = null; }   // CART PANEL
   }
@@ -11270,6 +11274,452 @@
     });
   }
 
+  // ═══ CREATION WIZARD (0.4.139, operator's decisions of 2026-10-18; templates: src/templates.py) ═════════════════════
+  // A NEW console is deployed « pending » (`setup: "pending"`, the Vide content). At its first open, a user who may
+  // configure the console (console.build) gets the wizard: 1 Démarrer (recall a saved console / start from a model
+  // / blank) → 2 the console or the dimensions → 3 Flux MXL (how many input and output flows the console DECLARES, 8
+  // channels each — no routing in the wizard, operator's decision 2026-10-18: strips are created UNPATCHED, the internal
+  // routing is done afterwards in the I/O view, the flows are wired to producers in Câbles) → 4 Résumé, « Créer ». Everyone else sees « en attente de configuration ». The document is built BY
+  // THE CONSOLE (POST /templates/build: one place for the templates, validated there) and applied in ONE structure
+  // operation (validate → apply, base_version, replace_scenes). Any applied structure ends « pending » (runtime).
+  // « Plus tard » closes it (remembered per browser); Réglages › Console reopens it (« Repartir de zéro », confirmed).
+  // « Mes modèles » = orchestrator library of kind « template » (app/plugin_shows.py) — structure only, neutral settings.
+  const WIZ = { open: false, step: 1, start: "model", model: "standard", tpl: null, counts: null, procs: null, cat: null,
+    shows: null, tpls: null, kindsOk: false, pick: null, ro: { settings: true, wiring: true, zones: false },
+    built: null, seq: 0, err: null, flows: null, fin: null, fout: null, saveTpl: false, tplName: "", busy: false };
+  const WIZ_COUNTS = () => [["mono", T("wiz.d.mono", "Entrées mono"), T("wiz.d.mono_h", "micros")],
+    ["stereo", T("wiz.d.stereo", "Entrées stéréo"), T("wiz.d.stereo_h", "lecteurs, retours")],
+    ["aux", T("wiz.d.aux", "Aux"), T("wiz.d.aux_h", "départs à −∞")], ["groups", T("wiz.d.groups", "Sous-groupes"), T("wiz.d.groups_h", "stéréo, vers le PGM")],
+    ["mixminus", T("wiz.d.mixminus", "N-1"), T("wiz.d.mixminus_h", "duplex, correspondants")],
+    ["matrices", T("wiz.d.matrices", "Matrices de sortie"), T("wiz.d.matrices_h", "diffusion, enregistrement…")],
+    ["listens", T("wiz.d.listens", "Écoutes"), T("wiz.d.listens_h", "une par poste")], ["vcas", T("wiz.d.vcas", "VCA"), ""]];
+  const WIZ_PROCS = () => [["hpf", T("wiz.p.hpf", "Coupe-bas 80 Hz")], ["gate", T("wiz.p.gate", "Gate")], ["eq", T("wiz.p.eq", "EQ 4 bandes")],
+    ["comp", T("wiz.p.comp", "Compresseur")], ["delay", T("wiz.p.delay", "Retard")]];
+  const WIZ_MODEL = (id) => ({ standard: T("wiz.m.standard", "Standard"), duo: T("wiz.m.duo", "Démo deux postes"), blank: T("wiz.m.blank", "Console vierge") })[id] || id;
+  const WIZ_MODEL_SUB = (id) => ({ standard: T("wiz.m.standard_s", "4 mono + 2 stéréo · Aux 1/2 · 2 groupes · limiteur TP"),
+    duo: T("wiz.m.duo_s", "Plateau 20 + Machines 12 · 2 zones · 2 Écoutes"), blank: T("wiz.m.blank_s", "PGM + Écoute ; ajoutez ce que vous voulez") })[id] || "";
+  // Names written into the document, in the reader's language (src/templates.py NAMES; French by default there).
+  const WIZ_NAMES = () => ({ input: T("wiz.n.input", "Entrée {n}"), mic: T("wiz.n.mic", "Micro {n}"), duplex: T("wiz.n.duplex", "Duplex {n}"),
+    video_return: T("wiz.n.video_return", "Retour vidéo {n}"), machine: T("wiz.n.machine", "Machine {n}"), player: T("wiz.n.player", "Lecteur {n}"),
+    cart: T("wiz.n.cart", "Cartouchier"), pgm: T("wiz.n.pgm", "PGM"), aux: T("wiz.n.aux", "Aux {n}"), group: T("wiz.n.group", "Groupe {n}"),
+    matrix: T("wiz.n.matrix", "Matrice {n}"), mixminus: T("wiz.n.mixminus", "N-1 {n}"), listen: T("wiz.n.listen", "Écoute"),
+    listen_n: T("wiz.n.listen_n", "Écoute {n}"), listen_zone: T("wiz.n.listen_zone", "Écoute {zone}"), vca: T("wiz.n.vca", "VCA {n}"),
+    zone_plateau: T("wiz.n.zone_plateau", "Plateau"), zone_machines: T("wiz.n.zone_machines", "Machines"), grp_mics: T("wiz.n.grp_mics", "Micros"),
+    grp_machines: T("wiz.n.grp_machines", "Machines"), vca_mics: T("wiz.n.vca_mics", "Micros"), vca_machines: T("wiz.n.vca_machines", "Machines"),
+    vca_all: T("wiz.n.vca_all", "Général"), automix: T("wiz.n.automix", "Micros plateau"), fx_reverb: T("wiz.n.fx_reverb", "Réverb"),
+    fx_delay: T("wiz.n.fx_delay", "Delay"), fx_return: T("wiz.n.fx_return", "Retour {name}"), mtx_air: T("wiz.n.mtx_air", "Diffusion"),
+    mtx_rec: T("wiz.n.mtx_rec", "Enregistrement"), mtx_web: T("wiz.n.mtx_web", "Web"), flow_in: T("wiz.n.flow_in", "Flux d'entrée {n}"), flow_out: T("wiz.n.flow_out", "Sortie {n}") });
+  const wizPending = (d) => !!d && d.setup === "pending";
+  // What the page shows instead of the view: "wizard" | "waiting" | null (pure: tests/verif_console_modeles.py)
+  function wizMode(d, loaded, build, later, open) {
+    if (open && build) return "wizard";
+    if (!wizPending(d) || !loaded) return null;
+    if (!build) return "waiting";
+    return later ? null : "wizard";
+  }
+  const wizLaterKey = () => "ac.wiz_later." + VMID;
+  function wizLater() { try { return localStorage.getItem(wizLaterKey()) === "1"; } catch (e) { return false; } }
+  function wizSetLater(on) { try { if (on) localStorage.setItem(wizLaterKey(), "1"); else localStorage.removeItem(wizLaterKey()); } catch (e) { /* private window */ } }
+  function wizReset() {
+    Object.assign(WIZ, { step: 1, start: "model", model: "standard", tpl: null, counts: null, procs: null, pick: null,
+      ro: { settings: true, wiring: true, zones: false }, built: null, err: null, fin: null, fout: null, saveTpl: false, tplName: "", busy: false });
+  }
+  function wizOpen() { wizReset(); WIZ.open = true; VIEW = "console"; render(); }
+  function wizClose(later) { if (later) wizSetLater(true); WIZ.open = false; render(); }
+  // the model's counts and processing (catalogue served by the console), the operator's changes on top
+  function wizModelOf(id) { return ((WIZ.cat || {}).models || []).find((m) => m.id === id) || null; }
+  function wizCounts() { const m = wizModelOf(WIZ.start === "blank" ? "blank" : WIZ.model); return Object.assign({}, (m || {}).counts || {}, WIZ.counts || {}); }
+  function wizProcs() { const m = wizModelOf(WIZ.start === "blank" ? "blank" : WIZ.model); return Object.assign({}, (m || {}).procs || {}, WIZ.procs || {}); }
+  function wizClamp(k, v) { const l = ((WIZ.cat || {}).limits || {})[k] || [0, 99]; return Math.max(l[0], Math.min(l[1], v)); }
+  async function wizLoad() {
+    if (!WIZ.cat) { try { WIZ.cat = await getJSON("/templates"); } catch (e) { WIZ.err = fmt(T("err.network", "Erreur réseau : {m}"), { m: e.message }); } }
+    if (BASE) return;
+    if (!WIZ.shows) { const r = await shwFetch(showsUrl("?kind=show")).catch(() => null); WIZ.shows = r && r.ok ? (r.body.shows || []) : []; }
+    if (!WIZ.tpls) {
+      const r = await shwFetch(showsUrl("?kind=template")).catch(() => null);
+      WIZ.kindsOk = !!(r && r.ok && Array.isArray(r.body.kinds) && r.body.kinds.indexOf("template") >= 0);
+      WIZ.tpls = WIZ.kindsOk ? (r.body.shows || []) : [];
+    }
+    if (!WIZ.flows) {
+      try {
+        const r = await fetch("/api/sources?kind=audio", { cache: "no-store" });
+        const all = r.ok ? await r.json() : [];
+        const mine = all.find((x) => x.vmid === VMID), node = mine ? mine.node : null;
+        // MXL flows are read on THIS node (shared memory): the other nodes' flows are left out when the node is known
+        WIZ.flows = all.filter((x) => x.vmid !== VMID && (!node || x.node === node));
+      } catch (e) { WIZ.flows = []; }
+    }
+  }
+  const wizRerender = () => { if (alive && (WIZ.open || wizPending(DOC))) render(); };
+  // the saved document of the picked show / template (exchange file of the orchestrator)
+  async function wizSavedDoc(id) {
+    const r = await shwFetch(showsUrl("/" + id + "/export"));
+    if (!r.ok) throw new Error(shwErr(r.body, r.status));
+    return r.body.document;
+  }
+  // the body of POST /templates/build for the current choices (wire = {strip: flow} of the checked rows)
+  function wizFlowCounts() { const m = wizModelOf(WIZ.start === "blank" ? "blank" : WIZ.model) || {};
+    return { fin: WIZ.fin != null ? WIZ.fin : (m.flows_in || 0), fout: WIZ.fout != null ? WIZ.fout : (m.flows_out || 0) }; }
+  async function wizBody() {
+    if (WIZ.start === "recall" && WIZ.pick) {
+      return { from_doc: await wizSavedDoc(WIZ.pick.id), settings: WIZ.ro.settings, wiring: WIZ.ro.wiring, zones: WIZ.ro.zones,
+        flows: (WIZ.flows || []).map((f) => f.shm) };
+    }
+    if (WIZ.start === "model" && WIZ.tpl) return { from_doc: await wizSavedDoc(WIZ.tpl.id), settings: true, wiring: false, zones: true };
+    const fc = wizFlowCounts();
+    return { model: WIZ.start === "blank" ? "blank" : WIZ.model, counts: wizCounts(), procs: wizProcs(), names: WIZ_NAMES(),
+      flows_in: fc.fin, flows_out: fc.fout };
+  }
+  async function wizBuild() {
+    const seq = ++WIZ.seq;
+    try {
+      const r = await post("/templates/build", await wizBody());
+      if (seq !== WIZ.seq) return null;
+      if (!r.ok) { WIZ.err = wizErr(r.body, r.status); WIZ.built = null; return null; }
+      WIZ.err = null; WIZ.built = r.body;
+      return r.body;
+    } catch (e) { if (seq === WIZ.seq) { WIZ.err = e.message; WIZ.built = null; } return null; }
+  }
+  let wizTimer = null;
+  function wizRebuildSoon() { clearTimeout(wizTimer); wizTimer = setTimeout(() => wizBuild().then(wizRerender), 200); }
+  function wizErr(b, status) {
+    b = b || {};
+    if (status === 403) return fmt(T("err.build", "Droit « {p} » requis pour modifier la structure."), { p: b.missing_permission || "console.build" });
+    return fmt(T("wiz.err." + (b.error_code || b.error || "x"), T("wiz.err.other", "Refusé ({c})")), { c: b.error_code || b.error || ("HTTP " + status) });
+  }
+  function wizBtn(host, label, fn, tone, cls) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-wiz-btn" + (tone ? " ac-wiz-btn--" + tone : "") + (cls ? " " + cls : ""); b.textContent = label;
+    b.addEventListener("click", fn);
+    host.appendChild(b);
+    return b;
+  }
+  function wizCheck(host, label, on, fn, help) {
+    const l = document.createElement("label"); l.className = "ac-wiz-check";
+    const c = document.createElement("input"); c.type = "checkbox"; c.checked = !!on;
+    c.addEventListener("change", () => fn(c.checked));
+    l.appendChild(c);
+    div("ac-wiz-check-t", l, esc(label) + (help ? '<span class="ac-wiz-help">' + esc(help) + "</span>" : ""));
+    host.appendChild(l);
+    return c;
+  }
+  function wizCard(host, on, tag, title, text, foot, fn) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-wiz-card" + (on ? " on" : ""); b.setAttribute("aria-pressed", on ? "true" : "false");
+    b.innerHTML = (tag ? '<span class="ac-wiz-tag">' + esc(tag) + "</span>" : "") + '<span class="ac-wiz-card-t">' + esc(title) + "</span>"
+      + (text ? '<span class="ac-wiz-card-x">' + esc(text) + "</span>" : "") + (foot ? '<span class="ac-wiz-card-f">' + esc(foot) + "</span>" : "");
+    b.addEventListener("click", fn);
+    host.appendChild(b);
+    return b;
+  }
+  function wizSummaryText(m) {
+    m = m || {};
+    return [fmt(T("wiz.s.strips", "{n} tranches"), { n: m.strips || 0 }), fmt(T("wiz.s.buses", "{n} bus"), { n: m.buses || 0 }),
+      fmt(T("wiz.s.zones", "{n} zones"), { n: m.zones || 0 }), fmt(T("wiz.s.vcas", "{n} VCA"), { n: m.vcas || 0 }),
+      fmt(T("wiz.s.outputs", "{n} flux de sortie"), { n: m.outputs || 0 })].join(" · ");
+  }
+  const wizWhen = (s) => (s || "").replace("T", " ").slice(0, 16);
+  function wizStepNames() {
+    return [T("wiz.step.start", "Démarrer"), WIZ.start === "recall" ? T("wiz.step.console", "Console") : T("wiz.step.dims", "Dimensions"),
+      T("wiz.step.flows", "Flux MXL"), T("wiz.step.summary", "Résumé")];
+  }
+  function renderWaiting(host) {
+    const box = div("ac-wiz ac-wiz--wait", host);
+    div("ac-wiz-title", box, esc(T("wiz.waiting", "Console en attente de configuration")));
+    div("ac-wiz-lead", box, esc(T("wiz.waiting_note", "Cette console n'a encore aucune structure. Un utilisateur qui a le droit de configurer la console la prépare à sa première ouverture.")));
+  }
+  function renderWizard(host) {
+    const box = div("ac-wiz", host);
+    box.setAttribute("role", "region"); box.setAttribute("aria-label", T("wiz.title", "Nouvelle console"));
+    const head = div("ac-wiz-head", box);
+    div("ac-wiz-title", head, esc(T("wiz.title", "Nouvelle console") + ((STATE && STATE.hostname) ? " · " + STATE.hostname : "")));
+    div("ac-wiz-lead", head, esc(wizPending(DOC) ? T("wiz.lead", "Cette console n'a encore aucune structure. L'assistant la prépare ; tout reste modifiable ensuite en mode construction.")
+      : T("wiz.lead_reset", "Repartir de zéro : la structure créée ici REMPLACE celle de la console (tranches, bus, patch, zones, scènes).")));
+    const steps = div("ac-wiz-steps", box);
+    steps.setAttribute("role", "list");
+    wizStepNames().forEach((n, i) => {
+      const s = div("ac-wiz-stp" + (i + 1 === WIZ.step ? " on" : "") + (i + 1 < WIZ.step ? " done" : ""), steps,
+        '<span class="ac-wiz-stp-n">' + (i + 1) + "</span>" + esc(n));
+      s.setAttribute("role", "listitem");
+      if (i + 1 === WIZ.step) s.setAttribute("aria-current", "step");
+    });
+    const body = div("ac-wiz-body", box);
+    if (!WIZ.cat && !WIZ.err) { div("ac-scn-note", body, esc(T("tm.loading", "Chargement…"))); wizLoad().then(wizRerender); return; }
+    if (WIZ.step === 1) wizStep1(body);
+    else if (WIZ.step === 2) wizStep2(body);
+    else if (WIZ.step === 3) wizStep3(body);
+    else wizStep4(body);
+    if (WIZ.err) div("ac-shw-bad", body, esc(WIZ.err));
+    const foot = div("ac-wiz-foot", box);
+    if (WIZ.step > 1) wizBtn(foot, T("wiz.back", "Retour"), () => { WIZ.step--; render(); });
+    else wizBtn(foot, T("wiz.later", "Plus tard"), () => wizClose(true));
+    div("ac-wiz-sp", foot);
+    if (WIZ.step < 4) {
+      const nx = wizBtn(foot, T("wiz.next", "Suivant"), () => wizNext(), "ok");
+      nx.disabled = WIZ.busy || (WIZ.step === 2 && WIZ.start === "recall" && !WIZ.pick);
+    } else {
+      const go = wizBtn(foot, WIZ.busy ? T("wiz.creating", "Création…") : T("wiz.create", "Créer la console"), () => wizCreate(), "ok");
+      go.disabled = WIZ.busy || !WIZ.built;
+    }
+  }
+  async function wizNext() {
+    if (WIZ.step === 1) { WIZ.step = 2; if (WIZ.start !== "recall") wizRebuildSoon(); render(); return; }
+    WIZ.busy = true; render();
+    try {
+      if (WIZ.step === 2) { const b = await wizBuild(); if (b) WIZ.step = 3; }
+      else if (WIZ.step === 3) { const b = await wizBuild(); if (b) WIZ.step = 4; }
+    } finally { WIZ.busy = false; wizRerender(); }
+  }
+  function wizStep1(body) {
+    div("ac-wiz-q", body, esc(T("wiz.q_start", "Comment voulez-vous démarrer ?")));
+    const g = div("ac-wiz-cards", body);
+    const n = (WIZ.shows || []).length;
+    wizCard(g, WIZ.start === "recall", T("wiz.tag.library", "Bibliothèque"), T("wiz.c.recall", "Rappeler une console enregistrée"),
+      T("wiz.c.recall_x", "Reprendre une console sauvegardée (show) : sa structure, et au choix ses réglages, son câblage, ses zones."),
+      fmt(T("wiz.c.recall_f", "{n} console(s) enregistrée(s)"), { n }), () => { WIZ.start = "recall"; WIZ.built = null; render(); });
+    wizCard(g, WIZ.start === "model", T("wiz.tag.model", "Modèle"), T("wiz.c.model", "Partir d'un modèle"),
+      T("wiz.c.model_x", "Standard, Démo deux postes ou un de vos modèles, puis ajuster le nombre d'entrées, d'aux, de groupes et de sorties."),
+      T("wiz.c.model_f", "Standard présélectionné"), () => { WIZ.start = "model"; WIZ.built = null; render(); });
+    wizCard(g, WIZ.start === "blank", T("wiz.tag.blank", "Vierge"), T("wiz.c.blank", "Console vierge"),
+      T("wiz.c.blank_x", "Seulement le PGM (limiteur TP) et l'Écoute. Vous pouvez quand même demander des entrées et des bus vides à l'étape suivante."),
+      T("wiz.c.blank_f", "Pour construire de zéro"), () => { WIZ.start = "blank"; WIZ.counts = null; WIZ.procs = null; WIZ.fin = null; WIZ.fout = null; WIZ.built = null; render(); });
+  }
+  function wizStep2(body) {
+    if (WIZ.start === "recall") return wizRecall(body);
+    const cols = div("ac-wiz-cols", body);
+    const left = div("ac-wiz-col", cols);
+    div("ac-wiz-q", left, esc(WIZ.start === "blank" ? T("wiz.q_blank", "Console vierge") : T("wiz.q_model", "Modèle")));
+    const ml = div("ac-wiz-models", left);
+    const pickModel = (id) => { WIZ.model = id; WIZ.tpl = null; WIZ.counts = null; WIZ.procs = null; WIZ.fin = null; WIZ.fout = null; wizRebuildSoon(); render(); };
+    if (WIZ.start === "blank") wizCard(ml, true, "", WIZ_MODEL("blank"), WIZ_MODEL_SUB("blank"), "", () => {});
+    else {
+      ["standard", "duo"].forEach((id) => wizCard(ml, !WIZ.tpl && WIZ.model === id, "", WIZ_MODEL(id), WIZ_MODEL_SUB(id), "", () => pickModel(id)));
+      if (WIZ.kindsOk) {
+        div("ac-wiz-sub", ml, esc(T("wiz.mine", "Mes modèles")));
+        if (!(WIZ.tpls || []).length) div("ac-scn-note", ml, esc(T("wiz.mine_none", "Aucun modèle enregistré. Cochez « Enregistrer aussi comme modèle » au résumé, ou Réglages › Console.")));
+        (WIZ.tpls || []).forEach((t) => wizCard(ml, !!WIZ.tpl && WIZ.tpl.id === t.id, "", t.name,
+          fmt(T("wiz.mine_by", "enregistré par {a} le {d}"), { a: t.author || "?", d: wizWhen(t.updated_at) }), "",
+          () => { WIZ.tpl = { id: t.id, name: t.name }; wizRebuildSoon(); render(); }));
+      } else div("ac-zones-note", ml, esc(T("wiz.mine_unavailable", "« Mes modèles » demande la mise à jour de l'orchestrateur.")));
+    }
+    const right = div("ac-wiz-col", cols);
+    if (WIZ.tpl) {
+      div("ac-wiz-q", right, esc(WIZ.tpl.name));
+      div("ac-scn-note", right, esc(T("wiz.tpl_asis", "Un modèle enregistré s'applique tel quel (structure, réglages neutres) ; ajustez-le ensuite en mode construction.")));
+    } else {
+      div("ac-wiz-q", right, esc(T("wiz.q_dims", "Dimensions pré-remplies par le modèle, à ajuster")));
+      const c = wizCounts(), dl = div("ac-wiz-dims", right);
+      WIZ_COUNTS().forEach(([k, lab, help]) => {
+        const r = div("ac-wiz-dim", dl);
+        div("ac-wiz-dim-l", r, esc(lab) + (help ? '<span class="ac-wiz-help">' + esc(help) + "</span>" : ""));
+        const set = (v) => { WIZ.counts = Object.assign({}, WIZ.counts || {}, { [k]: wizClamp(k, v) }); wizRebuildSoon(); render(); };
+        const minus = wizBtn(r, "−", () => set((c[k] || 0) - 1), "", "ac-wiz-step");
+        minus.setAttribute("aria-label", lab + " −1");
+        const v = div("ac-wiz-dim-v", r, esc(String(c[k] || 0)));
+        v.setAttribute("aria-live", "polite");
+        const plus = wizBtn(r, "+", () => set((c[k] || 0) + 1), "", "ac-wiz-step");
+        plus.setAttribute("aria-label", lab + " +1");
+      });
+      div("ac-wiz-q", right, esc(T("wiz.q_procs", "Traitements d'office sur les entrées")));
+      const pr = div("ac-wiz-procs", right), p = wizProcs();
+      WIZ_PROCS().forEach(([k, lab]) => {
+        const b = wizBtn(pr, lab, () => { WIZ.procs = Object.assign({}, WIZ.procs || {}, { [k]: !p[k] }); wizRebuildSoon(); render(); }, "", "ac-wiz-chip");
+        b.setAttribute("aria-pressed", p[k] ? "true" : "false");
+      });
+      if (WIZ.model === "duo" && WIZ.start === "model")
+        div("ac-scn-note", right, esc(T("wiz.duo_procs", "Démo deux postes : coupe-bas et gate sur les micros, EQ et compresseur partout, retard sur les duplex — tous neutres sauf le coupe-bas.")));
+    }
+    const sum = div("ac-wiz-sum", body);
+    sum.setAttribute("aria-live", "polite");
+    sum.textContent = WIZ.built ? wizSummaryText(WIZ.built.summary) : T("tm.loading", "Chargement…");
+  }
+  function wizRecall(body) {
+    div("ac-wiz-q", body, esc(T("wiz.q_recall", "Rappeler une console enregistrée")));
+    const list = div("ac-wiz-list", body);
+    if (!(WIZ.shows || []).length) div("ac-scn-note", list, esc(T("shw.empty", "Aucun show enregistré sur cette installation.")));
+    (WIZ.shows || []).forEach((s) => {
+      const on = !!WIZ.pick && WIZ.pick.id === s.id, m = s.summary || {};
+      wizCard(list, on, "", s.name, [fmt(T("shw.n_strips", "{n} tranches"), { n: m.strips || 0 }), fmt(T("shw.n_buses", "{n} bus"), { n: m.buses || 0 })].join(" · "),
+        [s.author, wizWhen(s.updated_at)].filter(Boolean).join(" · "), () => { WIZ.pick = { id: s.id, name: s.name }; WIZ.built = null; render(); });
+    });
+    if (!WIZ.pick) return;
+    div("ac-wiz-q", body, esc(fmt(T("wiz.q_take", "Que reprendre de « {n} » ?"), { n: WIZ.pick.name })));
+    const o = div("ac-wiz-opts", body);
+    wizCheck(o, T("wiz.ro.settings", "Réglages (niveaux, traitements, départs, scènes)"), WIZ.ro.settings, (v) => { WIZ.ro.settings = v; },
+      T("wiz.ro.settings_h", "Sinon : structure seule, réglages neutres."));
+    wizCheck(o, T("wiz.ro.wiring", "Câblage, quand les flux existent ici"), WIZ.ro.wiring, (v) => { WIZ.ro.wiring = v; },
+      T("wiz.ro.wiring_h", "Un flux absent laisse l'entrée non câblée, sans erreur."));
+    wizCheck(o, T("wiz.ro.zones", "Opérateurs et zones"), WIZ.ro.zones, (v) => { WIZ.ro.zones = v; },
+      T("wiz.ro.zones_h", "Les zones enregistrées ; les comptes s'y rattachent ensuite (Réglages › Opérateurs)."));
+  }
+  // « Flux MXL »: how many flows the console DECLARES, 8 channels each (the other plugins only take 8-channel audio)
+  const wizFlowText = (n, inp) => fmt(inp ? T("wiz.f_in", "{n} flux d'entrée × 8 canaux ({c} canaux)") : T("wiz.f_out", "{n} flux de sortie × 8 canaux ({c} canaux)"), { n, c: n * 8 });
+  function wizStep3(body) {
+    div("ac-wiz-q", body, esc(T("wiz.q_flows", "Flux MXL que la console déclare — 8 canaux par flux")));
+    div("ac-scn-note", body, esc(T("wiz.flows_note", "Aucun routage ici : les tranches sont créées sans patch. Les flux d'entrée se branchent ensuite sur leurs producteurs (page Câbles) ; le routage interne (tranches ← canaux d'entrée, bus → flux de sortie) se fait dans l'onglet I/O de la console.")));
+    const b = WIZ.built || {}, m = b.summary || {};
+    if (WIZ.start === "recall" || WIZ.tpl) {
+      div("ac-wiz-wrow", body, esc(wizFlowText(m.flows_in || 0, true)));
+      div("ac-wiz-wrow", body, esc(wizFlowText(m.flows_out || 0, false)));
+      if (WIZ.start === "recall") div("ac-scn-note", body, esc(WIZ.ro.wiring ? fmt(T("wiz.f_wired", "{n} flux d'entrée branché(s) sur un producteur présent ici"), { n: m.wired || 0 })
+        : T("wiz.f_unwired", "Câblage non repris : les flux d'entrée sont à brancher dans Câbles.")));
+      return;
+    }
+    const fc = wizFlowCounts(), lim = (WIZ.cat || {}).flow_limits || [0, 64], dl = div("ac-wiz-dims", body);
+    [["fin", T("wiz.f_in_l", "Flux d'entrée"), T("wiz.f_in_h", "8 canaux par flux ; branchés ensuite dans Câbles")],
+      ["fout", T("wiz.f_out_l", "Flux de sortie"), T("wiz.f_out_h", "8 canaux par flux ; remplis ensuite depuis l'onglet I/O")]].forEach(([k, lab, help]) => {
+      const r = div("ac-wiz-dim", dl);
+      div("ac-wiz-dim-l", r, esc(lab) + '<span class="ac-wiz-help">' + esc(help) + "</span>");
+      const set = (v) => { WIZ[k] = Math.max(lim[0], Math.min(lim[1], v)); wizRebuildSoon(); render(); };
+      wizBtn(r, "−", () => set(fc[k] - 1), "", "ac-wiz-step").setAttribute("aria-label", lab + " −1");
+      const v = div("ac-wiz-dim-v", r, esc(String(fc[k])));
+      v.setAttribute("aria-live", "polite");
+      wizBtn(r, "+", () => set(fc[k] + 1), "", "ac-wiz-step").setAttribute("aria-label", lab + " +1");
+    });
+    const sum = div("ac-wiz-sum", body);
+    sum.setAttribute("aria-live", "polite");
+    sum.textContent = wizFlowText(fc.fin, true) + " · " + wizFlowText(fc.fout, false);
+  }
+  // the invitation to the internal routing (Résumé and the confirmation): « Ouvrir l'onglet I/O » closes the wizard
+  const WIZ_IO_TEXT = () => T("wiz.io_invite", "Les tranches ne sont pas encore patchées : faites le routing interne dans l'onglet I/O.");
+  function wizOpenIo() { hideNotice(); wizSetLater(wizPending(DOC)); WIZ.open = false; setView("io"); }   // still pending: « Plus tard »
+  function wizStep4(body) {
+    div("ac-wiz-q", body, esc(T("wiz.q_summary", "Résumé")));
+    const b = WIZ.built || {}, m = b.summary || {}, kinds = m.by_kind || {};
+    const what = WIZ.start === "recall" ? (WIZ.pick || {}).name : WIZ.tpl ? WIZ.tpl.name : WIZ_MODEL(WIZ.start === "blank" ? "blank" : WIZ.model);
+    const rows = [[T("wiz.r.from", "Départ"), what || ""],
+      [T("wiz.r.strips", "Tranches"), fmt(T("wiz.r.strips_v", "{n} ({m} mono, {s} stéréo, {r} retour)"), { n: m.strips || 0, m: m.mono || 0, s: m.stereo || 0, r: m.returns || 0 })],
+      [T("wiz.r.buses", "Bus"), Object.keys(kinds).map((k) => kinds[k] + " " + busKindLabel(k)).join(" · ")],
+      [T("wiz.r.zones", "Zones"), String(m.zones || 0)], [T("wiz.r.vcas", "VCA"), String(m.vcas || 0)],
+      [T("wiz.r.flows_in", "Flux d'entrée"), wizFlowText(m.flows_in || 0, true)], [T("wiz.r.flows_out", "Flux de sortie"), wizFlowText(m.flows_out || 0, false)],
+      [T("wiz.r.patch", "Tranches non patchées"), T("wiz.r.patch_v", "patch d'entrée de la console (onglet I/O)")]];
+    const t = div("ac-wiz-rows", body);
+    rows.forEach(([k, v]) => { const r = div("ac-wiz-r", t); div("ac-wiz-r-k", r, esc(k)); div("ac-wiz-r-v", r, esc(v)); });
+    const io = div("ac-wiz-io", body);
+    div("ac-wiz-io-t", io, esc(WIZ_IO_TEXT()));
+    wizBtn(io, T("wiz.io_open", "Ouvrir l'onglet I/O"), () => wizOpenIo());
+    const nx = div("ac-wiz-next", body);
+    div("ac-wiz-sub", nx, esc(T("wiz.after", "Ensuite")));
+    [T("wiz.after1", "La console s'ouvre en vue Console, mode construction allumé ; les tranches arrivent coupées (mute) et non patchées."),
+      (m.zones ? T("wiz.after2", "Zones créées : rattachez les comptes dans Réglages › Opérateurs.") : ""),
+      T("wiz.after3", "Tout est modifiable ; l'assistant se rouvre depuis Réglages › Console (« Repartir de zéro », avec confirmation).")]
+      .filter(Boolean).forEach((l) => div("ac-wiz-li", nx, esc("• " + l)));
+    if (WIZ.kindsOk) {
+      const o = div("ac-wiz-opts", body);
+      wizCheck(o, T("wiz.save_tpl", "Enregistrer aussi comme modèle (« Mes modèles »)"), WIZ.saveTpl, (v) => { WIZ.saveTpl = v; render(); },
+        T("wiz.save_tpl_h", "La structure seule : réglages neutres, aucun flux câblé."));
+      if (WIZ.saveTpl) {
+        const i = document.createElement("input");
+        i.type = "text"; i.className = "ac-zinput ac-shw-name"; i.maxLength = 80; i.value = WIZ.tplName;
+        i.placeholder = T("wiz.tpl_name_ph", "Nom du modèle"); i.setAttribute("aria-label", T("wiz.tpl_name", "Nom du modèle"));
+        i.addEventListener("input", () => { WIZ.tplName = i.value; });
+        o.appendChild(i);
+      }
+    }
+  }
+  // ONE structure operation: validate → (latency jumps asked) → apply, with the toast naming the change
+  async function wizApply(doc, what) {
+    const base_version = DOC.version;
+    let v = await post("/structure/validate", { doc, base_version, replace_scenes: true });
+    if (!v.ok) { await structureFailure(v, doc); return false; }
+    let accept = false;
+    if ((v.body.latency_jump || []).length) { if (!(await askJumps(v.body.latency_jump))) return false; accept = true; }
+    let a = await post("/structure/apply", { doc, base_version, accept_latency_jump: accept, replace_scenes: true });
+    if (!a.ok && a.body.error === "latency_jump") {
+      if (!(await askJumps(a.body.latency_jump || []))) return false;
+      a = await post("/structure/apply", { doc, base_version, accept_latency_jump: true, replace_scenes: true });
+    }
+    if (!a.ok) { await structureFailure(a, doc); return false; }
+    showNotice("ok", [fmt(T("wiz.created", "Console créée : {what}"), { what }), WIZ_IO_TEXT()],
+      [{ label: T("wiz.io_open", "Ouvrir l'onglet I/O"), tone: "ok", fn: () => wizOpenIo() }, { label: T("dismiss", "Fermer"), fn: () => hideNotice() }]);
+    return true;
+  }
+  async function wizCreate() {
+    if (WIZ.busy || editBusy || !DOC) return;
+    WIZ.busy = true; editBusy = true; render();
+    let done = false, doc = null;
+    const what = (WIZ.start === "recall" ? (WIZ.pick || {}).name : WIZ.tpl ? WIZ.tpl.name : WIZ_MODEL(WIZ.start === "blank" ? "blank" : WIZ.model))
+      + " — " + wizSummaryText((WIZ.built || {}).summary);
+    try {
+      const b = await wizBuild();
+      if (b) { doc = b.doc; done = await wizApply(doc, what); }
+    } catch (e) { showNotice("error", [fmt(T("err.network", "Erreur réseau : {m}"), { m: e.message })]); }
+    finally { editBusy = false; WIZ.busy = false; }
+    if (done) {
+      const saveAs = WIZ.saveTpl && WIZ.tplName.trim();
+      wizSetLater(false); WIZ.open = false; VIEW = "console"; CONS.on = true; selHoldUntil = Date.now() + 3000;
+      await fetchDoc(true);
+      if (saveAs) await wizSaveTemplate(WIZ.tplName.trim(), doc);
+      WIZ.shows = null; WIZ.tpls = null;
+    }
+    render();
+  }
+  // « Enregistrer comme modèle »: the console makes the template (structure only), the orchestrator keeps it
+  async function wizSaveTemplate(name, doc, overwrite) {
+    const r = await post("/templates/build", { from_doc: doc, template: true });
+    if (!r.ok) { showNotice("error", [wizErr(r.body, r.status)]); return false; }
+    const file = { format: "bobistudio.plugin-show", format_version: 1, plugin_type: TYPE, plugin_version: (STATE || {}).plugin_version || "",
+      name, source_hostname: (STATE || {}).hostname || "", document: r.body.doc };
+    const s = await shwPost(showsUrl("/import"), { document: file, mode: overwrite ? "overwrite" : "new", name, kind: "template" });
+    if (s.ok) { showNotice("ok", [fmt(T("wiz.tpl_saved", "Modèle « {n} » enregistré."), { n: name })]); WIZ.tpls = null; return true; }
+    if (s.body.error === "name_taken") {
+      showNotice("warn", [shwErr(s.body)], [{ label: T("shw.replace", "Remplacer"), tone: "warn", fn: () => { hideNotice(); wizSaveTemplate(name, doc, true); } },
+        { label: T("cancel", "Annuler"), fn: () => hideNotice() }]);
+      return false;
+    }
+    showNotice("error", [shwErr(s.body, s.status)]);
+    return false;
+  }
+  // Réglages › Console: reopen the wizard (confirmed: it replaces the structure), save as template, my templates
+  const CTAB = { name: "", del: null };
+  function renderConsoleTab(host) {
+    const sec = div("ac-mon-sec", host);
+    div("ac-sec", sec, esc(T("ctab.wizard", "Assistant de création")));
+    div("ac-scn-note", sec, esc(T("ctab.wizard_note", "Repartir de zéro rouvre l'assistant : modèle, dimensions, câblage. La console créée REMPLACE la structure actuelle (tranches, bus, patch, zones, scènes) — hors antenne seulement.")));
+    if (PUBLIC) return;
+    if (!canBuild()) { div("ac-zones-note", sec, esc(BUILD_ONLY())); return; }
+    const row = div("ac-shw-row", sec);
+    wizBtn(row, T("ctab.restart", "Repartir de zéro…"), () => {
+      showNotice("warn", [T("ctab.restart_q", "Repartir de zéro remplacera TOUTE la structure de la console à la création. Ouvrir l'assistant ?")],
+        [{ label: T("ctab.restart_go", "Ouvrir l'assistant"), tone: "warn", fn: () => { hideNotice(); wizOpen(); } },
+          { label: T("cancel", "Annuler"), fn: () => hideNotice() }]);
+    }, "danger");
+    const s2 = div("ac-mon-sec", host);
+    div("ac-sec", s2, esc(T("ctab.templates", "Mes modèles")));
+    if (!WIZ.tpls && !BASE) { wizLoad().then(() => { if (alive && VIEW === "settings" && CFGP.tab === "console") render(); }); div("ac-scn-note", s2, esc(T("tm.loading", "Chargement…"))); return; }
+    if (!WIZ.kindsOk) { div("ac-zones-note", s2, esc(T("wiz.mine_unavailable", "« Mes modèles » demande la mise à jour de l'orchestrateur."))); return; }
+    div("ac-scn-note", s2, esc(T("ctab.templates_note", "Un modèle garde la STRUCTURE de la console (tranches, bus, chaînes, routage, zones) avec des réglages neutres et aucun flux câblé. Il est proposé par l'assistant de création de toutes les consoles de l'installation.")));
+    const r2 = div("ac-shw-row", s2);
+    const i = document.createElement("input");
+    i.type = "text"; i.className = "ac-zinput ac-shw-name"; i.maxLength = 80; i.value = CTAB.name;
+    i.placeholder = T("wiz.tpl_name_ph", "Nom du modèle"); i.setAttribute("aria-label", T("wiz.tpl_name", "Nom du modèle"));
+    i.addEventListener("input", () => { CTAB.name = i.value; });
+    r2.appendChild(i);
+    wizBtn(r2, T("ctab.save_tpl", "Enregistrer comme modèle"), async () => {
+      const n = CTAB.name.trim();
+      if (!n) { showNotice("error", [shwErr({ error: "name_required" })]); return; }
+      if (await wizSaveTemplate(n, DOC)) { CTAB.name = ""; await wizLoad(); render(); }
+    }, "ok");
+    const list = div("ac-shw-list", s2);
+    if (!(WIZ.tpls || []).length) div("ac-scn-note", list, esc(T("ctab.templates_none", "Aucun modèle enregistré.")));
+    (WIZ.tpls || []).forEach((t) => {
+      const card = div("ac-shw-card", list), head = div("ac-shw-head", card), info = div("ac-shw-info", head);
+      div("ac-shw-name-t", info, esc(t.name));
+      div("ac-shw-sum", info, esc(shwSummary(t)));
+      div("ac-shw-meta", info, esc([t.author, wizWhen(t.updated_at), "v" + (t.plugin_version || "?")].filter(Boolean).join(" · ")));
+      const acts = div("ac-shw-acts", head);
+      if (CTAB.del === t.id) {
+        wizBtn(acts, T("shw.delete_confirm", "Confirmer la suppression"), async () => {
+          const r = await shwPost(showsUrl("/" + t.id), {}, "DELETE");
+          CTAB.del = null;
+          if (!r.ok) showNotice("error", [shwErr(r.body, r.status)]);
+          WIZ.tpls = null; await wizLoad(); render();
+        }, "danger");
+        wizBtn(acts, T("cancel", "Annuler"), () => { CTAB.del = null; render(); });
+      } else wizBtn(acts, T("shw.delete", "Supprimer"), () => { CTAB.del = t.id; render(); });
+    });
+  }
+  // ═══ END CREATION WIZARD ═════════════════════════════════════════════════════════════════════════════════════════
   // ═══ LIBRARIES (Réglages › Bibliothèques, 2026-10-17, docs/chantiers/CONSOLE_MEMOIRES.md) ══════════════════════════
   // One page for every library of the console: tool memories, scenes, shows, arrangements, rows layouts. The content
   // stays where it lives; the orchestrator keeps the CLASSIFICATION (app/console_library.py): a star PER USER
@@ -11279,7 +11729,7 @@
   const LIB = { kind: "tool_memory", sort: "name", desc: "", q: "", tag: "", folder: "*", fav: false, data: null, err: null,
     busy: false, edit: null, share: null, recips: null, pick: "" };
   const LIB_KINDS = () => [["tool_memory", T("lib.k.tool_memory", "Mémoires d'outils")], ["scene", T("lib.k.scene", "Scènes")],
-    ["show", T("lib.k.show", "Shows")], ["arrangement", T("lib.k.arrangement", "Répartitions")], ["layout", T("lib.k.layout", "Vues des tranches")]];
+    ["show", T("lib.k.show", "Shows")], ["template", T("lib.k.template", "Modèles")], ["arrangement", T("lib.k.arrangement", "Répartitions")], ["layout", T("lib.k.layout", "Vues des tranches")]];
   const LIB_SORTS = () => [["name", T("lib.s.name", "Nom")], ["date", T("lib.s.date", "Date")], ["author", T("lib.s.author", "Auteur")],
     ["last_used", T("lib.s.last_used", "Dernière utilisation")], ["use_count", T("lib.s.use_count", "Nombre d'utilisations")]];
   const libUrl = (p) => (BASE ? null : "/api/console-library" + p);
@@ -11421,6 +11871,9 @@
     } else if (LIB.kind === "show") {
       div("ac-zones-note", row, esc(T("lib.x_show", "Export et import d'un show : onglet Shows.")));
       libBtn(row, T("cfgp.shows", "Shows"), () => { CFGP.tab = "shows"; render(); });
+    } else if (LIB.kind === "template") {
+      div("ac-zones-note", row, esc(T("lib.x_template", "Un modèle s'enregistre et se supprime depuis Réglages › Console ; l'assistant de création le propose.")));
+      libBtn(row, T("cfgp.console", "Console"), () => { CFGP.tab = "console"; render(); });
     } else if (LIB.kind === "scene") {
       div("ac-zones-note", row, esc(T("lib.x_scene", "Les scènes voyagent avec le show de la console (onglet Shows). Partage : sans objet, une scène appartient à la console et tous ses opérateurs la voient.")));
     } else {

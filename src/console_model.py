@@ -209,6 +209,10 @@ LISTEN = "listen"
 LISTEN_FIELDS = ("level_db", "dim", "dim_db", "mono", "cut")   # contrôles de moniteur du bus d'écoute
 LISTEN_MOMENTARY = ("dim", "cut")                              # jamais persistés (cf. without_momentary)
 INPUT = "input"                                            # point de prélèvement « à l'entrée »
+# Console made from the 0.4.139+ deploy defaults and never structured since: `setup: "pending"` (creation wizard,
+# src/templates.py). Kept by canonicalize like any unknown field; dropped by every structure the runtime validates /
+# applies (an applied structure = a configured console). A document without it is never pending.
+SETUP_FIELD = "setup"
 
 
 def new_id(prefix, taken=()):

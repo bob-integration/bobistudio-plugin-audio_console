@@ -155,6 +155,19 @@ The **shape** of the console (right to configure the console). At the top, the c
 - Search, filters (A inputs, B inputs, Inserts, Monitoring, **Unpatched**) and **Flow order** (console order,
   name, most used, node). Dragging diagonally on an unfolded flow wires 1→1, 2→2… in one go.
 
+### New console: the assistant
+
+A new console opens on the **creation assistant** (for whoever may configure it; the others see « waiting for
+configuration »). **Start**: recall a saved console (settings, wiring, zones as you choose), start from a
+template — **Standard** (4 mono + 2 stereo, neutral EQ and compressor, Aux 1 pre-fader, Aux 2 post-fader, 2
+groups, TP limiter at −1 dBTP on the PGM, one monitor), **Two-operator demo** (Studio floor and Machines zones,
+32 inputs) or one of **My templates** — or a blank console. Then the **dimensions** (−/+), the **MXL flows** the
+console declares (number of input and output flows, 8 channels each) and the **summary**. The assistant does no
+routing: strips arrive muted and **unpatched**; the internal routing is done in the **I/O** tab (« Open the I/O
+tab » button) and the input flows are wired on the Cables page. **Later** closes the assistant; **Settings ›
+Console** reopens it (« Start from scratch », confirmed: the structure is replaced) and saves the console as a
+template (structure only, neutral settings, no wired flow).
+
 ### Construction mode
 
 With the right to configure, "+" buttons appear wherever something can be added: aux send, processing,

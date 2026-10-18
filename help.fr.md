@@ -161,6 +161,20 @@ console elle-même) ou **Répartitions personnalisées** (voir « Exploitation �
   (ordre de la console, nom, les plus utilisés, nœud). Glisser en diagonale sur un flux déplié câble 1→1,
   2→2… d'un coup.
 
+### Nouvelle console : l'assistant
+
+Une console neuve s'ouvre sur l'**assistant de création** (pour qui a le droit de configurer ; les autres voient
+« en attente de configuration »). **Démarrer** : rappeler une console enregistrée (réglages, câblage, zones au
+choix), partir d'un modèle — **Standard** (4 mono + 2 stéréo, EQ et compresseur neutres, Aux 1 avant fader,
+Aux 2 après fader, 2 groupes, limiteur TP à −1 dBTP sur le PGM, une Écoute), **Démo deux postes** (zones
+Plateau et Machines, 32 entrées) ou un de **Mes modèles** — ou une console vierge. Puis les **dimensions**
+(−/+), les **flux MXL** que la console déclare (nombre de flux d'entrée et de sortie, 8 canaux chacun) et le
+**résumé**. L'assistant ne fait aucun routage : les tranches arrivent coupées et **non patchées** ; on fait le
+routing interne dans l'onglet **I/O** (bouton « Ouvrir l'onglet I/O »), et l'on branche les flux d'entrée sur
+la page Câbles. **Plus tard** ferme l'assistant ; **Réglages › Console** le rouvre (« Repartir de zéro »,
+confirmé : la structure est remplacée) et enregistre la console comme modèle (structure seule, réglages
+neutres, aucun flux branché).
+
 ### Mode Construction
 
 Avec le droit de configurer, des « + » apparaissent partout où l'on peut ajouter : départ vers un aux,

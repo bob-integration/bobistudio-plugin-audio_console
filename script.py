@@ -34,7 +34,7 @@ PLUGIN_VERSION = "{plugin_version}"
 
 # Chemins servis sur :8082 — LES MÊMES que control.endpoints du manifeste (src/control.py les
 # sert ; la liste est répétée ici pour que le démarrage puisse comparer et le dire).
-ENDPOINTS = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/plugins/atoms", "/meters", "/history", "/clips", "/scenes", "/scenes/store", "/scenes/recall", "/scenes/next", "/scenes/prev", "/scenes/edit", "/scenes/delete", "/scenes/defaults", "/safe", "/tools", "/tools/capture", "/tools/apply", "/events", "/latency")
+ENDPOINTS = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/plugins/atoms", "/meters", "/history", "/clips", "/scenes", "/scenes/store", "/scenes/recall", "/scenes/next", "/scenes/prev", "/scenes/edit", "/scenes/delete", "/scenes/defaults", "/safe", "/tools", "/tools/capture", "/tools/apply", "/events", "/latency", "/templates", "/templates/build")
 
 
 def log(msg):

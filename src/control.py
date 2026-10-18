@@ -27,6 +27,10 @@ socket. `serve(...)` en fait des serveurs HTTP. Les chemins sont ceux que le man
     POST /scenes/next | /scenes/prev   {extra_safe?, only?} -> rapport du rappel
     POST /scenes/edit          {id, number?, name?, fade_ms?, switch_at?, only?}    POST /scenes/delete {id, only?}
     POST /scenes/defaults      {fade_ms?, switch_at?}
+    GET  /templates            modèles de console intégrés (assistant de création) : {models[{id, counts, procs, zones,
+                               default}], count_keys, limits, proc_keys, default_model, pending} — src/templates.py
+    POST /templates/build      {model, counts?, procs?, names?, wiring?} | {from_doc, settings?, wiring?, zones?, flows?,
+                               template?} -> {ok, doc (canonique, validé), summary, sources, outputs} ; RIEN n'est appliqué
     GET  /tools                liste vivante des OUTILS (modules de chaîne, trim) : {options[{value: chemin, label, key}]}
     GET  /tools/capture?path=<chemin d'élément>   {path, key, label, tool} (src/tools.py : forme d'un outil capturé)
     POST /tools/apply          {tool, targets[chemins], dry_run?, only?} -> {ok, dry_run, key, applied, targets[{target,
@@ -67,6 +71,7 @@ def lower_priority():
 
 try:
     from . import atom_wire as atw, console_model as cm, engine, plugin_catalog as pcat, plugin_host, scenes as scn, tools as tls
+    from . import templates as tpl
 except ImportError:
     import atom_wire as atw
     import console_model as cm
@@ -75,6 +80,7 @@ except ImportError:
     import plugin_host
     import scenes as scn
     import tools as tls
+    import templates as tpl
 
 APPLY_WAIT_S = 2.0
 # Sets made in a plugin's NATIVE interface (plugin plugin_gui) carry the session's tag (`gui`, not secret, given by
@@ -103,7 +109,7 @@ def _journal_value(v):
     except (TypeError, ValueError):
         return None
     return float("%.6g" % f) if f == f and abs(f) != float("inf") else None
-SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/plugins/atoms", "/meters", "/history", "/clips", "/scenes", "/scenes/store", "/scenes/recall", "/scenes/next", "/scenes/prev", "/scenes/edit", "/scenes/delete", "/scenes/defaults", "/safe", "/tools", "/tools/capture", "/tools/apply", "/events", "/latency")
+SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/plugins/atoms", "/meters", "/history", "/clips", "/scenes", "/scenes/store", "/scenes/recall", "/scenes/next", "/scenes/prev", "/scenes/edit", "/scenes/delete", "/scenes/defaults", "/safe", "/tools", "/tools/capture", "/tools/apply", "/events", "/latency", "/templates", "/templates/build")
 # flux binaires : déclarés dans `control.streams` du manifeste (pas dans `control.endpoints`, qui sont du JSON)
 STREAMS = ("/listen.pcm", "/talk.pcm")
 LISTEN_CONTENT_TYPE = "audio/L16;rate=48000;channels=2"
@@ -468,6 +474,8 @@ class Control:
                 v["rev"] = getattr(self.c, "rev", 0) + int(d.get("version") or 0) * 1000003   # change à CHAQUE écriture, structure comprise
                 return 200, v
             return 200, self.c.doc(live="live=1" in query.split("&"))
+        if path == "/templates":                       # built-in console templates (wizard, src/templates.py)
+            return 200, dict(tpl.catalogue(), pending=tpl.is_pending(self.c.doc()))
         if path == "/mutables":
             return 200, {"options": [{"value": k, "label": v["label"], "kind": v["kind"]}
                                      for k, v in self.c.mutable().items()]}
@@ -657,6 +665,11 @@ class Control:
                 return e.status, dict(e.extra, error=e.code)
         if path.startswith("/scenes/") or path == "/safe":
             return self._scenes(path, body)
+        if path == "/templates/build":                # a template / a saved console made into a document: NOTHING applied
+            try:
+                return 200, tpl.handle(body, self.c.lib, self.hostname)
+            except tpl.TemplateError as e:
+                return 422, e.body()
         if path == "/structure/validate":
             # replace_scenes (SHOWS, 2026-10-17): the incoming document brings its OWN scenes / protections instead of
             # keeping the live ones — a show is the whole console, its cue list included

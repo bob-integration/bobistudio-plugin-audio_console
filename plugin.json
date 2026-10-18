@@ -6,7 +6,7 @@
   "lv2_volume": true,
   "lv2_categories": "src/lv2_categories.json",
   "state_volume": true,
-  "version": "0.4.138",
+  "version": "0.4.139",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -55,6 +55,10 @@
     {
       "src": "src/tools.py",
       "dest": "audio_console/tools.py"
+    },
+    {
+      "src": "src/templates.py",
+      "dest": "audio_console/templates.py"
     },
     {
       "src": "modules.json",
@@ -119,263 +123,70 @@
       "version": 1,
       "block_samples": 240,
       "zones": [],
-      "strips": [
-        {
-          "id": "s_in1",
-          "label": "Entrée 1",
-          "width": 2,
-          "input": {
-            "kind": "flow",
-            "flow": "audio_in_1",
-            "channels": [
-              0,
-              1
-            ]
-          },
-          "chain": [
-            {
-              "id": "e_trim1",
-              "kind": "trim",
-              "params": {
-                "gain_db": 0.0
-              }
-            },
-            {
-              "id": "m_hpf1",
-              "kind": "module",
-              "type": "filter",
-              "params": {
-                "mode": "hpf",
-                "freq": 80.0
-              }
-            },
-            {
-              "id": "m_cmp1",
-              "kind": "module",
-              "type": "comp",
-              "params": {
-                "threshold": -18.0,
-                "ratio": 3.0,
-                "attack_ms": 10.0,
-                "release_ms": 120.0
-              }
-            },
-            {
-              "id": "e_mute1",
-              "kind": "mute",
-              "params": {
-                "on": false
-              }
-            },
-            {
-              "id": "e_fad1",
-              "kind": "fader",
-              "params": {
-                "gain_db": 0.0
-              }
-            },
-            {
-              "id": "e_pan1",
-              "kind": "pan",
-              "params": {
-                "pos": 0.0
-              }
-            }
-          ],
-          "sends": [
-            {
-              "id": "x_pgm1",
-              "bus": "b_pgm",
-              "after": "e_pan1",
-              "level_db": 0.0
-            },
-            {
-              "id": "x_aux1",
-              "bus": "b_aux1",
-              "after": "m_cmp1",
-              "level_db": -6.0
-            },
-            {
-              "id": "x_nm1",
-              "bus": "b_nm1",
-              "after": "e_pan1",
-              "level_db": 0.0
-            }
-          ],
-          "direct_outs": [],
-          "mixminus_out": {
-            "bus": "b_nm1",
-            "chain": [],
-            "compensation": "aligned"
-          }
-        },
-        {
-          "id": "s_in2",
-          "label": "Entrée 2",
-          "width": 2,
-          "input": {
-            "kind": "flow",
-            "flow": "audio_in_2",
-            "channels": [
-              0,
-              1
-            ]
-          },
-          "chain": [
-            {
-              "id": "e_trim2",
-              "kind": "trim",
-              "params": {
-                "gain_db": 0.0
-              }
-            },
-            {
-              "id": "e_mute2",
-              "kind": "mute",
-              "params": {
-                "on": false
-              }
-            },
-            {
-              "id": "e_fad2",
-              "kind": "fader",
-              "params": {
-                "gain_db": 0.0
-              }
-            },
-            {
-              "id": "e_pan2",
-              "kind": "pan",
-              "params": {
-                "pos": 0.0
-              }
-            }
-          ],
-          "sends": [
-            {
-              "id": "x_pgm2",
-              "bus": "b_pgm",
-              "after": "e_pan2",
-              "level_db": 0.0
-            },
-            {
-              "id": "x_nm2",
-              "bus": "b_nm1",
-              "after": "e_pan2",
-              "level_db": 0.0
-            }
-          ],
-          "direct_outs": [],
-          "mixminus_out": null
-        },
-        {
-          "id": "s_gen",
-          "label": "Générateur",
-          "width": 1,
-          "input": {
-            "kind": "generator",
-            "gen": "tone",
-            "level_dbfs": -20.0
-          },
-          "chain": [
-            {
-              "id": "e_mutg",
-              "kind": "mute",
-              "params": {
-                "on": true
-              }
-            },
-            {
-              "id": "e_fadg",
-              "kind": "fader",
-              "params": {
-                "gain_db": 0.0
-              }
-            },
-            {
-              "id": "e_pang",
-              "kind": "pan",
-              "params": {
-                "pos": 0.0
-              }
-            }
-          ],
-          "sends": [
-            {
-              "id": "x_pgmg",
-              "bus": "b_pgm",
-              "after": "e_pang",
-              "level_db": 0.0
-            }
-          ],
-          "direct_outs": [],
-          "mixminus_out": null
-        }
-      ],
+      "strips": [],
       "buses": [
         {
           "id": "b_pgm",
           "kind": "master",
           "label": "PGM",
+          "short": "",
           "width": 2,
-          "output": true,
           "chain": [
             {
-              "id": "m_lim",
-              "kind": "module",
-              "type": "limiter",
+              "id": "e_pgmmute",
+              "kind": "mute",
               "params": {
-                "ceiling_db": -1.0,
-                "lookahead_ms": 1.0,
-                "release_ms": 50.0
+                "on": false
+              }
+            },
+            {
+              "id": "e_pgmfader",
+              "kind": "fader",
+              "params": {
+                "gain_db": 0.0
+              }
+            },
+            {
+              "id": "m_pgmlimitertp",
+              "kind": "module",
+              "type": "limiter_tp",
+              "params": {
+                "ceiling_db": -1.0
               }
             }
-          ]
-        },
-        {
-          "id": "b_aux1",
-          "kind": "aux",
-          "label": "Retour plateau",
-          "width": 2,
+          ],
           "output": true,
-          "compensation": "minimal",
-          "chain": []
+          "expose": false
         },
         {
-          "id": "b_nm1",
-          "kind": "mixminus",
-          "label": "N-1",
-          "width": 2,
-          "chain": []
-        },
-        {
-          "id": "b_lst",
+          "id": "b_lst1",
           "kind": "listen",
           "label": "Écoute",
+          "short": "",
           "width": 2,
-          "output": true,
-          "compensation": "minimal",
-          "fallback": "b_pgm",
           "chain": [],
-          "level_db": 0.0,
-          "dim": false,
-          "dim_db": -20.0,
-          "mono": false,
-          "cut": false
+          "output": true,
+          "expose": false,
+          "compensation": "minimal",
+          "solo": {},
+          "mode": "pfl",
+          "fallback": "b_pgm"
         }
       ],
-      "talkback": {
-        "input": {
-          "kind": "flow",
-          "flow": "",
-          "channels": [
-            0
-          ]
-        },
-        "level_db": 0.0,
-        "dim_db": -20.0
-      },
-      "listen_mode": "pfl"
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "o_out1",
+          "label": "Sortie 1",
+          "short": "",
+          "channels": 8,
+          "patch": []
+        }
+      ],
+      "vcas": [],
+      "automix_groups": [],
+      "strip_meter": "post",
+      "setup": "pending"
     },
     "log_level": "info"
   },
@@ -388,236 +199,70 @@
         "version": 1,
         "block_samples": 240,
         "zones": [],
-        "strips": [
-          {
-            "id": "s_in1",
-            "label": "Entrée 1",
-            "width": 2,
-            "input": {
-              "kind": "flow",
-              "flow": "audio_in_1",
-              "channels": [
-                0,
-                1
-              ]
-            },
-            "chain": [
-              {
-                "id": "e_trim1",
-                "kind": "trim",
-                "params": {
-                  "gain_db": 0.0
-                }
-              },
-              {
-                "id": "m_hpf1",
-                "kind": "module",
-                "type": "filter",
-                "params": {
-                  "mode": "hpf",
-                  "freq": 80.0
-                }
-              },
-              {
-                "id": "m_cmp1",
-                "kind": "module",
-                "type": "comp",
-                "params": {
-                  "threshold": -18.0,
-                  "ratio": 3.0,
-                  "attack_ms": 10.0,
-                  "release_ms": 120.0
-                }
-              },
-              {
-                "id": "e_mute1",
-                "kind": "mute",
-                "params": {
-                  "on": false
-                }
-              },
-              {
-                "id": "e_fad1",
-                "kind": "fader",
-                "params": {
-                  "gain_db": 0.0
-                }
-              },
-              {
-                "id": "e_pan1",
-                "kind": "pan",
-                "params": {
-                  "pos": 0.0
-                }
-              }
-            ],
-            "sends": [
-              {
-                "id": "x_pgm1",
-                "bus": "b_pgm",
-                "after": "e_pan1",
-                "level_db": 0.0
-              },
-              {
-                "id": "x_aux1",
-                "bus": "b_aux1",
-                "after": "m_cmp1",
-                "level_db": -6.0
-              },
-              {
-                "id": "x_nm1",
-                "bus": "b_nm1",
-                "after": "e_pan1",
-                "level_db": 0.0
-              }
-            ],
-            "direct_outs": [],
-            "mixminus_out": {
-              "bus": "b_nm1",
-              "chain": [],
-              "compensation": "aligned"
-            }
-          },
-          {
-            "id": "s_in2",
-            "label": "Entrée 2",
-            "width": 2,
-            "input": {
-              "kind": "flow",
-              "flow": "audio_in_2",
-              "channels": [
-                0,
-                1
-              ]
-            },
-            "chain": [
-              {
-                "id": "e_trim2",
-                "kind": "trim",
-                "params": {
-                  "gain_db": 0.0
-                }
-              },
-              {
-                "id": "e_mute2",
-                "kind": "mute",
-                "params": {
-                  "on": false
-                }
-              },
-              {
-                "id": "e_fad2",
-                "kind": "fader",
-                "params": {
-                  "gain_db": 0.0
-                }
-              },
-              {
-                "id": "e_pan2",
-                "kind": "pan",
-                "params": {
-                  "pos": 0.0
-                }
-              }
-            ],
-            "sends": [
-              {
-                "id": "x_pgm2",
-                "bus": "b_pgm",
-                "after": "e_pan2",
-                "level_db": 0.0
-              },
-              {
-                "id": "x_nm2",
-                "bus": "b_nm1",
-                "after": "e_pan2",
-                "level_db": 0.0
-              }
-            ],
-            "direct_outs": [],
-            "mixminus_out": null
-          },
-          {
-            "id": "s_gen",
-            "label": "Générateur",
-            "width": 1,
-            "input": {
-              "kind": "generator",
-              "gen": "tone",
-              "level_dbfs": -20.0
-            },
-            "chain": [
-              {
-                "id": "e_mutg",
-                "kind": "mute",
-                "params": {
-                  "on": true
-                }
-              },
-              {
-                "id": "e_fadg",
-                "kind": "fader",
-                "params": {
-                  "gain_db": 0.0
-                }
-              },
-              {
-                "id": "e_pang",
-                "kind": "pan",
-                "params": {
-                  "pos": 0.0
-                }
-              }
-            ],
-            "sends": [
-              {
-                "id": "x_pgmg",
-                "bus": "b_pgm",
-                "after": "e_pang",
-                "level_db": 0.0
-              }
-            ],
-            "direct_outs": [],
-            "mixminus_out": null
-          }
-        ],
+        "strips": [],
         "buses": [
           {
             "id": "b_pgm",
             "kind": "master",
             "label": "PGM",
+            "short": "",
             "width": 2,
-            "output": true,
             "chain": [
               {
-                "id": "m_lim",
-                "kind": "module",
-                "type": "limiter",
+                "id": "e_pgmmute",
+                "kind": "mute",
                 "params": {
-                  "ceiling_db": -1.0,
-                  "lookahead_ms": 1.0,
-                  "release_ms": 50.0
+                  "on": false
+                }
+              },
+              {
+                "id": "e_pgmfader",
+                "kind": "fader",
+                "params": {
+                  "gain_db": 0.0
+                }
+              },
+              {
+                "id": "m_pgmlimitertp",
+                "kind": "module",
+                "type": "limiter_tp",
+                "params": {
+                  "ceiling_db": -1.0
                 }
               }
-            ]
-          },
-          {
-            "id": "b_aux1",
-            "kind": "aux",
-            "label": "Retour plateau",
-            "width": 2,
+            ],
             "output": true,
-            "compensation": "minimal",
-            "chain": []
+            "expose": false
           },
           {
-            "id": "b_nm1",
-            "kind": "mixminus",
-            "label": "N-1",
+            "id": "b_lst1",
+            "kind": "listen",
+            "label": "Écoute",
+            "short": "",
             "width": 2,
-            "chain": []
+            "chain": [],
+            "output": true,
+            "expose": false,
+            "compensation": "minimal",
+            "solo": {},
+            "mode": "pfl",
+            "fallback": "b_pgm"
           }
-        ]
+        ],
+        "inputs": [],
+        "outputs": [
+          {
+            "id": "o_out1",
+            "label": "Sortie 1",
+            "short": "",
+            "channels": 8,
+            "patch": []
+          }
+        ],
+        "vcas": [],
+        "automix_groups": [],
+        "strip_meter": "post",
+        "setup": "pending"
       },
       "hidden": true,
       "help": "Structure de la console (tranches, bus, chaînes). Source de vérité persistée par l'orchestrateur ; modifiée par /structure/apply, jamais saisie à la main."
@@ -759,7 +404,9 @@
       "/tools",
       "/tools/capture",
       "/tools/apply",
-      "/latency"
+      "/latency",
+      "/templates",
+      "/templates/build"
     ],
     "read_endpoints": [
       "/state",
@@ -776,7 +423,8 @@
       "/tools",
       "/tools/capture",
       "/events",
-      "/latency"
+      "/latency",
+      "/templates"
     ],
     "journal": {
       "names": {
@@ -804,6 +452,7 @@
         "/loudness": {"mode": "fields", "target": "bus", "fields": {"action": "Loudness"}, "category": "command"},
         "/structure/apply": {"mode": "structure", "category": "structure"},
         "/structure/validate": false,
+        "/templates/build": false,
         "/plugins/save_state": false,
         "/plugins/atoms": false,
         "/scenes/recall": {"mode": "action", "label": "Rappel de scène", "category": "command", "fields": {"id": "scène", "number": "scène"}, "value_ref": {"id": "scenes", "number": {"collection": "scenes", "match": "number"}}},
@@ -879,7 +528,8 @@
       "structure": {
         "endpoints": [
           "/structure/validate",
-          "/structure/apply"
+          "/structure/apply",
+          "/templates/build"
         ],
         "permission": "console.build"
       },
