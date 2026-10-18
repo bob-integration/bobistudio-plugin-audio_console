@@ -1696,5 +1696,8 @@
   "plugin.audio_console.lat.count": "{n} sortie(s) sur {t}",
   "plugin.audio_console.fiche.aux": "Aux",
   "plugin.audio_console.fiche.tab.aux": "AUX",
-  "plugin.audio_console.send.add_aux_hint": "Ajouter un départ vers un Aux :"
+  "plugin.audio_console.send.add_aux_hint": "Ajouter un départ vers un Aux :",
+  "plugin.audio_console.mod.insert_short": "Insert",
+  "plugin.audio_console.mod.insert_add": "Insert externe (envoi / retour)",
+  "plugin.audio_console.legend.ins_plug": "Inserts et plugins"
 }

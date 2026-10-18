@@ -1202,7 +1202,7 @@
     const lg = showLegend ? div("ac-st ac-st--legend", grid) : document.createElement("div");
     const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau"), pfl: (((lbus && lbus.mode) || "auto") === "auto" ? "PFL · AFL" : ((lbus && lbus.mode) || "pfl").toUpperCase()),
       talk: T("legend.talk", "Ordre"), gen: T("legend.gen", "Générateur"), input: T("legend.input", "Entrée"), eq: T("legend.eq", "EQ"), dyn: T("legend.dyn", "Dynamique"),
-      assign: T("legend.assign", "Affect."), src: T("legend.src", "Source"), ins: T("legend.ins", "Inserts"), auxbars: T("legend.auxbars", "Aux"), dout: T("legend.dout", "Direct out"), lvlhist: T("legend.hist", "Historique") };
+      assign: T("legend.assign", "Affect."), src: T("legend.src", "Source"), ins: T("legend.ins_plug", "Inserts et plugins"), auxbars: T("legend.auxbars", "Aux"), dout: T("legend.dout", "Direct out"), lvlhist: T("legend.hist", "Historique") };
     const CLG = { c_do: "Direct Out", c_nm: T("asg.nm", "N-1") };
     rows.forEach((r) => {
       if (r.k === "c_aux") { const c = div("ac-cell ac-lg", lg); plusBtn(c, T("cons.aux", "Aux"), "k-aux", () => (CONS.batch ? build("Aux", (nd) => { addBusTo(nd, "aux", 2); }) : addBus("aux", 2))); return; }
@@ -2950,6 +2950,18 @@
           c.splice(fi >= 0 ? fi : c.length, 0, newPluginEl(pl));
         })));
       add.title = T("mod.plugin_add", "Plugin…");
+      // INSERT externe à côté du plugin (2026-10-18, « on peut ajouter des plugins, mais plus des inserts ») : envoi /
+      // retour par flux, même place par défaut (avant le mute / le fader), le retour se branche ensuite dans la fiche
+      const ai = plusBtn(host, T("mod.insert_short", "Insert"), "ac-ins-add", () =>
+        build(T("mod.insert_short", "Insert") + " → " + (o.short || o.label || o.id), (nd) => {
+          const n = findIn(nd, o.id); if (!n) return false;
+          const c = n.chain = n.chain || [], fi = c.findIndex((x) => x.kind === "mute" || x.kind === "fader");
+          const e = { id: freshId("e", idsOf(nd)), kind: "insert", label: "", params: { on: true, ext_latency_ms: 0 },
+            return: { kind: "flow", src: "", flow: "", channels: [] } };
+          c.splice(fi >= 0 ? fi : c.length, 0, e);
+          e.return.channels = widthBefore(n, e.id) === 2 ? [0, 1] : [0];
+        }));
+      ai.title = T("mod.insert_add", "Insert externe (envoi / retour)");
     }
   }
   // Spec + path of an element bound to a module parameter ("b3.gain", "comp.threshold", "hpf.freq").
