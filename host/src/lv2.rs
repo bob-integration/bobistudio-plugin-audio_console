@@ -8,13 +8,15 @@
 // rate), buf-size:boundedBlockLength, buf-size:fixedBlockLength, lv2:isLive, and buf-size:powerOf2BlockLength when the
 // host runs the plugin through its block adapter (plugin.rs, Reblock). A plugin REQUIRING anything else is refused
 // with PLUG_ST_ERR_FEATURE and the missing URIs — never instantiated with a feature it would dereference.
-// Ports: control in / out, audio in / out (<= MAX_AUDIO each), CV (silence in, scratch out), atom (empty
-// sequence in, reset chunk out). State: control values, plus — when the plugin offers the LV2 state interface
+// Ports: control in / out, audio in / out (<= MAX_AUDIO each), CV (silence in, scratch out), atom (buffer of
+// rsz:minimumSize bytes, 8 KiB at least, 1 MiB at most: sequence in with the native interface's messages staged
+// between blocks, chunk out whose events are copied to the interface while one is subscribed — atoms.rs). State: control values, plus — when the plugin offers the LV2 state interface
 // (state:interface: plugins with internal data) — its PLAIN-DATA properties (LV2_STATE_IS_POD), kept by URI so
 // they survive another URID table. A property that is not plain data is refused at save (BAD_FLAGS): the state
 // must be storable in the console's document and restorable on another node.
 #![allow(non_camel_case_types)]
 
+use crate::atoms::AtomPort;
 use crate::plugin::{ParamInfo, Plugin, MAX_AUDIO};
 use crate::shm::*;
 use crate::sys;
@@ -37,8 +39,6 @@ const POW2: &str = "http://lv2plug.in/ns/ext/buf-size#powerOf2BlockLength";
 /// "the plugin must run in real time": a promise about the host, no data — the console is live.
 const IS_LIVE: &str = "http://lv2plug.in/ns/lv2core#isLive";
 const ATOM_PORT: &str = "http://lv2plug.in/ns/ext/atom#AtomPort";
-const ATOM_SEQUENCE: &str = "http://lv2plug.in/ns/ext/atom#Sequence";
-const ATOM_CHUNK: &str = "http://lv2plug.in/ns/ext/atom#Chunk";
 const ATOM_INT: &str = "http://lv2plug.in/ns/ext/atom#Int";
 const ATOM_FLOAT: &str = "http://lv2plug.in/ns/ext/atom#Float";
 const BS_MIN: &str = "http://lv2plug.in/ns/ext/buf-size#minBlockLength";
@@ -57,6 +57,9 @@ const LV2_STATE_ERR_NO_SPACE: u32 = 6;
 const LV2_STATE_IS_POD: u32 = 1;
 const LV2_STATE_IS_PORTABLE: u32 = 2;
 const ATOM_BUF: usize = 8192;
+/// rsz:minimumSize honoured up to this (LSP asks 200 KiB for its DSP -> UI port, 20 KiB the other way).
+const ATOM_BUF_MAX: usize = 1 << 20;
+const RSZ_MIN: &str = "http://lv2plug.in/ns/ext/resize-port#minimumSize";
 const PROVIDED: &[&str] = &[URID_MAP, URID_UNMAP, OPTIONS, BOUNDED, FIXED, IS_LIVE];
 /// Not missing either: provided by running the plugin through the block adapter.
 const ADAPTABLE: &[&str] = &[POW2];
@@ -106,6 +109,8 @@ struct Lilv {
     scale_point_get_label: unsafe extern "C" fn(P) -> P,
     scale_point_get_value: unsafe extern "C" fn(P) -> P,
     node_as_float: unsafe extern "C" fn(P) -> f32,
+    node_as_int: unsafe extern "C" fn(P) -> i32,
+    node_is_int: unsafe extern "C" fn(P) -> bool,
     node_is_uri: unsafe extern "C" fn(P) -> bool,
     port_get: unsafe extern "C" fn(P, P, P) -> P,
     port_get_properties: unsafe extern "C" fn(P, P) -> P,
@@ -260,13 +265,21 @@ struct OptionEntry {
 // --- URID table: one per host process (one plugin per host), never shrinks (unmap pointers stay valid) ---
 static URIDS: Mutex<Vec<CString>> = Mutex::new(Vec::new());
 
-fn urid_of(uri: &str) -> u32 {
+pub fn urid_of(uri: &str) -> u32 {
     let mut t = URIDS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(i) = t.iter().position(|c| c.to_bytes() == uri.as_bytes()) {
         return i as u32 + 1;
     }
     t.push(sys::cstr(uri));
+    crate::atoms::publish_urid(t.len() as u32, uri.as_bytes()); // the engine translates atoms with it
     t.len() as u32
+}
+
+/// From now on the URID table is published in the segment (atom transport), the URIDs mapped so far at once.
+pub fn publish_urids(shm: &Shm) {
+    let t = URIDS.lock().unwrap_or_else(|e| e.into_inner());
+    let v: Vec<&[u8]> = t.iter().map(|c| c.to_bytes()).collect();
+    crate::atoms::publish_urids(shm, &v);
 }
 
 unsafe extern "C" fn urid_map(_h: P, uri: *const c_char) -> u32 {
@@ -361,6 +374,8 @@ fn world() -> Result<&'static World, (u32, String)> {
             scale_point_get_label: sym(h, "lilv_scale_point_get_label")?,
             scale_point_get_value: sym(h, "lilv_scale_point_get_value")?,
             node_as_float: sym(h, "lilv_node_as_float")?,
+            node_as_int: sym(h, "lilv_node_as_int")?,
+            node_is_int: sym(h, "lilv_node_is_int")?,
             node_is_uri: sym(h, "lilv_node_is_uri")?,
             port_get: sym(h, "lilv_port_get")?,
             port_get_properties: sym(h, "lilv_port_get_properties")?,
@@ -427,9 +442,8 @@ pub struct Lv2 {
     latency_port: Option<u32>,
     zero: Box<[f32]>,
     scratch: Vec<Box<[f32]>>,
-    atoms: Vec<(u32, Box<[u64]>, bool)>, // (port, buffer, is_output)
-    seq_urid: u32,
-    chunk_urid: u32,
+    atoms: Vec<AtomPort>, // slot order = port order
+
     active: bool,
     state: *const StateInterface,    // null: the plugin has no state interface (control values only)
     // keep the features and what they point to alive as long as the instance
@@ -528,6 +542,7 @@ pub fn make(uri: &str, rate: f64, block: usize) -> Result<Lv2, (u32, String)> {
     let (c_in, c_out, c_ctl, c_audio, c_cv) = (c("InputPort"), c("OutputPort"), c("ControlPort"), c("AudioPort"), c("CVPort"));
     let (p_opt, p_tog, p_int, p_enum) = (c("connectionOptional"), c("toggled"), c("integer"), c("enumeration"));
     let c_atom = w.uri(ATOM_PORT);
+    let rsz_min = w.uri(RSZ_MIN);
     let p_log = w.uri(PP_LOG);
     let latency_port = if unsafe { (l.has_latency)(plugin) } { Some(unsafe { (l.latency_port_index)(plugin) }) } else { None };
     let mut kinds = Vec::with_capacity(n);
@@ -576,7 +591,13 @@ pub fn make(uri: &str, rate: f64, block: usize) -> Result<Lv2, (u32, String)> {
             }
             Kind::AudioIn => audio_in.push(i as u32),
             Kind::AudioOut => audio_out.push(i as u32),
-            Kind::AtomIn | Kind::AtomOut => atoms.push((i as u32, vec![0u64; ATOM_BUF / 8].into_boxed_slice(), kind == Kind::AtomOut)),
+            Kind::AtomIn | Kind::AtomOut => {
+                // rsz:minimumSize: the plugin writes that much (LSP: meshes of its curves), bounded here
+                let ms = Node(unsafe { (l.port_get)(plugin, port, rsz_min.0) }, w);
+                let want = if !ms.0.is_null() && unsafe { (l.node_is_int)(ms.0) } { unsafe { (l.node_as_int)(ms.0) }.max(0) as usize } else { 0 };
+                let symbol = w.s(unsafe { (l.port_get_symbol)(plugin, port) });
+                atoms.push(AtomPort::new(i as u32, kind == Kind::AtomOut, symbol, want.max(ATOM_BUF).min(ATOM_BUF_MAX)));
+            }
             _ => {}
         }
         kinds.push(kind);
@@ -618,7 +639,7 @@ pub fn make(uri: &str, rate: f64, block: usize) -> Result<Lv2, (u32, String)> {
         w, inst, kinds, params, param_port, ctl, audio_in, audio_out, latency_port,
         zero: vec![0.0f32; MAXB].into_boxed_slice(),
         scratch: (0..n).map(|_| vec![0.0f32; MAXB].into_boxed_slice()).collect(),
-        atoms, seq_urid: urid_of(ATOM_SEQUENCE), chunk_urid: urid_of(ATOM_CHUNK), active: false,
+        atoms, active: false,
         state: std::ptr::null(),
         _features: features, _feature_ptrs: fptrs, _map: map, _unmap: unmap, _options: options,
         _option_vals: ov, _rate: rate_f,
@@ -646,10 +667,9 @@ pub fn make(uri: &str, rate: f64, block: usize) -> Result<Lv2, (u32, String)> {
         }
     }
     for k in 0..me.atoms.len() {
-        let (port, p) = (me.atoms[k].0, me.atoms[k].1.as_mut_ptr() as P);
+        let (port, p) = (me.atoms[k].index, me.atoms[k].buf.as_mut_ptr() as P);
         me.connect(port, p);
     }
-    me.reset_atoms();
     Ok(me)
 }
 
@@ -659,24 +679,6 @@ impl Lv2 {
     }
     fn connect(&mut self, port: u32, data: P) {
         unsafe { (self.desc().connect_port)((*self.inst).handle, port, data) };
-    }
-    /// Atom inputs: an empty sequence. Atom outputs: a chunk of the whole capacity (the plugin writes into it).
-    fn reset_atoms(&mut self) {
-        let (seq, chunk) = (self.seq_urid, self.chunk_urid);
-        for (_, buf, out) in self.atoms.iter_mut() {
-            let hdr = buf.as_mut_ptr() as *mut u32;
-            unsafe {
-                if *out {
-                    *hdr = (ATOM_BUF - 8) as u32;
-                    *hdr.add(1) = chunk;
-                } else {
-                    *hdr = 8; // sequence body: unit + pad
-                    *hdr.add(1) = seq;
-                    *hdr.add(2) = 0;
-                    *hdr.add(3) = 0;
-                }
-            }
-        }
     }
 }
 
@@ -737,8 +739,30 @@ impl Plugin for Lv2 {
             };
             self.connect(port, p);
         }
-        self.reset_atoms();
+        // Atom outputs: a chunk of the whole capacity (the plugin writes its sequence into it). Atom inputs keep what
+        // was staged since the last run (interface messages, atoms.rs) and are emptied once it has been read.
+        for a in self.atoms.iter_mut() {
+            a.reset_out();
+        }
         unsafe { (self.desc().run)((*self.inst).handle, n as u32) };
+        for a in self.atoms.iter_mut() {
+            a.ran();
+            a.reset_in();
+        }
+    }
+    fn atom_ports(&self) -> Vec<(u32, bool, usize, String)> {
+        self.atoms.iter().map(|a| (a.index, a.output, a.cap(), a.symbol.clone())).collect()
+    }
+    fn stage_atom(&mut self, slot: usize, atom: &[u8]) -> Result<bool, ()> {
+        match self.atoms.get_mut(slot) {
+            Some(a) => a.stage(atom),
+            None => Err(()),
+        }
+    }
+    fn drain_atoms(&mut self, f: &mut dyn FnMut(usize, &[u8])) {
+        for (k, a) in self.atoms.iter_mut().enumerate() {
+            a.drain(&mut |atom| f(k, atom));
+        }
     }
     fn save_state(&mut self) -> Result<Vec<u8>, String> {
         let mut s = String::from(STATE_MAGIC_V2);

@@ -55,6 +55,16 @@ pub trait Plugin {
     fn run(&mut self, ins: &[*const f32], outs: &[*mut f32], n: usize);
     fn save_state(&mut self) -> Result<Vec<u8>, String>;
     fn restore_state(&mut self, s: &[u8]) -> Result<(), String>;
+    /// Atom ports (index, output, buffer bytes, symbol), in SLOT order: the slot is what the rings carry.
+    fn atom_ports(&self) -> Vec<(u32, bool, usize, String)> {
+        Vec::new()
+    }
+    /// One atom for the input port of `slot`, read at the next run(): see atoms::AtomPort::stage.
+    fn stage_atom(&mut self, _slot: usize, _atom: &[u8]) -> Result<bool, ()> {
+        Err(())
+    }
+    /// The atoms the plugin wrote at its last run, once, with their slot. No allocation.
+    fn drain_atoms(&mut self, _f: &mut dyn FnMut(usize, &[u8])) {}
 }
 
 /// Maps the exchanged channels (1 or 2) onto plugin instances.
@@ -177,6 +187,27 @@ impl Mapped {
             i.restore_state(s)?;
         }
         Ok(())
+    }
+    pub fn atom_ports(&self) -> Vec<(u32, bool, usize, String)> {
+        self.inst[0].atom_ports()
+    }
+    /// An interface message reaches EVERY instance (dual mono: both halves get the same patch:Set). The instances
+    /// are staged and run together, so their room is the same: the first one's answer decides.
+    pub fn stage_atom(&mut self, slot: usize, atom: &[u8]) -> Result<bool, ()> {
+        let r = self.inst[0].stage_atom(slot, atom);
+        if r == Ok(true) {
+            for i in self.inst.iter_mut().skip(1) {
+                let _ = i.stage_atom(slot, atom);
+            }
+        }
+        r
+    }
+    /// Messages to the interface come from the first instance only (the second of a dual mono says the same).
+    pub fn drain_atoms(&mut self, f: &mut dyn FnMut(usize, &[u8])) {
+        self.inst[0].drain_atoms(f);
+        for i in self.inst.iter_mut().skip(1) {
+            i.drain_atoms(&mut |_, _| {});
+        }
     }
 
     /// inp[c] / out[c] : channel c of the insert (n floats each, c < nch). No allocation. Through the block adapter

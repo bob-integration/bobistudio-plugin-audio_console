@@ -30,7 +30,7 @@
 #include <stdint.h>
 
 #define PLUG_MAGIC 0x31485042u        /* "BPH1" */
-#define PLUG_PROTO 1
+#define PLUG_PROTO 2
 #define PLUG_MAXB 1024                /* samples per block */
 #define PLUG_MAXCH 2                  /* audio channels exchanged (mono or stereo insert) */
 #define PLUG_MAXP 256                 /* control ports described / settable */
@@ -79,7 +79,54 @@
 #define PLUG_INFO_SIZE 128
 #define PO_PARAM_OUT (PO_INFO + PLUG_MAXP * PLUG_INFO_SIZE)       /* 50688 f32[256] host : current values (outputs too) */
 #define PO_STATE (PO_PARAM_OUT + PLUG_MAXP * 4)                   /* 51712 u8[1 MiB] */
-#define PLUG_SHM_SIZE (((PO_STATE + PLUG_STATE_MAX) + 4095) & ~4095u)   /* 1101824 */
+
+/* ATOM TRANSPORT (protocol 2, 2026-10-18): the LV2 messages between the plugin and its NATIVE interface (plugin_gui).
+ * Two single-producer / single-consumer byte rings with free-running u32 counters, never a lock, never a wait:
+ *   output ring (host -> engine): after a block is RETURNED (done + wake), the host copies each atom of the plugin's atom
+ *     output ports — only while now < sub_until (CLOCK_MONOTONIC ns, set by the engine for 2 s at each exchange with an
+ *     interface): no interface, no copy. Full ring, record too big, more than PLUG_ATOM_OUT_BLOCK_MAX bytes in one block:
+ *     the atom is DROPPED and counted (out_drop).
+ *   input ring (engine -> host): records appended by the host, between blocks, as events at frame 0 of the plugin's atom
+ *     input port; a record that does not fit before the next run stays in the ring.
+ * Record: u32 atom length (header included), u16 slot (index in the atom port table), u16 0, the atom, zero padding to 8;
+ * u32 0xFFFFFFFF = wrap marker (continue at offset 0). Atoms carry the HOST's URIDs: the host publishes its URID table
+ * (entry k = URID k + 1: u16 length then the URI's bytes; length 0 = URI longer than PLUG_URI_MAX, unknown). The engine
+ * translates to URIs and walks every atom again (trust rule: sizes, URIs, structure all checked there). */
+#define PO_ATOM (PO_STATE + PLUG_STATE_MAX)                       /* 1100288 */
+#define PO_A_SUB_UNTIL (PO_ATOM + 0)   /* u64 engine */
+#define PO_A_OUT_W (PO_ATOM + 8)       /* u32 host : bytes written in the output ring */
+#define PO_A_OUT_DROP (PO_ATOM + 12)   /* u32 host : output atoms dropped */
+#define PO_A_OUT_R (PO_ATOM + 16)      /* u32 engine : bytes consumed from the output ring */
+#define PO_A_IN_W (PO_ATOM + 20)       /* u32 engine */
+#define PO_A_IN_R (PO_ATOM + 24)       /* u32 host */
+#define PO_A_IN_BAD (PO_ATOM + 28)     /* u32 host : input records refused */
+#define PO_A_URID_N (PO_ATOM + 32)     /* u32 host : URID entries published */
+#define PO_A_URID_USED (PO_ATOM + 36)  /* u32 host : bytes used in the URID table */
+#define PO_A_NPORTS (PO_ATOM + 40)     /* u32 host : atom ports described */
+#define PO_A_OUT_COPIED (PO_ATOM + 44) /* u32 host : output atoms copied */
+#define PO_A_PORTS (PO_ATOM + 64)      /* plug_atom_port[PLUG_MAX_ATOM_PORTS] host */
+#define PLUG_ATOM_PORT_SIZE 64
+#define PLUG_MAX_ATOM_PORTS 8
+#define PO_ATOM_OUT (PO_ATOM + 1024)
+#define PLUG_ATOM_OUT_RING (512 * 1024)
+#define PO_ATOM_IN (PO_ATOM_OUT + PLUG_ATOM_OUT_RING)
+#define PLUG_ATOM_IN_RING (64 * 1024)
+#define PO_URIDS (PO_ATOM_IN + PLUG_ATOM_IN_RING)
+#define PLUG_URIDS_SIZE (64 * 1024)
+#define PLUG_ATOM_REC_MAX_OUT (128 * 1024)
+#define PLUG_ATOM_REC_MAX_IN (16 * 1024)
+#define PLUG_ATOM_OUT_BLOCK_MAX (64 * 1024)
+#define PLUG_URI_MAX 1024
+#define PLUG_SHM_SIZE (((PO_URIDS + PLUG_URIDS_SIZE) + 4095) & ~4095u)   /* 1757184 */
+
+/* one atom port (untrusted : sanitised by the Python side) */
+typedef struct {
+    uint32_t index;            /* port index in the plugin */
+    uint32_t output;           /* 1 = output (plugin -> interface) */
+    uint32_t size;             /* buffer bytes */
+    uint32_t pad;
+    char symbol[PLUG_SYM];
+} plug_atom_port;
 
 /* one control port, as described by the host (untrusted : sanitised by the Python side) */
 typedef struct {

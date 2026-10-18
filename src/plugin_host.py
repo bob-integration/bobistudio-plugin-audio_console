@@ -29,7 +29,7 @@ import numpy as np
 
 # --- mirror of tools/plugin_shm.h -------------------------------------------------------------------
 PLUG_MAGIC = 0x31485042
-PLUG_PROTO = 1
+PLUG_PROTO = 2
 PLUG_MAXB = 1024
 PLUG_MAXCH = 2
 PLUG_MAXP = 256
@@ -49,7 +49,22 @@ PO_INFO = PO_VALUES + PLUG_MAXP * 4
 PLUG_INFO_SIZE = 128
 PO_PARAM_OUT = PO_INFO + PLUG_MAXP * PLUG_INFO_SIZE
 PO_STATE = PO_PARAM_OUT + PLUG_MAXP * 4
-PLUG_SHM_SIZE = ((PO_STATE + PLUG_STATE_MAX) + 4095) & ~4095
+# atom transport (protocol 2): plugin <-> native interface messages (plugin_shm.h, src/atom_wire.py)
+PO_ATOM = PO_STATE + PLUG_STATE_MAX
+PO_A_SUB_UNTIL, PO_A_OUT_W, PO_A_OUT_DROP, PO_A_OUT_R = PO_ATOM, PO_ATOM + 8, PO_ATOM + 12, PO_ATOM + 16
+PO_A_IN_W, PO_A_IN_R, PO_A_IN_BAD, PO_A_URID_N = PO_ATOM + 20, PO_ATOM + 24, PO_ATOM + 28, PO_ATOM + 32
+PO_A_URID_USED, PO_A_NPORTS, PO_A_OUT_COPIED, PO_A_PORTS = PO_ATOM + 36, PO_ATOM + 40, PO_ATOM + 44, PO_ATOM + 64
+PLUG_ATOM_PORT_SIZE, PLUG_MAX_ATOM_PORTS = 64, 8
+PO_ATOM_OUT = PO_ATOM + 1024
+PLUG_ATOM_OUT_RING = 512 * 1024
+PO_ATOM_IN = PO_ATOM_OUT + PLUG_ATOM_OUT_RING
+PLUG_ATOM_IN_RING = 64 * 1024
+PO_URIDS = PO_ATOM_IN + PLUG_ATOM_IN_RING
+PLUG_URIDS_SIZE = 64 * 1024
+PLUG_ATOM_REC_MAX_OUT, PLUG_ATOM_REC_MAX_IN, PLUG_ATOM_OUT_BLOCK_MAX = 128 * 1024, 16 * 1024, 64 * 1024
+PLUG_URI_MAX = 1024
+REC_WRAP = 0xFFFFFFFF
+PLUG_SHM_SIZE = ((PO_URIDS + PLUG_URIDS_SIZE) + 4095) & ~4095
 
 PLUG_PF_OUTPUT, PLUG_PF_TOGGLED, PLUG_PF_INTEGER, PLUG_PF_ENUM, PLUG_PF_LOG = 1, 2, 4, 8, 16
 PLUG_PF_MASK = 31
@@ -343,6 +358,131 @@ class PluginHost:
         self.params = []           # sanitised descriptions, filled by start()
         self.save_error = ""       # why the last save_state() returned None
         self.state_in = b""
+        self.atom_session = None   # src/atom_wire.py: the native interface's session on this insert
+        self._urid_cache = None    # (gen, entries parsed, bytes parsed, [uri|None], {uri: id})
+        self.atom_in_full = 0
+
+    # ------------------------------------------------------------------ atom transport (plugin_shm.h, atom_wire.py)
+    def atom_ports(self):
+        """[{slot, index, output, size, symbol}] of the running host — sanitised (the host writes them)."""
+        if not self.ready():
+            return []
+        out, seen = [], set()
+        for k in range(min(self._u32(PO_A_NPORTS), PLUG_MAX_ATOM_PORTS)):
+            raw = bytes(self.mm[PO_A_PORTS + k * PLUG_ATOM_PORT_SIZE:PO_A_PORTS + (k + 1) * PLUG_ATOM_PORT_SIZE])
+            index, output, size = struct.unpack_from("<III", raw, 0)
+            sym = _SYM_RE.sub("_", _cstr(raw[16:16 + PLUG_SYM]))[:PLUG_SYM - 1]
+            if not sym or sym in seen or sym[0].isdigit():
+                continue
+            seen.add(sym)
+            out.append({"slot": k, "index": index, "output": bool(output & 1), "size": min(size, 1 << 20),
+                        "symbol": sym})
+        return out
+
+    def _urids(self):
+        """The host's URID table, parsed incrementally (append-only within one generation). Every entry checked:
+        a length out of bounds stops the parse, a URI that is not printable without space is unknown (None)."""
+        c = self._urid_cache
+        if c is None or c[0] != self.gen:
+            c = self._urid_cache = [self.gen, 0, 0, [], {}]
+        n = min(self._u32(PO_A_URID_N), PLUG_URIDS_SIZE // 2)
+        used = min(self._u32(PO_A_URID_USED), PLUG_URIDS_SIZE)
+        while c[1] < n and c[2] + 2 <= used:
+            ln = struct.unpack_from("<H", self.mm, PO_URIDS + c[2])[0]
+            if ln > PLUG_URI_MAX or c[2] + 2 + ln > used:
+                break
+            raw = bytes(self.mm[PO_URIDS + c[2] + 2:PO_URIDS + c[2] + 2 + ln])
+            try:
+                u = raw.decode("ascii")
+            except UnicodeDecodeError:
+                u = None
+            if u is not None and not (u and all(33 <= ord(ch) <= 126 for ch in u)):
+                u = None
+            c[3].append(u)
+            if u is not None and u not in c[4]:
+                c[4][u] = c[1] + 1
+            c[1] += 1
+            c[2] += 2 + ln
+        return c
+
+    def urid_uri(self, u):
+        t = self._urids()[3]
+        return t[u - 1] if 1 <= u <= len(t) else None
+
+    def urid_id(self, uri):
+        return self._urids()[4].get(uri, 0)
+
+    def atoms_subscribe(self, now, hold_s):
+        """The host copies its output atoms until now + hold_s (CLOCK_MONOTONIC, as time.monotonic)."""
+        struct.pack_into("<Q", self.mm, PO_A_SUB_UNTIL, int((now + hold_s) * 1e9))
+
+    def atoms_unsubscribe(self):
+        struct.pack_into("<Q", self.mm, PO_A_SUB_UNTIL, 0)
+
+    def atoms_read(self, max_records=4096):
+        """Drains the output ring: [(slot, atom bytes)]. Counters checked: a record that does not fit the ring or its
+        bound, or a producer counter out of reach, discards everything pending (counted in out_bad by the caller as
+        nothing comes out). The atoms are COPIES; their content is walked by atom_wire.remap."""
+        cap = PLUG_ATOM_OUT_RING
+        w, r = self._u32(PO_A_OUT_W), self._u32(PO_A_OUT_R)
+        out = []
+        while r != w and len(out) < max_records:
+            avail, pos = (w - r) & 0xFFFFFFFF, r % cap
+            if avail > cap or avail < 8:
+                r = w
+                break
+            ln, slot = struct.unpack_from("<IH", self.mm, PO_ATOM_OUT + pos)
+            if ln == REC_WRAP:
+                r = (r + cap - pos) & 0xFFFFFFFF
+                continue
+            need = 8 + ((ln + 7) & ~7)
+            if ln < 8 or ln > PLUG_ATOM_REC_MAX_OUT or need > avail or pos + need > cap:
+                r = w
+                break
+            out.append((slot, bytes(self.mm[PO_ATOM_OUT + pos + 8:PO_ATOM_OUT + pos + 8 + ln])))
+            r = (r + need) & 0xFFFFFFFF
+        self._put32(PO_A_OUT_R, r)
+        return out
+
+    def atoms_write(self, slot, atom):
+        """One atom (HOST URIDs) for the input port of `slot`. False = dropped (input ring full or atom too big):
+        never waits — the reader is the host, between two blocks."""
+        ln = len(atom)
+        if ln < 8 or ln > PLUG_ATOM_REC_MAX_IN:
+            return False
+        cap = PLUG_ATOM_IN_RING
+        need = 8 + ((ln + 7) & ~7)
+        w, r = self._u32(PO_A_IN_W), self._u32(PO_A_IN_R)
+        used = (w - r) & 0xFFFFFFFF
+        if used > cap:                               # the host's counter is not credible: drop
+            self.atom_in_full += 1
+            return False
+        pos = w % cap
+        if need > cap - pos:
+            if used + (cap - pos) + need > cap:
+                self.atom_in_full += 1
+                return False
+            struct.pack_into("<I", self.mm, PO_ATOM_IN + pos, REC_WRAP)
+            w = (w + cap - pos) & 0xFFFFFFFF
+            self._put32(PO_A_IN_W, w)
+            pos = 0
+        elif used + need > cap:
+            self.atom_in_full += 1
+            return False
+        struct.pack_into("<IHH", self.mm, PO_ATOM_IN + pos, ln, slot, 0)
+        self.mm[PO_ATOM_IN + pos + 8:PO_ATOM_IN + pos + 8 + ln] = atom
+        pad = need - 8 - ln
+        if pad:
+            self.mm[PO_ATOM_IN + pos + 8 + ln:PO_ATOM_IN + pos + need] = bytes(pad)
+        self._put32(PO_A_IN_W, w + need)             # the record is complete before the counter moves
+        return True
+
+    def atom_counters(self):
+        """Host counters (informative: the host writes them) + ours."""
+        return {"out_copied": self._u32(PO_A_OUT_COPIED), "out_dropped": self._u32(PO_A_OUT_DROP),
+                "in_refused": self._u32(PO_A_IN_BAD), "in_full": self.atom_in_full,
+                "subscribed": self._u64(PO_A_SUB_UNTIL) > time.monotonic_ns(),
+                "urids": min(self._u32(PO_A_URID_N), PLUG_URIDS_SIZE // 2)}
 
     # ------------------------------------------------------------------ segment access
     def _u32(self, off):
@@ -375,6 +515,9 @@ class PluginHost:
         self.error = None
         seq = int(self.pst[PST_SEQ]) & 0xFFFFFFFF
         self.mm[0:PO_IN] = bytes(PO_IN)
+        self.mm[PO_ATOM:PO_ATOM_OUT] = bytes(PO_ATOM_OUT - PO_ATOM)   # atom rings and table start empty
+        self._urid_cache = None
+        self.atom_in_full = 0
         for off, v in ((PO_MAGIC, PLUG_MAGIC), (PO_PROTO, PLUG_PROTO), (PO_SIZE, PLUG_SHM_SIZE), (PO_BLOCK, self.B),
                        (PO_NCH, self.nch), (PO_RATE, self.rate), (PO_GEN, self.gen), (PO_REQ, seq),
                        (PO_DONE, seq), (PO_OUT_SEQ, seq)):

@@ -65,8 +65,9 @@ def lower_priority():
         pass
 
 try:
-    from . import console_model as cm, engine, plugin_catalog as pcat, plugin_host, scenes as scn, tools as tls
+    from . import atom_wire as atw, console_model as cm, engine, plugin_catalog as pcat, plugin_host, scenes as scn, tools as tls
 except ImportError:
+    import atom_wire as atw
     import console_model as cm
     import engine
     import plugin_catalog as pcat
@@ -75,7 +76,7 @@ except ImportError:
     import tools as tls
 
 APPLY_WAIT_S = 2.0
-SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/meters", "/history", "/clips", "/scenes", "/scenes/store", "/scenes/recall", "/scenes/next", "/scenes/prev", "/scenes/edit", "/scenes/delete", "/scenes/defaults", "/safe", "/tools", "/tools/capture", "/tools/apply", "/events", "/latency")
+SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/plugins/atoms", "/meters", "/history", "/clips", "/scenes", "/scenes/store", "/scenes/recall", "/scenes/next", "/scenes/prev", "/scenes/edit", "/scenes/delete", "/scenes/defaults", "/safe", "/tools", "/tools/capture", "/tools/apply", "/events", "/latency")
 # flux binaires : déclarés dans `control.streams` du manifeste (pas dans `control.endpoints`, qui sont du JSON)
 STREAMS = ("/listen.pcm", "/talk.pcm")
 LISTEN_CONTENT_TYPE = "audio/L16;rate=48000;channels=2"
@@ -478,6 +479,14 @@ class Control:
                 return 409, {"error": "state_unavailable", "id": body.get("id"), "message": h.save_error}
             return 200, {"ok": True, "id": body.get("id"), "state": base64.b64encode(st).decode("ascii"),
                          "bytes": len(st)}
+        if path == "/plugins/atoms":                  # messages LV2 (atomes) plugin <-> interface native (src/atom_wire.py)
+            with self.c.cl:
+                h = self.c._latest().plugin_host(str(body.get("id", "")))
+            if h is None:
+                return 404, {"error": "no_plugin_host", "id": body.get("id")}
+            if not h.ready():
+                return 409, {"error": "not_ready", "id": body.get("id")}
+            return atw.exchange(h, body)
         if path == "/tools/apply":                    # coller / rappeler une mémoire d'outil (2026-10-17)
             only = body.get("only")
             if only is not None and not (isinstance(only, list) and all(isinstance(i, str) for i in only)):

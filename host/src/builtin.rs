@@ -8,6 +8,7 @@
 // for the tests:
 // they are never listed in the catalogue.
 
+use crate::atoms::AtomPort;
 use crate::plugin::{ParamInfo, Plugin};
 use crate::shm::{PF_INTEGER, PF_OUTPUT, PF_TOGGLED};
 use crate::sys;
@@ -65,6 +66,19 @@ pub struct Builtin {
     pos: usize,
     escaped: bool,
     activations: u32,
+    atoms: Vec<AtomPort>,
+    urids: [u32; 7], // Object, Tick, count, Long, data, Vector, Float
+    scratch: Vec<u8>,
+    received: u64,
+}
+
+const ATOM_OBJECT: &str = "http://lv2plug.in/ns/ext/atom#Object";
+const ATOM_LONG: &str = "http://lv2plug.in/ns/ext/atom#Long";
+const ATOM_VECTOR: &str = "http://lv2plug.in/ns/ext/atom#Vector";
+const ATOM_FLOAT_T: &str = "http://lv2plug.in/ns/ext/atom#Float";
+
+fn put32(v: &mut Vec<u8>, x: u32) {
+    v.extend_from_slice(&x.to_le_bytes());
 }
 
 /// `pow2-declared` says it wants power-of-two blocks (like an LV2 plugin declaring buf-size:powerOf2BlockLength);
@@ -106,6 +120,11 @@ pub fn make(uri: &str) -> Option<Builtin> {
                           p("ignore_xcpu", "Ignore SIGXCPU", 0.0, 1.0, 0.0, PF_TOGGLED),
                           p("hog_prio", "Priority obtained", -100.0, 100.0, -1.0, PF_OUTPUT),
                           p("above_refused", "Above the ceiling refused", -1.0, 1.0, -1.0, PF_OUTPUT)], 2, 2),
+        // ATOM TRANSPORT test plugin: echoes every atom received on its input port, then emits `burst` objects per
+        // block (Tick: count = block number, data = a vector of size / 4 floats) on its output port.
+        "atoms" => (vec![p("burst", "Atoms per block", 0.0, 64.0, 1.0, PF_INTEGER),
+                         p("size", "Bytes of data per atom", 0.0, 65536.0, 64.0, PF_INTEGER),
+                         p("received", "Atoms received", 0.0, 1.0e9, 0.0, PF_OUTPUT)], 2, 2),
         "escape" => {
             let mut v = vec![p("dummy", "Dummy", 0.0, 1.0, 0.0, 0)];
             for (s, n) in ESCAPE_PROBES {
@@ -116,8 +135,20 @@ pub fn make(uri: &str) -> Option<Builtin> {
         _ => return None,
     };
     let vals = params.iter().map(|x| x.def).collect();
+    let atoms = if kind == "atoms" {
+        vec![AtomPort::new(10, false, "control".into(), 32768), AtomPort::new(11, true, "notify".into(), 262144)]
+    } else {
+        Vec::new()
+    };
+    let u = |s: &str| crate::lv2::urid_of(s);
+    let urids = if kind == "atoms" {
+        [u(ATOM_OBJECT), u(&format!("{}atoms#Tick", PREFIX)), u(&format!("{}atoms#count", PREFIX)), u(ATOM_LONG),
+         u(&format!("{}atoms#data", PREFIX)), u(ATOM_VECTOR), u(ATOM_FLOAT_T)]
+    } else {
+        [0; 7]
+    };
     Some(Builtin { kind, params, vals, ai, ao, block: 0, lp: [0.0; 2], ring: vec![vec![0.0; 4801]; 2], pos: 0,
-                   escaped: false, activations: 0 })
+                   escaped: false, activations: 0, atoms, urids, scratch: Vec::with_capacity(70 * 1024), received: 0 })
 }
 
 /// Output ports of `escape`: 1 = the attempt was REFUSED (what the test expects), 0 = it succeeded.
@@ -279,6 +310,56 @@ impl Plugin for Builtin {
                     }
                 }
             }
+            "atoms" => {
+                for c in 0..nc {
+                    let (i, o) = io(c);
+                    o.copy_from_slice(i);
+                }
+                let nf = (self.v("size") as usize / 8 * 2).min(16384); // even: the object needs no tail padding
+                let burst = self.v("burst") as usize;
+                let [obj, tick, count, long, data, vector, float] = self.urids;
+                let (input, output) = self.atoms.split_at_mut(1);
+                let (inp, out) = (&mut input[0], &mut output[0]);
+                out.reset_out();
+                out.out_begin();
+                let mut got = 0u64;
+                inp.for_each_input(&mut |a| {
+                    got += 1;
+                    out.out_append(a);
+                });
+                self.received += got;
+                for _ in 0..burst {
+                    let s = &mut self.scratch;
+                    s.clear();
+                    let body = 8 + 24 + (24 + 4 * nf); // id+otype, count (key ctx hdr Long), data (key ctx hdr vec)
+                    put32(s, body as u32);
+                    put32(s, obj);
+                    put32(s, 0);
+                    put32(s, tick);
+                    put32(s, count); // property count: Long
+                    put32(s, 0);
+                    put32(s, 8);
+                    put32(s, long);
+                    s.extend_from_slice(&(self.block as i64).to_le_bytes());
+                    put32(s, data); // property data: Vector of Float
+                    put32(s, 0);
+                    put32(s, (8 + 4 * nf) as u32);
+                    put32(s, vector);
+                    put32(s, 4);
+                    put32(s, float);
+                    for k in 0..nf {
+                        s.extend_from_slice(&((self.block as f32) + k as f32).to_le_bytes());
+                    }
+                    if !out.out_append(s) {
+                        break;
+                    }
+                }
+                self.set_out("received", self.received as f32);
+                for a in self.atoms.iter_mut() {
+                    a.ran();
+                    a.reset_in();
+                }
+            }
             "escape" => {
                 if !self.escaped {
                     self.escaped = true;
@@ -325,7 +406,7 @@ impl Plugin for Builtin {
                         if self.block == self.v("at") as u64 {
                             // A REAL fault, like a crashing plugin: raise(SIGSEGV) is swallowed once by the Rust
                             // runtime's own SIGSEGV handler (stack-overflow detection), a null write is not.
-                            unsafe { std::ptr::write_volatile(std::ptr::null_mut::<u32>(), 1) };
+                            unsafe { std::ptr::write_volatile(std::hint::black_box(std::ptr::null_mut::<u32>()), 1) };
                         }
                     }
                     "rt-hog" => {
@@ -352,6 +433,20 @@ impl Plugin for Builtin {
                     _ => {}
                 }
             }
+        }
+    }
+    fn atom_ports(&self) -> Vec<(u32, bool, usize, String)> {
+        self.atoms.iter().map(|a| (a.index, a.output, a.cap(), a.symbol.clone())).collect()
+    }
+    fn stage_atom(&mut self, slot: usize, atom: &[u8]) -> Result<bool, ()> {
+        match self.atoms.get_mut(slot) {
+            Some(a) => a.stage(atom),
+            None => Err(()),
+        }
+    }
+    fn drain_atoms(&mut self, f: &mut dyn FnMut(usize, &[u8])) {
+        for (k, a) in self.atoms.iter_mut().enumerate() {
+            a.drain(&mut |atom| f(k, atom));
         }
     }
     fn save_state(&mut self) -> Result<Vec<u8>, String> {

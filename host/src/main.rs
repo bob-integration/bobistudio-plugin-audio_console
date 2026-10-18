@@ -12,6 +12,7 @@
 //   bobi_plugin_host layout          offsets of the shared segment (JSON), compared to plugin_shm.h by the test
 //   bobi_plugin_host probe [--control] [--rt N] [dir…]
 //                                    apply the sandbox, then try what a hostile plugin would try (JSON verdict)
+mod atoms;
 mod builtin;
 mod host;
 mod lv2;

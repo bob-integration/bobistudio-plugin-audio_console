@@ -8,7 +8,7 @@
 // correct, not to defend the engine.
 use crate::plugin::{Mapped, Plugin};
 use crate::shm::*;
-use crate::{builtin, lv2, sandbox, sys};
+use crate::{atoms, builtin, lv2, sandbox, sys};
 use std::os::raw::c_void;
 
 /// Blocks run at load to qualify the plugin (timings) — silence, then an impulse for the latency.
@@ -237,6 +237,8 @@ pub fn run(fd: i32, uri: &str, env_clean: bool, rt_prio: u32, cpu: i32, force_po
     // console's exception list says so (`force_pow2`, src/lv2_categories.json « block_pow2 »), or it shows it: with its
     // default values it lets noise through bit for bit at 240 (the ZamVerb: its convolver refuses 240 and the plugin then
     // copies its input) but not at 256. A plugin identical at both (a meter) is a pass-through by nature and stays at 240.
+    // Every URID the plugin maps from here on is published in the segment (the engine translates atoms with it).
+    lv2::publish_urids(&shm);
     let p2 = b.next_power_of_two();
     let declared = p2 != b && (force_pow2 || declares_pow2(uri));
     let pb = if declared { p2 } else { b };
@@ -280,6 +282,7 @@ pub fn run(fd: i32, uri: &str, env_clean: bool, rt_prio: u32, cpu: i32, force_po
         shm.write_info(k, p);
     }
     shm.put32(O_NPARAMS, np as u32);
+    atoms::describe(&shm, &m.atom_ports());
     let (ai, ao) = m.audio_io();
     shm.put32(O_PLUG_AIN, ai as u32);
     shm.put32(O_PLUG_AOUT, ao as u32);
@@ -361,5 +364,8 @@ pub fn run(fd: i32, uri: &str, env_clean: bool, rt_prio: u32, cpu: i32, force_po
         shm.put32(O_OUT_SEQ, req);
         shm.put32(O_DONE, req);
         sys::futex_wake(shm.a32(O_DONE).as_ptr());
+        // Atom transport, AFTER the block is returned (never in the engine's wait): interface messages staged for
+        // the next run, the plugin's messages copied out while an interface is subscribed (atoms.rs).
+        atoms::after_block(&shm, &mut m, sys::now_ns());
     }
 }

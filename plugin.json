@@ -6,7 +6,7 @@
   "lv2_volume": true,
   "lv2_categories": "src/lv2_categories.json",
   "state_volume": true,
-  "version": "0.4.103",
+  "version": "0.4.104",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -72,6 +72,10 @@
     {
       "src": "src/plugin_host.py",
       "dest": "audio_console/plugin_host.py"
+    },
+    {
+      "src": "src/atom_wire.py",
+      "dest": "audio_console/atom_wire.py"
     },
     {
       "src": "src/audio_rt.py",
@@ -738,6 +742,7 @@
       "/plugins/catalog",
       "/plugins/params",
       "/plugins/save_state",
+      "/plugins/atoms",
       "/meters",
       "/history",
       "/clips",
@@ -800,6 +805,7 @@
         "/structure/apply": {"mode": "structure", "category": "structure"},
         "/structure/validate": false,
         "/plugins/save_state": false,
+        "/plugins/atoms": false,
         "/scenes/recall": {"mode": "action", "label": "Rappel de scène", "category": "command", "fields": {"id": "scène", "number": "scène"}, "value_ref": {"id": "scenes", "number": {"collection": "scenes", "match": "number"}}},
         "/scenes/store": {"mode": "action", "label": "Scène enregistrée", "category": "command", "fields": {"id": "scène", "name": "nom"}, "value_ref": {"id": "scenes"}},
         "/scenes/edit": {"mode": "action", "label": "Scène modifiée", "category": "command", "fields": {"id": "scène", "name": "nom"}, "value_ref": {"id": "scenes"}},
