@@ -1111,8 +1111,8 @@ button.ac-hist { cursor: pointer; }
 /* ── SOURCES DES TRANCHES (cartouchier phase 2, 2026-10-17) : ce que joue la source, fader start, panneau cartouchier.
    Mise en page seulement, jetons du thème. */
 .ac-cell--src { align-items: stretch; min-height: 2.6rem; }
-.ac-src { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-variant-numeric: tabular-nums; line-height: 1.15; }
-.ac-src-t { font-size: 0.7em; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-src { display: flex; flex-direction: column; align-items: center; gap: 1px; width: 100%; min-width: 0; font-variant-numeric: tabular-nums; line-height: 1.15; text-align: center; }
+.ac-src-t { max-width: 100%; font-size: 0.7em; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
 .ac-src-r { font-size: 0.95em; font-weight: 700; color: var(--text-strong, var(--text)); text-align: center; }
 .ac-src-m { font-size: 0.62em; color: var(--status-warning-fg); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ac-src-t:empty, .ac-src-r:empty, .ac-src-m:empty { display: none; }
@@ -1291,4 +1291,4 @@ button.ac-hist { cursor: pointer; }
 .ac-srcsel-b:disabled { opacity: 0.45; cursor: default; }
 .ac-srcsel-b:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (pointer: coarse) { .ac-srcsel-b { min-height: 44px; } }
-.ac-src--idle .ac-src-t { color: var(--text-muted); font-style: italic; }   /* lecteur branché, rien de chargé */
+.ac-src--idle .ac-src-t { color: var(--text-muted); font-style: italic; white-space: normal; }   /* lecteur branché, rien de chargé : « Connecté, pas de média chargé », sur deux lignes si besoin */

@@ -1722,7 +1722,7 @@
   "plugin.audio_console.legend.player": "Player",
   "plugin.audio_console.legend.srcsel": "Source",
   "plugin.audio_console.lay.row.srcsel": "Source (A / B / GEN / TEXT)",
-  "plugin.audio_console.src.empty": "nothing loaded",
+  "plugin.audio_console.src.empty": "Connected, no media loaded",
   "plugin.audio_console.src.text": "TEXT",
   "plugin.audio_console.src.text_hint": "Voice announcement (name or text set in the strip sheet)",
   "plugin.audio_console.fs.no_target": "No player in the same project as this console: put the console and the cart machine (or the player) in the same project, Projects page, to link the fader to a player."

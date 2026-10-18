@@ -10428,7 +10428,7 @@
       live = live || isLive;
       const alertMs = (e.alert_s != null ? Number(e.alert_s) : SRC_ALERT_S) * 1000;
       box.className = "ac-src ac-src--" + e.state + (isLive && now.rem < alertMs ? " ac-src--alert" : "");
-      t.textContent = e.title || (e.state === "idle" ? T("src.empty", "rien de chargé") : "—");
+      t.textContent = e.title || (e.state === "idle" ? T("src.empty", "Connecté, pas de média chargé") : "—");
       r.textContent = e.state === "idle" ? "" : (e.state === "cued" ? srcClock(e.duration_ms || 0) : "-" + srcClock(now.rem));
       const marks = [];
       if (e.state !== "idle") {

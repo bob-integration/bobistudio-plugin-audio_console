@@ -1722,7 +1722,7 @@
   "plugin.audio_console.legend.player": "Lecteur",
   "plugin.audio_console.legend.srcsel": "Source",
   "plugin.audio_console.lay.row.srcsel": "Source (A / B / GÉN / TEXTE)",
-  "plugin.audio_console.src.empty": "rien de chargé",
+  "plugin.audio_console.src.empty": "Connecté, pas de média chargé",
   "plugin.audio_console.src.text": "TEXTE",
   "plugin.audio_console.src.text_hint": "Annonce vocale (nom ou texte réglé dans la fiche)",
   "plugin.audio_console.fs.no_target": "Aucun lecteur dans un même projet que cette console : placez la console et le cartouchier (ou le player) dans un même projet, page Projets, pour lier le fader à un lecteur."
