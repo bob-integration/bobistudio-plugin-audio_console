@@ -414,7 +414,7 @@ def _duo_raw(names, counts, procs):
     # automix: every mic
     if mics:
         am = ids(cm.PREFIX_AUTOMIX, "mics")
-        d["automix_groups"] = [{"id": am, "label": _name(names, "automix")}]
+        d["automix_groups"] = [{"id": am, "label": _name(names, "automix"), "on": True, "mode": "share"}]   # in service, pure sharing (operator, 0.4.141)
         for s in mics:
             s["automix"] = am
     d["strips"] = plateau_src + machines_src + fx_returns

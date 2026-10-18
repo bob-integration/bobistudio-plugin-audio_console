@@ -159,7 +159,6 @@ def noises(rng, n):
 
 def mics_from(rng, talk, noise, music=None):
     """Matrice de captation : direct 0 dB, repisse −14..−20 dB retardée, bruits, musique."""
-    n = len(noise[0])
     out = []
     for j in range(NMIC):
         y = noise[j].copy()
