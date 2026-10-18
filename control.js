@@ -131,6 +131,7 @@
   const SP_TRIM = { k: "gain_db", min: -24, max: 24, step: 0.1, unit: "dB", def: 0 };
   const SP_PAN = { k: "pos", min: -1, max: 1, step: 0.01, def: 0 };
   const SP_FADER = { k: "gain_db", min: -Infinity, max: 10, scale: "db", unit: "dB", def: 0, inf: true };
+  const SP_LISTEN = { k: "level_db", min: -120, max: 10, scale: "db", unit: "dB", def: 0 };   // niveau d'écoute (bornes de listen.level_db)
   const SP_SEND = { k: "level_db", min: -Infinity, max: 10, scale: "db", unit: "dB", def: 0, inf: true };
   const WIRE_FLOOR = -120;
   // sp.num : a toggle whose wire value is a NUMBER (plugin "toggled" port: max when on, min when off)
@@ -1339,6 +1340,10 @@
         if (fad) { const fi = bindParam("fader", fh, { min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: "", ticks: [10, 0, -10, -30, -Infinity] },
           base + ".chain." + fad.id + ".params.gain_db", SP_FADER);
           if (o.vca) vcaMark(fi, base + ".chain." + fad.id + ".params.gain_db", o); }
+        // ÉCOUTE (2026-10-18) : le bus d'écoute n'a pas de fader dans sa chaîne, son niveau est `level_db` (contrôle de
+        // moniteur, réglable en direct, persisté) — le fader de la tranche Écoute le règle
+        else if (o.kind === "listen") bindParam("fader", fh, { min: -120, max: 10, scale: "db", unit: "dB", default: 0, label: "", ticks: [10, 0, -10, -30, -60] },
+          base + ".level_db", SP_LISTEN);
         return; }
       case "num": {
         const b = document.createElement("button");
