@@ -11119,7 +11119,26 @@
   function fsLinks() { if (!SRC.links && !PUBLIC) fsLoad(); return SRC.links; }
   const FS_CLOSE = () => [{ value: "stop", label: T("fs.close_stop", "arrêt") }, { value: "pause", label: T("fs.close_pause", "pause") },
     { value: "none", label: T("fs.close_none", "rien") }];
-  function fsErr(code) { toastErr(T("fs.err." + code, T("fs.err.generic", "Lien fader start refusé"))); }
+  // `reason` refines a refusal: « forbidden » of an INSTALLATION link (no project) asks for console.build, not a project role
+  function fsErr(code, reason) {
+    const g = T("fs.err." + code, T("fs.err.generic", "Lien fader start refusé"));
+    toastErr(code === "forbidden" && reason === "console_build_required" ? T("fs.err.forbidden_install", g) : g);
+  }
+  // The link's rule (2026-10-18): a project holding both, OR neither in any project (installation link). The API says
+  // why nothing can be linked (`no_target`) and which right edits the link (`scope`) — read here, not in the caller,
+  // so every place that draws fsRow(host, s) tells the same thing.
+  function fsNoTarget(L) {
+    const k = L.no_target;
+    if (k === "console_in_project") return T("fs.no_target.console_in_project", "Cette console est dans un projet, mais aucun lecteur n'y est : ajoutez le cartouchier (ou le player) au projet de la console, page Projets.");
+    if (k === "players_in_project") return T("fs.no_target.players_in_project", "Cette console n'est dans aucun projet, mais les lecteurs le sont : ajoutez la console au projet du cartouchier (ou du player), page Projets.");
+    if (k === "no_player") return T("fs.no_target.no_player", "Aucun lecteur déployé (cartouchier, player) à lier à ce fader.");
+    return T("fs.no_target", "Aucun lecteur à lier : la console et le cartouchier (ou le player) doivent être dans un même projet, ou tous deux hors de tout projet.");
+  }
+  function fsReadOnly(L) {
+    return L.scope === "installation"
+      ? T("fs.read_only_install", "Modifiable avec le droit de construire la console (lien d'installation, hors projet).")
+      : T("fs.read_only", "Modifiable par un éditeur du projet (déclencheurs).");
+  }
   // The producer's own live list of players (the macro editor's `options_endpoint`, read through the plugin proxy).
   function fsPlayers(t) {
     if (SRC.players[t.vmid]) return SRC.players[t.vmid];
@@ -11150,19 +11169,21 @@
     div("ac-sec", top, esc(T("fs.title", "Fader start")));
     // RIEN À LIER : on le DIT (2026-10-18 — le bouton disparaissait sans un mot quand la console et le lecteur n'étaient
     // pas dans un même projet ; l'exploitant cherchait « Lier à un lecteur… » sans le trouver)
+    // — et sans aucun projet nulle part, il y a désormais quelque chose à lier (lien d'installation) : la phrase ne sort plus
+    // que si l'un est dans un projet et pas l'autre, ou s'il n'y a aucun lecteur (`no_target`, calculé par l'API)
     if (!cur && !add && !(L.targets || []).length) {
-      div("ac-out-sub", box, esc(T("fs.no_target", "Aucun lecteur dans un même projet que cette console : placez la console et le cartouchier (ou le player) dans un même projet, page Projets, pour lier le fader à un lecteur.")));
+      div("ac-out-sub", box, esc(fsNoTarget(L)));
       return;
     }
     if (!cur && !add && !L.can_edit) {
-      div("ac-out-sub", box, esc(T("fs.read_only", "Modifiable par un éditeur du projet (déclencheurs).")));
+      div("ac-out-sub", box, esc(fsReadOnly(L)));
       return;
     }
     if (cur) {
       div("ac-fs-cur", box, esc(fmt(T("fs.current", "Fader start → {p} · lecteur {n}"), { p: cur.target_label || "?", n: cur.player })
         + " · " + T("fs.on_close", "À la fermeture") + " : " + ((FS_CLOSE().find((x) => x.value === cur.on_close) || {}).label || cur.on_close)));
       if (L.can_edit) cfgBtn(box, T("fs.remove", "Retirer le lien"), () => fsRemove(s.id), "danger");
-      else div("ac-out-sub", box, esc(T("fs.read_only", "Modifiable par un éditeur du projet (déclencheurs).")));
+      else div("ac-out-sub", box, esc(fsReadOnly(L)));
       return;
     }
     if (!add) { cfgBtn(top, T("fs.add", "Lier à un lecteur…"), () => { SRC.fsAdd[s.id] = { target: L.targets[0].instance_uuid, player: "1", on_close: "stop" }; render(); }); return; }
@@ -11187,13 +11208,13 @@
     const r = await fetch(orch("/fader-links/" + encodeURIComponent(sid)), { method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ target: a.target, player: Number(a.player) || 1, on_close: a.on_close }) }).catch(() => null);
     const j = r ? await r.json().catch(() => ({})) : {};
-    if (!r || !r.ok) { fsErr(j.error_code || j.error || "generic"); return; }
+    if (!r || !r.ok) { fsErr(j.error_code || j.error || "generic", j.reason); return; }
     delete SRC.fsAdd[sid]; SRC.links = null; fsLoad();
   }
   async function fsRemove(sid) {
     const r = await fetch(orch("/fader-links/" + encodeURIComponent(sid)), { method: "DELETE" }).catch(() => null);
     const j = r ? await r.json().catch(() => ({})) : {};
-    if (!r || !r.ok) { fsErr(j.error_code || j.error || "generic"); return; }
+    if (!r || !r.ok) { fsErr(j.error_code || j.error || "generic", j.reason); return; }
     SRC.links = null; fsLoad();
   }
 

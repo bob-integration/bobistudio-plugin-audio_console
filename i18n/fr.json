@@ -1725,7 +1725,7 @@
   "plugin.audio_console.src.empty": "Connecté, pas de média chargé",
   "plugin.audio_console.src.text": "TEXTE",
   "plugin.audio_console.src.text_hint": "Annonce vocale (nom ou texte réglé dans la fiche)",
-  "plugin.audio_console.fs.no_target": "Aucun lecteur dans un même projet que cette console : placez la console et le cartouchier (ou le player) dans un même projet, page Projets, pour lier le fader à un lecteur.",
+  "plugin.audio_console.fs.no_target": "Aucun lecteur à lier : la console et le cartouchier (ou le player) doivent être dans un même projet, ou tous deux hors de tout projet.",
   "plugin.audio_console.view.fold": "Réduire : icônes seules",
   "plugin.audio_console.view.unfold": "Afficher les noms des vues",
   "plugin.audio_console.syn.src_none": "aucune source",
@@ -1788,5 +1788,13 @@
   "plugin.audio_console.syn.zone_resize": "Redimensionner la zone",
   "plugin.audio_console.fiche.trim_a": "Trim A",
   "plugin.audio_console.fiche.trim_b": "Trim B",
-  "plugin.audio_console.fiche.trim_strip": "Trim tranche"
+  "plugin.audio_console.fiche.trim_strip": "Trim tranche",
+  "plugin.audio_console.fs.no_target.console_in_project": "Cette console est dans un projet, mais aucun lecteur n'y est : ajoutez le cartouchier (ou le player) au projet de la console, page Projets.",
+  "plugin.audio_console.fs.no_target.players_in_project": "Cette console n'est dans aucun projet, mais les lecteurs le sont : ajoutez la console au projet du cartouchier (ou du player), page Projets.",
+  "plugin.audio_console.fs.no_target.no_player": "Aucun lecteur déployé (cartouchier, player) à lier à ce fader.",
+  "plugin.audio_console.fs.read_only_install": "Modifiable avec le droit de construire la console (lien d'installation, hors projet).",
+  "plugin.audio_console.fs.err.console_in_project_only": "La console est dans un projet, le lecteur dans aucun : ajoutez le lecteur au projet de la console, page Projets.",
+  "plugin.audio_console.fs.err.target_in_project_only": "Le lecteur est dans un projet, la console dans aucun : ajoutez la console au projet du lecteur, page Projets.",
+  "plugin.audio_console.fs.err.different_projects": "La console et le lecteur sont dans des projets différents : placez-les dans un même projet, page Projets.",
+  "plugin.audio_console.fs.err.forbidden_install": "Un lien hors projet (installation) demande le droit de construire la console."
 }

@@ -1725,7 +1725,7 @@
   "plugin.audio_console.src.empty": "Connected, no media loaded",
   "plugin.audio_console.src.text": "TEXT",
   "plugin.audio_console.src.text_hint": "Voice announcement (name or text set in the strip sheet)",
-  "plugin.audio_console.fs.no_target": "No player in the same project as this console: put the console and the cart machine (or the player) in the same project, Projects page, to link the fader to a player.",
+  "plugin.audio_console.fs.no_target": "No player to link: the console and the cart machine (or the player) must be in the same project, or both outside any project.",
   "plugin.audio_console.view.fold": "Collapse: icons only",
   "plugin.audio_console.view.unfold": "Show the view names",
   "plugin.audio_console.syn.src_none": "no source",
@@ -1788,5 +1788,13 @@
   "plugin.audio_console.syn.zone_resize": "Resize the zone",
   "plugin.audio_console.fiche.trim_a": "Trim A",
   "plugin.audio_console.fiche.trim_b": "Trim B",
-  "plugin.audio_console.fiche.trim_strip": "Strip trim"
+  "plugin.audio_console.fiche.trim_strip": "Strip trim",
+  "plugin.audio_console.fs.no_target.console_in_project": "This console is in a project, but no player is: add the cart machine (or the player) to the console's project, Projects page.",
+  "plugin.audio_console.fs.no_target.players_in_project": "This console is in no project, but the players are: add the console to the cart machine's (or the player's) project, Projects page.",
+  "plugin.audio_console.fs.no_target.no_player": "No player deployed (cart machine, player) to link to this fader.",
+  "plugin.audio_console.fs.read_only_install": "Editable with the right to build the console (installation link, outside any project).",
+  "plugin.audio_console.fs.err.console_in_project_only": "The console is in a project, the player in none: add the player to the console's project, Projects page.",
+  "plugin.audio_console.fs.err.target_in_project_only": "The player is in a project, the console in none: add the console to the player's project, Projects page.",
+  "plugin.audio_console.fs.err.different_projects": "The console and the player are in different projects: put them in the same project, Projects page.",
+  "plugin.audio_console.fs.err.forbidden_install": "A link outside any project (installation) needs the right to build the console."
 }
