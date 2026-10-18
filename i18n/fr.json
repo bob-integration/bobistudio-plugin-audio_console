@@ -1685,5 +1685,13 @@
   "plugin.audio_console.ops.col_user": "Opérateur",
   "plugin.audio_console.ops.col_arr": "Répartition",
   "plugin.audio_console.ops.col_who": "Proposée à",
-  "plugin.audio_console.plug.reblock": "Regroupé en blocs de {p} échantillons (ce plugin l'exige) : {n} échantillons de latence en plus, compris dans sa latence. "
+  "plugin.audio_console.plug.reblock": "Regroupé en blocs de {p} échantillons (ce plugin l'exige) : {n} échantillons de latence en plus, compris dans sa latence. ",
+  "plugin.audio_console.lat.search": "Rechercher une sortie",
+  "plugin.audio_console.lat.filter": "Filtrer",
+  "plugin.audio_console.lat.f_all": "Toutes",
+  "plugin.audio_console.lat.f_aligned": "Alignées",
+  "plugin.audio_console.lat.f_minimal": "Minimales",
+  "plugin.audio_console.lat.f_pad": "Avec calage",
+  "plugin.audio_console.lat.f_path": "Avec traitements",
+  "plugin.audio_console.lat.count": "{n} sortie(s) sur {t}"
 }

@@ -1685,5 +1685,13 @@
   "plugin.audio_console.ops.col_user": "Operator",
   "plugin.audio_console.ops.col_arr": "Arrangement",
   "plugin.audio_console.ops.col_who": "Offered to",
-  "plugin.audio_console.plug.reblock": "Regrouped into blocks of {p} samples (this plugin requires it): {n} samples of extra latency, included in its latency. "
+  "plugin.audio_console.plug.reblock": "Regrouped into blocks of {p} samples (this plugin requires it): {n} samples of extra latency, included in its latency. ",
+  "plugin.audio_console.lat.search": "Search an output",
+  "plugin.audio_console.lat.filter": "Filter",
+  "plugin.audio_console.lat.f_all": "All",
+  "plugin.audio_console.lat.f_aligned": "Aligned",
+  "plugin.audio_console.lat.f_minimal": "Minimal",
+  "plugin.audio_console.lat.f_pad": "With alignment",
+  "plugin.audio_console.lat.f_path": "With processing",
+  "plugin.audio_console.lat.count": "{n} of {t} output(s)"
 }

@@ -6818,7 +6818,9 @@
     notice = { kind, lines };
     const n = document.getElementById("ac-notice");
     if (!n) return;
-    n.className = "ac-notice ac-notice--" + kind;
+    // une QUESTION (boutons fournis : saut de latence, confirmation) flotte au-dessus de la page, là où l'on regarde —
+    // dans le bandeau en tête de page, elle passait inaperçue et le clic semblait « ne rien faire » (2026-10-18)
+    n.className = "ac-notice ac-notice--" + kind + (buttons ? " ac-notice--ask" : "");
     n.innerHTML = "";
     const ul = div("ac-notice-lines", n);
     lines.forEach((l, i) => div(i === 0 ? "ac-notice-first" : "", ul, esc(l)));
@@ -7552,7 +7554,7 @@
   // vient le total de CHAQUE sortie : base de la console (bloc + marge de lecture) + traitements sur le chemin + calage
   // (retard ajouté pour s'aligner sur la sortie la plus tardive de son groupe), puis la liste des éléments qui ajoutent
   // de la latence. Source : GET /latency (console_model.latency_detail, le même plan que le moteur).
-  const LATV = { data: null, at: 0, busy: false };
+  const LATV = { data: null, at: 0, busy: false, q: "", f: "all" };
   function latOutLabel(oid) {
     const [a, b] = String(oid).split("/");
     const n = (DOC && findIn(DOC, a)) || null, nm = n ? (n.label || n.id) : a;
@@ -7582,10 +7584,41 @@
       return tb.createTBody();
     };
     const multi = new Set(Object.values(L.groups || {})).size > 1;
+    // RECHERCHE ET FILTRE (2026-10-18) : sur le nom de la sortie, et par genre — le tableau se repeint seul, le champ
+    // garde le focus (pas de rendu complet à chaque frappe)
+    const tools = div("ac-stab-tools", sec);
+    const q = document.createElement("input");
+    q.type = "search"; q.className = "ac-zinput ac-stab-q"; q.placeholder = T("lat.search", "Rechercher une sortie"); q.setAttribute("aria-label", q.placeholder);
+    q.value = LATV.q || ""; tools.appendChild(q);
+    const fl = div("ac-stab-filters", tools); fl.setAttribute("role", "radiogroup"); fl.setAttribute("aria-label", T("lat.filter", "Filtrer"));
+    const FILTERS = [["all", T("lat.f_all", "Toutes")], ["aligned", T("lat.f_aligned", "Alignées")], ["minimal", T("lat.f_minimal", "Minimales")],
+      ["pad", T("lat.f_pad", "Avec calage")], ["path", T("lat.f_path", "Avec traitements")]];
+    const fbtn = {};
+    FILTERS.forEach(([k, lab]) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-plug-cat"; b.setAttribute("role", "radio");
+      b.textContent = lab; b.addEventListener("click", () => { LATV.f = k; paint(); }); fl.appendChild(b); fbtn[k] = b; });
+    const count = div("ac-zones-note", sec);
     const body = table(sec, [T("lat.col_out", "Sortie"), T("lat.col_mode", "Mode")].concat(multi ? [T("lat.col_group", "Groupe")] : [])
       .concat([T("lat.col_base", "Base"), T("lat.col_path", "Traitements"), T("lat.col_pad", "Calage"), T("lat.col_total", "Total")]), multi ? [3, 4, 5, 6] : [2, 3, 4, 5]);
     const base = (L.B || 0) + (L.M || 0);
-    Object.keys(L.outputs).sort((x, y) => latOutLabel(x).localeCompare(latOutLabel(y))).forEach((oid) => {
+    const all = Object.keys(L.outputs).sort((x, y) => latOutLabel(x).localeCompare(latOutLabel(y)));
+    const keep = (oid) => {
+      const o = L.outputs[oid], f = LATV.f || "all", txt = (LATV.q || "").trim().toLowerCase();
+      if (txt && latOutLabel(oid).toLowerCase().indexOf(txt) < 0) return false;
+      const gs = Object.keys(o.latency || {});
+      if (f === "aligned" || f === "minimal") return o.mode === f;
+      if (f === "pad") return gs.some((G) => o.latency[G] - base - ((o.path || {})[G] || 0) > 0);
+      if (f === "path") return gs.some((G) => ((o.path || {})[G] || 0) > 0);
+      return true;
+    };
+    function paint() {
+      body.innerHTML = "";
+      Object.keys(fbtn).forEach((k) => { const on = (LATV.f || "all") === k; fbtn[k].className = "ac-plug-cat" + (on ? " on" : ""); fbtn[k].setAttribute("aria-checked", on ? "true" : "false"); });
+      const shown = all.filter(keep);
+      count.textContent = fmt(T("lat.count", "{n} sortie(s) sur {t}"), { n: shown.length, t: all.length });
+      shown.forEach(row);
+    }
+    q.addEventListener("input", () => { LATV.q = q.value; paint(); });
+    function row(oid) {
       const o = L.outputs[oid], gs = Object.keys(o.latency || {});
       gs.forEach((G, gi) => {
         const r = body.insertRow(), tot = o.latency[G], path = (o.path || {})[G] || 0, pad = Math.max(0, tot - base - path);
@@ -7595,7 +7628,8 @@
         [base, path, pad].forEach((n) => { const c = r.insertCell(); c.className = "ac-stab-num"; c.textContent = n ? ms(n) : "—"; });
         const ct = r.insertCell(); ct.className = "ac-stab-num ac-stab-strong"; ct.textContent = ms(tot);
       });
-    });
+    }
+    paint();
     const sec2 = div("ac-mon-sec", host);
     div("ac-zones-title", sec2, esc(T("lat.elements", "Ce qui ajoute de la latence")));
     const ids = Object.keys(L.elements || {});
