@@ -99,6 +99,11 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
              fader comme un VCA (fader jamais écrit), compté en blocs (cf. engine.py). Exige un fader.
              Document : afv = {enabled, mode "pgm"|"pgm_pvw", follow_transition} ; enabled=false rouvre tout
              (en fondu) ; mode / follow_transition sont lus par l'orchestrateur.
+             SOURCE DE TALLY (2026-10-18, structure, lue par l'orchestrateur seul) : `afv.tally` (console) et
+             `<nœud>.afv.tally` (tranche, groupe, aux). "mixer" = l'état du mélangeur de chaque source (défaut, fondus
+             compris) ; "level:<uuid>" = un NIVEAU du tally de l'orchestrateur (TSL d'un contrôleur broadcast, IS-07,
+             mélangeurs qui émettent) : à l'antenne quand le signal de l'entrée y est rouge. Nœud : "" (ou absent) =
+             celui de la console. Champ facultatif, jamais posé par la forme canonique.
   align_groups : [{id g_*, label}] — GROUPES DE CALAGE (2026-10-15), au moins un ; tranche `align` = id d'un
              groupe ou "free" (Libre). La phase est gardée DANS un groupe, aucun retard n'est ajouté ENTRE
              groupes (cf. latency_plan). Défaut : un groupe « g_main » (libellé "" = « Principal » à l'écran),
@@ -173,6 +178,12 @@ AFV_LIVE = ("on", "open", "fade_ms", "closed_db", "ramp_ms")   # réglables à c
 AFV_MOMENTARY = ("open", "ramp_ms")                        # pilotés par l'orchestrateur, jamais persistés
 AFV_DOC_FIELDS = ("enabled", "mode", "follow_transition")  # document : interrupteur général + règles du suivi
 AFV_MAX_SOURCES = 32
+AFV_TALLY_RE = re.compile(r"^(mixer|level:[A-Za-z0-9_.-]{1,100})$")   # source de tally (structure ; "" = défaut)
+
+
+def afv_tally_ok(v):
+    """`afv.tally` d'une console ou d'un nœud : "" (défaut / celui de la console), "mixer" ou "level:<uuid>"."""
+    return isinstance(v, str) and (v == "" or bool(AFV_TALLY_RE.match(v)))
 FREE = "free"                                              # tranche Libre : un groupe de calage à elle seule
 DEFAULT_ALIGN = "g_main"                                   # id du groupe de calage créé par défaut (déterministe)
 OUT_CHANNELS = 8                                           # tout flux de sortie : 8 canaux (2026-10-15)
@@ -513,7 +524,9 @@ def _check_afv(doc, strips, buses, library, errs):
         if not isinstance(a, dict):
             _err(errs, "bad_afv", "afv", "objet attendu")
         else:
-            _check_params(_afv_specs(library, AFV_DOC_FIELDS), a, "afv", errs)
+            _check_params(_afv_specs(library, AFV_DOC_FIELDS), {k: v for k, v in a.items() if k != "tally"}, "afv", errs)
+            if "tally" in a and not afv_tally_ok(a["tally"]):
+                _err(errs, "bad_afv_tally", "afv.tally", "\"mixer\" ou \"level:<uuid>\" attendu")
     for coll, items in (("strips", strips), ("buses", buses)):
         for n, o in enumerate(items):
             if "afv" not in o:
@@ -526,7 +539,9 @@ def _check_afv(doc, strips, buses, library, errs):
             if not isinstance(a, dict):
                 _err(errs, "bad_afv", p, "objet attendu")
                 continue
-            _check_params(_afv_specs(library, AFV_LIVE), {k: v for k, v in a.items() if k != "sources"}, p, errs)
+            _check_params(_afv_specs(library, AFV_LIVE), {k: v for k, v in a.items() if k not in ("sources", "tally")}, p, errs)
+            if "tally" in a and not afv_tally_ok(a["tally"]):
+                _err(errs, "bad_afv_tally", p + ".tally", "\"\", \"mixer\" ou \"level:<uuid>\" attendu")
             src = a.get("sources", [])
             if not isinstance(src, list) or len(src) > AFV_MAX_SOURCES:
                 _err(errs, "bad_afv", p + ".sources", "liste de %d sources au plus attendue", AFV_MAX_SOURCES)
@@ -601,7 +616,7 @@ def validate(doc, library):
     bad_input_port, input_src_unknown, assign_shape, mixminus_follow_kind, send_mirror_unknown,
     bad_vca, vca_unknown, vca_member_kind, vca_member_no_fader, vca_cycle, vca_too_deep, bad_input_mode,
     bad_key, key_src_unknown, key_required, bad_automix_group, automix_unknown, automix_member_kind, automix_member_no_fader
-    bad_afv, afv_not_allowed, afv_no_fader, bad_afv_source, afv_source_duplicate,
+    bad_afv, afv_not_allowed, afv_no_fader, bad_afv_source, afv_source_duplicate, bad_afv_tally,
     input_bus_unknown, input_bus_kind, internal_loop
     (poids `automix_weight` : bad_param_type / param_out_of_range).
     (entrée B : mêmes codes que l'entrée A, chemin `.input_b` ; input_active : bad_enum)

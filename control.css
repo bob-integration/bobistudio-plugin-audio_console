@@ -1356,3 +1356,15 @@ button.ac-hist { cursor: pointer; }
 .ac-syn-zone-rz::after { content: ""; position: absolute; right: 12px; bottom: 12px; width: 10px; height: 10px; border-right: 2px solid var(--ac-ident, var(--text-muted));
   border-bottom: 2px solid var(--ac-ident, var(--text-muted)); }
 .ac-syn-zone-rz:focus-visible::after { border-color: var(--accent); }
+
+/* AUDIO FOLLOW VIDEO — Réglages › Suivi vidéo (AFV) and the fiche section (2026-10-18). Theme tokens only. */
+.ac-afv-rules, .ac-afv-tsel { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); margin-block: var(--space-2, 0.5rem); }
+.ac-afv-tsel select, .ac-afv-tab select { min-height: 44px; max-width: 22rem; }
+.ac-afv-tab td { min-height: 44px; }
+.ac-afv-tab .ac-afv-srcs { color: var(--text-muted, var(--text)); max-width: 20rem; }
+.ac-afv-tsrc { color: var(--text-muted, var(--text)); }
+.ac-afv-st.is-closed { color: var(--text-muted, var(--text)); border-style: dashed; }
+/* fiche › Lecteur : l'état du lecteur (même boîte que la rangée Lecteur), en plus grand, aligné à gauche */
+.ac-fiche-src { margin-block: var(--space-1, 0.25rem); }
+.ac-fiche-src .ac-src { align-items: flex-start; text-align: left; font-size: 1.15em; }
+.ac-fiche-src .ac-src-t { white-space: normal; text-align: left; }

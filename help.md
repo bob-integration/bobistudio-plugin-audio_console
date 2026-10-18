@@ -107,8 +107,9 @@ The **shape** of the console (right to configure the console). At the top, the c
 (the console itself) or **Custom arrangements** (see "Working with several operators").
 
 - **Strips page**: every strip in small (meter, source status: present, expected and absent, none, muted),
-  in blocks; the chosen block as large cards: long name, short name, mono / stereo, source, colour, VCA, Mute
-  Safe, automatic mixing, Follows video, fader start. Dragging a mini-strip moves it; Shift+click or a card's
+  in blocks; the chosen block as large cards: long name, short name, mono / stereo, source, colour, VCA, fader
+  start. The card keeps the **shape** of the console only: stereo input, Follows video, Mute Safe and automatic
+  mixing are operation settings and live in the strip's **fiche** (the card's **Fiche ▸** button opens it). Dragging a mini-strip moves it; Shift+click or a card's
   box selects, to switch mono / stereo, **Rename as a series…** or delete in one go.
 - **Add strips**: 1 to 64, with a name template ("Guest {n}") and a position. They arrive muted, with no
   source, with a send to the first master.
@@ -154,7 +155,10 @@ moves from one to the other with a 20 ms fade, never by itself. The source of an
 a **bus** of the console (see "Return strip").
 
 A stereo strip has a **Stereo input** mode: normal, swap L / R, left only, right only, mono sum,
-M/S → L/R.
+M/S → L/R (fiche, **INPUT** section; requires the right to configure the console).
+
+The fiche's **PLAYER** section shows what is playing the strip (file loaded or playing, as in the Player row)
+and its **fader start**, the same setting as on the strip card.
 
 The **generator** (**GEN** chip) goes on top without unwiring anything: 1 kHz sine, pink noise or **Voice**.
 On a strip it replaces the input and goes through the whole chain; on a bus it replaces its output. **Voice**
@@ -320,7 +324,7 @@ therefore has one latency per group. A warning flags a source entering two group
 
 - **VCA**: control groups with no signal, as columns on the left of the Console view. **VCA n** spills its
   members only. An ivory mark on each member's fader shows its real level; the member's fader does not move.
-  A VCA's PFL listens to all its members. **Mute Safe** (strip card): a VCA mute never cuts this strip.
+  A VCA's PFL listens to all its members. **Mute Safe** (foot of the strip's fiche, next to MUTE): a VCA mute never cuts this strip.
   A strip, group or aux can belong to **several VCAs**; a VCA can itself sit in other VCAs (no loop, three levels
   at most). The applied level is the **sum in dB** of all its VCAs and their parents, each counted **once** (a
   parent shared by two of the strip's VCAs counts once); one of these VCAs muted mutes the strip (except Mute
@@ -330,11 +334,18 @@ therefore has one latency per group. A warning flags a source entering two group
   taken out of all if they all are in it). Requires the right to configure the console.
 - **Automatic mixing** (Strips and buses → Buses → **+ Automix**): gain is shared between the group's
   microphones according to who speaks; one speaker is at 0 dB, two equal speakers at −3 dB, background noise
-  does not rise. During a silence the last share holds. **Weight**: a microphone's priority. "AUTO −n" indicator
-  under the name.
-- **Audio follow video** (**Follows video**, card of a strip, group or aux): the strip fades in when one of its
-  video sources goes to the mixer's programme, and closes when it leaves. The fader never moves. General rules
-  (enabled, also open on preview, fade matched to the transition) on the Strips and buses page.
+  does not rise. During a silence the last share holds. A strip joins a group, and gets its **Weight** (a
+  microphone's priority), in its fiche, **DYN** section (gain that follows level, like the dynamics and the ducker).
+  "AUTO −n" indicator under the name.
+- **Audio follow video** (**Follows video**, **AFV** section of the fiche of a strip, group or aux): the strip fades
+  in when one of its video sources goes on air, and closes when it leaves. The fader never moves. Choosing the video
+  sources requires the right to configure the console; Follows video, fade and closed level are live.
+  **Settings › Follow video (AFV)**: every strip in a table (follows or not, sources, tally source, open / closed,
+  link to the fiche), with search and filter; the general rules (enabled, also open on preview, fade matched to the
+  transition) and the **tally source**: **Each source's mixer** (its programme, transitions included — the
+  default) or a **tally level** of the orchestrator (what a broadcast controller says over TSL, IS-07, mixers that
+  emit tally): the strip opens when the input's signal is red on that level, with the console's fade. One choice for
+  the console, and each strip may take another one. Read only without the right to configure the console.
 
 ## Listening
 
@@ -533,6 +544,7 @@ long as no surface is attached to you.
 - **Libraries**: favourites, folders, tags, sorting, export and sharing of everything the console keeps.
 - **Cart machine**: the cart machines offered in the panel.
 - **Operators** (reserved to whoever grants rights): each operator's monitoring.
+- **Follow video (AFV)**: every strip that can follow video, the general rules and the tally source.
 - **Logs**: clipping over the last 24 hours.
 
 ## Good to know

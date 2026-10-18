@@ -4058,9 +4058,14 @@
     const plugs = (o.chain || []).filter((e) => e.kind === "module" && e.type === "plugin");
     const secs = [];
     if (it.t === "strip" && o.input) secs.push(["in", T("fiche.tab.in", "ENTRÉE")]);
+    // LECTEUR (2026-10-18, l'exploitant) : le fader start de la tranche (fsRow, le MÊME que la carte, qui le garde aussi)
+    // et l'état de ce qui la joue (srcCell, peint par srcPaint comme la rangée Lecteur)
+    const hasPlayer = it.t === "strip" && !PUBLIC && !!orch("");
+    if (hasPlayer) secs.push(["player", T("fiche.tab.player", "LECTEUR")]);
     if (tools.some((x) => x.k === "flt")) secs.push(["flt", T("fiche.tab.flt", "FILTRE")]);
     if (tools.some((x) => x.k === "eq")) secs.push(["eq", T("fiche.tab.eq", "EQ")]);
-    if (dyns.length) secs.push(["dyn", T("fiche.tab.dyn", "DYN")]);
+    const hasAm = it.t === "strip" && amList().length > 0;   // automatic mixing: with the dynamics (gain that follows level)
+    if (dyns.length || hasAm) secs.push(["dyn", T("fiche.tab.dyn", "DYN")]);
     if (plugs.length) secs.push(["plug", T("fiche.tab.plug", "PLUGINS")]);
     const hasAsg = assignTargets(it).length > 0 || o.kind === "matrix";   // une matrice garde son onglet SOURCES (niveaux)
     // AUX avant AFFECT. (2026-10-18) : l'ordre de la tranche (départs aux, puis affectations), et « Aux » plutôt que
@@ -4072,6 +4077,8 @@
     if (hasVca) secs.push(["vca", T("fiche.tab.vca", "VCA")]);
     if (hasAsg) secs.push(["assign", o.kind === "matrix" ? T("fiche.tab.sources", "SOURCES") : T("fiche.tab.assign", "AFFECT.")]);
     if (it.t === "strip") secs.push(["outs", T("fiche.tab.outs", "SORTIES")]);
+    const hasAfv = ficheHasAfv(it);                          // SUIT LA VIDÉO (2026-10-18, moved from the card)
+    if (hasAfv) secs.push(["afv", T("fiche.tab.afv", "AFV")]);
     const tabs = div("ac-fiche-tabs", f), body = div("ac-fiche-body", f), anchors = {};
     secs.forEach(([k, txt]) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-fiche-tab"; b.textContent = txt;
       b.addEventListener("click", () => { if (anchors[k]) anchors[k].scrollIntoView({ block: "start", behavior: "smooth" }); }); tabs.appendChild(b); });
@@ -4081,6 +4088,7 @@
       const s = section("in", T("fiche.in_sec", "Entrée"));
       const r = div("ac-frow", s);
       bindParam("buttons", div("", r), { label: "", value: "a", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] }, base + ".input_active", { k: "input_active", type: "enum" });
+      ficheInputMode(s, it);                                 // stereo input mode (stereo strips)
       const SP_IN_GAIN = { k: "gain_db", min: -40, max: 40, step: 0.1, unit: "dB", def: 0 };
       const g = div("ac-frow", s);
       bindParam("knob", div("", g), knobOpts(SP_IN_GAIN, { label: T("fiche.trim_a", "Trim A") }), base + ".input.gain_db", SP_IN_GAIN).el.title = srcText(o.input);
@@ -4090,10 +4098,12 @@
       // pas de mémoire d'outil pour le trim (2026-10-18, l'exploitant : un trim se sauvegarde dans une scène ou un show, pas seul)
       if (o.gen) { const gs = div("ac-fsub", s); genControls(gs, base); }
     }
+    if (hasPlayer) { const ps = section("player", T("fiche.player", "Lecteur")); srcCell(div("ac-fiche-src", ps), o); fsRow(ps, o); }
     tools.forEach((x) => { const sec = section(x.k, toolLabel(x.k) + (x.n ? " " + x.n : ""));
       if (x.k === "flt") ficheFilter(sec, it, base, x.m); else ficheEq(sec, it, base, x.m); });
     dyns.forEach((m) => { const same = dyns.filter((x) => x.type === m.type);
       ficheDyn(section("dyn", MOD_LABEL(m.type) + (same.length > 1 ? " " + (same.indexOf(m) + 1) : "")), it, base, m); });
+    if (hasAm) ficheAutomix(section("dyn", T("automix.title", "Mixage automatique")), it);
     plugs.forEach((m) => fichePlugin(section("plug", pluginName((m.params || {}).uri)), it, base, m));
     if (it.t === "strip" && canBuild() && (DOC.strips || []).length > 1) {
       const ds = section("dyn", T("ducker.title", "Ducker"));
@@ -4110,6 +4120,7 @@
     if (hasAsg && o.kind !== "matrix") assignControls(section("assign", T("fiche.assign", "Affectations")), it);
     if (o.kind === "matrix") ficheSources(section("assign", T("fiche.sources", "Sources")), it, base);
     if (it.t === "strip") ficheOutputs(section("outs", T("fiche.outs", "Sorties")), it, base);
+    if (hasAfv) ficheAfv(section("afv", T("afv.title", "Audio suit la vidéo")), it);
     insertsOf(body, o, base);
     const foot = div("ac-fiche-foot", f);
     const mute = elOf(o, "mute");
@@ -4120,6 +4131,7 @@
         post("/mute", { id: o.id, on }).then((r) => { if (writeRefused(r)) fetchDoc(true); else if (!r.ok) { toastErr(T("err.mute", "Mute refusé")); fetchDoc(true); } }); });
       SYNC.push(() => { if (Date.now() - (mutePending[o.id] || 0) < 800) return; const v = getAt(DOC, mp); if (v !== undefined) m.set(!!v); });
     }
+    ficheMuteSafe(foot, it);                                 // MUTE SAFE next to the mute (2026-10-18, moved from the card)
     const lb = listenBus();
     if (lb && (it.t === "strip" || ["group", "master", "aux", "matrix"].indexOf(o.kind) >= 0)) bindSolo(div("", foot), lb, o.id, { label: synTap(lb, it.t === "strip"), tone: "warn" });
     if (o.mixminus_out) bindMomentary(div("", foot), base + ".mixminus_out.talk", { label: T("talkback", "ORDRE"), tone: "warn", needsTalk: true });
@@ -6515,7 +6527,7 @@
     const sz = mk("buttons", div("", tools), { label: T("cfg.block_size", "Blocs"), value: CFG.size, options: [8, 16].map((k) => ({ value: k, label: String(k) })) });
     sz.on("change", (v) => { v = Number(v); if (v && v !== CFG.size) { const first = CFG.block * CFG.size; CFG.size = v; CFG.block = Math.floor(first / v); render(); } });
     stripMeterControl(div("", tools), T("cfg.strip_meter", "Vu-mètres"));
-    afvConsoleControls(tools);
+    // règles du suivi vidéo : Réglages › Suivi vidéo (AFV) (2026-10-18), plus ici
     const nOwn = strips.filter((s) => s.meter_after != null).length;
     if (nOwn && !PUBLIC) cfgBtn(tools, fmt(T("cfg.meter_reset", "{n} placé(s) à la main : suivre le réglage"), { n: nOwn }), meterFollowAll);
     cfgBtn(tools, T("align.open", "Calage…"), () => { CFG.alignOpen = !CFG.alignOpen; render(); });
@@ -6891,24 +6903,11 @@
     if (vcaList().length) {
       div("ac-sec", main, esc("VCA")); vcaChecks(main, { t: "strip", o: s });
     }
-    if (s.width === 2) {
-      const im = mk("select", div("", main), { label: T("im.label", "Entrée stéréo"), value: s.input_mode || "normal", options: [
-        { value: "normal", label: T("im.normal", "Normale") }, { value: "swap", label: T("im.swap", "Inverser G / D") },
-        { value: "left", label: T("im.left", "Gauche seule") }, { value: "right", label: T("im.right", "Droite seule") },
-        { value: "mono", label: T("im.mono", "Somme mono") }, { value: "ms", label: T("im.ms", "M/S → G/D") }] });
-      im.on("change", (v) => { if (v && v !== (s.input_mode || "normal")) editItem("strips", s.id, (x) => { x.input_mode = v; }); });
-    }
-    if (amList().length) {
-      const as = mk("select", div("", main), { label: T("automix.group", "Mixage automatique"), options: amOpts(), value: s.automix || "" });
-      as.on("change", (v) => { if ((s.automix || "") !== v) editItem("strips", s.id, (x) => { x.automix = v || null; if (!v) delete x.automix_weight; }); });
-      if (s.automix) bindParam("knob", div("", main), knobOpts(SP_AMW, { label: T("automix.weight", "Poids") }), "strips." + s.id + ".automix_weight", SP_AMW);
-    }
-    const ms = mk("toggle", div("", main), { label: T("vca.mute_safe", "Mute Safe"), size: "small", value: !!s.mute_safe });
-    ms.el.title = T("vca.mute_safe_hint", "Le mute d'un VCA ne coupe jamais cette tranche");
-    ms.on("change", (on) => editItem("strips", s.id, (x) => { if (!!x.mute_safe === !!on) return false; x.mute_safe = !!on; }));
+    // FORME SEULEMENT (2026-10-18, l'exploitant) : entrée stéréo, suivi vidéo, Mute Safe et mixage automatique sont de
+    // l'EXPLOITATION — ils vivent dans la fiche de la tranche (ficheInputMode, ficheAfv, ficheAutomix, ficheMuteSafe)
     [["input", "a"], ["input_b", "b"]].forEach(([key, ab]) => sourceRow(main, s, key, ab));
-    afvRow(main, "strips", s);
     fsRow(main, s);                                          // FADER START link
+    cardFicheLink(main, "strips", s);
     meterInto(body, "strip", s, "9rem");
     const f = div("ac-card-foot", c);
     const n = DOC.strips.length;
@@ -6955,18 +6954,23 @@
       paint(); SYNC.push(paint);
     }
     const key = coll + "." + o.id;
-    if (!a.on && !srcs.length && !AFV.open[key]) {   // nothing mapped, not following: keep the card light
-      if (!PUBLIC) cfgBtn(top, T("afv.sources", "Sources vidéo") + "…", () => { AFV.open[key] = true; render(); });
+    // the MAPPING is structure (console.build) ; `on`, the fade and the closed level are live (zones) — the fiche shows
+    // the mapping to everyone, editable only with the right to configure the console (2026-10-18)
+    const canMap = !PUBLIC && !CURDIS && canBuild();
+    if (!a.on && !srcs.length && !AFV.open[key]) {   // nothing mapped, not following: keep the section light
+      if (canMap) cfgBtn(top, T("afv.sources", "Sources vidéo") + "…", () => { AFV.open[key] = true; render(); });
+      else div("ac-out-sub", box, esc(T("afv.none", "Aucune source vidéo.")));
       return;
     }
     const ml = afvMixers();
     srcs.forEach((x, k) => {
       const r = div("ac-afv-src", box);
       div("ac-out-sub", r, esc(afvSourceLabel(x)));
-      if (!PUBLIC) cfgBtn(r, "✕", () => editItem(coll, o.id, (y) => { y.afv.sources = (y.afv.sources || []).filter((_, i) => i !== k); }),
+      if (canMap) cfgBtn(r, "✕", () => editItem(coll, o.id, (y) => { y.afv.sources = (y.afv.sources || []).filter((_, i) => i !== k); }),
         "danger", T("afv.remove_source", "Retirer cette source"));
     });
-    if (!PUBLIC) {
+    if (srcs.length) div("ac-out-sub ac-afv-tsrc", box, esc(T("afv.tally_src", "Source du tally") + " : " + afvTallyLabel(afvTallyOf(o), true)));
+    if (canMap) {
       if (!ml.length && AFV.mixers) div("ac-out-sub", box, esc(T("afv.no_mixer", "Aucun mélangeur vidéo connu de l'orchestrateur.")));
       else if (ml.length) {
         const cur = AFV.add[key] || { mixer: ml[0].ref, input: 1 };
@@ -6989,6 +6993,210 @@
     bindParam("knob", kn, knobOpts(SP_AFV_FADE, { label: T("afv.fade_ms", "Fondu (ms)") }), base + ".fade_ms", SP_AFV_FADE);
     bindParam("knob", kn, knobOpts(SP_AFV_CLOSED, { label: T("afv.closed_db", "Niveau fermé (dB)") }), base + ".closed_db", SP_AFV_CLOSED);
   }
+  // ── TALLY SOURCE of AFV (2026-10-18): where « on air » comes from. `afv.tally` (console default) and
+  // `<node>.afv.tally` ("" = the console's): "mixer" = the /state of each source's mixer (transitions included, the
+  // behaviour before) ; "level:<uuid>" = a LEVEL of the orchestrator's tally model (TSL from a broadcast controller,
+  // IS-07, mixers that emit tally — cumulated): on air when the signal of the mixer input is red there. Structure
+  // (console.build), read by the orchestrator only (app/afv.py). Levels: GET /api/tally/levels.
+  const AFVT = { levels: null, loading: false, q: "", f: "all" };
+  function afvLevels() {
+    if (AFVT.levels || AFVT.loading || PUBLIC) return AFVT.levels || [];
+    AFVT.loading = true;
+    fetch("/api/tally/levels", { cache: "no-store" }).then((r) => (r.ok ? r.json() : []))
+      .then((j) => { AFVT.levels = Array.isArray(j) ? j : []; render(); })
+      .catch(() => { AFVT.levels = []; }).finally(() => { AFVT.loading = false; });
+    return [];
+  }
+  const afvTallyOf = (o) => (o && o.afv && typeof o.afv.tally === "string" ? o.afv.tally : "");
+  const afvConsoleTally = () => (DOC && DOC.afv && DOC.afv.tally) || "mixer";
+  function afvLevelLabel(l) {
+    return fmt(T("afv.tally_level_n", "Niveau de tally {n} · {l}"), { n: l.num != null ? l.num : "?", l: l.nom || l.uuid })
+      + (l.owner_nom ? " (" + l.owner_nom + ")" : "");
+  }
+  // `resolve`: "" is shown as what it resolves to (the console's choice), marked as inherited
+  function afvTallyLabel(v, resolve) {
+    if (!v) return resolve ? afvTallyLabel(afvConsoleTally()) + " · " + T("afv.tally_inherited", "celle de la console") : T("afv.tally_inherit", "Celle de la console");
+    if (v === "mixer") return T("afv.tally_mixer", "Mélangeur de chaque source");
+    const id = v.slice(6), l = afvLevels().find((x) => x.uuid === id);
+    return l ? afvLevelLabel(l) : fmt(T("afv.tally_level_unknown", "niveau de tally introuvable ({r})"), { r: id });
+  }
+  function afvTallyOptions(cur, withInherit) {
+    const opts = (withInherit ? [{ value: "", label: T("afv.tally_inherit", "Celle de la console") + " · " + afvTallyLabel(afvConsoleTally()) }] : [])
+      .concat([{ value: "mixer", label: T("afv.tally_mixer", "Mélangeur de chaque source") }])
+      .concat(afvLevels().map((l) => ({ value: "level:" + l.uuid, label: afvLevelLabel(l) })));
+    if (cur && !opts.some((x) => x.value === cur)) opts.push({ value: cur, label: afvTallyLabel(cur) });   // a deleted level stays visible
+    return opts;
+  }
+  const BUILD_ONLY = () => T("fiche.build_only", "Modifier ce réglage demande le droit de configurer la console.");
+  // a control created DISABLED when the user may not change the structure (zones still apply through CURDIS)
+  function mkBuild(kind, host, opts) {
+    const dis0 = CURDIS;
+    CURDIS = dis0 || !canBuild();
+    try { const inst = mk(kind, host, opts); if (!canBuild() && inst.el) inst.el.title = BUILD_ONLY(); return inst; } finally { CURDIS = dis0; }
+  }
+
+  // ═══ FICHE: OPERATION SETTINGS moved from the card of Strips and buses (2026-10-18) ═══════════════════════════════
+  // The view « Tranches et bus » keeps the FORM of the console ; what the operator works with lives in the fiche. Same
+  // document paths and the same rules as on the card: structure (editItem, console.build) or live (/set, zones).
+  function ficheInputMode(sec, it) {                         // ENTRÉE: stereo input mode, stereo strips only
+    const s = it.o;
+    if (it.t !== "strip" || s.width !== 2) return;
+    const im = mkBuild("select", div("ac-frow", sec), { label: T("im.label", "Entrée stéréo"), value: s.input_mode || "normal", options: [
+      { value: "normal", label: T("im.normal", "Normale") }, { value: "swap", label: T("im.swap", "Inverser G / D") },
+      { value: "left", label: T("im.left", "Gauche seule") }, { value: "right", label: T("im.right", "Droite seule") },
+      { value: "mono", label: T("im.mono", "Somme mono") }, { value: "ms", label: T("im.ms", "M/S → G/D") }] });
+    im.on("change", (v) => { if (v && v !== (s.input_mode || "normal")) editItem("strips", s.id, (x) => { x.input_mode = v; }); });
+    return im;
+  }
+  function ficheAutomix(sec, it) {                           // DYN: automatic mixing group and weight
+    const s = it.o;
+    if (it.t !== "strip" || !amList().length) return;
+    const r = div("ac-frow ac-frow--wrap", sec);
+    const as = mkBuild("select", div("", r), { label: T("automix.group", "Mixage automatique"), options: amOpts(), value: s.automix || "" });
+    as.on("change", (v) => { if ((s.automix || "") !== v) editItem("strips", s.id, (x) => { x.automix = v || null; if (!v) delete x.automix_weight; }); });
+    if (s.automix) bindParam("knob", div("", r), knobOpts(SP_AMW, { label: T("automix.weight", "Poids") }), "strips." + s.id + ".automix_weight", SP_AMW);
+    return as;
+  }
+  function ficheMuteSafe(foot, it) {                         // PIED: next to the mute
+    const s = it.o;
+    if (it.t !== "strip") return;
+    const ms = mkBuild("toggle", div("", foot), { label: T("vca.mute_safe", "Mute Safe").toUpperCase(), tone: "warn", value: !!s.mute_safe });
+    ms.el.title = T("vca.mute_safe_hint", "Le mute d'un VCA ne coupe jamais cette tranche") + (canBuild() ? "" : " · " + BUILD_ONLY());
+    ms.on("change", (on) => editItem("strips", s.id, (x) => { if (!!x.mute_safe === !!on) return false; x.mute_safe = !!on; }));
+    return ms;
+  }
+  const ficheHasAfv = (it) => !!(it.o.afv && afvHasFader(it.o) && (it.t === "strip" || it.o.kind === "group" || it.o.kind === "aux"));
+  function ficheAfv(sec, it) {                               // SUIT LA VIDÉO: its own section
+    afvRow(sec, it.t === "strip" ? "strips" : "buses", it.o);
+  }
+  // the card says where the operation settings went, and opens the fiche there
+  function cardFicheLink(host, coll, o) {
+    const it = { t: coll === "strips" ? "strip" : "bus", o };
+    cfgBtn(host, T("cfg.open_fiche", "Fiche") + " ▸", () => { CUR = o.id; DOCK_OPEN = true; FICHE.jump = it.t === "strip" && o.input ? "in" : "afv"; setView("console"); },
+      null, coll === "strips" ? T("cfg.fiche_hint", "Entrée stéréo, suivi vidéo, Mute Safe et mixage automatique se règlent dans la fiche de la tranche.")
+        : T("cfg.fiche_hint_bus", "Le suivi vidéo se règle dans la fiche."));
+  }
+
+  // ═══ SETTINGS › SUIVI VIDÉO (AFV) (2026-10-18) ═══════════════════════════════════════════════════════════════════
+  // Every strip of the console in one table (model: Latences): follows video or not, video sources, tally source,
+  // current state, link to the fiche ; search and filter ; above it, the console's rules and its DEFAULT tally source.
+  // console.build changes ; the others read (controls disabled).
+  function afvTabNodes() {
+    const out = [];
+    (DOC.strips || []).forEach((s, k) => out.push({ coll: "strips", o: s, name: (k + 1) + " · " + (s.label || s.id) }));
+    (DOC.buses || []).filter((b) => (b.kind === "group" || b.kind === "aux") && b.afv)
+      .forEach((b) => out.push({ coll: "buses", o: b, name: busKindLabel(b.kind) + " · " + (b.label || b.id) }));
+    return out;
+  }
+  // "off" (not following / nothing mapped / no fader), "disabled" (console's switch off), "open", "closed"
+  function afvRowState(n) {
+    const a = n.o.afv;
+    if (!a || !afvHasFader(n.o) || !getAt(DOC, n.coll + "." + n.o.id + ".afv.on") || !(a.sources || []).length) return "off";
+    if (getAt(DOC, "afv.enabled") === false) return "disabled";
+    return getAt(DOC, n.coll + "." + n.o.id + ".afv.open") ? "open" : "closed";
+  }
+  const AFV_FILTERS = ["all", "follow", "open", "closed", "off"];
+  function afvRowKeep(n, f, q) {
+    const st = afvRowState(n);
+    if (q) {
+      const txt = (n.name + " " + ((n.o.afv && n.o.afv.sources) || []).map(afvSourceLabel).join(" ")).toLowerCase();
+      if (txt.indexOf(q) < 0) return false;
+    }
+    if (f === "follow") return st !== "off";
+    if (f === "open" || f === "closed" || f === "off") return st === f;
+    return true;
+  }
+  function renderAfvTab(host) {
+    if (!DOC) return;
+    const dis0 = CURDIS, can = canBuild();
+    afvMixers(); afvLevels();
+    const sec = div("ac-mon-sec", host);
+    div("ac-zones-title", sec, esc(T("afv.title", "Audio suit la vidéo")));
+    div("ac-zones-note", sec, esc(T("afv.tab_note", "Une tranche qui suit la vidéo s'ouvre quand une de ses sources passe à l'antenne et se referme quand elle la quitte ; le fader ne bouge jamais. Les sources se choisissent dans la fiche de chaque tranche.")));
+    if (!can) div("ac-scn-note", sec, esc(T("afv.read_only", "Lecture seule : modifier demande le droit de configurer la console.")));
+    CURDIS = dis0 || !can;
+    try {
+      const rules = div("ac-afv-rules", sec);
+      if (DOC.afv) {
+        const en = bindParam("toggle", div("", rules), { label: T("afv.enabled", "Suivi vidéo en service"), size: "small", tone: "ok" }, "afv.enabled", { k: "enabled", type: "bool" });
+        en.el.title = T("afv.enabled_hint", "Hors service, toutes les tranches qui suivent la vidéo se rouvrent (en fondu) : la console redevient manuelle.");
+        bindParam("buttons", div("", rules), { label: T("afv.mode", "Ouvrir"), value: "pgm", options: [
+          { value: "pgm", label: T("afv.mode_pgm", "au programme") }, { value: "pgm_pvw", label: T("afv.mode_pgm_pvw", "au programme et en préparation") }] },
+          "afv.mode", { k: "mode", type: "enum" });
+        const ft = bindParam("toggle", div("", rules), { label: T("afv.follow_transition", "Fondu calé sur la transition vidéo"), size: "small" }, "afv.follow_transition", { k: "follow_transition", type: "bool" });
+        ft.el.title = T("afv.follow_transition_hint", "Pendant un fondu enchaîné du mélangeur, l'audio entrant s'ouvre et le sortant se ferme sur la même durée.");
+      }
+      // DEFAULT TALLY SOURCE of the console
+      const ts = div("ac-afv-tsel", sec);
+      const cur = (DOC.afv && DOC.afv.tally) || "mixer";
+      const dsel = mk("select", div("", ts), { label: T("afv.tally_default", "Source du tally (par défaut)"), value: cur, options: afvTallyOptions(cur, false) });
+      dsel.el.classList.add("ac-afv-tally-default");
+      dsel.on("change", (v) => { if (!can || !v || v === cur) return;
+        editStructure((nd) => { nd.afv = nd.afv || {}; if ((nd.afv.tally || "mixer") === v) return false; if (v === "mixer") delete nd.afv.tally; else nd.afv.tally = v; },
+          T("afv.tally_default", "Source du tally (par défaut)") + " → " + afvTallyLabel(v)); });
+      div("ac-zones-note", ts, esc(T("afv.tally_note", "Mélangeur de chaque source : son programme, fondus compris. Niveau de tally : l'information « à l'antenne » de l'orchestrateur (contrôleur broadcast en TSL, IS-07, mélangeurs qui émettent) ; la tranche s'ouvre quand le signal de l'entrée y est rouge, avec le fondu de la console. Chaque tranche peut en choisir une autre dans le tableau.")));
+      if (AFVT.levels && !AFVT.levels.length) div("ac-zones-note", ts, esc(T("afv.no_levels", "Aucun niveau de tally défini dans l'orchestrateur (Réglages › Tally).")));
+
+      // THE TABLE
+      const tsec = div("ac-mon-sec", host);
+      div("ac-zones-title", tsec, esc(T("afv.tab_table", "Tranches")));
+      const tools = div("ac-stab-tools", tsec);
+      const q = document.createElement("input");
+      q.type = "search"; q.className = "ac-zinput ac-stab-q"; q.placeholder = T("afv.search", "Rechercher une tranche ou une source"); q.setAttribute("aria-label", q.placeholder);
+      q.value = AFVT.q || ""; tools.appendChild(q);
+      const fl = div("ac-stab-filters", tools); fl.setAttribute("role", "radiogroup"); fl.setAttribute("aria-label", T("lat.filter", "Filtrer"));
+      const FL = { all: T("afv.f_all", "Toutes"), follow: T("afv.f_follow", "Suivent la vidéo"), open: T("afv.f_open", "Ouvertes"), closed: T("afv.f_closed", "Fermées"), off: T("afv.f_off", "Sans suivi") };
+      const fbtn = {};
+      AFV_FILTERS.forEach((k) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-plug-cat"; b.setAttribute("role", "radio"); b.dataset.f = k;
+        b.textContent = FL[k]; b.addEventListener("click", () => { AFVT.f = k; paint(); }); fl.appendChild(b); fbtn[k] = b; });
+      const count = div("ac-zones-note", tsec);
+      const w = div("ac-stab-wrap", tsec), tb = document.createElement("table"); tb.className = "ac-stab ac-afv-tab"; w.appendChild(tb);
+      const hr = tb.createTHead().insertRow();
+      [T("afv.col_node", "Tranche / bus"), T("afv.col_follow", "Suit la vidéo"), T("afv.col_sources", "Sources vidéo"), T("afv.col_tally", "Source du tally"),
+        T("afv.col_state", "État"), ""].forEach((h) => { const th = document.createElement("th"); th.scope = "col"; th.textContent = h; hr.appendChild(th); });
+      const body = tb.createTBody();
+      const rows = afvTabNodes().map((n) => {
+        const r = body.insertRow(), base = n.coll + "." + n.o.id + ".afv", a = n.o.afv, fader = !!a && afvHasFader(n.o);
+        r.dataset.id = n.o.id;
+        r.insertCell().textContent = n.name;
+        const cf = r.insertCell();
+        if (fader) bindParam("toggle", div("", cf), { label: T("afv.follow", "Suit la vidéo"), size: "small", tone: "ok" }, base + ".on", { k: "on", type: "bool" });
+        else cf.textContent = T("afv.no_fader", "sans fader");
+        const srcs = (a && a.sources) || [];
+        const cs = r.insertCell(); cs.className = "ac-afv-srcs"; cs.textContent = srcs.length ? srcs.map(afvSourceLabel).join(" ; ") : "—";
+        const ct = r.insertCell();
+        if (fader) {
+          const tv = afvTallyOf(n.o);
+          const sel = mk("select", div("", ct), { label: n.name + " · " + T("afv.col_tally", "Source du tally"), value: tv, options: afvTallyOptions(tv, true) });
+          sel.el.classList.add("ac-afv-tally-node");
+          sel.on("change", (v) => { if (!can || v === tv) return;
+            editItem(n.coll, n.o.id, (y) => { if (!y.afv || (y.afv.tally || "") === v) return false; if (v) y.afv.tally = v; else delete y.afv.tally; }); });
+        } else ct.textContent = "—";
+        const cst = r.insertCell(); const pill = div("ac-afv-st", cst);
+        const pst = () => { const st = afvRowState(n);
+          pill.textContent = st === "open" ? T("afv.state_open", "ouverte") : st === "closed" ? T("afv.state_closed", "fermée") : st === "disabled" ? T("afv.state_disabled", "hors service") : "—";
+          pill.className = "ac-afv-st" + (st === "open" ? " is-open" : st === "closed" ? " is-closed" : ""); };
+        pst(); SYNC.push(pst);
+        const cg = r.insertCell(); cg.className = "ac-stab-act";
+        const d1 = CURDIS; CURDIS = PUBLIC;                  // opening the fiche is reading: never disabled by the rights
+        cfgBtn(cg, T("afv.open_fiche", "Fiche") + " ▸", () => { CUR = n.o.id; DOCK_OPEN = true; FICHE.jump = "afv"; setView("console"); }, null,
+          fmt(T("afv.open_fiche_aria", "Ouvrir la fiche de {n}"), { n: n.name }));
+        CURDIS = d1;
+        return { n, r };
+      });
+      function paint() {
+        const f = AFV_FILTERS.indexOf(AFVT.f) >= 0 ? AFVT.f : "all", txt = (AFVT.q || "").trim().toLowerCase();
+        Object.keys(fbtn).forEach((k) => { const on = f === k; fbtn[k].className = "ac-plug-cat" + (on ? " on" : ""); fbtn[k].setAttribute("aria-checked", on ? "true" : "false"); });
+        let shown = 0;
+        rows.forEach((x) => { const keep = afvRowKeep(x.n, f, txt); x.r.hidden = !keep; if (keep) shown++; });
+        count.textContent = fmt(T("afv.count", "{n} tranche(s) sur {t}"), { n: shown, t: rows.length });
+      }
+      q.addEventListener("input", () => { AFVT.q = q.value; paint(); });
+      SYNC.push(paint);                                      // open / closed move: the filter follows
+      paint();
+    } finally { CURDIS = dis0; }
+  }
+
   // Console view: a chip on a strip that follows video — the fader does not move when AFV closes it, so the
   // operator must SEE why the strip is silent. Live (paint at each /doc), never a structure change.
   function afvChip(host, coll, o) {
@@ -7005,22 +7213,8 @@
     };
     paint(); SYNC.push(paint);
   }
-  // Console-level rules: enabled (off = every following strip reopens), open on preview too, fade matched to the
-  // video transition. Live (/set); shown only when at least one node is mapped.
-  function afvConsoleControls(host) {
-    if (!DOC || !DOC.afv) return;
-    const nodes = (DOC.strips || []).concat(DOC.buses || []).filter((o) => o.afv && (o.afv.sources || []).length);
-    if (!nodes.length) return;
-    const g = div("ac-afv-cons", host);
-    div("ac-sec", g, esc(T("afv.title", "Audio suit la vidéo")));
-    const en = bindParam("toggle", g, { label: T("afv.enabled", "Suivi vidéo en service"), size: "small", tone: "ok" }, "afv.enabled", { k: "enabled", type: "bool" });
-    en.el.title = T("afv.enabled_hint", "Hors service, toutes les tranches qui suivent la vidéo se rouvrent (en fondu) : la console redevient manuelle.");
-    bindParam("buttons", g, { label: T("afv.mode", "Ouvrir"), value: "pgm", options: [
-      { value: "pgm", label: T("afv.mode_pgm", "au programme") }, { value: "pgm_pvw", label: T("afv.mode_pgm_pvw", "au programme et en préparation") }] },
-      "afv.mode", { k: "mode", type: "enum" });
-    const ft = bindParam("toggle", g, { label: T("afv.follow_transition", "Fondu calé sur la transition vidéo"), size: "small" }, "afv.follow_transition", { k: "follow_transition", type: "bool" });
-    ft.el.title = T("afv.follow_transition_hint", "Pendant un fondu enchaîné du mélangeur, l'audio entrant s'ouvre et le sortant se ferme sur la même durée.");
-  }
+  // (console-level rules — enabled, mode, follow_transition — moved from the Configuration toolbar to Réglages › Suivi
+  // vidéo (AFV), renderAfvTab, 2026-10-18)
 
   // ── buses page ──
   function renderBusPage(box, head) {
@@ -7711,7 +7905,7 @@
     if ((b.kind === "group" || b.kind === "aux") && vcaList().length) {
       div("ac-sec", main, esc("VCA")); vcaChecks(main, { t: "bus", o: b });
     }
-    if (b.kind === "group" || b.kind === "aux") afvRow(main, "buses", b);
+    if ((b.kind === "group" || b.kind === "aux") && b.afv && afvHasFader(b)) cardFicheLink(main, "buses", b);   // suivi vidéo : fiche
     if (b.kind === "master" || b.kind === "listen") {
       const ex = mk("toggle", div("", main), { label: T("cfg.expose", "Flux propre (8 canaux)"), size: "small", value: !!b.expose });
       ex.on("change", (on) => editItem("buses", b.id, (x) => { if (!!x.expose === !!on) return false; x.expose = !!on; }));
@@ -9270,7 +9464,7 @@
     if (CFGP.tab === "operators" && !ME.can_assign) CFGP.tab = "monitor";
     [["monitor", T("cfgp.monitor", "Monitoring")], ["display", T("cfgp.display", "Affichage")],
       ["arrangements", T("cfgp.arrangements", "Répartitions")], ["scenes", T("cfgp.scenes", "Scènes")], ["shows", T("cfgp.shows", "Shows")], ["libraries", T("cfgp.libraries", "Bibliothèques")], ["cart", T("cfgp.cart", "Cartouchier")]].concat(ME.can_assign ? [["operators", T("cfgp.operators", "Opérateurs")]] : [],
-      [["cores", T("cfgp.cores", "Cœurs des plugins")], ["latency", T("cfgp.latency", "Latences")], ["journals", T("cfgp.journals", "Journaux")]]).forEach(([k, lab]) => {
+      [["cores", T("cfgp.cores", "Cœurs des plugins")], ["latency", T("cfgp.latency", "Latences")], ["afv", T("cfgp.afv", "Suivi vidéo (AFV)")], ["journals", T("cfgp.journals", "Journaux")]]).forEach(([k, lab]) => {
       const t = document.createElement("button");
       t.type = "button"; t.className = "ac-cfgp-tab" + (CFGP.tab === k ? " on" : ""); t.setAttribute("role", "tab");
       t.setAttribute("aria-selected", CFGP.tab === k ? "true" : "false"); t.textContent = lab;
@@ -9285,6 +9479,7 @@
     else if (CFGP.tab === "journals") { renderJournalsTab(SETHOST); SETHOST = null; }
     else if (CFGP.tab === "cores") { renderCoresTab(SETHOST); SETHOST = null; }   // PLUGIN CORES
     else if (CFGP.tab === "latency") { renderLatencyTab(SETHOST); SETHOST = null; }   // LATENCIES
+    else if (CFGP.tab === "afv") { renderAfvTab(SETHOST); SETHOST = null; }   // AUDIO FOLLOW VIDEO
     else if (CFGP.tab === "shows") { renderShowsTab(SETHOST); SETHOST = null; }   // SHOWS
     else if (CFGP.tab === "libraries") { renderLibrariesTab(SETHOST); SETHOST = null; }   // LIBRARIES
     else if (CFGP.tab === "cart") { renderCartSettings(SETHOST); SETHOST = null; }   // CART PANEL

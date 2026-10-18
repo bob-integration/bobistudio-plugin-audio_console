@@ -109,7 +109,9 @@ console elle-même) ou **Répartitions personnalisées** (voir « Exploitation �
 
 - **Page Tranches** : toutes les tranches en petit (vu-mètre, état de la source : présente, attendue et
   absente, aucune, coupée), par blocs ; le bloc choisi en grandes cartes : nom long, nom court, mono / stéréo,
-  source, couleur, VCA, Mute Safe, mixage automatique, Suit la vidéo, fader start. Glisser une mini-tranche la
+  source, couleur, VCA, fader start. La carte ne garde que la **forme** de la console : entrée stéréo, Suit la
+  vidéo, Mute Safe et mixage automatique sont de l'exploitation et vivent dans la **fiche** de la tranche (le
+  bouton **Fiche ▸** de la carte l'ouvre). Glisser une mini-tranche la
   déplace ; Maj+clic ou la case d'une carte sélectionne, pour passer en mono / stéréo, **Renommer en série…**
   ou supprimer d'un coup.
 - **Ajouter des tranches** : de 1 à 64, avec un modèle de nom (« Invité {n} ») et une position. Elles arrivent
@@ -160,7 +162,10 @@ Le commutateur bascule de l'une à l'autre en fondu de 20 ms, jamais tout seul. 
 une prise patchée, ou un **bus** de la console (voir « Tranche de retour »).
 
 Une tranche stéréo a un mode d'**Entrée stéréo** : normale, inverser G / D, gauche seule, droite seule,
-somme mono, M/S → G/D.
+somme mono, M/S → G/D (fiche, section **ENTRÉE** ; droit de configurer la console).
+
+La section **LECTEUR** de la fiche montre ce qui joue la tranche (fichier chargé ou en cours, comme la rangée
+Lecteur) et son **fader start**, le même réglage que sur la carte de la tranche.
 
 Le **générateur** (puce **GÉN**) se pose par-dessus sans rien débrancher : sinus 1 kHz, bruit rose ou
 **Voix**. Sur une tranche, il remplace l'entrée et traverse toute la chaîne ; sur un bus, il remplace sa
@@ -335,7 +340,7 @@ dans deux groupes (filtre en peigne possible).
 
 - **VCA** : groupes de commande sans signal, en colonnes à gauche de la vue Console. **VCA n** déploie ses
   seuls membres. Un repère ivoire sur le fader de chaque membre montre son niveau réel ; le fader du membre ne
-  bouge pas. Le PFL d'un VCA écoute tous ses membres. **Mute Safe** (carte de la tranche) : le mute d'un VCA ne
+  bouge pas. Le PFL d'un VCA écoute tous ses membres. **Mute Safe** (pied de la fiche de la tranche, à côté du MUTE) : le mute d'un VCA ne
   coupe jamais cette tranche.
   Une tranche, un groupe ou un aux peut appartenir à **plusieurs VCA** ; un VCA peut lui-même être dans d'autres VCA
   (sans boucle, trois niveaux au plus). Le niveau appliqué est la **somme en dB** de tous ses VCA et de leurs
@@ -347,11 +352,20 @@ dans deux groupes (filtre en peigne possible).
   configurer la console.
 - **Mixage automatique** (Tranches et bus → Bus → **+ Automix**) : le gain se partage entre les micros du
   groupe selon qui parle ; un seul qui parle est à 0 dB, deux à égalité à −3 dB, le bruit de fond ne monte pas.
-  Pendant un silence, le dernier partage tient. **Poids** : priorité d'un micro. Témoin « AUTO −n » sous le nom.
-- **Audio suit la vidéo** (**Suit la vidéo**, carte d'une tranche, d'un groupe ou d'un aux) : la tranche
-  s'ouvre en fondu quand une de ses sources vidéo passe au programme du mélangeur, et se referme quand elle le
-  quitte. Le fader ne bouge jamais. Règles générales (en service, ouvrir aussi en préparation, fondu calé sur
-  la transition) sur la page Tranches et bus.
+  Pendant un silence, le dernier partage tient. Une tranche rejoint un groupe, et reçoit son **Poids** (priorité
+  d'un micro), dans sa fiche, section **DYN** (un gain qui suit le niveau, comme la dynamique et le ducker).
+  Témoin « AUTO −n » sous le nom.
+- **Audio suit la vidéo** (**Suit la vidéo**, section **AFV** de la fiche d'une tranche, d'un groupe ou d'un
+  aux) : la tranche s'ouvre en fondu quand une de ses sources vidéo passe à l'antenne, et se referme quand elle la
+  quitte. Le fader ne bouge jamais. Choisir les sources vidéo demande le droit de configurer la console ; Suit la
+  vidéo, fondu et niveau fermé sont des réglages à chaud.
+  **Réglages › Suivi vidéo (AFV)** : toutes les tranches en tableau (suit ou non, sources, source du tally,
+  ouverte / fermée, lien vers la fiche), avec recherche et filtre ; les règles générales (en service, ouvrir aussi
+  en préparation, fondu calé sur la transition) et la **source du tally** : **Mélangeur de chaque source** (son
+  programme, fondus compris — par défaut) ou un **niveau de tally** de l'orchestrateur (ce que dit un contrôleur
+  broadcast en TSL, IS-07, les mélangeurs qui émettent) : la tranche s'ouvre quand le signal de l'entrée y est
+  rouge, avec le fondu de la console. Un choix pour la console, et chaque tranche peut en prendre un autre.
+  Lecture seule sans le droit de configurer la console.
 
 ## Écoute
 
@@ -559,6 +573,7 @@ ma surface** reste grisée tant qu'aucune surface ne vous est rattachée.
 - **Bibliothèques** : favoris, dossiers, étiquettes, tri, export et partage de tout ce que la console garde.
 - **Cartouchier** : les cartouchiers proposés dans le panneau.
 - **Opérateurs** (réservé à qui attribue les droits) : monitoring de chaque opérateur.
+- **Suivi vidéo (AFV)** : toutes les tranches qui peuvent suivre la vidéo, les règles générales et la source du tally.
 - **Journaux** : saturations des 24 dernières heures.
 
 ## Bon à savoir
