@@ -6498,6 +6498,37 @@
     });
   }
 
+  // PREMIÈRE COLONNE redimensionnable (2026-10-18) : une poignée au bord droit du coin, glissée à la souris ou au doigt ;
+  // double-clic / double-toucher = largeur par défaut. Mémorisée par navigateur, une largeur par côté (entrées, sorties).
+  const PCW_KEY = "ac.patch.colw.";
+  function patchColResize(grid, corner, side) {
+    const get = () => { try { return parseFloat(localStorage.getItem(PCW_KEY + side)) || 0; } catch (e) { return 0; } };
+    const put = (px) => { try { if (px) localStorage.setItem(PCW_KEY + side, String(Math.round(px))); else localStorage.removeItem(PCW_KEY + side); } catch (e) { /* private window */ } };
+    const apply = (px) => { if (px) grid.style.setProperty("--ac-pl", px + "px"); else grid.style.removeProperty("--ac-pl"); };
+    apply(get());
+    const h = document.createElement("button");
+    h.type = "button"; h.className = "ac-pcw"; h.setAttribute("aria-label", T("patch.colw", "Largeur de la colonne (glisser ; double-toucher : par défaut)"));
+    h.title = h.getAttribute("aria-label");
+    corner.appendChild(h);
+    let last = 0;
+    h.addEventListener("pointerdown", (e) => {
+      if (e.button > 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const now = Date.now();
+      if (now - last < 350) { apply(0); put(0); last = 0; return; }        // double toucher : par défaut
+      last = now;
+      const x0 = e.clientX, w0 = corner.getBoundingClientRect().width;
+      try { h.setPointerCapture(e.pointerId); } catch (_) { /* ignoré */ }
+      const move = (ev) => { const w = Math.max(96, Math.min(window.innerWidth * 0.8, w0 + ev.clientX - x0)); apply(w); put(w); };
+      const up = () => { h.removeEventListener("pointermove", move); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up); };
+      h.addEventListener("pointermove", move); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
+    });
+    h.addEventListener("keydown", (e) => {                                    // clavier : flèches
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      const w = Math.max(96, corner.getBoundingClientRect().width + (e.key === "ArrowRight" ? 16 : -16)); apply(w); put(w);
+    });
+  }
   function renderPatchPage(box) {
     if (PATCH.side === "out") return renderPatchOut(box);
     patchToolbar(box, [
@@ -6525,6 +6556,7 @@
     grid.style.gridTemplateColumns = "var(--ac-pl) repeat(" + flat.length + ", var(--ac-pc))";
     if (!PUBLIC) wireDiagonal(grid, flat);
     const corner = div("ac-pl ac-ph ac-patch-corner", grid, esc(T("patch.corner_in", "SOURCES ↓ · DESTINATIONS →")));
+    patchColResize(grid, corner, "in");
     corner.style.gridRow = "span 2";
     cols.forEach((g) => {
       const h = div("ac-ph ac-pg" + (g.mon ? " ac-pg--mon" : ""), grid, '<span class="ac-pg-k">' + esc(g.kind) + '</span><span class="ac-pg-n">' + esc(g.label) + "</span>");
@@ -6546,18 +6578,6 @@
         if (!c.gen) { div("ac-pc ac-pc--na" + (c.first ? " ac-first" : ""), grid); return; }
         cellBtn(grid, on ? "●" : "·", (on ? "on" : "") + (c.first ? " ac-first" : ""), c.g.label + " · " + c.label + " ← " + gn.label,
           () => patchGen(c.g.gid, c.key, gn.id, c.w));
-      });
-    });
-    // internal buses (return strips): only A / B take them, as for the generators
-    const brows = busPatchRows(DOC);
-    if (brows.length) sec(T("patch.buses", "BUS (internes)"));
-    brows.forEach((br) => {
-      div("ac-pl ac-pl--gen ac-pl--bus", grid, "◇ " + esc(br.label));
-      flat.forEach((c) => {
-        const d = destOf(DOC, c.g.gid, c.key), on = !!d && d.kind === "bus" && d.bus === br.id;
-        if (!c.gen) { div("ac-pc ac-pc--na ac-pc--bus" + (c.first ? " ac-first" : ""), grid); return; }
-        cellBtn(grid, on ? "●" : "·", "ac-pc--bus" + (on ? " on" : "") + (c.first ? " ac-first" : ""), c.g.label + " · " + c.label + " ← " + br.label,
-          () => editStructure((nd) => { setDest(nd, c.g.gid, c.key, busPatchValue(destOf(nd, c.g.gid, c.key), br.id, c.w)); }));
       });
     });
     sec(T("patch.flows", "FLUX D'ENTRÉE"));
@@ -6594,6 +6614,19 @@
           cb.dataset.diag = "1"; cb.dataset.pt = pt.id; cb.dataset.ch = String(ch); cb.dataset.col = String(c.idx);
         });
       }
+    });
+    // internal buses (return strips): only A / B take them, as for the generators — APRÈS les flux d'entrée (ordre voulu par
+    // l'exploitant le 2026-10-18 : générateurs, entrées, bus)
+    const brows = busPatchRows(DOC);
+    if (brows.length) sec(T("patch.buses", "BUS (internes)"));
+    brows.forEach((br) => {
+      div("ac-pl ac-pl--gen ac-pl--bus", grid, "◇ " + esc(br.label));
+      flat.forEach((c) => {
+        const d = destOf(DOC, c.g.gid, c.key), on = !!d && d.kind === "bus" && d.bus === br.id;
+        if (!c.gen) { div("ac-pc ac-pc--na ac-pc--bus" + (c.first ? " ac-first" : ""), grid); return; }
+        cellBtn(grid, on ? "●" : "·", "ac-pc--bus" + (on ? " on" : "") + (c.first ? " ac-first" : ""), c.g.label + " · " + c.label + " ← " + br.label,
+          () => editStructure((nd) => { setDest(nd, c.g.gid, c.key, busPatchValue(destOf(nd, c.g.gid, c.key), br.id, c.w)); }));
+      });
     });
     div("ac-cfg-hint", box, esc(T("patch.in_hint", "Une ligne par flux d'entrée (8 canaux) : replié, la case montre le canal patché ; déplié (▸), un toucher patche ou dépatche ; glisser en diagonale (appui long au doigt) câble 1→1, 2→2… d'un coup. Une destination stéréo a deux colonnes, L et R, chacune sur le canal de son choix. L'entrée active d'une tranche est soulignée : vert A, orange B. Les flux se branchent sur la page Câbles.")));    if (busPatchRows(DOC).length) div("ac-cfg-hint", box, esc(T("patch.bus_hint", "Ligne « Bus » : l'entrée A ou B de la tranche lit ce bus de la console (tranche de retour d'un effet). Une tranche qui renvoie déjà vers ce bus est refusée : le signal tournerait sans fin.")));
   }
@@ -6668,6 +6701,7 @@
     const grid = div("ac-patch", scroll);
     grid.style.gridTemplateColumns = "var(--ac-pl) repeat(" + (groups.length * 8) + ", var(--ac-pc8))";
     const corner = div("ac-pl ac-ph ac-patch-corner", grid, esc(T("patch.corner_out", "SIGNAUX ↓ · FLUX DE SORTIE →")));
+    patchColResize(grid, corner, "out");
     corner.style.gridRow = "span 2";
     groups.forEach((g) => {
       const h = div("ac-ph ac-pg" + (g.locked ? " ac-pg--locked" : ""), grid, '<span class="ac-pg-k">' + esc(g.kind) + '</span><span class="ac-pg-n">' + esc(g.label) + "</span>");

@@ -1704,5 +1704,6 @@
   "plugin.audio_console.legend.ins_plug": "Inserts et plugins",
   "plugin.audio_console.applied_what": "Appliqué : {what}",
   "plugin.audio_console.applied_any": "Modification appliquée",
-  "plugin.audio_console.send.added": "départ {s} → {b}"
+  "plugin.audio_console.send.added": "départ {s} → {b}",
+  "plugin.audio_console.patch.colw": "Largeur de la colonne (glisser ; double-toucher : par défaut)"
 }

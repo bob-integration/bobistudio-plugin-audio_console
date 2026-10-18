@@ -1237,3 +1237,7 @@ button.ac-hist { cursor: pointer; }
 .ac-ps--r { border-left: 1px dashed var(--border); }   /* L | R d'une destination stéréo : une paire */
 .ac-ps-sep { margin-inline: 0.3em; opacity: 0.5; }   /* « A · L » : le côté se détache du nom de l'entrée */
 .ac-ps-lr { font-weight: 700; }
+/* poignée de largeur de la première colonne du patch : bord droit du coin, cible large au doigt, filet visible au survol */
+.ac-pcw { all: unset; position: absolute; top: 0; right: -10px; width: 20px; height: 100%; cursor: col-resize; touch-action: none; z-index: 4; }
+.ac-pcw::after { content: ""; position: absolute; top: 15%; bottom: 15%; left: 9px; width: 2px; border-radius: 1px; background: var(--border); }
+.ac-pcw:hover::after, .ac-pcw:focus-visible::after { background: var(--accent); }

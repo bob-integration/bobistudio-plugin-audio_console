@@ -1704,5 +1704,6 @@
   "plugin.audio_console.legend.ins_plug": "Inserts and plugins",
   "plugin.audio_console.applied_what": "Applied: {what}",
   "plugin.audio_console.applied_any": "Change applied",
-  "plugin.audio_console.send.added": "send {s} → {b}"
+  "plugin.audio_console.send.added": "send {s} → {b}",
+  "plugin.audio_console.patch.colw": "Column width (drag; double-tap: default)"
 }
