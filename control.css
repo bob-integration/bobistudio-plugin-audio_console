@@ -1205,7 +1205,7 @@ button.ac-hist { cursor: pointer; }
 .ac-cores-tab th, .ac-cores-tab td { text-align: left; padding: 0.2rem 0.6rem; border-bottom: 1px solid var(--line, rgba(127,127,127,0.25)); white-space: nowrap; }
 .ac-cores-opts { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); margin-block: var(--space-2, 0.5rem); }
 .ac-cores-opt { display: flex; gap: var(--space-2, 0.5rem); align-items: flex-start; padding: var(--space-2, 0.5rem); border: 1px solid var(--line, rgba(127,127,127,0.25)); border-radius: 6px; cursor: pointer; min-height: 44px; }
-.ac-cores-opt.on { border-color: var(--accent, #3b82f6); }
+.ac-cores-opt.on { border-color: var(--accent); }
 .ac-cores-opt input { margin-top: 0.2rem; }
 /* INSERTS (2026-10-18, « plus uniforme ») : chaque plugin / insert occupe toute la largeur de la tranche, nom centré,
    coupé par des points de suspension — plus de puces de largeurs différentes, tantôt centrées tantôt à gauche */
