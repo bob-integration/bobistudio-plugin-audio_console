@@ -1,6 +1,7 @@
 {
   "version": "0.4.48",
   "changelog": [
+    {"version": "0.4.117", "date": "2026-10-18", "notes": "RANGÉE « SOURCE » (en plus de la rangée A / B, à placer dans ses vues) : quatre boutons exclusifs A, B, GÉN, TEXTE ; GÉN allume le signal réglé de la tranche (appui long ou clic droit : 1 kHz / bruit rose), TEXTE l'annonce vocale ; retoucher GÉN ou TEXTE revient sur l'entrée. L'ancienne rangée « Source » (fichier chargé ou en cours du lecteur qui alimente la tranche) s'appelle « Lecteur » et affiche « rien de chargé » quand le lecteur est vide. Garde tests/verif_console_rangee_source.py (mutée)."},
     {"version": "0.4.116", "date": "2026-10-18", "notes": "COULEUR en MENU DÉROULANT : un seul bouton (pastille + nom), la liste « Aucune » + les 9 couleurs s'ouvre au toucher ; plus de pastilles dans la carte. VCA : plus de bouton « aucun » sous les cases à cocher (une case cochée se décoche d'un toucher). Garde tests/verif_console_couleur_menu.py (mutée)."},
     {"version": "0.4.115", "date": "2026-10-18", "notes": "COULEUR d'une tranche ou d'un bus : pastilles réduites (26 px, 32 px au doigt) en rangées de 5, au lieu de pastilles de 44 px sur deux colonnes qui occupaient la moitié de la carte. Elles passent à la ligne selon la place de la colonne, sans jamais déborder sur le vumètre de la carte."},
     {"version": "0.4.114", "date": "2026-10-18", "notes": "VUE « TOUTE LA CONSOLE » : les colonnes VCA passent APRÈS les tranches et AVANT les bus (elles étaient en tête). Quand on déplie un VCA, il reste en tête, devant ses membres."},

@@ -1409,7 +1409,7 @@
   "plugin.audio_console.event.clip": "{label}: clipping, peak {peak_db} dBFS for {duration_s} s",
   "plugin.audio_console.event.native_set": "{where} · {label} → {value} (native interface)",
   "plugin.audio_console.rterr.events": "Error in the event watcher",
-  "plugin.audio_console.lay.row.src": "Source playing",
+  "plugin.audio_console.lay.row.src": "Player (loaded or playing file)",
   "plugin.audio_console.legend.src": "Source",
   "plugin.audio_console.src.intro": "INTRO",
   "plugin.audio_console.src.outro": "OUT",
@@ -1718,5 +1718,11 @@
   "plugin.audio_console.vca.assign_cfg": "Assign to a VCA",
   "plugin.audio_console.fiche.tab.vca": "VCA",
   "plugin.audio_console.fiche.vca": "VCA",
-  "plugin.audio_console.lay.row.vca": "VCA"
+  "plugin.audio_console.lay.row.vca": "VCA",
+  "plugin.audio_console.legend.player": "Player",
+  "plugin.audio_console.legend.srcsel": "Source",
+  "plugin.audio_console.lay.row.srcsel": "Source (A / B / GEN / TEXT)",
+  "plugin.audio_console.src.empty": "nothing loaded",
+  "plugin.audio_console.src.text": "TEXT",
+  "plugin.audio_console.src.text_hint": "Voice announcement (name or text set in the strip sheet)"
 }

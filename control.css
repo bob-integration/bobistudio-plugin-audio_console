@@ -1282,3 +1282,13 @@ button.ac-hist { cursor: pointer; }
   border-radius: var(--radius-small); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .ac-tm-copt:hover { background: var(--bg-hover, transparent); }
 .ac-tm-copt[aria-selected="true"] { font-weight: 700; box-shadow: inset 3px 0 0 var(--accent); }
+/* rangée SOURCE (2026-10-18) : A / B / GÉN / TEXTE, un seul actif */
+.ac-srcsel { display: grid; grid-template-columns: repeat(2, 1fr); gap: 3px; width: 100%; }
+.ac-srcsel-b { min-height: 32px; padding: 0 4px; border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--bg-input);
+  color: var(--text); font: inherit; font-size: 0.72em; font-weight: 700; letter-spacing: 0.04em; cursor: pointer; }
+.ac-srcsel-b.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--bg-input)); color: var(--accent); }
+.ac-srcsel-b--gen.on, .ac-srcsel-b--text.on { border-color: var(--status-warning-fg); background: color-mix(in srgb, var(--status-warning-fg) 18%, var(--bg-input)); color: var(--status-warning-fg); }
+.ac-srcsel-b:disabled { opacity: 0.45; cursor: default; }
+.ac-srcsel-b:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (pointer: coarse) { .ac-srcsel-b { min-height: 44px; } }
+.ac-src--idle .ac-src-t { color: var(--text-muted); font-style: italic; }   /* lecteur branché, rien de chargé */

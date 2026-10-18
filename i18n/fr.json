@@ -1409,7 +1409,7 @@
   "plugin.audio_console.event.clip": "{label} : saturation, crête {peak_db} dBFS pendant {duration_s} s",
   "plugin.audio_console.event.native_set": "{where} · {label} → {value} (interface native)",
   "plugin.audio_console.rterr.events": "Erreur dans le relevé des événements",
-  "plugin.audio_console.lay.row.src": "Source en cours",
+  "plugin.audio_console.lay.row.src": "Lecteur (fichier chargé ou en cours)",
   "plugin.audio_console.legend.src": "Source",
   "plugin.audio_console.src.intro": "INTRO",
   "plugin.audio_console.src.outro": "FIN",
@@ -1718,5 +1718,11 @@
   "plugin.audio_console.vca.assign_cfg": "Affecter à un VCA",
   "plugin.audio_console.fiche.tab.vca": "VCA",
   "plugin.audio_console.fiche.vca": "VCA",
-  "plugin.audio_console.lay.row.vca": "VCA"
+  "plugin.audio_console.lay.row.vca": "VCA",
+  "plugin.audio_console.legend.player": "Lecteur",
+  "plugin.audio_console.legend.srcsel": "Source",
+  "plugin.audio_console.lay.row.srcsel": "Source (A / B / GÉN / TEXTE)",
+  "plugin.audio_console.src.empty": "rien de chargé",
+  "plugin.audio_console.src.text": "TEXTE",
+  "plugin.audio_console.src.text_hint": "Annonce vocale (nom ou texte réglé dans la fiche)"
 }

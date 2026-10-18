@@ -1224,7 +1224,7 @@
     const lg = showLegend ? div("ac-st ac-st--legend", grid) : document.createElement("div");
     const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau"), pfl: (((lbus && lbus.mode) || "auto") === "auto" ? "PFL · AFL" : ((lbus && lbus.mode) || "pfl").toUpperCase()),
       talk: T("legend.talk", "Ordre"), gen: T("legend.gen", "Générateur"), input: T("legend.input", "Entrée"), eq: T("legend.eq", "EQ"), dyn: T("legend.dyn", "Dynamique"),
-      assign: T("legend.assign", "Affect."), src: T("legend.src", "Source"), ins: T("legend.ins_plug", "Inserts et plugins"), auxbars: T("legend.auxbars", "Aux"), dout: T("legend.dout", "Direct out"), lvlhist: T("legend.hist", "Historique"), vca: "VCA" };
+      assign: T("legend.assign", "Affect."), src: T("legend.player", "Lecteur"), srcsel: T("legend.srcsel", "Source"), ins: T("legend.ins_plug", "Inserts et plugins"), auxbars: T("legend.auxbars", "Aux"), dout: T("legend.dout", "Direct out"), lvlhist: T("legend.hist", "Historique"), vca: "VCA" };
     const CLG = { c_do: "Direct Out", c_nm: T("asg.nm", "N-1") };
     rows.forEach((r) => {
       if (r.k === "c_aux") { const c = div("ac-cell ac-lg", lg); plusBtn(c, T("cons.aux", "Aux"), "k-aux", () => (CONS.batch ? build("Aux", (nd) => { addBusTo(nd, "aux", 2); }) : addBus("aux", 2))); return; }
@@ -1299,6 +1299,7 @@
         return;
       }
       case "src": if (it.t === "strip") srcCell(c, o); return;
+      case "srcsel": if (it.t === "strip") srcSelCell(c, o, base); return;
       case "input":
         if (it.t === "strip" && o.input) bindParam("buttons", div("", c), { label: "", value: "a", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] },
           base + ".input_active", { k: "input_active", type: "enum" });
@@ -1475,12 +1476,13 @@
     assign: {}, auxes: {}, send: { bus: true }, pan: {}, mute: {}, pfl: {}, talk: {}, gen: {}, fader: { fixed: true }, num: { fixed: true },
     ins: {}, auxbars: {}, dout: {},          // vue d'ensemble (2026-10-17) : inserts / plugins, départs aux en barres, sorties directes
     lvlhist: {},                             // historique de niveau (gardé par la console)
-    src: {},                                 // ce que joue la source de la tranche : titre, décompte, intro / fin
+    src: {},                                 // LECTEUR : fichier chargé ou en cours de la source (titre, durée / décompte, intro / fin)
+    srcsel: {},                              // SOURCE : A / B / GÉN / TEXTE, un seul actif (2026-10-18), en plus de la rangée A / B
     vca: {},                                 // les VCA de l'élément (pastilles), un toucher ouvre les cases (18/10)
   };
   const ROW_LABEL = (k) => T("lay.row." + k, ({ name: "Nom", input: "Entrée A / B", trim: "Trim", hpf: "Filtre", eq: "Égaliseur", assign: "Affectations",
     dyn: "Dynamique", auxes: "Départs aux", send: "Départ", pan: "Pan", mute: "Mute", pfl: "PFL", talk: "Ordre",
-    gen: "Générateur", fader: "Niveau", num: "Numéro", ins: "Inserts · plugins", auxbars: "Départs aux (barres)", dout: "Sorties directes", lvlhist: "Historique du niveau", src: "Source en cours", vca: "VCA" })[k] || k);
+    gen: "Générateur", fader: "Niveau", num: "Numéro", ins: "Inserts · plugins", auxbars: "Départs aux (barres)", dout: "Sorties directes", lvlhist: "Historique du niveau", src: "Lecteur (fichier chargé ou en cours)", srcsel: "Source (A / B / GÉN / TEXTE)", vca: "VCA" })[k] || k);
   const MODKEY = { comp: "comp", gate: "gate", lim: "limiter", limtp: "limiter_tp", hpf: "filter" };
   const elLabel = (el) => {
     const [a, b] = el.split(".");
@@ -10372,6 +10374,42 @@
     const t = Math.max(0, Math.floor(ms / 100)), s = Math.floor(t / 10), d = t % 10;
     return s >= 60 ? Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0") + "." + d : s + "." + d;
   }
+  // SOURCE (2026-10-18) : quatre boutons exclusifs — A, B (entrée active), GÉN (le signal réglé de la tranche, 1 kHz par
+  // défaut ; appui long ou clic droit : 1 kHz / bruit rose), TEXTE (annonce vocale). Retoucher GÉN ou TEXTE actif coupe
+  // le générateur : la tranche revient sur son entrée. Réglages à chaud (/set), droits de la tranche.
+  function srcSelCell(c, o, base) {
+    const row = div("ac-srcsel", c);
+    const gp = base + ".gen", st = () => { const g = getAt(DOC, gp) || {}, sig = g.sig || "tone";
+      return g.on ? (sig === "voice" ? "text" : "gen") : (getAt(DOC, base + ".input_active") || "a"); };
+    const setGen = (on, sig) => { if (sig) { setAt(DOC, gp + ".sig", sig); sendSet(gp + ".sig", sig); }
+      setAt(DOC, gp + ".on", on); sendSet(gp + ".on", on); };
+    const dis = PUBLIC || CURDIS;
+    const mkb = (key, label, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = "ac-srcsel-b ac-srcsel-b--" + key;
+      b.textContent = label; b.disabled = dis; b.dataset.k = key; b.addEventListener("click", () => { if (!PUBLIC && !CURDIS) fn(b); }); row.appendChild(b); return b; };
+    mkb("a", "A", () => { if (o.gen) setGen(false); setAt(DOC, base + ".input_active", "a"); sendSet(base + ".input_active", "a"); syncAll(); });
+    mkb("b", "B", () => { if (o.gen) setGen(false); setAt(DOC, base + ".input_active", "b"); sendSet(base + ".input_active", "b"); syncAll(); });
+    if (o.gen) {
+      const gb = mkb("gen", T("gen.short", "GÉN"), () => { const g = getAt(DOC, gp) || {};
+        if (st() === "gen") setGen(false); else setGen(true, g.sig === "pink" ? "pink" : "tone"); syncAll(); });
+      const choose = (ev) => { if (ev) ev.preventDefault(); if (dis) return;
+        popMenu(gb, (o.label || o.id) + " · " + T("gen.title", "Générateur"), [
+          { label: T("gen.tone", "1 kHz"), fn: () => { setGen(true, "tone"); syncAll(); } },
+          { label: T("gen.pink", "Bruit rose"), fn: () => { setGen(true, "pink"); syncAll(); } }]); };
+      gb.addEventListener("contextmenu", choose);
+      let lp = null;
+      gb.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse") return; lp = setTimeout(() => { lp = "fired"; choose(); }, 550); });
+      ["pointerup", "pointercancel", "pointerleave"].forEach((t) => gb.addEventListener(t, () => { if (lp && lp !== "fired") clearTimeout(lp); }));
+      gb.addEventListener("click", (e) => { if (lp === "fired") { e.stopImmediatePropagation(); lp = null; } }, true);
+      const tb = mkb("text", T("src.text", "TEXTE"), () => {
+        if (st() === "text") { setGen(false); syncAll(); return; }
+        if (TTS_OK === false) { toastErr(T("ident.err_tts_not_installed", "Synthèse vocale non installée") + " — " + T("ident.install_hint", "Réglages → Synthèse vocale")); return; }
+        setGen(true, "voice"); identPush(o.id); syncAll(); });
+      tb.title = T("src.text_hint", "Annonce vocale (nom ou texte réglé dans la fiche)");
+    }
+    const paint = () => { const k = st(); row.querySelectorAll(".ac-srcsel-b").forEach((b) => {
+      const on = b.dataset.k === k; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on ? "true" : "false"); }); };
+    paint(); SYNC.push(paint);
+  }
   function srcCell(c, o) {
     const box = div("ac-src ac-src--none", c);
     box.dataset.id = o.id;
@@ -10389,7 +10427,7 @@
       live = live || isLive;
       const alertMs = (e.alert_s != null ? Number(e.alert_s) : SRC_ALERT_S) * 1000;
       box.className = "ac-src ac-src--" + e.state + (isLive && now.rem < alertMs ? " ac-src--alert" : "");
-      t.textContent = e.title || (e.state === "idle" ? "" : "—");
+      t.textContent = e.title || (e.state === "idle" ? T("src.empty", "rien de chargé") : "—");
       r.textContent = e.state === "idle" ? "" : (e.state === "cued" ? srcClock(e.duration_ms || 0) : "-" + srcClock(now.rem));
       const marks = [];
       if (e.state !== "idle") {
