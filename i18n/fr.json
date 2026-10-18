@@ -398,7 +398,7 @@
   "plugin.audio_console.patch.bus_hint": "Ligne « Bus » : l'entrée A ou B de la tranche lit ce bus de la console (tranche de retour d'un effet). Une tranche qui renvoie déjà vers ce bus est refusée : le signal tournerait sans fin.",
   "plugin.audio_console.patch.flows": "FLUX D'ENTRÉE",
   "plugin.audio_console.patch.ch": "canal {n}",
-  "plugin.audio_console.patch.in_hint": "Une ligne par flux d'entrée (8 canaux) : replié, la case montre le canal patché ; déplié (▸), un toucher patche ou dépatche ; glisser en diagonale (appui long au doigt) câble 1→1, 2→2… d'un coup. Une destination stéréo prend deux canaux à la suite. L'entrée active d'une tranche est soulignée : vert A, orange B. Les flux se branchent sur la page Câbles.",
+  "plugin.audio_console.patch.in_hint": "Une ligne par flux d'entrée (8 canaux) : replié, la case montre le canal patché ; déplié (▸), un toucher patche ou dépatche ; glisser en diagonale (appui long au doigt) câble 1→1, 2→2… d'un coup. Une destination stéréo a deux colonnes, L et R, chacune sur le canal de son choix. L'entrée active d'une tranche est soulignée : vert A, orange B. Les flux se branchent sur la page Câbles.",
   "plugin.audio_console.patch.direct": "DIRECT",
   "plugin.audio_console.patch.send": "ENVOI",
   "plugin.audio_console.patch.f_bus": "Bus",

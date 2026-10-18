@@ -6335,6 +6335,23 @@
       setDest(nd, gid, key, v);
     });
   }
+  // UN côté d'une destination stéréo (L : lr = 0, R : lr = 1) sur un canal du flux. Un toucher sur la case qui le porte
+  // déjà dépatche la destination (une entrée stéréo a toujours ses deux canaux). Depuis un autre flux, l'autre côté prend
+  // le canal voisin, qu'on déplace ensuite à volonté.
+  function patchInOne(gid, key, port, ch, lr) {
+    editStructure((nd) => {
+      const d = destOf(nd, gid, key) || {}, same = d.kind !== "generator" && d.src === port.id && (d.channels || []).length === 2;
+      let v;
+      if (same && d.channels[lr] === ch) v = { kind: "flow", src: "", flow: "", channels: d.channels };
+      else {
+        const chs = same ? d.channels.slice() : (lr === 0 ? [ch, Math.min(ch + 1, 7)] : [Math.max(ch - 1, 0), ch]);
+        chs[lr] = ch;
+        v = { kind: "flow", src: port.id, flow: port.flow || "", channels: chs };
+      }
+      if ("gain_db" in d) v.gain_db = d.gain_db;
+      setDest(nd, gid, key, v);
+    });
+  }
   function patchGen(gid, key, gen, w) {
     editStructure((nd) => {
       const d = destOf(nd, gid, key) || {};
@@ -6407,8 +6424,9 @@
     let ch = start.ch;
     for (let j = start.col; j <= endCol; j++) {
       const c = flat[j];
-      if (!c || ch + c.w > 8) break;
-      out.push({ c, ch }); ch += c.w;
+      const cw = c && c.lr != null ? 1 : (c ? c.w : 1);          // une colonne L ou R prend UN canal
+      if (!c || ch + cw > 8) break;
+      out.push({ c, ch }); ch += cw;
     }
     return out;
   }
@@ -6446,10 +6464,19 @@
         setTimeout(() => grid.removeEventListener("click", swallow, { capture: true }), 400);
         const pt = (DOC.inputs || []).find((p) => p.id === d.pt);
         editStructure((nd) => {
+          const acc = {};                                         // L / R d'une même destination : un seul setDest
           d.plan.forEach(({ c, ch }) => {
-            const old = destOf(nd, c.g.gid, c.key) || {};
-            const v = { kind: "flow", src: pt.id, flow: pt.flow || "", channels: Array.from({ length: c.w }, (_, k) => ch + k) };
+            const old = destOf(nd, c.g.gid, c.key) || {}, k = c.g.gid + "|" + c.key;
+            let chs;
+            if (c.lr == null) chs = Array.from({ length: c.w }, (_, i) => ch + i);
+            else {
+              chs = acc[k] ? acc[k].channels : (old.kind !== "generator" && old.src === pt.id && (old.channels || []).length === 2
+                ? old.channels.slice() : [Math.max(ch - c.lr, 0), Math.min(ch - c.lr + 1, 7)]);
+              chs[c.lr] = ch;
+            }
+            const v = { kind: "flow", src: pt.id, flow: pt.flow || "", channels: chs };
             if ("gain_db" in old) v.gain_db = old.gain_db;
+            acc[k] = v;
             setDest(nd, c.g.gid, c.key, v);
           });
         });
@@ -6474,8 +6501,14 @@
       { value: "doc", label: T("patch.s_doc", "ordre de la console") }, { value: "name", label: T("patch.s_name", "nom") },
       { value: "use", label: T("patch.s_use", "les plus utilisés") }, { value: "node", label: T("patch.s_node", "nœud") }] });
     srt.on("change", (v) => { if (v && v !== PATCH.sort) { PATCH.sort = v; render(); } });
+    // STÉRÉO (2026-10-18, « une tranche stéréo n'a qu'une colonne, c'est pas logique ») : une destination stéréo a DEUX
+    // colonnes, L et R, chacune patchée sur le canal de son choix — comme les lignes dépliées du patch des sorties
     const cols = inCols(), flat = [];
-    cols.forEach((g) => g.subs.forEach((c, k) => flat.push(Object.assign({ g, first: k === 0, idx: flat.length }, c))));
+    cols.forEach((g) => g.subs.forEach((c, k) => {
+      if (c.w === 2) [0, 1].forEach((lr) => flat.push(Object.assign({ g, first: k === 0 && lr === 0, idx: flat.length }, c,
+        { lr, label: c.label + " " + (lr ? "R" : "L"), title: (c.title || c.label) + " · " + (lr ? T("patch.right", "droite") : T("patch.left", "gauche")) })));
+      else flat.push(Object.assign({ g, first: k === 0, idx: flat.length }, c));
+    }));
     if (!flat.length) { div("ac-empty", box, esc(T("patch.none", "Rien à afficher avec ces filtres."))); return; }
     const scroll = div("ac-patch-scroll", box);
     const grid = div("ac-patch", scroll);
@@ -6485,11 +6518,11 @@
     corner.style.gridRow = "span 2";
     cols.forEach((g) => {
       const h = div("ac-ph ac-pg" + (g.mon ? " ac-pg--mon" : ""), grid, '<span class="ac-pg-k">' + esc(g.kind) + '</span><span class="ac-pg-n">' + esc(g.label) + "</span>");
-      h.style.gridColumn = "span " + g.subs.length; h.title = g.label;
+      h.style.gridColumn = "span " + flat.filter((c) => c.g === g).length; h.title = g.label;
     });
     flat.forEach((c) => {
       const act = c.gen && c.g.active === (c.key === "input" ? "a" : "b");
-      const h = div("ac-ph ac-ps" + (c.first ? " ac-first" : "") + (act ? " ac-ps--" + (c.key === "input" ? "a" : "b") : ""), grid, esc(c.label));
+      const h = div("ac-ph ac-ps" + (c.first ? " ac-first" : "") + (c.lr === 1 ? " ac-ps--r" : "") + (act ? " ac-ps--" + (c.key === "input" ? "a" : "b") : ""), grid, esc(c.label));
       h.title = c.g.label + " · " + (c.title || c.label) + (act ? " · " + T("cfg.active", "active") : "");
     });
     const sec = (t) => { const x = div("ac-psec", grid, esc(t)); x.style.gridColumn = "span " + (flat.length + 1); };
@@ -6532,7 +6565,7 @@
       grid.appendChild(lab);
       flat.forEach((c) => {
         const d = destOf(DOC, c.g.gid, c.key), mine = d && d.kind !== "generator" && d.src === pt.id;
-        const t = mine ? chText(d.channels || [0]) : (open ? "" : "·");
+        const t = mine ? (c.lr == null ? chText(d.channels || [0]) : String(((d.channels || [])[c.lr] ?? 0) + 1)) : (open ? "" : "·");
         const b = cellBtn(grid, t, "ac-pc--flow" + (mine ? " on" : "") + (c.first ? " ac-first" : ""), c.g.label + " · " + c.label + (mine ? " ← " + (pt.label || pt.id) + " " + t : ""),
           () => { PATCH.open.add(pt.id); render(); });
         b.disabled = false;
@@ -6541,16 +6574,17 @@
       for (let ch = 0; ch < 8; ch++) {
         div("ac-pl ac-pl--ch", grid, esc(fmt(T("patch.ch", "canal {n}"), { n: ch + 1 })));
         flat.forEach((c) => {
-          const d = destOf(DOC, c.g.gid, c.key), mine = d && d.kind !== "generator" && d.src === pt.id && (d.channels || []).indexOf(ch) >= 0;
-          const start = mine && d.channels[0] === ch;
+          const d = destOf(DOC, c.g.gid, c.key), same = d && d.kind !== "generator" && d.src === pt.id;
+          const mine = same && (c.lr == null ? (d.channels || []).indexOf(ch) >= 0 : (d.channels || [])[c.lr] === ch);
+          const start = mine && (c.lr != null || d.channels[0] === ch);
           const cb = cellBtn(grid, mine ? (start ? "●" : "◦") : "·", (mine ? "on" : "") + (c.first ? " ac-first" : ""),
-            c.g.label + " · " + c.label + " ← " + (pt.label || pt.id) + " " + fmt(T("patch.ch", "canal {n}"), { n: ch + 1 }) + (c.w > 1 ? " (" + T("cfg.stereo", "Stéréo") + ")" : ""),
-            () => patchIn(c.g.gid, c.key, pt, ch, c.w));
+            c.g.label + " · " + c.label + " ← " + (pt.label || pt.id) + " " + fmt(T("patch.ch", "canal {n}"), { n: ch + 1 }),
+            () => (c.lr == null ? patchIn(c.g.gid, c.key, pt, ch, c.w) : patchInOne(c.g.gid, c.key, pt, ch, c.lr)));
           cb.dataset.diag = "1"; cb.dataset.pt = pt.id; cb.dataset.ch = String(ch); cb.dataset.col = String(c.idx);
         });
       }
     });
-    div("ac-cfg-hint", box, esc(T("patch.in_hint", "Une ligne par flux d'entrée (8 canaux) : replié, la case montre le canal patché ; déplié (▸), un toucher patche ou dépatche ; glisser en diagonale (appui long au doigt) câble 1→1, 2→2… d'un coup. Une destination stéréo prend deux canaux à la suite. L'entrée active d'une tranche est soulignée : vert A, orange B. Les flux se branchent sur la page Câbles.")));    if (busPatchRows(DOC).length) div("ac-cfg-hint", box, esc(T("patch.bus_hint", "Ligne « Bus » : l'entrée A ou B de la tranche lit ce bus de la console (tranche de retour d'un effet). Une tranche qui renvoie déjà vers ce bus est refusée : le signal tournerait sans fin.")));
+    div("ac-cfg-hint", box, esc(T("patch.in_hint", "Une ligne par flux d'entrée (8 canaux) : replié, la case montre le canal patché ; déplié (▸), un toucher patche ou dépatche ; glisser en diagonale (appui long au doigt) câble 1→1, 2→2… d'un coup. Une destination stéréo a deux colonnes, L et R, chacune sur le canal de son choix. L'entrée active d'une tranche est soulignée : vert A, orange B. Les flux se branchent sur la page Câbles.")));    if (busPatchRows(DOC).length) div("ac-cfg-hint", box, esc(T("patch.bus_hint", "Ligne « Bus » : l'entrée A ou B de la tranche lit ce bus de la console (tranche de retour d'un effet). Une tranche qui renvoie déjà vers ce bus est refusée : le signal tournerait sans fin.")));
   }
 
   // Output side: rows = what the console can put out (mirror of console_model.signals), columns = the

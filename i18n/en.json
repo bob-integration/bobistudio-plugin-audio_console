@@ -399,7 +399,7 @@
   "plugin.audio_console.patch.bus_hint": "« Bus » row: the strip's input A or B reads this bus of the console (effect return strip). A strip that already sends to this bus is refused: the signal would loop forever.",
   "plugin.audio_console.patch.flows": "INPUT FLOWS",
   "plugin.audio_console.patch.ch": "channel {n}",
-  "plugin.audio_console.patch.in_hint": "One row per input flow (8 channels): folded, the cell shows the patched channel; unfolded (▸), one touch patches or unpatches; dragging diagonally (long press with a finger) wires 1→1, 2→2… at once. A stereo destination takes two channels in a row. A strip's active input is underlined: green A, orange B. Flows are wired on the Cables page.",
+  "plugin.audio_console.patch.in_hint": "One row per input flow (8 channels): folded, the cell shows the patched channel; unfolded (▸), one touch patches or unpatches; dragging diagonally (long press with a finger) wires 1→1, 2→2… at once. A stereo destination has two columns, L and R, each on the channel of your choice. A strip's active input is underlined: green A, orange B. Flows are wired on the Cables page.",
   "plugin.audio_console.patch.direct": "DIRECT",
   "plugin.audio_console.patch.send": "SEND",
   "plugin.audio_console.patch.f_bus": "Buses",
