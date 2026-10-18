@@ -337,7 +337,7 @@ class Console:
         if report is None:                                   # démarrage : pas encore de fil audio
             self.history[plan.doc["version"]] = copy.deepcopy(plan.doc)
             self._trim_history()
-            report = cm.latency_report(plan.doc, self.lib, plan.fs, plan.B, self.margin)
+            report = cm.latency_report(plan.doc, self.lib, plan.fs, plan.B, plan.margin)
         if self._crt is None:                                # fil C : ses sorties sont tenues par audio_rt.CRuntime
             self.io.sync_outputs({oid: (out_flow_name(self.hostname, oid), b.nch)
                                   for oid, b in plan.flows_out.items()})
@@ -611,7 +611,7 @@ class Console:
                 self._installed(self.plan, pend[2] if len(pend) > 2 else None)
                 self._swapped.set()
             plan = self.plan
-        B, M = plan.B, self.margin
+        B, M = plan.B, plan.margin
         if self.r0 is None:
             self.r0 = (io.now_index() // B) * B             # grille TAI alignée sur B
         due = io.ns_of_index(self.r0 + B + M)
@@ -950,8 +950,8 @@ class Console:
     # ------------------------------------------------------------------ structure
     def _jumps(self, new_doc, B):
         old = self.report if not self._pending else cm.latency_report(
-            self._pending[0].doc, self.lib, self._pending[0].fs, self._pending[0].B, self.margin)
-        new = cm.latency_report(new_doc, self.lib, FS, B, self.margin)
+            self._pending[0].doc, self.lib, self._pending[0].fs, self._pending[0].B, self._pending[0].margin)
+        new = cm.latency_report(new_doc, self.lib, FS, B, cm.read_margin(new_doc, self.lib))
         out = []
         for oid, o in old.items():          # par GROUPE DE CALAGE présent avant et après (cf. latency_plan)
             n = new.get(oid)
@@ -1054,6 +1054,11 @@ class Console:
             applied = True
             if wait_s and self.running:
                 applied = self._swapped.wait(wait_s)
+            if applied and self.running:
+                try:
+                    self.base_health()                   # repère de santé posé dès la bascule si B ou M a changé
+                except Exception:
+                    pass
             return {"ok": True, "version": plan.doc["version"], "swapped": applied,
                     "latency_jump": jumps, "reused": sorted(plan.reused)}
 
@@ -1555,6 +1560,39 @@ class Console:
                 "last_error": last, "last_error_code": code,
                 "running": bool(self.running and (st.running or not crt.threaded)), "rt": rt}
 
+    def _base_counters(self):
+        """(blocs, blocs en retard, {flux: (lectures, lectures sèches)}) — compteurs DÉJÀ publiés, rien dans le fil audio."""
+        crt = self._crt
+        if crt is not None:
+            st = crt.stats
+            blocks, late, inputs = int(st.blocks), int(st.late_blocks), crt.inputs_info()
+        else:
+            blocks, late = int(self.blocks), int(self.late_blocks)
+            inputs = {f: fi.info() for f, fi in list(self.io.flows.items())}
+        return blocks, late, {f: (int(v.get("reads") or 0), int(v.get("misses") or 0)) for f, v in inputs.items()}
+
+    def base_health(self):
+        """Santé de la latence de BASE (bloc B + marge M) depuis le dernier changement de B ou de M (2026-10-18) :
+        {B, M, since_s, blocks, late, dry, dry_flows}. `late` = blocs calculés en retard (le cœur ne suit pas : bloc
+        trop petit), `dry` = lectures sèches des flux VIVANTS (leurs lectures avancent : une source arrêtée n'est pas
+        un problème de marge), `dry_flows` = lesquels. Repère pris à la première lecture qui voit le nouveau couple
+        (apply le force après la bascule) ; aucun calcul dans le fil audio."""
+        with self.cl:
+            plan = self.plan
+        key, now = (int(plan.B), int(plan.margin)), time.monotonic()
+        blocks, late, flows = self._base_counters()
+        mark = getattr(self, "_base_mark", None)
+        if mark is None or mark[0] != key:
+            mark = self._base_mark = (key, now, blocks, late, flows)
+        dry, dry_flows = 0, []
+        for f, (r, m) in flows.items():
+            r0, m0 = mark[4].get(f, (r, m))
+            if r > r0 and m > m0:
+                dry += m - m0
+                dry_flows.append(f)
+        return {"B": key[0], "M": key[1], "since_s": round(now - mark[1], 1), "blocks": blocks - mark[2],
+                "late": late - mark[3], "dry": dry, "dry_flows": sorted(dry_flows)}
+
     def rt_now(self):
         """Real-time scheduling of the audio thread: {requested, ok, error} (same in /state and for run_events)."""
         crt = self._crt
@@ -1623,7 +1661,8 @@ class Console:
             "structure": {"applied_version": d["version"],
                           "pending_version": pend[0].doc["version"] if pend else None,
                           "block_samples": plan.B, "sample_rate": plan.fs,
-                          "read_margin_samples": self.margin,
+                          "read_margin_samples": plan.margin,
+                          "read_margin_default": self.margin,
                           "strips": len(d["strips"]), "buses": len(d["buses"])},
             "d_ms": max(aligned) if aligned else None,
             "latency": latency,

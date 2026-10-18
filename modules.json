@@ -9,7 +9,11 @@
    "default": 240,
    "unit": "samples"
   },
-  "read_margin_samples": 144
+  "read_margin_samples": 144,
+  "read_margin_range": [
+   16,
+   4800
+  ]
  },
  "elements": {
   "trim": {

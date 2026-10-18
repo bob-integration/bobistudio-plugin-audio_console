@@ -489,7 +489,10 @@ class Control:
         if path == "/latency":                         # détail des latences (onglet Latences des réglages)
             with self.c.cl:
                 plan = self.c._latest()
-            return 200, cm.latency_detail(plan.doc, self.c.lib, plan.fs, plan.B, self.c.margin)
+            # + latence de BASE réglable (2026-10-18) : bloc et marge en service, défauts, préréglages, et la santé
+            # depuis le dernier changement de bloc / marge (blocs en retard, blocs secs) pour l'alerte de l'onglet
+            return 200, dict(cm.latency_detail(plan.doc, self.c.lib, plan.fs, plan.B, plan.margin),
+                             base=cm.base_latency_info(plan.doc, self.c.lib), health=self.c.base_health())
         if path == "/loudness":
             with self.c.cl:
                 plan = self.c._latest()

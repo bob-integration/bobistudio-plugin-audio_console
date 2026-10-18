@@ -426,7 +426,7 @@ class Plan:
         (route, PFL de bus, repli) sur celle d'un de ses groupes — les écarts entre ses groupes sont les
         mêmes à l'arrivée (cf. latency_plan), un seul retard suffit."""
         lib = self.lib
-        lp = cm.latency_plan(self.doc, lib, self.fs, self.B, lib["console"]["read_margin_samples"])
+        lp = cm.latency_plan(self.doc, lib, self.fs, self.B, cm.read_margin(self.doc, lib))
         self._lp = lp
         self._direct = set(lp.get("direct") or ())    # bus « direct » : aucun retard d'alignement à leur entrée
         self.margin = lp["M"]
@@ -871,7 +871,7 @@ class Plan:
                 ops.append(self._automix_detect(am, cur, path, False))
             if am is not None and eid == am[3]:          # puis gain juste après le fader / mute du membre
                 ops += self._automix_member_ops(am, cur, path)
-            lat += cm.module_latency_samples(el, self.lib, fs, B, self.lib["console"]["read_margin_samples"])
+            lat += cm.module_latency_samples(el, self.lib, fs, B, cm.read_margin(self.doc, self.lib))
             if tap_cb:
                 tap_cb(eid, cur, lat, ops)
         return ops, cur, lat
@@ -1192,7 +1192,7 @@ class Plan:
                   lambda: [_row(OP_COPY, (nch * B,), (), (cur.p[0], snd.p[0]))])]
         self._insert_sends.append(("%s/%s" % (sid, eid), snd))
         ret = el["return"]
-        L = cm.module_latency_samples(el, self.lib, self.fs, B, self.lib["console"]["read_margin_samples"])
+        L = cm.module_latency_samples(el, self.lib, self.fs, B, cm.read_margin(self.doc, self.lib))
         miss = self._st("missing_ins:" + sid + "/" + eid, ("cnt",), lambda: np.zeros(1, np.int64))
         wet = self._st(eid + "/ins", ("gain",), lambda: Gain(0.0))
         read = self._input_op({"id": sid, "input": ret}, cur, miss, inp=ret, key=sid + "/" + eid, path=key + ".return")

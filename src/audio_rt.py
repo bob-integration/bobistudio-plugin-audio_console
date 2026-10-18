@@ -516,7 +516,7 @@ class CRuntime:
         st.pool, st.pool_n = plan._pool_p, plan._pool.mem.size
         st.pool64, st.pool64_n = plan._pool64_p, plan._pool64.mem.size
         st.fp, st.fr, st.nflows = plan._fp_p, plan._fr_p, len(names)
-        st.margin, st.fs = int(self.margin), int(plan.fs)
+        st.margin, st.fs = int(getattr(plan, "margin", self.margin)), int(plan.fs)   # marge PAR PLAN (doc)
         st.talk_drain = 1 if (plan.talk_web and engine.WEB_FLOW not in plan.inputs_needed) else 0
         st.flow_kind, st.flow_arg = kinds.ctypes.data, args.ctypes.data
         st.special, st.voice_prm = special.ctypes.data, d.voice_prm.ctypes.data

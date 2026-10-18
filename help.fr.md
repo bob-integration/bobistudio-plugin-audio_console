@@ -400,6 +400,14 @@ deux départs à deux prises) sonne en filtre en peigne — la carte du bus et l
 une écoute directe, écouter ensemble une tranche et le groupe qui la porte produit le même effet. Comme toute
 latence, c'est une modification de structure (saut de latence confirmé), jamais un réglage de macro.
 
+**Latence de base** (Réglages › Latences, **Changer…**) : chaque sortie paie un bloc (5 ms par défaut) plus une
+marge de lecture (3 ms), soit 8 ms avant tout traitement. Préréglage **Réduite** : bloc de 2 ms + marge de 2 ms =
+4 ms, pour environ 1,5 fois plus de calcul (mesuré : 35 % du cœur au lieu de 24 % pour 34 tranches et 3 plugins).
+La marge réduite ne convient qu'aux sources qui écrivent à l'heure : 2110, lecteurs, consoles de cette version ; le
+cartouchier et les consoles plus anciennes y lisent à sec. L'onglet signale en direct, depuis le changement, les
+blocs en retard (bloc trop petit pour le cœur) et les lectures à sec (source trop lente pour la marge). Modification
+de structure : chaque sortie saute de la différence, confirmation demandée.
+
 ### VCA, mixage automatique, audio suit la vidéo
 
 - **VCA** : groupes de commande sans signal, en colonnes à gauche de la vue Console. **VCA n** déploie ses

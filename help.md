@@ -383,6 +383,13 @@ comb-filtered — the bus card and the Latencies tab flag it. In a direct listen
 the group that carries it does the same. Like any latency, it is a structure change (latency jump confirmed),
 never a macro setting.
 
+**Base latency** (Settings › Latencies, **Change…**): every output pays one block (5 ms by default) plus a read
+margin (3 ms), 8 ms before any processing. **Reduced** preset: 2 ms block + 2 ms margin = 4 ms, for about 1.5 times
+more computation (measured: 35 % of the core instead of 24 % for 34 strips and 3 plugins). The reduced margin only
+suits sources that write on time: 2110, players, consoles of this version; the cart player and older consoles read
+dry with it. The tab reports live, since the change, late blocks (block too small for the core) and dry reads
+(source too slow for the margin). Structure change: every output jumps by the difference, confirmation asked.
+
 ### VCAs, automatic mixing, audio follow video
 
 - **VCA**: control groups with no signal, as columns on the left of the Console view. **VCA n** spills its

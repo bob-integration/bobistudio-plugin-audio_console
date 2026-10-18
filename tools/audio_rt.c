@@ -433,7 +433,10 @@ static void *thread_main(void *arg)
         }
         if (!rt->have_r0) anchor(rt, (int64_t)rt->get_time(), p);
         int64_t due = ns_of_index(rt->r0 + p->B + p->margin, p->fs), d;
-        while (pacer_next_due(rt, &d) && d < due && !stopping(rt)) {   /* tranches échues avant le bloc */
+        /* Tranches échues avant le bloc, CELLE QUI FINIT À L'ÉCHÉANCE COMPRISE (<=, 2026-10-18) : avec « < », la
+         * dernière tranche du bloc précédent attendait le calcul du bloc suivant — mesuré au banc : sorties écrites
+         * jusqu'à 48 + 56 échantillons après leur instant, retard que la marge de lecture d'une console AVAL paie. */
+        while (pacer_next_due(rt, &d) && d <= due && !stopping(rt)) {
             sleep_until_tai(rt, d);
             pacer_flush(rt, (int64_t)rt->get_time());
         }

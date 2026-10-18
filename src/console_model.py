@@ -683,7 +683,7 @@ def afv_nodes(doc):
 def validate(doc, library):
     """Valide un document ; retourne une liste d'erreurs {code, path, message} (vide = valide).
 
-    Codes : bad_document, bad_block_samples, bad_gen, gen_not_allowed, bad_align_group, align_group_unknown, missing_id, bad_prefix, duplicate_id, bad_width,
+    Codes : bad_document, bad_block_samples, bad_read_margin, bad_gen, gen_not_allowed, bad_align_group, align_group_unknown, missing_id, bad_prefix, duplicate_id, bad_width,
     bad_input, width_channels, unknown_module, unknown_element_kind, element_not_allowed,
     unique_element, unknown_param, bad_param_type, bad_enum, param_out_of_range,
     bad_solo, solo_unknown, bad_external, listen_fallback_unknown, listen_fallback_kind, pfl_not_allowed,
@@ -713,6 +713,10 @@ def validate(doc, library):
     bs = doc.get("block_samples", cons["default"])
     if not (isinstance(bs, int) and not isinstance(bs, bool) and cons["min"] <= bs <= cons["max"]):
         _err(errs, "bad_block_samples", "block_samples", "entier dans [%d, %d] attendu", cons["min"], cons["max"])
+    if "read_margin_samples" in doc:                   # marge de lecture propre à la console (absent = défaut)
+        rm, (rlo, rhi) = doc["read_margin_samples"], library["console"].get("read_margin_range", [0, 4800])
+        if not (isinstance(rm, int) and not isinstance(rm, bool) and rlo <= rm <= rhi):
+            _err(errs, "bad_read_margin", "read_margin_samples", "entier dans [%d, %d] attendu", rlo, rhi)
 
     seen = set()
     strips = [s for s in doc.get("strips", []) if isinstance(s, dict)]
@@ -2228,6 +2232,20 @@ def execution_order(doc):
 
 # ───────────────────────── latence ─────────────────────────
 
+def read_margin(doc, library):
+    """Marge de lecture M (échantillons) de CETTE console (2026-10-18) : `doc.read_margin_samples` si posé (entier
+    dans console.read_margin_range de la bibliothèque — validate le vérifie), sinon le défaut de la bibliothèque.
+    Le bloc [r0, r0+B) est lu à l'instant TAI de r0+B+M : M doit couvrir le retard d'écriture du producteur le plus
+    lent (mesures du banc 2026-10-18 dans l'en-tête de `LATENCY_PRESETS`). Absent = le défaut, pour qu'une console
+    suive un changement de défaut de la bibliothèque."""
+    m = doc.get("read_margin_samples") if isinstance(doc, dict) else None
+    if isinstance(m, int) and not isinstance(m, bool):
+        lo, hi = library["console"].get("read_margin_range", [0, 4800])
+        if lo <= m <= hi:
+            return m
+    return library["console"]["read_margin_samples"]
+
+
 def module_latency_samples(el, library, sample_rate=48000, block_samples=None, margin_samples=None):
     """Latence (échantillons) d'un élément de chaîne, selon la règle de la bibliothèque. Insert : bloc +
     marge de lecture (l'envoi part avec le bloc, le retour se lit au même index que les entrées) + latence
@@ -2318,7 +2336,7 @@ def latency_plan(doc, library, sample_rate=48000, block_samples=None, read_margi
               outputs {oid: {mode, paths {G: n}, pad, latency {G: n}, sources?}}, warnings} (n en échantillons).
     group_of d'une tranche de retour = le premier de ses groupes (référence de ses retards, comme un bus)."""
     B = block_samples or doc.get("block_samples") or library["console"]["block_samples"]["default"]
-    M = library["console"]["read_margin_samples"] if read_margin_samples is None else read_margin_samples
+    M = read_margin(doc, library) if read_margin_samples is None else read_margin_samples
     ml = lambda e: module_latency_samples(e, library, sample_rate, B, M)
     lat = lambda chain: sum(ml(e) for e in chain or [])
     buses = {b["id"]: b for b in doc.get("buses", [])}
@@ -2612,7 +2630,7 @@ def latency_detail(doc, library, sample_rate=48000, block_samples=None, read_mar
     Bus « direct » : `sources` [{id, via, latency}] (chaque source à SA latence), `min` / `max` (totaux extrêmes) et
     `slowest` (id de la source la plus lente) — le bus n'a plus un seul chiffre."""
     B = block_samples or doc.get("block_samples") or library["console"]["block_samples"]["default"]
-    M = library["console"]["read_margin_samples"] if read_margin_samples is None else read_margin_samples
+    M = read_margin(doc, library) if read_margin_samples is None else read_margin_samples
     lp = latency_plan(doc, library, sample_rate, B, M)
     els = {}
     for o in list(doc.get("strips", [])) + list(doc.get("buses", [])):
@@ -2638,6 +2656,30 @@ def latency_detail(doc, library, sample_rate=48000, block_samples=None, read_mar
     return {"fs": sample_rate, "B": int(B), "M": int(M), "groups": dict(lp.get("group_of") or {}), "outputs": outs,
             "elements": els, "bus_in": dict(lp.get("bus_in") or {}), "strip_in": dict(lp.get("strip_in") or {}),
             "warnings": [dict(w) for w in lp.get("warnings") or []]}
+
+
+# LATENCE DE BASE (bloc B + marge de lecture M), préréglages de l'onglet Latences (2026-10-18). Banc dl360-1, console
+# de 34 tranches (modèle Démo deux postes, EQ + compresseur actifs) + 3 plugins LV2 (ZamVerb, compresseur LSP, x42-eq),
+# fil C SCHED_FIFO sur un cœur non isolé, 150 à 240 s par point. Latence mesurée par un clic (index MXL) = B + M + chemin
+# au sample près, à chaque point.
+#   CPU du fil (moyenne / pire fenêtre) : B 240 → 24 % / 39 % ; 192 → 25 / 42 ; 128 → 33 / 58 ; 96 → 35 / 72 ;
+#   64 → 52 / 97 (1 bloc en retard) ; 48 → 57 / 123 (pire fenêtre au-delà du bloc). Le coût fixe par bloc (plugins
+#   surtout) domine sous 96.
+#   Retard d'écriture des sources (pire, 10 min, échantillons) : producteur au paquet de 1 ms 53 ; lecteur 72 ;
+#   console d'avant ce correctif 129 (la dernière tranche attendait le calcul du bloc suivant), après 93 (B 240) / 75
+#   (B 96) ; cartouchier 302 — déjà à sec quelques fois par minute avec la marge par défaut.
+#   → 96 + 96 tient avec tout sauf le cartouchier et les consoles d'avant ce correctif ; le défaut ne change pas.
+LATENCY_PRESETS = (("standard", 240, 144), ("reduced", 96, 96))
+
+
+def base_latency_info(doc, library):
+    """Latence de base de la console : {B, M, default {B, M}, is_default, presets [{id, B, M}]}, n en échantillons."""
+    c = library["console"]
+    B = doc.get("block_samples") or c["block_samples"]["default"]
+    M = read_margin(doc, library)
+    dflt = {"B": c["block_samples"]["default"], "M": c["read_margin_samples"]}
+    return {"B": int(B), "M": int(M), "default": dflt, "is_default": (B, M) == (dflt["B"], dflt["M"]),
+            "presets": [{"id": i, "B": b, "M": m} for i, b, m in LATENCY_PRESETS]}
 
 
 # ───────────────────────── adressage ─────────────────────────

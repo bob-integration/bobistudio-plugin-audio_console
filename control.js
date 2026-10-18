@@ -9640,7 +9640,75 @@
     const e = n && (n.chain || []).find((x) => x.id === b);
     return nm + " · " + (e ? insName(n, e) : b);
   }
+  // ── LATENCE DE BASE (2026-10-18). Bloc B + marge de lecture M : la part de latence que paie CHAQUE sortie, avant tout
+  // traitement. Réglable par console, mais c'est un réglage à coût (plus de calcul par seconde, moins de tolérance aux
+  // sources en retard) : il vit ici, derrière une fenêtre qui dit ce que chaque choix implique, avec l'alerte en direct
+  // si des blocs arrivent en retard ou des lectures à sec depuis le changement. Source : GET /latency (base, health).
+  function renderBaseLatency(sec, L, ms) {
+    const b = L.base || {}, h = L.health || {}, B = b.B || L.B, M = b.M != null ? b.M : L.M;
+    div("ac-zones-title", sec, esc(T("lat.base_title", "Latence de base")));
+    const cur = (b.presets || []).find((p) => p.B === B && p.M === M);
+    div("ac-zones-note", sec, esc(fmt(T("lat.base_now", "Bloc de {b} ({bms}) + marge de lecture de {m} ({mms}) = {t} sur chaque sortie, avant les traitements."),
+      { b: B, bms: ms(B), m: M, mms: ms(M), t: ms(B + M) }) + " " + (cur ? T("lat.preset." + cur.id, cur.id) : T("lat.preset.custom", "Réglage personnalisé"))
+      + (b.is_default ? " · " + T("lat.base_default", "réglage par défaut") : "")));
+    if (!b.is_default && h.blocks > 0) {
+      const bad = (h.late || 0) + (h.dry || 0) > 0;
+      const line = div("ac-zones-note" + (bad ? " ac-zgrants-err" : ""), sec);
+      line.setAttribute("role", "status");
+      let txt = fmt(T("lat.health", "Depuis le changement ({s}) : {late} bloc(s) en retard, {dry} lecture(s) à sec."),
+        { s: num(h.since_s / 60, { unit: "min", precision: 0 }), late: h.late || 0, dry: h.dry || 0 });
+      if (h.late) txt += " " + T("lat.health_late", "Le cœur de la console ne tient pas ce bloc : revenez à un bloc plus grand.");
+      if (h.dry) txt += " " + fmt(T("lat.health_dry", "Une source écrit trop tard pour cette marge ({f}) : augmentez la marge."), { f: (h.dry_flows || []).join(", ") });
+      line.textContent = txt;
+    }
+    if (!PUBLIC) cfgBtn(div("ac-mon-row", sec), T("lat.base_change", "Changer…"), () => baseLatencyDialog(L, ms));
+  }
+  function baseLatencyDialog(L, ms) {
+    const b = L.base || {}, ttl = T("lat.base_title", "Latence de base");
+    const ov = div("ac-tm-dlg", document.body);
+    ov.setAttribute("role", "dialog"); ov.setAttribute("aria-modal", "true"); ov.setAttribute("aria-label", ttl);
+    const close = () => ov.remove();
+    ov.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); close(); } });
+    ov.addEventListener("pointerdown", (ev) => { if (ev.target === ov) close(); });
+    const box = div("ac-tm-dlg-in", ov), head = div("ac-tm-dlg-h", box);
+    div("ac-tm-title", head, esc(ttl));
+    div("ac-top-sp", head);
+    const x = document.createElement("button"); x.type = "button"; x.className = "ac-fiche-btn ac-tm-btn"; x.textContent = "✕";
+    x.setAttribute("aria-label", T("close", "Fermer")); x.addEventListener("click", close); head.appendChild(x);
+    div("ac-zones-note", box, esc(T("lat.base_intro", "Chaque sortie paie un bloc (la console calcule par paquets d'échantillons) plus une marge de lecture (le temps laissé aux sources pour écrire avant que la console les lise). Les deux se réduisent, au prix de plus de calcul et de moins de tolérance aux sources en retard.")));
+    const presets = b.presets || [];
+    let pick = presets.find((p) => p.B === (b.B || L.B) && p.M === (b.M != null ? b.M : L.M)) || null;
+    const list = div("ac-cores-opts", box);
+    const draw = () => {
+      list.innerHTML = "";
+      presets.forEach((p) => {
+        const o = document.createElement("label"); o.className = "ac-cores-opt" + (pick === p ? " on" : "");
+        const rb = document.createElement("input"); rb.type = "radio"; rb.name = "ac-baselat"; rb.checked = pick === p;
+        rb.addEventListener("change", () => { pick = p; draw(); });
+        o.appendChild(rb);
+        const t = document.createElement("span"); t.className = "ac-cores-opt-t";
+        t.innerHTML = "<b>" + esc(T("lat.preset." + p.id, p.id) + " — " + fmt(T("lat.preset_sum", "{t} ({b} + {m})"), { t: ms(p.B + p.M), b: ms(p.B), m: ms(p.M) }))
+          + "</b><br>" + esc(T("lat.preset." + p.id + "_when", "")) + "<br>" + esc(T("lat.preset." + p.id + "_cost", ""));
+        o.appendChild(t); list.appendChild(o);
+      });
+    };
+    draw();
+    div("ac-zones-note", box, esc(T("lat.base_apply_note", "Le changement est une modification de structure : chaque sortie saute de la différence (confirmation demandée), le son continue. Surveillez ensuite cet onglet : blocs en retard ou lectures à sec y sont signalés en direct.")));
+    const row = div("ac-mon-row", box);
+    cfgBtn(row, T("cancel", "Annuler"), close);
+    cfgBtn(row, T("lat.base_apply", "Appliquer"), async () => {
+      if (!pick) { close(); return; }
+      const p = pick, dflt = b.default || {};
+      close();
+      await editStructure((nd) => {
+        nd.block_samples = p.B;
+        if (p.M === dflt.M) delete nd.read_margin_samples; else nd.read_margin_samples = p.M;   // défaut : champ absent
+      }, ttl);
+      LATV.at = 0;
+    }, "danger");
+  }
   function renderLatencyTab(host) {
+    const bsec = div("ac-mon-sec", host);           // LATENCE DE BASE (bloc + marge), réglable : rempli quand /latency est là
     const sec = div("ac-mon-sec", host);
     div("ac-zones-title", sec, esc(T("lat.title", "Latences des sorties")));
     div("ac-zones-note", sec, esc(T("lat.note", "Total = base de la console (un bloc + la marge de lecture) + traitements sur le chemin + calage. Le calage retarde une sortie alignée pour qu'elle parte en phase avec la plus tardive de son groupe ; une sortie minimale n'en a pas.")));
@@ -9653,6 +9721,7 @@
     const L = LATV.data;
     if (L.error || !L.outputs) { div("ac-zgrants-err", sec, esc(T("lat.err", "Latences indisponibles"))); return; }
     const fs = L.fs || 48000, ms = (n) => num(n * 1000 / fs, { unit: "ms", precision: 1 });
+    renderBaseLatency(bsec, L, ms);
     const table = (host2, heads, numCols) => {
       const w = div("ac-stab-wrap", host2), tb = document.createElement("table"); tb.className = "ac-stab"; w.appendChild(tb);
       const hr = tb.createTHead().insertRow();
