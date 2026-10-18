@@ -846,6 +846,11 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .ac-auxbar--off .ac-auxbar-f { opacity: 0.35; }
 .ac-auxbar--none .ac-auxbar-t { background: transparent; outline: 1px dashed var(--border-soft); outline-offset: -1px; }
 .ac-auxbar--none .ac-auxbar-k { opacity: 0.4; }
+/* thème clair (2026-10-18, « pas très lisible ») : un nom coloré ET atténué tombait au niveau du fond ; les noms prennent la
+   couleur du texte, les aux sans départ le texte secondaire SANS atténuation, la couleur de l'aux reste sur la barre */
+html.ac-light .ac-auxbar-k { color: var(--text); font-size: 0.68em; }
+html.ac-light .ac-auxbar--none .ac-auxbar-k { color: var(--text-muted); opacity: 1; }
+html.ac-light .ac-auxbar--none .ac-auxbar-t { outline-color: var(--border); }
 .ac-douts { display: flex; flex-direction: column; align-items: stretch; gap: 2px; width: 100%; min-height: 44px; box-sizing: border-box; padding: 4px; cursor: pointer;
   font: inherit; color: inherit; border: 1px solid var(--border-soft); border-radius: var(--radius-small); background: var(--bg); }
 .ac-chipbtn--plug span { max-width: 7em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; }
