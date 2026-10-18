@@ -182,7 +182,7 @@
 /* libellé de rangée CENTRÉ verticalement sur sa zone (2026-10-17 ; le -webkit-box du découpage à 3 lignes empêchait le
    centrage) ; un trait fin sépare les rangées d'un bout à l'autre de la console, colonne des libellés comprise */
 .ac-lg { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; font-size: 0.66em; font-weight: 600;
-  letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); overflow: hidden; line-height: 1.15; overflow-wrap: anywhere; }
+  letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-muted); overflow: hidden; line-height: 1.15; overflow-wrap: normal; hyphens: manual; }
 .ac-cm .ac-st > .ac-cell + .ac-cell { border-top: 1px solid var(--border-soft); }
 .ac-cm--nolegend { grid-template-columns: none; }
 .ac-cell--label { align-items: stretch; gap: 0; justify-content: flex-start; padding-top: 4px; }
@@ -1410,7 +1410,7 @@ button.ac-hist { cursor: pointer; }
 .ac-cl-st--dim { opacity: 0.6; }
 .ac-cl-st--first-bus { margin-left: 0.6rem; }
 .ac-cl-st--gap { background: none; border-style: dashed; align-self: stretch; }
-.ac-cl-st--legend { width: 4.6rem; background: var(--bg); border-color: transparent; position: sticky; left: 0; z-index: 2; }
+.ac-cl-st--legend { width: 5.6rem; background: var(--bg); border-color: transparent; position: sticky; left: 0; z-index: 2; }
 .ac-clb { flex: none; box-sizing: border-box; overflow: hidden; padding: 4px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .ac-cl-st > .ac-clb + .ac-clb { border-top: 1px solid var(--border-soft); }
 .ac-clb--head { height: var(--clh-head); align-items: center; }
@@ -1429,7 +1429,7 @@ button.ac-hist { cursor: pointer; }
 .ac-clb--fad { height: var(--clh-fad); }
 .ac-clb--num { height: var(--clh-num); justify-content: center; }
 .ac-cl-lg { align-items: flex-end; justify-content: center; text-align: right; }
-.ac-cl-lg-t { font-size: 0.62em; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); line-height: 1.15; overflow-wrap: anywhere; }
+.ac-cl-lg-t { font-size: 0.62em; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-muted); line-height: 1.15; overflow-wrap: normal; hyphens: manual; }   /* a word is never cut (« GÉNÉRATEU / R », 2026-10-18) */
 .ac-cl-st[data-color] .ac-clb--head { border-top: 4px solid var(--ac-ident); }
 .ac-cl-st[data-color] .ac-cl-num { border-bottom: 4px solid var(--ac-ident); }
 .ac-cl-name { width: 100%; -webkit-line-clamp: 1; }
