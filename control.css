@@ -800,6 +800,10 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .ac-pui-ro-k { font-size: 0.75em; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ac-pui-ro-v { font-family: var(--font-mono); font-size: 0.95em; color: var(--text-strong, var(--text)); }
 .ac-pui-switch { align-self: flex-start; min-height: 44px; }
+/* NATIVE INTERFACE (plugin_gui): the button and the in-page warning that replaces confirm() */
+.ac-ng-row { align-items: center; }
+.ac-ng-warn { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem); padding: var(--space-2, 0.5rem) var(--space-3, 0.75rem);
+  border: 1px solid var(--status-warning-fg); border-radius: var(--radius-small, 4px); color: var(--status-warning-fg); background: var(--bg-elev); }
 .ac-mtr-row { display: flex; flex-wrap: wrap; gap: var(--space-2, 0.5rem); }
 .ac-mtr-cell { flex: 1 1 12rem; min-width: 0; max-width: 22rem; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .ac-mtr-svg { display: block; width: 100%; height: auto; background: var(--bg-input, var(--bg)); border-radius: 4px; }

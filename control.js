@@ -4117,6 +4117,104 @@
     else if (view.kind === "meter") puiMeterView(ctl, vbase, model, view, live);
     else if (view.kind === "spectrum") puiSpectrumView(ctl, model, live);
   }
+  // ═══ NATIVE INTERFACE (plugin_gui, 2026-10-18) ═════════════════════════════════════════════════════════════
+  // The plugin's OWN interface, shown by a plugin_gui container (a separate plugin: the display stack never enters
+  // this console). The orchestrator says whether one is deployed and reachable, and which plugins it can show
+  // (/api/containers/<console>/native-gui); opening, the picture and the gestures all go through it with the user's
+  // session (plugins.operate). ONE native interface per console: the server closes the previous one; this page
+  // warns first when the previous one is its own, and says it afterwards when it was someone else's.
+  const NG = { avail: null, at: 0, loading: false, view: null, cur: null, ask: null };
+  const NG_TTL_MS = 60000;
+  const ngBase = () => "/api/containers/" + VMID + "/native-gui";
+  function ngLoad() {
+    if (PUBLIC || NG.loading || (NG.avail && Date.now() - NG.at < NG_TTL_MS)) return;
+    NG.loading = true;
+    fetch(ngBase(), { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((j) => {
+      NG.loading = false; NG.at = Date.now();
+      const had = !!(NG.avail && NG.avail.available);
+      NG.avail = j && j.available ? { available: true, can: !!j.can_open, uris: new Set(j.uris || []) } : { available: false };
+      if (alive && had !== NG.avail.available) render();
+    });
+  }
+  function ngAssets() {
+    if (window.BobiNativeGui) return Promise.resolve(true);
+    if (!document.getElementById("bobi-ngui-css")) {
+      const l = document.createElement("link"); l.id = "bobi-ngui-css"; l.rel = "stylesheet";
+      l.href = "/api/plugins/plugin_gui/ui/viewer_css"; document.head.appendChild(l);
+    }
+    return new Promise((ok) => {
+      const s = document.createElement("script"); s.src = "/api/plugins/plugin_gui/ui/viewer_js";
+      s.onload = () => ok(!!window.BobiNativeGui); s.onerror = () => ok(false); document.head.appendChild(s);
+    });
+  }
+  async function ngOpen(m, path, name) {
+    NG.ask = null;
+    if (!(await ngAssets())) { toastErr(T("ng.err.assets", "Interface native indisponible (afficheur introuvable)")); return; }
+    const prev = NG.cur;
+    if (NG.view) { try { NG.view.detach(); } catch (e) { /* gone */ } NG.view = null; }
+    let res;
+    try {
+      const x = await fetch(ngBase() + "/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) });
+      res = { ok: x.ok, status: x.status, body: await x.json().catch(() => ({})) };
+    } catch (e) { res = { ok: false, status: 0, body: {} }; }
+    if (!res.ok) {
+      const code = (res.body && res.body.error) || "unreachable";
+      toastErr(fmt(T("ng.err." + code, T("ng.err.generic", "Interface native refusée ({c})")), { c: code, n: (res.body && res.body.max_sessions) || "" }));
+      NG.cur = null;
+      return;
+    }
+    const b = res.body;
+    NG.cur = { eid: m.id, name: b.name || name, sid: b.sid };
+    if (b.replaced && !(prev && prev.eid === b.replaced.element))      // someone else's interface was closed
+      TOAST(fmt(T("ng.replaced_other", "L'interface native de {name}, ouverte par {user}, a été fermée"),
+        { name: b.replaced.name || b.replaced.uri || "?", user: b.replaced.user || "?" }), "warning");
+    NG.view = window.BobiNativeGui.open({
+      base: ngBase(), sid: b.sid, w: b.w, h: b.h, title: NG.cur.name,
+      onClosed: (info) => {
+        if (NG.cur && NG.cur.sid === b.sid) NG.cur = null;
+        NG.view = null;
+        if (info && info.reason === "replaced")
+          TOAST(fmt(T("ng.replaced_by", "Interface native fermée : {user} a ouvert {name} sur cette console"),
+            { user: info.by || "?", name: info.name || info.uri || "?" }), "warning");
+        if (alive) render();
+      },
+    });
+    if (alive) render();
+  }
+  function ngClose() {
+    if (NG.view) { try { NG.view.close(); } catch (e) { /* gone */ } }
+    NG.view = null; NG.cur = null; NG.ask = null;
+  }
+  // the button of a plugin fiche: only when a plugin_gui container can show THIS plugin
+  function ngButton(host, m, path, uri, name) {
+    ngLoad();
+    const a = NG.avail;
+    if (PUBLIC || !a || !a.available || !a.uris.has(uri)) return;
+    const row = div("ac-frow ac-frow--wrap ac-ng-row", host);
+    const b = document.createElement("button"); b.type = "button"; b.className = "ac-fiche-btn ac-ng-btn";
+    const mine = NG.cur && NG.cur.eid === m.id;
+    b.textContent = mine ? T("ng.close", "Fermer l'interface native") : T("ng.open", "Interface native");
+    b.title = T("ng.hint", "Ouvre l'interface du plugin lui-même dans un panneau. Une seule par console.");
+    b.disabled = !a.can || CURDIS;
+    row.appendChild(b);
+    if (NG.ask && NG.ask.eid === m.id) {          // the warning replaces confirm(): what will be closed, then a choice
+      const w = div("ac-ng-warn", row);
+      w.textContent = fmt(T("ng.warn_replace", "Une seule interface native par console : ouvrir celle-ci fermera celle de {name}."), { name: NG.cur ? NG.cur.name : "?" });
+      const go = document.createElement("button"); go.type = "button"; go.className = "ac-fiche-btn";
+      go.textContent = T("ng.open_anyway", "Ouvrir quand même");
+      go.addEventListener("click", () => ngOpen(m, path, name));
+      const no = document.createElement("button"); no.type = "button"; no.className = "ac-fiche-btn";
+      no.textContent = T("ng.cancel", "Annuler");
+      no.addEventListener("click", () => { NG.ask = null; render(); });
+      w.appendChild(go); w.appendChild(no);
+    }
+    b.addEventListener("click", () => {
+      if (mine) { ngClose(); render(); return; }
+      if (NG.cur) { NG.ask = { eid: m.id }; render(); return; }
+      ngOpen(m, path, name);
+    });
+  }
+  // ═══ END NATIVE INTERFACE ═══
   // ═══ END PLUGIN UI (DOM) ═══
   // Third-party plugin: state (ready, error, blocks that passed dry), the latency the plugin declares vs the one
   // the console compensates (Compensate = a structure change: the latency jump is confirmed), then ITS settings,
@@ -4182,6 +4280,7 @@
         sw.addEventListener("click", () => { PUI.gen[m.id] = !PUI.gen[m.id]; build(); });
         div("ac-frow", ctl).appendChild(sw);
       }
+      ngButton(ctl, m, path, R.uri || (m.params || {}).uri, pluginName(R.uri || (m.params || {}).uri));   // NATIVE INTERFACE
       if (view && !PUI.gen[m.id]) pluginView(div("", ctl), vbase, R, model, view, live);
       else pluginGeneric(div("", ctl), vbase, R, model, live);
       // live read of the output ports: only while this fiche is shown (GRAPHS is emptied by the next render)
@@ -9953,6 +10052,7 @@
   }
   function unmount() {
     cartClose(); srcStop();                         // the mounted cart UI goes with the console
+    ngClose(); NG.avail = null;                     // NATIVE INTERFACE: nothing stays open without its console page
     alive = false;
     window.removeEventListener("resize", onResize);
     fwClose();

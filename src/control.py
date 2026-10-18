@@ -308,6 +308,8 @@ class Control:
             if q.get("outputs") == "1":             # mesures publiées par le plugin (ports de SORTIE) seules : relues
                 outs = {p["symbol"] for p in h.params if p["output"]}   # en direct par la fiche ouverte, peu d'octets
                 return 200, {"id": eid, "ready": h.ready(), "out": {k: v for k, v in h.values().items() if k in outs}}
+            if q.get("values") == "1":              # valeur de TOUS les ports, sans description : l'interface native
+                return 200, {"id": eid, "uri": h.uri, "ready": h.ready(), "values": h.values()}   # (plugin_gui) la relit ~25 fois par seconde
             # métadonnées déclarées des ports (unités, valeurs nommées, groupes…), lues par l'hôte DANS son bac à
             # sable, en cache par URI : AFFICHAGE seulement, les bornes restent celles du segment
             meta = plugin_host.describe(h.uri, engine.PLUGIN_LV2_PATH, h.host_bin) if h.params else {}

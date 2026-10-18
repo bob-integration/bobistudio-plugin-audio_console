@@ -209,9 +209,15 @@ right to manage audio plugins).
       that does not publish its gain reduction shows the curve only);
     - x42 meters: BBC PPM, BBC M6, EBU, DIN, Nordic, VU, correlation, K-meter (K-12, K-14, K-20), true peak,
       and the third-octave spectrum.
-- **No native interface**: the graphical interface supplied by the plugin itself opens in a desktop window,
-  out of reach of a browser and a tablet. It is never shown; the generic interface and the dedicated views
-  stand in for it.
+- **Native interface**: the graphical interface supplied by the plugin itself, shown in a panel of the page
+  when a **Native LV2 interfaces** container (plugin `plugin_gui`) is deployed and can show this plugin —
+  otherwise the button does not appear, and the generic interface and the dedicated views stand in for it.
+  Right needed: operate plugins. **One native interface open at a time per console**: opening another one
+  closes the previous one; the panel says so first ("Open anyway" / "Cancel") when the previous one is in
+  your page, and a message says who closed it when it was someone else's. By touch: tap = click, one-finger
+  drag = turn a knob; two fingers pan and zoom the panel. The interface closes by itself when the page goes
+  away (tab closed, iPad asleep: 15 s). Graphs a plugin sends as messages (LSP real-time curves) stay
+  empty; knobs, settings and meters work.
 - **Save the plugin state** also keeps its internal state (what its controls do not say), restored at the
   next load.
 - **Latency**: if the plugin has a latency the console does not compensate yet, the panel says so with

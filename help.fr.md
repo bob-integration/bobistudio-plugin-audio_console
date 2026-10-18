@@ -217,9 +217,16 @@ audio, droit de gérer les plugins audio).
       un plugin qui ne publie pas sa réduction de gain n'affiche que la courbe) ;
     - mesureurs x42 : BBC PPM, BBC M6, EBU, DIN, nordique, VU, corrélation, K-meter (K-12, K-14, K-20),
       true peak, et le spectre en tiers d'octave.
-- **Pas d'interface native** : l'interface graphique fournie par le plugin lui-même s'affiche dans une
-  fenêtre du système, hors d'atteinte d'un navigateur et d'une tablette. Elle n'est jamais montrée ; ce sont
-  l'interface générique et les vues dédiées qui en tiennent lieu.
+- **Interface native** : l'interface graphique fournie par le plugin lui-même, montrée dans un panneau de la
+  page quand un conteneur **Interfaces natives LV2** (plugin `plugin_gui`) est déployé et sait afficher ce
+  plugin — sinon le bouton n'apparaît pas, et l'interface générique et les vues dédiées en tiennent lieu.
+  Droit requis : exploiter les plugins. **Une seule interface native ouverte à la fois par console** : en
+  ouvrir une autre ferme la précédente ; la fiche le dit avant (« Ouvrir quand même » / « Annuler ») quand
+  la précédente est dans votre page, et un message dit qui l'a fermée quand c'était celle d'un autre. Au
+  doigt : toucher = clic, glisser un doigt = tourner un bouton ; deux doigts déplacent et zooment le
+  panneau. L'interface se ferme seule quand la page disparaît (onglet fermé, iPad en veille : 15 s).
+  Les graphes qu'un plugin envoie par messages (courbes temps réel des LSP) restent vides ; boutons,
+  réglages et mesures fonctionnent.
 - **Enregistrer l'état du plugin** garde aussi son état interne (ce que ses réglages ne disent pas),
   restauré au chargement suivant.
 - **Latence** : si le plugin a une latence que la console ne compense pas encore, la fiche le signale avec
