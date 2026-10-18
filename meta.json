@@ -1,6 +1,7 @@
 {
   "version": "0.4.48",
   "changelog": [
+    {"version": "0.4.136", "date": "2026-10-18", "notes": "VUE CLASSIQUE : la jauge de réduction tient dans sa case (elle recouvrait le bouton COMP et débordait de la tranche)."},
     {"version": "0.4.135", "date": "2026-10-18", "notes": "VUE CLASSIQUE : les rangées de la dynamique (COMP, réglages, GATE, LIM, LIM TP) ont une hauteur fixe et restent alignées d'une tranche à l'autre (la jauge « Réduction » perd son libellé visible, qui les décalait, et n'écrase plus le bouton COMP) ; en-têtes alignés avec ou sans couleur ; noms des aux sur une ligne, coupés (nom complet au survol), rangées d'aux plus hautes ; barre des blocs : un bloc affiché est allumé, un bloc masqué en pointillés."},
     {"version": "0.4.134", "date": "2026-10-18", "notes": "VUE CONSOLE : la colonne des noms de rangées retrouve sa coupure de mot (modifiée par erreur en 0.4.133)."},
     {"version": "0.4.133", "date": "2026-10-18", "notes": "VUE CLASSIQUE : la colonne des légendes s'élargit et ne coupe plus un mot en deux (« GÉNÉRATEU / R »)."},
