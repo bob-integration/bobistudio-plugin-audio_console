@@ -6,7 +6,7 @@
   "lv2_volume": true,
   "lv2_categories": "src/lv2_categories.json",
   "state_volume": true,
-  "version": "0.4.140",
+  "version": "0.4.141",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -1049,6 +1049,10 @@
                 "automix_weight": {
                   "field": "automix_weight",
                   "label": "Poids automix"
+                },
+                "automix_mode": {
+                  "field": "automix_mode",
+                  "label": "Rôle automix (auto / plein / coupé)"
                 }
               },
               "label": "Mixage automatique"
@@ -1332,6 +1336,22 @@
                 "threshold_dbfs": {
                   "field": "automix_group.threshold_dbfs",
                   "label": "Seuil"
+                },
+                "mode": {
+                  "field": "automix_group.mode",
+                  "label": "Loi (partage pur / à seuil)"
+                },
+                "hold": {
+                  "field": "automix_group.hold",
+                  "label": "Maintien du dernier micro"
+                },
+                "ambient": {
+                  "field": "automix_group.ambient",
+                  "label": "Protection d'ambiance"
+                },
+                "ambient_db": {
+                  "field": "automix_group.ambient_db",
+                  "label": "Référence d'ambiance"
                 }
               }
             }

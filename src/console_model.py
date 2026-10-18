@@ -122,9 +122,14 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
              groupe ou "free" (Libre). La phase est gardée DANS un groupe, aucun retard n'est ajouté ENTRE
              groupes (cf. latency_plan). Défaut : un groupe « g_main » (libellé "" = « Principal » à l'écran),
              toutes les tranches dedans = la règle d'avant.
-  automix_groups : [{id a_*, label, on, range_db, attack_ms, release_ms, threshold_dbfs}] — MIXAGE AUTOMATIQUE
-             de micros (2026-10-16). Tranche `automix` = id d'un groupe ou null, `automix_weight` (dB, posé sur les
-             membres) = son poids. Le gain se répartit entre les membres selon qui parle, somme des gains en
+  automix_groups : [{id a_*, label, on, mode, hold, ambient, ambient_db, range_db, attack_ms, release_ms,
+             threshold_dbfs}] — MIXAGE AUTOMATIQUE de micros (2026-10-16). Tranche `automix` = id d'un groupe ou null,
+             `automix_weight` (dB, posé sur les membres) = son poids, `automix_mode` (auto | override | mute, posé sur les
+             membres, 0.4.141) = son rôle : dans le partage, plein gain hors partage, coupé par l'automix.
+             `mode` (0.4.141) : "share" = PARTAGE PUR, sans seuil (défaut d'un groupe neuf ; attack / release /
+             threshold sans effet, constantes fixes du moteur) ; "gate" = la loi d'origine, à seuil (un groupe d'avant
+             0.4.141, reconnu à son `threshold_dbfs` déjà posé, la garde : cf. _canon_automix). `hold` = maintien du
+             dernier micro ; `ambient` / `ambient_db` = protection d'ambiance (référence adaptative, partage pur). Le gain se répartit entre les membres selon qui parle, somme des gains en
              PUISSANCE constante (Σ g² = 1 : bruit de fond et repisse ne montent pas quand plusieurs micros sont
              ouverts) ; un membre inactif descend au plus de `range_db`. Niveau mesuré AVANT le fader (point du PFL),
              gain appliqué juste après le fader (et le mute, s'il le suit) : cf. `automix_tap` et engine.py.
@@ -171,7 +176,8 @@ SAFE_TOOLS = ("fader", "mute", "pan", "trim", "input", "eq", "dyn", "filter", "g
               "gen", "automix", "outs", "name")
 SCENE_FIELDS = ("scenes", "safe", "scene_current", "scene_defaults")
 # Mixage automatique (2026-10-16) : réglages d'un groupe (champs `automix_group.<f>` de la bibliothèque), tous à chaud
-AUTOMIX_FIELDS = ("on", "range_db", "attack_ms", "release_ms", "threshold_dbfs")
+AUTOMIX_FIELDS = ("on", "range_db", "attack_ms", "release_ms", "threshold_dbfs", "mode", "hold", "ambient", "ambient_db")
+AUTOMIX_LEGACY_MODE = "gate"       # loi d'un groupe d'avant 0.4.141 (cf. _canon_automix)
 # VCA (0.4.36, docs/chantiers/CONSOLE_VCA.md) : groupes de COMMANDE, aucun signal. Membres : tranches, groupes, aux,
 # autres VCA (imbrication ≤ VCA_MAX_DEPTH). Un membre peut être dans PLUSIEURS VCA (18/10) : liste `vcas` côté membre.
 VCA_MEMBER_KINDS = ("group", "aux")
@@ -1405,6 +1411,8 @@ def _check_automix(doc, strips, buses, library, errs, seen):
             _err(errs, "automix_member_no_fader", p + ".automix", "membre sans fader")
         if "automix_weight" in s:
             _check_value(library["fields"]["automix_weight"], s["automix_weight"], p + ".automix_weight", errs)
+        if "automix_mode" in s:
+            _check_value(library["fields"]["automix_mode"], s["automix_mode"], p + ".automix_mode", errs)
     for n, b in enumerate(buses):
         if b.get("automix") not in (None, ""):
             _err(errs, "automix_member_kind", "buses.%d.automix" % n, "seules les tranches vont dans un mixage automatique")
@@ -1885,14 +1893,19 @@ def carry_scenes(new, old):
 
 
 def _canon_automix(d, library, taken):
-    """Groupes de mixage automatique : défauts posés ; `automix` (null) sur toute tranche, `automix_weight` sur
-    les MEMBRES seulement (le poids d'une tranche hors groupe n'a pas de sens : ni réglage, ni macro)."""
+    """Groupes de mixage automatique : défauts posés ; `automix` (null) sur toute tranche, `automix_weight` et
+    `automix_mode` sur les MEMBRES seulement (hors groupe, ils n'ont pas de sens : ni réglage, ni macro).
+    LOI (`mode`, 0.4.141) : un groupe sans `mode` qui porte déjà `threshold_dbfs` a été canonicalisé avant 0.4.141 (la
+    forme canonique pose toujours tous les champs) : il garde la loi d'origine ("gate"), ce que l'exploitant a réglé
+    ne change pas de comportement à la mise à jour. Un groupe NEUF (sans ces champs) prend le défaut, "share"."""
     if not isinstance(d.setdefault("automix_groups", []), list):
         return                                     # validate le dira (bad_automix_group)
     for g in d["automix_groups"]:
         if isinstance(g, dict):
             g.setdefault("id", new_id(PREFIX_AUTOMIX, taken))
             g.setdefault("label", "")
+            if "mode" not in g and "threshold_dbfs" in g:
+                g["mode"] = AUTOMIX_LEGACY_MODE
             for f in AUTOMIX_FIELDS:
                 g.setdefault(f, library["fields"]["automix_group." + f]["default"])
     for s in d.get("strips", []):
@@ -1900,6 +1913,7 @@ def _canon_automix(d, library, taken):
             s.setdefault("automix", None)
             if s["automix"]:
                 s.setdefault("automix_weight", library["fields"]["automix_weight"]["default"])
+                s.setdefault("automix_mode", library["fields"]["automix_mode"]["default"])
 def _canon_afv(d, library):
     """AFV : défauts du document et de chaque tranche / groupe / aux (forme fixe : un objet n'est jamais absent,
     pour que `on` se pilote à chaud sans édition de structure). Un objet malformé est laissé à validate.
@@ -2521,8 +2535,8 @@ def param_paths(doc):
       monitoring)     listen_mode (alias : mode du premier)
       strips.<sid>.direct_outs.<did>.chain.<eid>.params.<p>   strips.<sid>.mixminus_out.chain.<eid>.params.<p>
       buses.<bid>.chain.<eid>.params.<p>         buses.<bid>.sources.<src_bus_id>.level_db | .on
-      automix_groups.<aid>.on | range_db | attack_ms | release_ms | threshold_dbfs
-      strips.<sid>.automix_weight                (membres d'un mixage automatique)
+      automix_groups.<aid>.on | range_db | attack_ms | release_ms | threshold_dbfs | mode | hold | ambient | ambient_db
+      strips.<sid>.automix_weight | automix_mode (membres d'un mixage automatique)
       afv.enabled | mode | <transition>          strips.<sid>.afv.on | open | ramp_ms | own | <transition>
       (<transition> = in_delay_ms | in_ms | out_delay_ms | out_ms | shape | closed_db)
       buses.<bid>.afv.…  (groupes, aux)          — AFV : seulement les nœuds qui ont un fader
@@ -2565,7 +2579,7 @@ def param_paths(doc):
     out += ["vcas.%s.%s" % (v["id"], f) for v in doc.get("vcas", []) if isinstance(v, dict) and v.get("id") for f in ("level_db", "mute")]
     out += ["automix_groups.%s.%s" % (g["id"], f) for g in doc.get("automix_groups", []) if isinstance(g, dict) and g.get("id")
             for f in AUTOMIX_FIELDS]
-    out += ["strips.%s.automix_weight" % s["id"] for s in doc.get("strips", []) if s.get("automix")]
+    out += ["strips.%s.%s" % (s["id"], f) for s in doc.get("strips", []) if s.get("automix") for f in ("automix_weight", "automix_mode")]
     if isinstance(doc.get("afv"), dict):
         out += ["afv.%s" % f for f in AFV_DOC_FIELDS]
     out += ["%s.%s.afv.%s" % (coll, o["id"], f) for coll, o in afv_nodes(doc)

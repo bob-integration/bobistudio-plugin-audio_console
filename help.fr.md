@@ -388,8 +388,17 @@ dans deux groupes (filtre en peigne possible).
   configurer la console.
 - **Mixage automatique** (Tranches et bus → Bus → **+ Automix**) : le gain se partage entre les micros du
   groupe selon qui parle ; un seul qui parle est à 0 dB, deux à égalité à −3 dB, le bruit de fond ne monte pas.
-  Pendant un silence, le dernier partage tient. Une tranche rejoint un groupe, et reçoit son **Poids** (priorité
-  d'un micro), dans sa fiche, section **DYN** (un gain qui suit le niveau, comme la dynamique et le ducker).
+  Deux **lois** : **Partage pur** (défaut d'un groupe neuf) — chaque micro reçoit en continu sa part du gain total
+  en proportion de sa part du niveau total, sans aucun seuil ni réglage de temps (attaque 3 ms, relâche 100 ms,
+  fixes) ; **À seuil** — la loi d'origine (seuil, attaque, relâche), que gardent les groupes créés avant 0.4.141.
+  **Plage** = atténuation maximale d'un micro. **Maintien du dernier micro** : pendant un silence, le dernier
+  partage tient. **Protection d'ambiance** (partage pur) : une référence suit le fond de la salle (plancher de bruit
+  de chaque micro, appris en quelques secondes) et prend part au partage ; un fond stable — climatisation, musique —
+  baisse tous les micros ensemble au lieu d'en ouvrir un ; **Référence** dit de combien. Une tranche rejoint un
+  groupe, et reçoit son **Poids** (priorité d'un micro) et son **Rôle** — **Auto** (dans le partage), **Plein**
+  (gain plein, hors partage), **Coupé** (coupé par l'automix) —, dans sa fiche, section **DYN**. Tout se règle en
+  direct et depuis les macros. À côté du vumètre de chaque membre, une barre **rose** montre le gain que l'automix
+  lui donne : pleine = 0 dB (toute sa part), vide = la plage atteinte (vue Console, vue classique, synoptique).
   Témoin « AUTO −n » sous le nom.
 - **Audio suit la vidéo** (**Suit la vidéo**, section **AFV** de la fiche d'une tranche, d'un groupe ou d'un
   aux) : la tranche s'ouvre quand sa **source vidéo** passe à l'antenne — son **tally**, sur le **niveau de tally**

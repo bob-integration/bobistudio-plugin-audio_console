@@ -84,7 +84,7 @@ WEB_FLOW = "@web_talkback"                      # flux d'entrée fictif de l'ord
 VOICE_PREFIX = "@voice:"                        # flux fictif de l'identification vocale d'un nœud (runtime : clip en boucle)
 GEN_SEL = {"tone": 0.0, "pink": 1.0, "voice": 2.0}
 MONO_K = float(np.float32(2.0 ** -0.5))         # moniteur MONO : (L+R)·k, loi −3 dB du moteur
-PLAN_ABI = 14                                   # doit égaler dsp_plan_abi_version() du .so
+PLAN_ABI = 15                                   # doit égaler dsp_plan_abi_version() du .so
 SLOT_N = 16        # slot de mesure : 0 crête, 1 Σ², 2 n, 3 GR comp, 4 gate, 5-6 crête/canal, 7-8 Σ²/canal, 9-10 GR comp/canal,
                    # 11-12 gate/canal, 13 GR limiteur, 14-15 GR limiteur/canal (séparé du compresseur depuis l'ABI 6)
 # Réduction de gain : chaque module de dynamique écrit dans SON slot (mêmes indices) ; meters() les replie
@@ -101,6 +101,20 @@ OP_DTYPE = np.dtype([("i", np.int32, 8), ("d", np.float64, 2), ("p", np.uint64, 
  OP_FADE, OP_AFV_STEP, OP_AFV_APPLY, OP_INS_GATE, OP_DEADLINE) = range(1, 32)
 OP_LIMTP = 32                                   # limiteur true peak (PLAN_ABI 13), cf. Plan._module
 OP_AM_DETECT, OP_AUTOMIX = 40, 41               # mixage automatique de micros (ABI 8), cf. Plan._automix_ops
+# Mixage automatique, loi « partage pur » (0.4.141, ABI 15) : réglages du noyau (enum AM_* de tools/audio_plan.c :
+# 12 entrées + 3 sorties) et constantes FIXES de la loi — choisies au banc tools/automix_bench.py (hors ligne, à la main) :
+#  · attaque 3 ms : sous la durée d'un bloc (5 ms), le niveau d'un micro qui se met à parler est pris en compte dès le
+#    bloc suivant (coefficient 0,81) — c'est la mesure qui limite, pas le lissage ; plus lent, l'attaque de la
+#    première syllabe reste au plancher ;
+#  · relâche 100 ms : de l'ordre d'une syllabe ; plus courte, le partage suit chaque creux de la parole et la repisse
+#    des micros voisins « respire » ; plus longue, la relève entre deux orateurs traîne ;
+#  · plancher de bruit adaptatif : descend en 50 ms (il trouve le fond dans le premier creux), remonte de 3 dB/s
+#    (un fond qui s'installe — musique, climatisation — est appris en quelques secondes ; une phrase de parole ne
+#    suffit pas à le soulever) ; marge d'activité 10 dB au-dessus (le maintien seulement : aucune porte).
+AM_PRM = 15
+AM_SHARE_ATTACK_MS, AM_SHARE_RELEASE_MS = 3.0, 100.0
+AM_NF_DOWN_MS, AM_NF_RISE_DB_S, AM_MARGIN_DB = 50.0, 3.0, 10.0
+AM_ROLE = {"auto": 0.0, "override": 1.0, "mute": 2.0}   # rôle d'un membre (weight[n + i] du noyau)
 OP_PLUGIN = 60                                  # plugin tiers en co-processus (ABI 9), cf. Plan._plugin_ops
 # Échéance COMMUNE des inserts plugins d'un bloc (début du bloc + ce budget) : deux plugins ne cumulent pas leurs
 # budgets — au-delà, le bloc passe sec (tools/plugin_shm.h). Budget d'un insert seul : le même. Sur le cœur de la
@@ -519,24 +533,38 @@ class Plan:
         return db_lin(min(12.0, p["gain_db"] + tot))
 
     # ------------------------------------------------------------------ mixage automatique de micros
-    # Algorithme (le nôtre, sur des principes généraux) — calcul : dsp_automix dans tools/audio_plan.c.
+    # Algorithme (le nôtre, sur des principes généraux publiés) — calcul : dsp_automix dans tools/audio_plan.c.
     #  · MESURE : carré moyen de chaque membre sur le bloc, AVANT son fader (point du PFL : après ses traitements,
     #    avant le premier mute / fader) — le fader garde son rôle d'équilibre, il ne change pas qui « parle ».
     #  · OUVERT / FERMÉ : un membre dont le bloc est NUL au point du mixage (après son fader, et son mute s'il le
     #    suit) est fermé (coupé, fader à −∞, VCA) : il sort du partage, son niveau est oublié.
+    #  · RÔLE d'un membre (`automix_mode`, à chaud) : auto (dans le partage), override (plein gain, hors partage),
+    #    mute (coupé par l'automix, hors partage) — les trois positions d'un automixer de plateau.
     #  · NIVEAU ESTIMÉ : lissage exponentiel à deux constantes (attaque quand le signal monte, relâche quand il
     #    descend), au rythme des blocs ; coefficients 1 − exp(−B / (fs·τ)).
-    #  · ACTIVITÉ : si AUCUN membre ne dépasse le seuil, les niveaux sont gelés — le dernier partage tient pendant
-    #    les silences (pas de pompage entre deux phrases ; le dernier micro qui a parlé reste ouvert).
-    #  · PARTAGE : g_i² = max(w_i·L_i / Σ w·L, plancher) / normalisation, soit Σ g² = 1 : le gain total en puissance
-    #    est CONSTANT, quel que soit le nombre de micros ouverts — un seul qui parle est à 0 dB, deux à égalité à
-    #    −3 dB chacun, les inactifs au plancher (≈ −range_db). Jamais de gain au-dessus de 0 dB.
+    #  · DEUX LOIS (`mode` du groupe) :
+    #    - « gate » (loi d'origine, gardée AU BIT pour les groupes d'avant 0.4.141) : si AUCUN membre ne dépasse le
+    #      SEUIL absolu, les niveaux sont gelés ; part relevée au plancher puis normalisée.
+    #    - « share » (partage pur, défaut d'un groupe neuf) : AUCUN seuil — g_i² = T·w_i·L_i / Σ w·L en continu,
+    #      Σ g² = T exactement ; un micro sous le plancher (−range) y est tenu, le reste se répartit entre les autres.
+    #      Constantes FIXES (pas de réglage : un partage de gain bien fait n'en demande pas) — cf. AM_SHARE_*.
+    #  · MAINTIEN DU DERNIER MICRO (`hold`) : quand personne ne parle, le dernier partage tient. En « share »,
+    #    « personne ne parle » = aucun membre à plus de AM_MARGIN_DB au-dessus de SON plancher de bruit adaptatif.
+    #  · PROTECTION D'AMBIANCE (`ambient`, « share ») : une référence R = 10^(ambient_db/10) · Σ w·N (N : plancher
+    #    de bruit adaptatif de chaque micro) entre au dénominateur comme un micro de plus : T = Σ w·L / (Σ w·L + R).
+    #    Un fond stable (bruit de salle, musique) baisse tous les micros ensemble au lieu d'en ouvrir un.
     #  · POIDS : w_i = 10^(poids/10), en puissance (priorité d'un micro, ex. l'animateur).
     #  · Le calcul d'un bloc utilise les mesures du bloc PRÉCÉDENT (5 ms à 240 éch.) : l'ordre des tranches
     #    n'importe pas, et la rampe d'un bloc de l'OP_GAIN du membre lisse chaque pas.
     def _automix_setup(self, d):
         """Groupes et membres du mixage automatique ; états repris par id (cf. _st)."""
         self._am_groups, self._am_member, self._am_strip = {}, {}, {}
+        lib = getattr(self.dsp, "lib", None)
+        if lib is not None and hasattr(lib, "dsp_automix_prm_size"):
+            lib.dsp_automix_prm_size.restype = _I
+            if lib.dsp_automix_prm_size() != AM_PRM:
+                raise RuntimeError("noyau : dsp_automix attend %d réglages (moteur : %d), noyau à reconstruire"
+                                   % (lib.dsp_automix_prm_size(), AM_PRM))
         groups = {g["id"]: g for g in d.get("automix_groups", [])}
         members = {}
         for s in d["strips"]:
@@ -544,11 +572,14 @@ class Plan:
                 members.setdefault(s["automix"], []).append(s)
         for gid, mem in members.items():
             n = len(mem)
-            # état : énergies AVANT le fader (n) puis AU POINT du mixage (n), contiguës ; puis les niveaux estimés
-            st = self._st("automix:" + gid, ("automix", tuple(s["id"] for s in mem)), lambda n=n: np.zeros(3 * n))
+            # état : énergies AVANT le fader (n) puis AU POINT du mixage (n), contiguës ; niveaux estimés (n) puis
+            # planchers de bruit adaptatifs (n) puis parts tenues (n) — signature « automix3 » (0.4.141 : 3 états de plus)
+            st = self._st("automix:" + gid, ("automix3", tuple(s["id"] for s in mem)), lambda n=n: np.zeros(5 * n))
             gains = [self._st("automix_gain:" + s["id"], ("gain",), lambda: Gain(1.0)) for s in mem]
-            grp = {"energy": st[:2 * n], "lev": st[2 * n:], "count": np.ones(n), "weight": np.ones(n), "prm": np.zeros(5),
-                   "gains": gains, "gp": np.array([_addr(g.a) for g in gains], np.uint64), "members": mem}
+            grp = {"energy": st[:2 * n], "lev": st[2 * n:], "count": np.ones(n), "weight": np.zeros(2 * n),
+                   "prm": np.zeros(AM_PRM), "gains": gains, "gp": np.array([_addr(g.a) for g in gains], np.uint64),
+                   "members": mem}
+            grp["weight"][:n] = 1.0
             self._am_groups[gid] = grp
             for i, s in enumerate(mem):
                 self._am_member["strips.%s" % s["id"]] = (grp, i, gains[i], cm.automix_tap(s["chain"]), cm.pfl_tap(s["chain"]))
@@ -576,7 +607,7 @@ class Plan:
         return [self._automix_detect(am, cur, path, True), self._gain_op(am[2], cur, path + ".automix")]
 
     def _automix_ops(self):
-        """Une opération par groupe (en tête de bloc) + réglages à chaud du groupe et des poids."""
+        """Une opération par groupe (en tête de bloc) + réglages à chaud du groupe, des poids et des rôles."""
         ops, lib, F = [], self.lib, self.F
         specs = {f: lib["fields"]["automix_group." + f] for f in cm.AUTOMIX_FIELDS}
         for g in self.doc.get("automix_groups", []):
@@ -586,23 +617,40 @@ class Plan:
                 if grp is None:
                     return
                 k = self.B / self.fs * 1000.0                    # durée d'un bloc (ms)
-                grp["prm"][:] = (1.0 if g["on"] else 0.0, 1.0 - math.exp(-k / g["attack_ms"]),
-                                 1.0 - math.exp(-k / g["release_ms"]), 10.0 ** (g["threshold_dbfs"] / 10.0),
-                                 10.0 ** (-g["range_db"] / 10.0))
+                share = g["mode"] == "share"
+                att, rel = (AM_SHARE_ATTACK_MS, AM_SHARE_RELEASE_MS) if share else (g["attack_ms"], g["release_ms"])
+                grp["prm"][:AM_PRM - 3] = (
+                    1.0 if g["on"] else 0.0, 1.0 - math.exp(-k / att), 1.0 - math.exp(-k / rel),
+                    10.0 ** (g["threshold_dbfs"] / 10.0), 10.0 ** (-g["range_db"] / 10.0),
+                    1.0 if share else 0.0, 1.0 if g["hold"] else 0.0, 1.0 if g["ambient"] else 0.0,
+                    10.0 ** (g["ambient_db"] / 10.0), 1.0 - math.exp(-k / AM_NF_DOWN_MS),
+                    10.0 ** (AM_NF_RISE_DB_S * k / 1000.0 / 10.0), 10.0 ** (AM_MARGIN_DB / 10.0))
             refresh()
             self.ctl["automix_groups.%s" % g["id"]] = _Ctl(g, specs, refresh, strip_params=False)
             if grp is None:
                 continue
-            for i, s in enumerate(grp["members"]):
-                def wref(s=s, w=grp["weight"], i=i):
-                    w[i] = 10.0 ** (s.get("automix_weight", 0.0) / 10.0)
-                wref()
-                self._ctl_add("strips.%s" % s["id"], s, {"automix_weight": lib["fields"]["automix_weight"]}, wref)
             n = len(grp["members"])
+            for i, s in enumerate(grp["members"]):
+                def wref(s=s, w=grp["weight"], i=i, n=n):
+                    w[i] = 10.0 ** (s.get("automix_weight", 0.0) / 10.0)
+                    w[n + i] = AM_ROLE[s.get("automix_mode", "auto")]
+                wref()
+                self._ctl_add("strips.%s" % s["id"], s, {"automix_weight": lib["fields"]["automix_weight"],
+                                                         "automix_mode": lib["fields"]["automix_mode"]}, wref)
             ptrs = tuple(_addr(grp[k]) for k in ("energy", "count", "weight", "prm", "lev", "gp"))
             ops.append(Op("automix", lambda n=n, ptrs=ptrs: F.automix(n, *ptrs), 1, "automix_groups." + g["id"],
                           lambda n=n, ptrs=ptrs: [_row(OP_AUTOMIX, (n,), (), ptrs)]))
         return ops
+
+    def automix_status(self):
+        """{id de groupe: {holding, total_db, ref_dbfs}} — sorties du noyau au dernier bloc (/state, peu coûteux)."""
+        out = {}
+        for gid, grp in self._am_groups.items():
+            p = grp["prm"]
+            ref = float(p[AM_PRM - 1])
+            out[gid] = {"holding": bool(p[AM_PRM - 3]), "total_db": round(10.0 * math.log10(max(float(p[AM_PRM - 2]), 1e-12)), 2),
+                        "ref_dbfs": round(10.0 * math.log10(ref), 1) if ref > 1e-12 else None}
+        return out
 
     def automix_gains(self):
         """{id de tranche: gain automatique courant (linéaire)} — membres seulement."""
@@ -2526,6 +2574,8 @@ class Plan:
                 m = out["strips"].get(sid)
                 if m is not None:
                     m["automix_db"] = _dbfs(float(V(g.a)[0]))
+            if self._am_groups:                                # état des groupes (maintien, gain total, référence)
+                out["automix"] = self.automix_status()
             # témoin de dépassement 0 dBFS : compte et surcrête depuis la dernière lecture ;
             # le drapeau « over » est VERROUILLÉ jusqu'à reset_over()
             for oid, sl0 in self.over.items():

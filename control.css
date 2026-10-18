@@ -745,6 +745,20 @@ button.ac-pl { cursor: pointer; font-family: var(--font-mono); }
 .k-am-t { color: var(--k-am); }
 .ac-card--am { border-color: color-mix(in srgb, var(--k-am) 45%, transparent); }
 .ac-am-knobs { display: flex; flex-wrap: wrap; gap: 6px; }
+.ac-am-amb { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+/* Barre de GAIN AUTOMIX (0.4.141) à côté du vumètre : sa propre couleur (--k-amg, ni vert / jaune / rouge du vumètre
+   ni la réduction de gain) ; pleine = 0 dB (toute sa part), vide = le plancher du groupe. Alignée sur les barres du
+   vumètre (sous la ligne des témoins de saturation : 6 px + 3 px). */
+.ac-root, .ac-pop { --k-amg: #e98bd8; }
+html.ac-light .ac-root, html.ac-light .ac-pop { --k-amg: var(--ident-pink); }
+.ac-amg { position: relative; flex: 0 0 auto; width: 5px; height: var(--ctl-len, 10rem); margin-top: 9px; border-radius: 2px;
+  background: var(--ctl-off, var(--border-soft)); overflow: hidden; contain: layout paint; }
+.ac-amg-f { position: absolute; left: 0; right: 0; bottom: 0; height: 100%; background: var(--k-amg); transition: height 60ms linear; }
+.ac-amg.off .ac-amg-f { opacity: 0.35; }
+.ac-amg.ov { box-shadow: 0 0 0 1px var(--k-amg); }
+.ac-amg.mu { outline: 1px dashed var(--k-amg); outline-offset: -1px; }
+.ac-syn-vu-t--am { width: 3px; }
+.ac-syn-vu-b.ac-syn-amg { background: var(--k-amg); }
 /* Audio follow video (AFV, 2026-10-16) : bloc de la carte d'une tranche / d'un groupe / d'un aux, réglages console */
 .ac-afv { display: flex; flex-direction: column; gap: 4px; padding: 6px 0 2px; border-top: 1px solid var(--border); }
 .ac-afv-top, .ac-afv-src, .ac-afv-add, .ac-afv-knobs, .ac-afv-cons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

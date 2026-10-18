@@ -369,9 +369,17 @@ therefore has one latency per group. A warning flags a source entering two group
   taken out of all if they all are in it). Requires the right to configure the console.
 - **Automatic mixing** (Strips and buses → Buses → **+ Automix**): gain is shared between the group's
   microphones according to who speaks; one speaker is at 0 dB, two equal speakers at −3 dB, background noise
-  does not rise. During a silence the last share holds. A strip joins a group, and gets its **Weight** (a
-  microphone's priority), in its fiche, **DYN** section (gain that follows level, like the dynamics and the ducker).
-  "AUTO −n" indicator under the name.
+  does not rise. Two **laws**: **Pure sharing** (default for a new group) — each mic continuously receives its share
+  of the total gain in proportion to its share of the total level, with no threshold and no time settings (attack
+  3 ms, release 100 ms, fixed); **Threshold** — the original law (threshold, attack, release), kept by groups created
+  before 0.4.141. **Range** = a mic's maximum attenuation. **Last mic hold**: during a silence the last share holds.
+  **Ambient protection** (pure sharing): a reference follows the room's background (each mic's noise floor, learnt in
+  a few seconds) and takes part in the sharing; a steady background — air conditioning, music — lowers all mics
+  together instead of opening one; **Reference** says by how much. A strip joins a group, and gets its **Weight** (a
+  microphone's priority) and its **Role** — **Auto** (in the sharing), **Full** (full gain, outside the sharing),
+  **Muted** (muted by the automix) — in its fiche, **DYN** section. Everything is live and reachable from macros.
+  Next to each member's VU meter, a **pink** bar shows the gain the automix gives it: full = 0 dB (its whole share),
+  empty = the range reached (Console view, classic view, synoptic). "AUTO −n" indicator under the name.
 - **Audio follow video** (**Follows video**, **AFV** section of the fiche of a strip, group or aux): the strip opens
   when its **video source** goes on air — its **tally**, on the chosen **tally level** — and closes when it leaves.
   The fader never moves. The followed video source is the one the **Labels** page links to the audio flow of the

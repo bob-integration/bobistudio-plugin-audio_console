@@ -537,6 +537,7 @@ def neutralize(doc, library):
             s["gen"]["on"] = False
         if s.get("automix"):
             s["automix_weight"] = lib["fields"]["automix_weight"]["default"]
+            s["automix_mode"] = lib["fields"]["automix_mode"]["default"]
     for b in d.get("buses") or []:
         chain(b.get("chain"), False)
         if isinstance(b.get("gen"), dict):
@@ -554,7 +555,8 @@ def neutralize(doc, library):
     for g in d.get("automix_groups") or []:
         if isinstance(g, dict):
             for f in cm.AUTOMIX_FIELDS:
-                g[f] = lib["fields"]["automix_group." + f]["default"]
+                if f != "mode":                   # the LAW of the group is a choice of structure, kept (0.4.141)
+                    g[f] = lib["fields"]["automix_group." + f]["default"]
     if isinstance(d.get("talkback"), dict):
         d["talkback"]["level_db"] = lib["fields"]["talkback.level_db"]["default"]
         d["talkback"]["dim_db"] = lib["fields"]["talkback.dim_db"]["default"]

@@ -69,7 +69,7 @@ def tool_of(coll, rel, elems):
     head = rel.split(".", 1)[0]
     if coll == "vcas":
         return "mute" if rel == "mute" else "fader"
-    if coll == "automix_groups" or head == "automix_weight":
+    if coll == "automix_groups" or head in ("automix_weight", "automix_mode"):
         return "automix"
     if head in ("input", "input_b", "input_active"):
         return "input"

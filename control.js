@@ -1232,7 +1232,7 @@
         div("ac-cl-side-t", side, esc(T("automix.short", "AUTO")));
         amList().forEach((g) => clSideBtn(side, g.short || g.label || g.id, g.label || g.id, "am",
           () => { const s = (DOC.strips || []).find((x) => x.id === it.o.id) || it.o; return s.automix === g.id; },
-          (on) => editItem("strips", it.o.id, (x) => { const nv = on ? null : g.id; if ((x.automix || null) === nv) return false; x.automix = nv; if (!nv) delete x.automix_weight; })));
+          (on) => editItem("strips", it.o.id, (x) => { const nv = on ? null : g.id; if ((x.automix || null) === nv) return false; x.automix = nv; if (!nv) delete x.automix_weight; delete x.automix_mode; })));
       }
     },
   };
@@ -1696,6 +1696,7 @@
         const fad = elOf(o, "fader"), fr = div("ac-fm", c);
         METERS.push({ inst: mk("meter", div("ac-fm-meter", fr), { channels: o.width === 2 ? 2 : 1, floor: -60, ceil: 0, warnAt: -12, errAt: -3, readout: false, holdMs: 1500,
           label: T("meter", "Niveau") }), kind: it.t, id: o.id });
+        if (it.t === "strip") amGainBar(fr, o);
         const fh = div("ac-fm-fader", fr);
         if (fad) { const fi = bindParam("fader", fh, { min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: "", ticks: [10, 0, -10, -30, -Infinity] },
           base + ".chain." + fad.id + ".params.gain_db", SP_FADER);
@@ -2307,9 +2308,10 @@
   // mirror of modules.json fields automix_group.* / automix_weight (the library is not served to the page)
   const SP_AM = [
     { k: "range_db", min: 3, max: 40, step: 0.5, unit: "dB", def: 15 },
-    { k: "attack_ms", min: 1, max: 200, step: 1, unit: "ms", def: 10 },
-    { k: "release_ms", min: 20, max: 3000, step: 10, unit: "ms", def: 300 },
-    { k: "threshold_dbfs", min: -90, max: -20, step: 1, unit: "dBFS", def: -55 }];
+    { k: "attack_ms", min: 1, max: 200, step: 1, unit: "ms", def: 10, gate: true },
+    { k: "release_ms", min: 20, max: 3000, step: 10, unit: "ms", def: 300, gate: true },
+    { k: "threshold_dbfs", min: -90, max: -20, step: 1, unit: "dBFS", def: -55, gate: true }];
+  const SP_AMB = { k: "ambient_db", min: 0, max: 20, step: 0.5, unit: "dB", def: 6 };
   const SP_AMW = { k: "automix_weight", min: -12, max: 12, step: 0.5, unit: "dB", def: 0 };
   const amName = (gid) => { const g = amList().find((x) => x.id === gid); return g ? (g.label || g.id) : gid; };
   const amOpts = () => [{ value: "", label: T("vca.none", "— aucun") }].concat(amList().map((g) => ({ value: g.id, label: g.label || g.id })));
@@ -2329,6 +2331,35 @@
     };
     paint(); TEXTS.push(paint); SYNC.push(paint);
   }
+  // AUTOMIX GAIN BAR (0.4.141, asked by the operator): next to the strip's VU meter, in its OWN colour (--k-amg, not a
+  // meter colour), the gain the automatic mixing is giving that mic right now — full = 0 dB (its whole share), empty =
+  // the attenuation floor (−range of the group). Override = full, automix mute = empty. Fed by the /state meters
+  // (strips.<id>.automix_db, already published for every member): no extra request.
+  function amGainOf(o, m) {
+    const s = (DOC.strips || []).find((x) => x.id === o.id) || o, g = amList().find((x) => x.id === s.automix);
+    const db = m && typeof m.automix_db === "number" ? m.automix_db : null, range = Math.max(3, (g && g.range_db) || 15);
+    const role = s.automix_mode || "auto", off = !g || !g.on;
+    const frac = off || role === "override" ? 1 : role === "mute" ? 0 : db === null ? 1 : Math.max(0, Math.min(1, 1 + db / range));
+    return { frac, db, off, role, range };
+  }
+  function amGainBar(host, o) {
+    if (!o.automix) return null;
+    const bar = div("ac-amg", host), f = div("ac-amg-f", bar);
+    bar.setAttribute("role", "meter"); bar.setAttribute("aria-valuemax", "0");
+    const paint = (st) => {
+      const v = amGainOf(o, (((st || STATE) && (st || STATE).meters && (st || STATE).meters.strips) || {})[o.id]);
+      f.style.height = (v.frac * 100).toFixed(1) + "%";
+      bar.classList.toggle("off", v.off); bar.classList.toggle("ov", v.role === "override" && !v.off); bar.classList.toggle("mu", v.role === "mute" && !v.off);
+      bar.setAttribute("aria-valuemin", String(-v.range));
+      const txt = v.off ? T("automix.off", "arrêté") : v.role === "override" ? T("automix.role_override", "Plein")
+        : v.role === "mute" ? T("automix.role_mute", "Coupé") : v.db === null ? "—" : v.db.toFixed(1) + " dB";
+      if (v.db !== null) bar.setAttribute("aria-valuenow", v.db.toFixed(1));
+      bar.title = T("automix.gain_bar", "Gain du mixage automatique") + " · " + amName(o.automix) + " : " + txt;
+      bar.setAttribute("aria-label", bar.title);
+    };
+    paint(); GRAPHS.push(paint);
+    return bar;
+  }
   function addAutomix(nd) {
     const taken = idsOf(nd);
     const label = seriesLabels(T("automix.series", "Automix {n}"), 1, nd.automix_groups || [])[0];
@@ -2337,7 +2368,7 @@
   function removeAutomix(gid) {
     editStructure((nd) => {
       if (!(nd.automix_groups || []).some((x) => x.id === gid)) return false;
-      (nd.strips || []).forEach((st) => { if (st.automix === gid) { st.automix = null; delete st.automix_weight; } });
+      (nd.strips || []).forEach((st) => { if (st.automix === gid) { st.automix = null; delete st.automix_weight; delete st.automix_mode; } });
       nd.automix_groups = nd.automix_groups.filter((x) => x.id !== gid);
     });
   }
@@ -2354,12 +2385,25 @@
       cfgText(main, g.label, T("cfg.name", "Nom"), (val) => editStructure((nd) => { nd.automix_groups.find((q) => q.id === g.id).label = val; }));
       const base = "automix_groups." + g.id;
       bindParam("toggle", div("", main), { label: T("automix.on", "En service"), size: "small", tone: "ok" }, base + ".on", { k: "on", type: "bool" });
+      bindParam("buttons", div("", main), { label: T("automix.mode", "Loi"), options: [
+        { value: "share", label: T("automix.mode_share", "Partage pur") }, { value: "gate", label: T("automix.mode_gate", "À seuil") }] },
+        base + ".mode", { k: "mode", type: "enum" });
+      const sw = div("ac-am-knobs", main);
+      bindParam("toggle", div("", sw), { label: T("automix.hold", "Maintien du dernier micro"), size: "small", led: true }, base + ".hold", { k: "hold", type: "bool" });
+      const amb = div("ac-am-amb", sw);
+      bindParam("toggle", div("", amb), { label: T("automix.ambient", "Protection d'ambiance"), size: "small", led: true }, base + ".ambient", { k: "ambient", type: "bool" });
+      bindParam("knob", div("", amb), knobOpts(SP_AMB, { label: T("automix.ambient_db", "Référence") }), base + ".ambient_db", SP_AMB);
       const kn = div("ac-am-knobs", main);
-      SP_AM.forEach((sp) => bindParam("knob", div("", kn), knobOpts(sp, { label: T("automix." + sp.k, sp.k) }), base + "." + sp.k, sp));
+      SP_AM.forEach((sp) => { const k = div("", kn); bindParam("knob", k, knobOpts(sp, { label: T("automix." + sp.k, sp.k) }), base + "." + sp.k, sp);
+        if (sp.gate) k.dataset.amGate = "1"; });
+      const law = () => { const gg = amList().find((x) => x.id === g.id) || g, share = (gg.mode || "share") === "share";
+        kn.querySelectorAll("[data-am-gate]").forEach((k) => { k.hidden = share; });
+        amb.hidden = !share; };
+      law(); SYNC.push(law);
       const mem = (DOC.strips || []).filter((st) => st.automix === g.id);
       div("ac-out-sub", main, esc(fmt(T("vca.n_members", "{n} membre(s)"), { n: mem.length })
         + (mem.length ? " · " + mem.map((st) => st.short || st.label || st.id).join(", ") : "")));
-      div("ac-cfg-hint", main, esc(T("automix.hint", "Le gain se partage entre les micros du groupe selon qui parle : un seul à 0 dB, les inactifs descendus de la plage, gain total constant. Membres : carte de chaque tranche.")));
+      div("ac-cfg-hint", main, esc(T("automix.hint2", "Partage pur : chaque micro reçoit sa part du gain total en proportion de sa part du niveau total, en continu, sans seuil ; gain total constant (le bruit de fond ne monte pas avec le nombre de micros ouverts). À seuil : la loi d'origine. Plage = atténuation maximale. Membres, poids et rôle : fiche de chaque tranche.")));
       const f = div("ac-card-foot", c);
       cfgBtn(f, "✕", () => removeAutomix(g.id), "danger", T("cfg.remove", "Supprimer"));
     });
@@ -2858,6 +2902,7 @@
           b.style.height = (x * 100).toFixed(1) + "%";
           b.className = "ac-syn-vu-b" + (db > -3 ? " err" : db > -12 ? " warn" : "");
         });
+        if (v.am) v.am.style.height = (amGainOf(v.o, g).frac * 100).toFixed(1) + "%";
       });
     });
     const draw = () => {
@@ -2991,7 +3036,8 @@
       const vu = div("ac-syn-vu", n);                   // un trait VERTICAL par canal, à gauche du nœud (la droite porte la pastille)
       vu.setAttribute("aria-hidden", "true");
       const bars = Array.from({ length: (o.width || 1) >= 2 ? 2 : 1 }, () => div("ac-syn-vu-b", div("ac-syn-vu-t", vu)));
-      SYN.vu.push({ id: o.id, strip: isStrip, bars });
+      const am = isStrip && o.automix ? div("ac-syn-vu-b ac-syn-amg", div("ac-syn-vu-t ac-syn-vu-t--am", vu)) : null;   // gain automix
+      SYN.vu.push({ id: o.id, strip: isStrip, bars, am, o });
       if (targetsOf(o.id).length && canBuild()) {
         const port = document.createElement("button"); port.type = "button"; port.className = "ac-syn-port";
         port.setAttribute("aria-label", fmt(T("syn.port", "Tirer un câble depuis {n}"), { n: o.label || o.id }));
@@ -7675,8 +7721,11 @@
     if (it.t !== "strip" || !amList().length) return;
     const r = div("ac-frow ac-frow--wrap", sec);
     const as = mkBuild("select", div("", r), { label: T("automix.group", "Mixage automatique"), options: amOpts(), value: s.automix || "" });
-    as.on("change", (v) => { if ((s.automix || "") !== v) editItem("strips", s.id, (x) => { x.automix = v || null; if (!v) delete x.automix_weight; }); });
+    as.on("change", (v) => { if ((s.automix || "") !== v) editItem("strips", s.id, (x) => { x.automix = v || null; if (!v) delete x.automix_weight; delete x.automix_mode; }); });
     if (s.automix) bindParam("knob", div("", r), knobOpts(SP_AMW, { label: T("automix.weight", "Poids") }), "strips." + s.id + ".automix_weight", SP_AMW);
+    if (s.automix) bindParam("buttons", div("", r), { label: T("automix.role", "Rôle"), options: [
+      { value: "auto", label: T("automix.role_auto", "Auto") }, { value: "override", label: T("automix.role_override", "Plein") },
+      { value: "mute", label: T("automix.role_mute", "Coupé") }] }, "strips." + s.id + ".automix_mode", { k: "automix_mode", type: "enum" });
     return as;
   }
   function ficheMuteSafe(foot, it) {                         // PIED: next to the mute

@@ -22,7 +22,7 @@
 #include "audio_dsp.h"
 #include "plugin_shm.h"
 
-#define PLAN_ABI 14   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
+#define PLAN_ABI 15   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
                         3 : slots de mesure à 13 doubles (par canal), OP_BP_SAVE/OP_BP_MIX (bypass),
                             OP_MIXF (ordre vers une sortie N-1), canal et drapeau bypass dans OP_COMP/GATE/LIMITER ;
                         4 : OP_MONO (moniteur d'écoute) ;
@@ -40,7 +40,9 @@
                         13 : OP_LIMTP, limiteur true peak (dsp_limtp), mêmes champs que OP_LIMITER ; 0.4.103 ;
                         14 : TRANSITION AFV RÉGLABLE (2026-10-18) — OP_AFV_STEP : état double[3] {t, cible armée,
                             attente}, commande double[9] (pas et attente PROPRES au sens ouverture / fermeture) ;
-                            OP_AFV_APPLY : loi de courbe (classic t², linear, power, scurve) */
+                            OP_AFV_APPLY : loi de courbe (classic t², linear, power, scurve) ;
+                        15 : dsp_automix — loi « partage pur », rôle par membre (override / mute), maintien, référence
+                            d'ambiance adaptative ; poids et niveaux sur 2n, prm sur AM_PRM (sorties comprises) ; 0.4.141 */
 /* Slot de mesure (double[16]) : 0 crête, 1 Σ², 2 n, 3 GR compresseur max, 4 gate max,
  * 5..6 crête par canal, 7..8 Σ² par canal, 9..10 GR compresseur par canal, 11..12 gate par canal,
  * 13 GR limiteur max, 14..15 GR limiteur par canal. */
@@ -103,48 +105,150 @@ static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr
  * Python l'appelle aussi (même code, même bit).
  *   energy[i] Σx² du dernier bloc AVANT le fader (tous canaux), count[i] nb d'échantillons correspondants,
  *   energy[n + i] Σx² au point du mixage (après fader / mute) : nul = membre FERMÉ,
- *   weight[i] poids en puissance (10^(dB/10)), lev[i] niveau estimé (état, carré moyen),
- *   prm = {marche, coef d'attaque, coef de relâche, seuil d'activité (carré moyen), plancher (puissance)}.
- * Algorithme (cf. engine.py, docstring de _automix_ops) :
+ *   weight[i] poids en puissance (10^(dB/10)), weight[n + i] rôle du membre (0 auto, 1 override = plein gain hors
+ *   partage, 2 mute = coupé par l'automix, hors partage),
+ *   lev[i] niveau estimé (état, carré moyen) ; partage pur : lev[n + i] plancher de bruit adaptatif, lev[2n + i]
+ *   part TENUE (poids·niveau du dernier bloc où quelqu'un parlait),
+ *   prm = AM_PRM doubles (cf. AM_*) — entrées écrites par Python, sorties AM_O_* écrites ici (lues par /state).
+ * Deux lois (prm[AM_MODE]) :
+ *  PORTE (0, la loi d'origine, gardée au bit pour les groupes existants) :
  *   1. un membre dont le bloc est NUL au point du mixage (coupé, fader fermé) est FERMÉ : hors partage, niveau oublié ;
- *   2. si au moins un membre ouvert dépasse le seuil, chaque niveau suit son carré moyen (attaque si plus fort,
- *      relâche sinon) ; sinon les niveaux sont GELÉS : le dernier partage tient pendant les silences ;
+ *   2. si au moins un membre ouvert dépasse le SEUIL absolu, chaque niveau suit son carré moyen (attaque si plus
+ *      fort, relâche sinon) ; sinon (maintien) les niveaux sont GELÉS : le dernier partage tient pendant les silences ;
  *   3. part_i = poids·niveau / Σ (parts égales si tout est nul), relevée au plancher, puis normalisée :
  *      Σ g² = 1 sur les membres ouverts (gain total constant) ; un fermé reçoit le plancher (il revient doucement) ;
- *   4. aucun membre ouvert : cibles tenues ; groupe arrêté : cibles 1 (niveaux suivis quand même). */
+ *   4. aucun membre ouvert : cibles tenues ; groupe arrêté : cibles 1 (niveaux suivis quand même).
+ *  PARTAGE PUR (1) — le principe publié du partage de gain (gain total constant, l'atténuation due au nombre de micros
+ *  ouverts est implicite) : AUCUN seuil dans la loi de gain.
+ *   1. FERMÉS comme ci-dessus ;
+ *   2. chaque niveau suit son carré moyen EN CONTINU (attaque / relâche rapides fixées par Python), jamais gelé ;
+ *   3. g_i² = T · v_i / Σ v, v_i = w_i·L_i — proportionnel, exactement : Σ g² = T. Un membre dont la part tombe
+ *      sous le plancher (−range) y est TENU et sort de la proportion (remplissage : le reste se répartit entre les
+ *      autres) ;
+ *   4. MAINTIEN du dernier micro : quand aucun membre ne dépasse SON plancher de bruit de AM_MARGIN (décision
+ *      relative, pas un seuil absolu : elle n'ouvre ni ne ferme rien), v_i est la part TENUE du dernier bloc où
+ *      quelqu'un parlait. Les niveaux, eux, continuent : celui qui s'est tu a déjà décru quand le suivant commence,
+ *      le nouveau venu prend sa part dès le bloc qui suit son attaque (geler les niveaux la lui ferait attendre) ;
+ *   5. T = 1 sans protection d'ambiance. AVEC elle, une RÉFÉRENCE prend part au partage comme un micro de plus :
+ *      R = a · Σ w·N (N = plancher de bruit adaptatif de chaque micro : suit les creux vite, remonte lentement) et
+ *      T = Σ w·L / (Σ w·L + R) — un fond stable (bruit, musique) fait baisser TOUS les micros ensemble au lieu d'en
+ *      ouvrir un ; la parole, au-dessus du fond, reprend sa part. Le plancher reste un minimum absolu par micro. */
+enum { AM_ON, AM_ATT, AM_REL, AM_THR, AM_FLOOR, AM_MODE, AM_HOLD, AM_AMB, AM_AMB_GAIN, AM_NF_DOWN, AM_NF_UP, AM_MARGIN,
+       AM_O_HOLDING, AM_O_TOTAL, AM_O_REF, AM_PRM };
+int dsp_automix_prm_size(void) { return AM_PRM; }
+
 void dsp_automix(int n, const double *energy, const double *count, const double *weight,
-                 const double *prm, double *lev, const uint64_t *gains) {
-    const double a_att = prm[1], a_rel = prm[2], thr = prm[3], fl = prm[4];
+                 double *prm, double *lev, const uint64_t *gains) {
+    const double a_att = prm[AM_ATT], a_rel = prm[AM_REL], thr = prm[AM_THR], fl = prm[AM_FLOOR];
+    const int share = prm[AM_MODE] != 0.0, hold = prm[AM_HOLD] != 0.0;
+    const double *role = weight + n;
+    double *nf = lev + n, *held = lev + 2 * n;
+#define AM_AUTO(i) (energy[n + (i)] > 0.0 && role[i] == 0.0)
+#define AM_TGT(i) (((double *)(uintptr_t)gains[i])[1])
     int talk = 0, nopen = 0;
-    for (int i = 0; i < n; i++)
-        if (energy[n + i] > 0.0 && energy[i] / count[i] > thr) talk = 1;
-    double sum = 0.0;
+    if (!share) {
+        for (int i = 0; i < n; i++)
+            if (AM_AUTO(i) && energy[i] / count[i] > thr) talk = 1;
+    } else {
+        for (int i = 0; i < n; i++) {                  /* plancher de bruit adaptatif (statistique de minimum) */
+            if (!AM_AUTO(i)) continue;
+            double ms = energy[i] / count[i], f = nf[i];
+            if (!(f > 0.0)) f = 0.01 * ms;             /* départ 20 dB SOUS le premier bloc : ce qui sonne au
+                                                          démarrage compte comme parole tant que le plancher ne l'a pas
+                                                          rejoint (≈ 3 s à 3 dB/s), jamais comme fond d'emblée */
+            else if (ms < f) f += prm[AM_NF_DOWN] * (ms - f);
+            else { f *= prm[AM_NF_UP]; if (f > ms) f = ms; }
+            if (f < 1e-20) f = 1e-20;
+            nf[i] = f;
+            if (ms > prm[AM_MARGIN] * f) talk = 1;
+        }
+    }
+    const int holding = hold && !talk;
+    double sum = 0.0, nsum = 0.0;
     for (int i = 0; i < n; i++) {
         double ms = energy[i] / count[i];
-        if (!(energy[n + i] > 0.0)) { lev[i] = 0.0; continue; }
+        if (!AM_AUTO(i)) { lev[i] = 0.0; continue; }
         nopen++;
-        if (talk) lev[i] += (ms > lev[i] ? a_att : a_rel) * (ms - lev[i]);
+        if (share || !holding) lev[i] += (ms > lev[i] ? a_att : a_rel) * (ms - lev[i]);
         sum += weight[i] * lev[i];
     }
-    if (prm[0] == 0.0) {
-        for (int i = 0; i < n; i++) ((double *)(uintptr_t)gains[i])[1] = 1.0;
+    prm[AM_O_HOLDING] = (nopen && holding) ? 1.0 : 0.0;
+    prm[AM_O_TOTAL] = 1.0;
+    prm[AM_O_REF] = 0.0;
+    if (prm[AM_ON] == 0.0) {
+        for (int i = 0; i < n; i++) AM_TGT(i) = 1.0;
         return;
     }
+    for (int i = 0; i < n; i++)
+        if (role[i] == 1.0) AM_TGT(i) = 1.0;            /* override : plein gain, hors partage */
+        else if (role[i] == 2.0) AM_TGT(i) = 0.0;       /* mute de l'automix */
     if (nopen == 0) return;
-    double norm = 0.0;
-    for (int i = 0; i < n; i++) {
-        if (!(energy[n + i] > 0.0)) continue;
-        double sh = sum > 1e-30 ? weight[i] * lev[i] / sum : 1.0 / nopen;
-        norm += sh < fl ? fl : sh;
-    }
-    for (int i = 0; i < n; i++) {
-        double sh = fl;
-        if (energy[n + i] > 0.0) {
-            sh = sum > 1e-30 ? weight[i] * lev[i] / sum : 1.0 / nopen;
-            if (sh < fl) sh = fl;
+    if (!share) {
+        double norm = 0.0;
+        for (int i = 0; i < n; i++) {
+            if (!AM_AUTO(i)) continue;
+            double sh = sum > 1e-30 ? weight[i] * lev[i] / sum : 1.0 / nopen;
+            norm += sh < fl ? fl : sh;
         }
-        ((double *)(uintptr_t)gains[i])[1] = sqrt(sh / norm);
+        for (int i = 0; i < n; i++) {
+            if (role[i] != 0.0) continue;
+            double sh = fl;
+            if (energy[n + i] > 0.0) {
+                sh = sum > 1e-30 ? weight[i] * lev[i] / sum : 1.0 / nopen;
+                if (sh < fl) sh = fl;
+            }
+            AM_TGT(i) = sqrt(sh / norm);
+        }
+        return;
     }
+    /* partage pur. Parts v_i : courantes, ou tenues (maintien) ; T ; puis remplissage au-dessus du plancher */
+    double vsum = 0.0;
+    for (int i = 0; i < n; i++) {
+        if (!AM_AUTO(i)) { held[i] = 0.0; continue; }
+        if (!holding) held[i] = weight[i] * lev[i];
+        vsum += held[i];
+        nsum += weight[i] * nf[i];
+    }
+    if (holding && !(vsum > 1e-30)) {                  /* rien à tenir (personne n'a encore parlé) : parts courantes */
+        vsum = 0.0;
+        for (int i = 0; i < n; i++)
+            if (AM_AUTO(i)) { held[i] = weight[i] * lev[i]; vsum += held[i]; }
+    }
+    double T = 1.0;
+    if (prm[AM_AMB] != 0.0 && sum > 1e-30) {
+        double r = prm[AM_AMB_GAIN] * nsum;
+        T = sum / (sum + r);
+        prm[AM_O_REF] = r;
+    }
+    prm[AM_O_TOTAL] = T;
+    const int uni = !(vsum > 1e-30);                   /* aucune part connue : parts égales */
+    for (int i = 0; i < n; i++)                        /* AM_TGT < 0 = « pas encore au plancher » pendant le calcul */
+        if (role[i] == 0.0) AM_TGT(i) = AM_AUTO(i) ? -1.0 : sqrt(fl);
+    int nfl = 0;
+    for (int pass = 0; pass <= n; pass++) {
+        double s = 0.0;
+        int nfree = 0;
+        for (int i = 0; i < n; i++)
+            if (AM_AUTO(i) && AM_TGT(i) < 0.0) { s += uni ? 1.0 : held[i]; nfree++; }
+        double budget = T - nfl * fl;
+        if (nfree == 0) break;
+        if (budget <= 0.0 || !(s > 1e-300)) {          /* plancher intenable (beaucoup de micros) : parts égales */
+            for (int i = 0; i < n; i++)
+                if (AM_AUTO(i)) AM_TGT(i) = sqrt(T / nopen);
+            break;
+        }
+        int floored = 0;
+        for (int i = 0; i < n; i++) {
+            if (!(AM_AUTO(i) && AM_TGT(i) < 0.0)) continue;
+            if (budget * (uni ? 1.0 : held[i]) / s < fl) { AM_TGT(i) = sqrt(fl); nfl++; floored = 1; }
+        }
+        if (floored) continue;
+        for (int i = 0; i < n; i++)
+            if (AM_AUTO(i) && AM_TGT(i) < 0.0) AM_TGT(i) = sqrt(budget * (uni ? 1.0 : held[i]) / s);
+        break;
+    }
+#undef AM_AUTO
+#undef AM_TGT
 }
 
 /* Retourne 0, ou -(1 + index) de l'opération au code inconnu. flow_ptr[f] : adresse du bloc
