@@ -10481,10 +10481,19 @@
     const L = fsLinks();
     if (!L) return;
     const cur = (L.links || {})[s.id], add = SRC.fsAdd[s.id];
-    if (!cur && !add && (!L.can_edit || !(L.targets || []).length)) return;      // nothing to show nor to do
     const box = div("ac-fs", host);
     const top = div("ac-fs-top", box);
     div("ac-sec", top, esc(T("fs.title", "Fader start")));
+    // RIEN À LIER : on le DIT (2026-10-18 — le bouton disparaissait sans un mot quand la console et le lecteur n'étaient
+    // pas dans un même projet ; l'exploitant cherchait « Lier à un lecteur… » sans le trouver)
+    if (!cur && !add && !(L.targets || []).length) {
+      div("ac-out-sub", box, esc(T("fs.no_target", "Aucun lecteur dans un même projet que cette console : placez la console et le cartouchier (ou le player) dans un même projet, page Projets, pour lier le fader à un lecteur.")));
+      return;
+    }
+    if (!cur && !add && !L.can_edit) {
+      div("ac-out-sub", box, esc(T("fs.read_only", "Modifiable par un éditeur du projet (déclencheurs).")));
+      return;
+    }
     if (cur) {
       div("ac-fs-cur", box, esc(fmt(T("fs.current", "Fader start → {p} · lecteur {n}"), { p: cur.target_label || "?", n: cur.player })
         + " · " + T("fs.on_close", "À la fermeture") + " : " + ((FS_CLOSE().find((x) => x.value === cur.on_close) || {}).label || cur.on_close)));

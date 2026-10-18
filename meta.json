@@ -1,6 +1,7 @@
 {
   "version": "0.4.48",
   "changelog": [
+    {"version": "0.4.119", "date": "2026-10-18", "notes": "FADER START : la section « Fader start » de la carte d'une tranche s'affiche toujours ; sans lecteur dans un même projet que la console, elle le dit (placer console et cartouchier ou player dans un même projet) au lieu de disparaître sans un mot."},
     {"version": "0.4.118", "date": "2026-10-18", "notes": "VUE D'ENSEMBLE intégrée : la rangée Source (A / B / GÉN / TEXTE) remplace Générateur en tête ; la rangée Lecteur passe juste au-dessus de l'historique de niveau."},
     {"version": "0.4.117", "date": "2026-10-18", "notes": "RANGÉE « SOURCE » (en plus de la rangée A / B, à placer dans ses vues) : quatre boutons exclusifs A, B, GÉN, TEXTE ; GÉN allume le signal réglé de la tranche (appui long ou clic droit : 1 kHz / bruit rose), TEXTE l'annonce vocale ; retoucher GÉN ou TEXTE revient sur l'entrée. L'ancienne rangée « Source » (fichier chargé ou en cours du lecteur qui alimente la tranche) s'appelle « Lecteur » et affiche « rien de chargé » quand le lecteur est vide. Garde tests/verif_console_rangee_source.py (mutée)."},
     {"version": "0.4.116", "date": "2026-10-18", "notes": "COULEUR en MENU DÉROULANT : un seul bouton (pastille + nom), la liste « Aucune » + les 9 couleurs s'ouvre au toucher ; plus de pastilles dans la carte. VCA : plus de bouton « aucun » sous les cases à cocher (une case cochée se décoche d'un toucher). Garde tests/verif_console_couleur_menu.py (mutée)."},
