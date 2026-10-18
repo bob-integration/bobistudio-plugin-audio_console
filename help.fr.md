@@ -169,7 +169,12 @@ Tous se règlent à chaud, dans le popup ou la fiche.
   (grille de patch)** ; **Coupe-bas key**.
 - **Ducker** (**Ducker…** dans la fiche) : la tranche baisse d'une profondeur fixe (**Plage**) quand une autre
   source parle. Seuil, attaque, maintien, relâche. Le key est toujours une autre source.
-- **Limiteur** : plafond, anticipation.
+- **Limiteur** : plafond (dBFS), anticipation. Il tient la crête des ÉCHANTILLONS : entre deux échantillons, le
+  signal reconstruit peut encore monter jusqu'à 3 dB plus haut.
+- **Limiteur TP** : plafond en **dBTP**, anticipation, relâche. Il tient la crête VRAIE (UIT-R BS.1770 : le signal
+  reconstruit entre les échantillons, suréchantillonnage ×4), celle que lit un mesureur dBTP après la console. Il
+  coûte plus cher, ajoute 0,7 ms à son anticipation et coupe au-dessus de 20 kHz (21 kHz : −3 dB). Anticipation :
+  0,5 ms au moins, réglable aussi dans sa fiche.
 - **Retard**.
 
 Un même outil peut figurer plusieurs fois sur une tranche : chacun a sa section, numérotée, et sa propre

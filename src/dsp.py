@@ -13,7 +13,7 @@ import math
 import numpy as np
 
 FS = 48000
-ABI = 8          # 8 : dsp_duck_det (ducker, 0.4.70) ; 7 : fil audio en C dans le noyau (audio_rt), R128 sans verrou (boîte aux lettres + seqlock, 0.4.55) ; 6 : détecteurs séparés, absmax2, mulg, ms_decode (0.4.42) ; 3 : accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ; 4 : dsp_xfade (bypass), mesures par canal, PFL, ordre ; 5 : dsp_mono_xfade (moniteur d'écoute)
+ABI = 9          # 9 : dsp_limtp (limiteur true peak, 0.4.103) ; 8 : dsp_duck_det (ducker, 0.4.70) ; 7 : fil audio en C dans le noyau (audio_rt), R128 sans verrou (boîte aux lettres + seqlock, 0.4.55) ; 6 : détecteurs séparés, absmax2, mulg, ms_decode (0.4.42) ; 3 : accumulateurs de bus float64, témoin de dépassement, FTZ/DAZ ; 4 : dsp_xfade (bypass), mesures par canal, PFL, ordre ; 5 : dsp_mono_xfade (moniteur d'écoute)
 _VP = ctypes.c_void_p
 _I = ctypes.c_int
 _F = ctypes.c_float
@@ -51,6 +51,9 @@ class Dsp:
         L.dsp_kweight_energy.restype = ctypes.c_double
         L.dsp_limiter_state_size.restype = _I
         L.dsp_limiter_latency.restype = _I
+        L.dsp_limtp_state_size.restype = _I
+        L.dsp_limtp_latency.restype = _I
+        L.dsp_limtp_margin_db.restype = ctypes.c_double
         L.dsp_ftz_enter.restype = ctypes.c_uint32
         L.dsp_ftz_leave.argtypes = [ctypes.c_uint32]
 
@@ -171,6 +174,13 @@ class Dsp:
                              _p(_chk(p, np.float64, "p")), _p(_chk(st, np.float64, "st")))
         return out
 
+    def limtp(self, x, lookahead, p, st, out=None):
+        """Limiteur TRUE PEAK. Latence = `lookahead` + LIMTP_DELAY. p = limiter_params(...), st = limtp_state(L)."""
+        out = self._out(x, out)
+        self.lib.dsp_limtp(_p(x), _p(out), _I(x.size), _I(lookahead),
+                           _p(_chk(p, np.float64, "p")), _p(_chk(st, np.float64, "st")))
+        return out
+
     def delay(self, x, ring, delay, pos, out=None):
         """ring float32[size] (size > delay), pos int32[1]."""
         out = self._out(x, out)
@@ -272,6 +282,22 @@ def limiter_state(lookahead):
     st[3] = 1.0
     st[5 + (lookahead + 1):] = 1.0       # anneaux g_t et r à 1 ; l'anneau audio reste à 0
     # st[4] = compteur d'écrêtages de sécurité (doit rester 0)
+    return st
+
+
+# Limiteur true peak (dsp_limtp) : miroir de dsp_limtp_init / dsp_limtp_state_size (vérifié par
+# tests/verif_console_limtp.py). LIMTP_DELAY = retard du banc polyphase + 1 (latence = L + LIMTP_DELAY).
+LIMTP_TAPS, LIMTP_HDR, LIMTP_DELAY, LIMTP_HOLD = 65, 16, 33, 4
+
+
+def limtp_state(lookahead):
+    R = lookahead + 1
+    st = np.zeros(LIMTP_HDR + 2 * LIMTP_TAPS + 4 * R, np.float64)
+    st[1] = 1.0
+    st[2] = R - min(lookahead // 2, LIMTP_HOLD)     # somme glissante : anneau r à 1, longueur L+1 - palier
+    st[3] = 1.0
+    a = LIMTP_HDR + 2 * LIMTP_TAPS + R
+    st[a:a + R] = 1.0                               # anneau r à 1 ; historique, audio et file du minimum vides
     return st
 
 

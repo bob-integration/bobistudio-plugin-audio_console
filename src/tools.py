@@ -22,9 +22,9 @@ Codes, never sentences: the interface translates.
 """
 import base64
 
-MODULE_TOOLS = ("filter", "eq4", "comp", "gate", "duck", "limiter", "delay", "gain", "plugin")
+MODULE_TOOLS = ("filter", "eq4", "comp", "gate", "duck", "limiter", "limiter_tp", "delay", "gain", "plugin")
 ELEMENT_TOOLS = ("trim",)
-FAMILY = {"filter": "filter", "eq4": "eq", "comp": "dyn", "gate": "dyn", "duck": "dyn", "limiter": "dyn",
+FAMILY = {"filter": "filter", "eq4": "eq", "comp": "dyn", "gate": "dyn", "duck": "dyn", "limiter": "dyn", "limiter_tp": "dyn",
           "delay": "delay", "gain": "gain", "trim": "gain", "plugin": "plugin"}
 NOT_CAPTURED = ("bypass",)
 MAX_PARAMS = 64

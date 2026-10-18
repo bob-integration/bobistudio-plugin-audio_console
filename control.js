@@ -119,13 +119,19 @@
       { k: "ceiling_db", min: -24, max: 0, step: 0.1, unit: "dB", def: -1 },
       { k: "lookahead_ms", min: 0, max: 20, step: 0.1, unit: "ms", def: 1, structural: true },
       { k: "release_ms", min: 5, max: 1000, step: 1, unit: "ms", def: 50 }] },
+    // limiteur TRUE PEAK (0.4.103) : plafond en dBTP (crête reconstruite, suréchantillonnage ×4) ; l'anticipation
+    // change la latence (structure) mais se règle AUSSI dans sa fiche (`fiche`), comme l'exploitant l'attend
+    limiter_tp: { params: [
+      { k: "ceiling_db", min: -24, max: 0, step: 0.1, unit: "dBTP", def: -1 },
+      { k: "lookahead_ms", min: 0.5, max: 20, step: 0.1, unit: "ms", def: 1.5, structural: true, fiche: true },
+      { k: "release_ms", min: 5, max: 1000, step: 1, unit: "ms", def: 50 }] },
     delay: { params: [
       { k: "ms", min: 0, max: 1000, step: 0.1, unit: "ms", def: 0, structural: true }] },
     plugin: { params: [] },   // third-party plugin: its settings come from the plugin itself (/plugins/params)
   };
-  const MOD_ORDER = ["filter", "eq4", "comp", "gate", "limiter", "delay", "gain"];
+  const MOD_ORDER = ["filter", "eq4", "comp", "gate", "limiter", "limiter_tp", "delay", "gain"];
   const MOD_LABEL = (t) => T("mod." + t, ({ filter: "Filtre", eq4: "EQ 4 bandes", comp: "Compresseur",
-    gate: "Gate", duck: "Ducker", limiter: "Limiteur", delay: "Retard", gain: "Gain / polarité", plugin: "Plugin" })[t] || t);
+    gate: "Gate", duck: "Ducker", limiter: "Limiteur", limiter_tp: "Limiteur TP", delay: "Retard", gain: "Gain / polarité", plugin: "Plugin" })[t] || t);
   const FIXED_LABEL = (k) => ({ trim: T("el.trim", "Trim"), mute: T("el.mute", "Mute"),
     fader: T("el.fader", "Fader"), pan: T("el.pan", "Pan"), insert: T("el.insert", "Insert") })[k] || k;
   const SP_TRIM = { k: "gain_db", min: -24, max: 24, step: 0.1, unit: "dB", def: 0 };
@@ -474,6 +480,7 @@
       case "gate": return num(p.threshold, { unit: "dB", precision: 0 });
       case "duck": return "−" + num(p.range_db, { unit: "dB", precision: 0 }) + " · " + num(p.threshold, { unit: "dB", precision: 0 });
       case "limiter": return num(p.ceiling_db, { unit: "dBFS", precision: 1 });   // crête ÉCHANTILLON (dsp_limiter, sans suréchantillonnage) : pas du dBTP
+      case "limiter_tp": return num(p.ceiling_db, { unit: "dBTP", precision: 1 });  // crête VRAIE (dsp_limtp, ×4, BS.1770)
       case "delay": return num(p.ms, { unit: "ms", precision: 1 });
       case "gain": return num(p.gain_db, { unit: "dB", precision: 1 }) + (p.invert ? " ⌀" : "");
       case "plugin": return pluginName(p.uri);
@@ -1412,14 +1419,16 @@
       // ORDRE DU SIGNAL, de haut en bas (2026-10-17) : source (générateur), trim, filtre, EQ, dynamique, départs aux,
       // ordre, pan, affectations, mute / PFL, puis le fader — la tranche se lit comme le signal la traverse
       { k: "name" }, { k: "src" }, { k: "gen" }, { k: "trim" }, { k: "hpf", items: [{ el: "hpf.on" }, { el: "hpf.freq" }] }, { k: "eq", items: [{ el: "on" }] },
-      { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "gate.on" }, { el: "gate.gr" }, { el: "lim.on" }, { el: "lim.gr" }] },
+      { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "gate.on" }, { el: "gate.gr" }, { el: "lim.on" }, { el: "lim.gr" },
+        { el: "limtp.on" }, { el: "limtp.gr" }] },
       { k: "auxes" }, { k: "talk" }, { k: "pan" }, { k: "assign" }, { k: "mute" }, { k: "pfl" }, { k: "fader" }, { k: "num" }] },
     // VUE D'ENSEMBLE (2026-10-17) : tout se VOIT (courbe d'EQ, historique de réduction de gain, inserts et plugins,
     // niveaux des départs aux, sorties directes, affectations), un toucher ouvre l'outil (mode popup). Même ordre
     // du signal que Standard ; les départs aux sont alignés bus par bus d'une tranche à l'autre.
     { id: "overview", builtin: true, width: "wide", auto_min: null, auto_max: null, rows: [
       { k: "name" }, { k: "src" }, { k: "gen" }, { k: "trim" }, { k: "hpf", items: [{ el: "hpf.curve" }] }, { k: "eq", items: [{ el: "curve" }] },
-      { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.hist" }, { el: "gate.on" }, { el: "gate.gr" }, { el: "lim.on" }, { el: "lim.gr" }] },
+      { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.hist" }, { el: "gate.on" }, { el: "gate.gr" }, { el: "lim.on" }, { el: "lim.gr" },
+        { el: "limtp.on" }, { el: "limtp.gr" }] },
       { k: "ins" }, { k: "auxbars" }, { k: "talk" }, { k: "dout" }, { k: "pan" }, { k: "assign" }, { k: "mute" }, { k: "pfl" }, { k: "lvlhist" }, { k: "fader" }, { k: "num" }] },
     { id: "stage", builtin: true, width: "normal", auto_min: null, auto_max: null, rows: [
       { k: "name" }, { k: "input" },
@@ -1439,7 +1448,8 @@
       [].concat(...BANDS.map((b) => [[b + ".gain", 1], [b + ".freq", 1], [b + ".q", 1]]))), def: [{ el: "on" }] },
     dyn: { items: [["comp.on"], ["comp.gr"], ["comp.threshold", 1], ["comp.ratio", 1], ["comp.makeup_db", 1],
       ["gate.on"], ["gate.gr"], ["gate.threshold", 1], ["gate.range_db", 1], ["lim.on"], ["lim.gr"], ["lim.ceiling_db", 1],
-      ["comp.hist"], ["gate.hist"], ["lim.hist"]],
+      ["limtp.on"], ["limtp.gr"], ["limtp.ceiling_db", 1],
+      ["comp.hist"], ["gate.hist"], ["lim.hist"], ["limtp.hist"]],
       def: [{ el: "comp.on" }, { el: "comp.gr" }] },
     assign: {}, auxes: {}, send: { bus: true }, pan: {}, mute: {}, pfl: {}, talk: {}, gen: {}, fader: { fixed: true }, num: { fixed: true },
     ins: {}, auxbars: {}, dout: {},          // vue d'ensemble (2026-10-17) : inserts / plugins, départs aux en barres, sorties directes
@@ -1449,7 +1459,7 @@
   const ROW_LABEL = (k) => T("lay.row." + k, ({ name: "Nom", input: "Entrée A / B", trim: "Trim", hpf: "Filtre", eq: "Égaliseur", assign: "Affectations",
     dyn: "Dynamique", auxes: "Départs aux", send: "Départ", pan: "Pan", mute: "Mute", pfl: "PFL", talk: "Ordre",
     gen: "Générateur", fader: "Niveau", num: "Numéro", ins: "Inserts · plugins", auxbars: "Départs aux (barres)", dout: "Sorties directes", lvlhist: "Historique du niveau", src: "Source en cours" })[k] || k);
-  const MODKEY = { comp: "comp", gate: "gate", lim: "limiter", hpf: "filter" };
+  const MODKEY = { comp: "comp", gate: "gate", lim: "limiter", limtp: "limiter_tp", hpf: "filter" };
   const elLabel = (el) => {
     const [a, b] = el.split(".");
     if (/^b[1-4]$/.test(a)) return fmt(T("lay.el.band", "Bande {n} · {p}"), { n: a.slice(1), p: T("lay.p." + b, b) });
@@ -2484,7 +2494,7 @@
     POP.style.top = Math.min(window.innerHeight - 60, r.bottom + 6) + "px";
     document.addEventListener("pointerdown", popAway, true);
   }
-  const MOD_TYPES = ["filter", "eq4", "comp", "gate", "limiter", "gain", "delay"];
+  const MOD_TYPES = ["filter", "eq4", "comp", "gate", "limiter", "limiter_tp", "gain", "delay"];
   function consAddModule(anchor, it) {
     const o = it.o;
     popMenu(anchor, (o.label || o.id) + " · " + T("cons.add_mod", "Ajouter un traitement"), MOD_TYPES.filter((t) => MODS[t]).map((t) => ({ label: MOD_LABEL(t), fn: () =>
@@ -2772,8 +2782,8 @@
 
   // ─── One row's cell for one strip / bus ──────────────────────────────────────────────────────
   const modOf = (o, type) => (o.chain || []).find((e) => e.kind === "module" && e.type === type);
-  const GR_FIELD = { comp: "comp_db", gate: "gate_db", duck: "duck_db", limiter: "lim_db" };
-  const CHIP = { eq4: "EQ", comp: "COMP", gate: "GATE", duck: "DUCK", limiter: "LIM", filter: "HPF", plugin: "PLUG" };
+  const GR_FIELD = { comp: "comp_db", gate: "gate_db", duck: "duck_db", limiter: "lim_db", limiter_tp: "lim_db" };   // TP : sa réduction par module (modules[id]) ; lim_db = le plus fort des deux limiteurs
+  const CHIP = { eq4: "EQ", comp: "COMP", gate: "GATE", duck: "DUCK", limiter: "LIM", limiter_tp: "LIM TP", filter: "HPF", plugin: "PLUG" };
   // Puce d'un module. DANS UNE TRANCHE (`fromStrip`) en mode popup : un toucher ouvre l'outil dans un popup (l'état
   // marche / arrêt se règle dedans). Dans un panneau (fiche, popup) : l'interrupteur marche / arrêt du module.
   function chipOf(host, it, base, m, section, fromStrip) {
@@ -3117,11 +3127,11 @@
     }
     if (type === "gate") return x > p.threshold ? x : x - (p.range_db || 0);
     if (type === "duck") return x > p.threshold ? x - (p.range_db || 0) : x;   // axe horizontal = niveau du KEY, pas de l'entrée
-    if (type === "limiter") return Math.min(x, p.ceiling_db);
+    if (type === "limiter" || type === "limiter_tp") return Math.min(x, p.ceiling_db);
     return x;
   }
   function dynSvg(type, p, S) {
-    return lawSvg((x) => dynOut(type, p, x), type === "limiter" ? p.ceiling_db : p.threshold, S, type === "duck");
+    return lawSvg((x) => dynOut(type, p, x), type === "limiter" || type === "limiter_tp" ? p.ceiling_db : p.threshold, S, type === "duck");
   }
   // transfer curve of a law fn (input dB -> output dB) over −60…0 dB, threshold marked (dynamics modules, plugin views)
   function lawSvg(fn, thr, S, key) {
@@ -4424,7 +4434,7 @@
     const r = div("ac-frow ac-frow--wrap", s);
     (MODS[m.type].params || []).forEach((sp) => {
       if (sp.stereo && (o.width || 1) !== 2) return;   // stereo link: only on a stereo strip / bus
-      if (sp.structural && !sp.stereo) return;   // lookahead: structure (latency), set in Ordre du signal
+      if (sp.structural && !sp.stereo && !sp.fiche) return;   // lookahead: structure (latency), set in Ordre du signal (limiter_tp: here too)
       paramControl(div("", r), path + ".params." + sp.k, sp);
     });
   }
@@ -9315,7 +9325,7 @@
   // Not on a public page: the orchestrator API is not behind the plugin proxy.
   const TM = { open: null, mode: null, ctx: null, box: null, lists: {}, loading: {}, clip: undefined, form: null, edit: null,
     targets: [], report: null, busy: false, dlg: null, q: "", only: "all" };
-  const TM_FAMILY = { filter: "filter", eq4: "eq", comp: "dyn", gate: "dyn", duck: "dyn", limiter: "dyn", delay: "delay",
+  const TM_FAMILY = { filter: "filter", eq4: "eq", comp: "dyn", gate: "dyn", duck: "dyn", limiter: "dyn", limiter_tp: "dyn", delay: "delay",
     gain: "gain", trim: "gain", plugin: "plugin" };
   const TM_COLORS = ["red", "orange", "yellow", "green", "cyan", "blue", "violet", "pink", "gray"];
   const TM_COLOR_LABEL = (c) => T("tm.color." + c, ({ none: "Aucune", red: "Rouge", orange: "Orange", yellow: "Jaune", green: "Vert",

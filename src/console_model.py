@@ -2033,10 +2033,10 @@ def module_latency_samples(el, library, sample_rate=48000, block_samples=None, m
         return B + M + int(round(ms * sample_rate / 1000.0))
     if rule["kind"] == "param_samples":                 # plugin tiers : latence déclarée / mesurée, en échantillons
         return int((el.get("params") or {}).get(rule["param"], spec["params"][rule["param"]]["default"]))
-    if rule["kind"] == "param_ms":
+    if rule["kind"] == "param_ms":                     # + extra_samples : retard fixe propre au module (limiteur TP)
         spec_p = spec["params"][rule["param"]]
         ms = (el.get("params") or {}).get(rule["param"], spec_p["default"])
-        return int(round(ms * sample_rate / 1000.0))
+        return int(round(ms * sample_rate / 1000.0)) + int(rule.get("extra_samples", 0))
     return 0
 
 

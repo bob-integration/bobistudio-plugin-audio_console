@@ -83,12 +83,13 @@ WEB_FLOW = "@web_talkback"                      # flux d'entrée fictif de l'ord
 VOICE_PREFIX = "@voice:"                        # flux fictif de l'identification vocale d'un nœud (runtime : clip en boucle)
 GEN_SEL = {"tone": 0.0, "pink": 1.0, "voice": 2.0}
 MONO_K = float(np.float32(2.0 ** -0.5))         # moniteur MONO : (L+R)·k, loi −3 dB du moteur
-PLAN_ABI = 12                                   # doit égaler dsp_plan_abi_version() du .so
+PLAN_ABI = 13                                   # doit égaler dsp_plan_abi_version() du .so
 SLOT_N = 16        # slot de mesure : 0 crête, 1 Σ², 2 n, 3 GR comp, 4 gate, 5-6 crête/canal, 7-8 Σ²/canal, 9-10 GR comp/canal,
                    # 11-12 gate/canal, 13 GR limiteur, 14-15 GR limiteur/canal (séparé du compresseur depuis l'ABI 6)
 # Réduction de gain : chaque module de dynamique écrit dans SON slot (mêmes indices) ; meters() les replie
 # dans celui de la tranche ou du bus (champs historiques = max) et les publie aussi un par un (0.4.28).
 GR_IDX = {"comp": (3, 9), "gate": (4, 11), "limiter": (13, 14),   # type -> (total, 1er canal)
+          "limiter_tp": (13, 14),  # limiteur true peak : mêmes cases que le limiteur (lim_db = le plus fort des deux)
           "duck": (4, 11)}         # ducker : cases du gate de SON slot ; replié à part (duck_db), jamais dans gate_db
 DYN_KIND = {"comp": 0, "gate": 1, "duck": 2}     # OP_DYN_DET i1 (PLAN_ABI 12 pour le ducker)
 OP_DTYPE = np.dtype([("i", np.int32, 8), ("d", np.float64, 2), ("p", np.uint64, 6)])   # 96 octets
@@ -97,6 +98,7 @@ OP_DTYPE = np.dtype([("i", np.int32, 8), ("d", np.float64, 2), ("p", np.uint64, 
  OP_BP_SAVE, OP_BP_MIX, OP_MIXF, OP_MONO,
  OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS, OP_R128,
  OP_FADE, OP_AFV_STEP, OP_AFV_APPLY, OP_INS_GATE, OP_DEADLINE) = range(1, 32)
+OP_LIMTP = 32                                   # limiteur true peak (PLAN_ABI 13), cf. Plan._module
 OP_AM_DETECT, OP_AUTOMIX = 40, 41               # mixage automatique de micros (ABI 8), cf. Plan._automix_ops
 OP_PLUGIN = 60                                  # plugin tiers en co-processus (ABI 9), cf. Plan._plugin_ops
 # Échéance COMMUNE des inserts plugins d'un bloc (début du bloc + ce budget) : deux plugins ne cumulent pas leurs
@@ -127,6 +129,7 @@ _SIGS = {
     "ms_decode": (None, [_VP, _VP, _I, _F]),
     "gate": (None, [_VP, _VP, _I, _VP, _VP]),
     "limiter": (None, [_VP, _VP, _I, _I, _VP, _VP]),
+    "limtp": (None, [_VP, _VP, _I, _I, _VP, _VP]),
     "delay": (None, [_VP, _VP, _I, _VP, _I, _I, _VP]),
     "pan_mono_add": (None, [_VP, _VP, _VP, _I, _F, _F, _F, _F]),
     "balance_add": (None, [_VP, _VP, _VP, _VP, _I, _F, _F, _F, _F]),
@@ -929,17 +932,20 @@ class Plan:
             ops.append(Op(t, run, nch, key,
                           lambda: [_row(code, (c,), (), (cur.p[c], pp, sp[c], _addr(slot) if slot is not None else 0,
                                                          wet_p())) for c in range(nch)]))
-        elif t == "limiter":
+        elif t in ("limiter", "limiter_tp"):
+            # limiter : crête d'échantillon, latence L ; limiter_tp : crête vraie (×4), latence L + retard du filtre
+            # (la règle de modules.json, extra_samples, fait foi ; le noyau la confirme : dsp_limtp_latency)
+            tp = t == "limiter_tp"
             L = int(round(p["lookahead_ms"] * fs / 1000.0))
-            L_dry = L
+            L_dry = cm.module_latency_samples(el, self.lib, fs) if tp else L
             prm = np.zeros(2, np.float64)
-            sts = self._st(eid, ("limiter", nch, L), lambda: [dm.limiter_state(L) for _ in range(nch)])
+            sts = self._st(eid, (t, nch, L), lambda: [(dm.limtp_state if tp else dm.limiter_state)(L) for _ in range(nch)])
 
             def refresh():
                 prm[:] = dm.limiter_params(db_lin(p["ceiling_db"]), p["release_ms"])
             refresh()
             reg(refresh)
-            pp, sp, lm = ptr(prm), [ptr(s) for s in sts], F.limiter
+            pp, sp, lm = ptr(prm), [ptr(s) for s in sts], (F.limtp if tp else F.limiter)
 
             def run():
                 for c in range(nch):
@@ -949,8 +955,8 @@ class Plan:
                         v = -20.0 * math.log10(max(s_[3], 1e-9))
                         slot[13] = max(slot[13], v)
                         slot[14 + c] = max(slot[14 + c], v)
-            ops.append(Op("limiter", run, nch, key,
-                          lambda: [_row(OP_LIMITER, (L, c), (), (cur.p[c], pp, sp[c],
+            ops.append(Op(t, run, nch, key,
+                          lambda: [_row(OP_LIMTP if tp else OP_LIMITER, (L, c), (), (cur.p[c], pp, sp[c],
                                                                 _addr(slot) if slot is not None else 0, wet_p()))
                                    for c in range(nch)]))
         elif t == "plugin":

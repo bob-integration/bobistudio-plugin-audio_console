@@ -22,7 +22,7 @@
 #include "audio_dsp.h"
 #include "plugin_shm.h"
 
-#define PLAN_ABI 12   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
+#define PLAN_ABI 13   /* 2 : pool float64 des accumulateurs de bus, OP_CONV, OP_OVER, FTZ/DAZ ;
                         3 : slots de mesure à 13 doubles (par canal), OP_BP_SAVE/OP_BP_MIX (bypass),
                             OP_MIXF (ordre vers une sortie N-1), canal et drapeau bypass dans OP_COMP/GATE/LIMITER ;
                         4 : OP_MONO (moniteur d'écoute) ;
@@ -36,7 +36,8 @@
                             (position AFV et gain du fader), OP_INS_GATE (porte de retour d'un insert), OP_DEADLINE
                             (échéance commune des plugins), dsp_plan_exec ; 0.4.54 ;
                         12 : OP_DYN_DET i1 = 2 : ducker (dsp_duck_det, réduction dans les cases du gate du slot du module) ;
-                            0.4.70 */
+                            0.4.70 ;
+                        13 : OP_LIMTP, limiteur true peak (dsp_limtp), mêmes champs que OP_LIMITER ; 0.4.103 */
 /* Slot de mesure (double[16]) : 0 crête, 1 Σ², 2 n, 3 GR compresseur max, 4 gate max,
  * 5..6 crête par canal, 7..8 Σ² par canal, 9..10 GR compresseur par canal, 11..12 gate par canal,
  * 13 GR limiteur max, 14..15 GR limiteur par canal. */
@@ -46,7 +47,7 @@ enum {
     OP_LIMITER, OP_DELAY, OP_COPY, OP_MIX, OP_NMINUS, OP_METER, OP_CONV, OP_OVER,
     OP_BP_SAVE, OP_BP_MIX, OP_MIXF, OP_MONO,
     OP_ABSMAX2, OP_DYN_DET, OP_MULG, OP_MS, OP_R128,
-    OP_FADE, OP_AFV_STEP, OP_AFV_APPLY, OP_INS_GATE, OP_DEADLINE,
+    OP_FADE, OP_AFV_STEP, OP_AFV_APPLY, OP_INS_GATE, OP_DEADLINE, OP_LIMTP,
     OP_AM_DETECT = 40, OP_AUTOMIX = 41,
     OP_PLUGIN = 60
 };
@@ -548,10 +549,11 @@ static int plan_run(const PlanOp *ops, int nops, int B, const uint64_t *flow_ptr
             }
             break;
         }
-        case OP_LIMITER: {                     /* i1 L, i2 canal ; p0 tampon, p1 params, p2 état, p3 slot, p4 poids bypass */
+        case OP_LIMITER: case OP_LIMTP: {      /* i1 L, i2 canal ; p0 tampon, p1 params, p2 état, p3 slot, p4 poids bypass */
             float *x = PF(0);
             double *st = PD(2), *slot = PD(3), *wet = PD(4);
-            dsp_limiter(x, x, B, o->i[1], PD(1), st);
+            if (o->i[0] == OP_LIMTP) dsp_limtp(x, x, B, o->i[1], PD(1), st);   /* état : même [3] gain min */
+            else dsp_limiter(x, x, B, o->i[1], PD(1), st);
             if (slot && !(wet && wet[1] == 0.0)) {
                 double v = -20.0 * log10(st[3] > 1e-9 ? st[3] : 1e-9);
                 if (v > slot[13]) slot[13] = v;

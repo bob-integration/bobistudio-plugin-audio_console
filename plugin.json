@@ -6,7 +6,7 @@
   "lv2_volume": true,
   "lv2_categories": "src/lv2_categories.json",
   "state_volume": true,
-  "version": "0.4.102",
+  "version": "0.4.103",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -780,7 +780,7 @@
         "quiet_keys": ["params", "on"],
         "kind_names": {"mute": "Mute", "fader": "Fader", "trim": "Trim", "pan": "Pan", "insert": "Insert",
                        "gain": "Gain", "filter": "Filtre", "comp": "Compresseur", "gate": "Gate", "duck": "Ducker",
-                       "eq4": "EQ", "limiter": "Limiteur", "plugin": "Plugin", "delay": "Retard"},
+                       "eq4": "EQ", "limiter": "Limiteur", "limiter_tp": "Limiteur TP", "plugin": "Plugin", "delay": "Retard"},
         "key_names": {"sends": "Départ", "direct_outs": "Sortie directe", "afv": "AFV", "open": "ouverture",
                       "bypass": "bypass", "invert": "inversion de phase", "mode": "mode", "slope": "pente",
                       "link": "liaison stéréo", "type": "forme", "input": "entrée A", "input_b": "entrée B",
@@ -1267,6 +1267,7 @@
         "gate": "Gate",
         "duck": "Ducker",
         "limiter": "Limiteur",
+        "limiter_tp": "Limiteur TP",
         "delay": "Retard",
         "insert": "Insert",
         "plugin": "Plugin"

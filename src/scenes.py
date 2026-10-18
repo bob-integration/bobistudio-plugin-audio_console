@@ -24,7 +24,7 @@ COLLS = ("strips", "buses", "vcas", "automix_groups")
 LABEL_FIELDS = ("label", "short", "color")
 DB_FLOOR = -100.0            # at or below: "-inf" side of a fader / send (the wire floor is -120)
 DB_FADE_FROM = -80.0         # a fade from / to -inf travels from / to -80 dB, linear in dB (fader-like), then lands exact
-MODULE_TOOL = {"eq4": "eq", "comp": "dyn", "gate": "dyn", "limiter": "dyn", "filter": "filter", "gain": "gain",
+MODULE_TOOL = {"eq4": "eq", "comp": "dyn", "gate": "dyn", "limiter": "dyn", "limiter_tp": "dyn", "filter": "filter", "gain": "gain",
                "delay": "gain", "plugin": "plugins"}
 ELEMENT_TOOL = {"fader": "fader", "mute": "mute", "pan": "pan", "trim": "trim", "insert": "inserts"}
 

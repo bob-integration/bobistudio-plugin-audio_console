@@ -867,6 +867,44 @@
     "param": "lookahead_ms"
    }
   },
+  "limiter_tp": {
+   "params": {
+    "ceiling_db": {
+     "type": "float",
+     "min": -24,
+     "max": 0,
+     "step": 0.1,
+     "unit": "dBTP",
+     "default": -1.0
+    },
+    "lookahead_ms": {
+     "type": "float",
+     "min": 0.5,
+     "max": 20,
+     "step": 0.1,
+     "unit": "ms",
+     "default": 1.5
+    },
+    "release_ms": {
+     "type": "float",
+     "min": 5,
+     "max": 1000,
+     "step": 1,
+     "unit": "ms",
+     "default": 50.0
+    },
+    "bypass": {
+     "type": "bool",
+     "default": false
+    }
+   },
+   "latency": {
+    "kind": "param_ms",
+    "param": "lookahead_ms",
+    "extra_samples": 33
+   },
+   "note": "limiteur TRUE PEAK (dsp_limtp) : crête vraie de la sortie sous le plafond (dBTP, BS.1770) ; détection ×4 par banc polyphase 65 × 4 avec passe-bas à 20 kHz dans le trajet ; latence = anticipation + 33 échantillons (retard du filtre + 1, dsp_limtp_latency) ; anticipation >= 0,5 ms (garantie mesurée) ; 0.4.103"
+  },
   "delay": {
    "params": {
     "ms": {

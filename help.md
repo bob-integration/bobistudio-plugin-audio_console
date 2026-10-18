@@ -162,7 +162,12 @@ All are adjusted live, in the pop-up or the panel.
   grid)**; **Key high-pass**.
 - **Ducker** (**Ducker…** in the panel): the strip drops by a fixed depth (**Range**) when another source
   speaks. Threshold, attack, hold, release. The key is always another source.
-- **Limiter**: ceiling, lookahead.
+- **Limiter**: ceiling (dBFS), lookahead. It holds the peak of the SAMPLES: between two samples the rebuilt
+  signal can still go up to 3 dB higher.
+- **TP limiter**: ceiling in **dBTP**, lookahead, release. It holds the TRUE peak (ITU-R BS.1770: the signal
+  rebuilt between the samples, 4× oversampling), what a dBTP meter reads after the console. It costs more, adds
+  0.7 ms to its lookahead, and cuts above 20 kHz (21 kHz: −3 dB). Lookahead: 0.5 ms at least, also set in its
+  panel.
 - **Delay**.
 
 The same tool can appear several times on a strip: each has its own numbered section and its own gain
