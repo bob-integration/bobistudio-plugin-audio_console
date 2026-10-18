@@ -9,6 +9,19 @@
 //   descriptors closed (but the segment) -> rlimits -> dedicated uid/gid -> no_new_privs ->
 //   Landlock (read-only allow-list of paths, no TCP, signals and abstract sockets scoped) ->
 //   seccomp (deny-list: socket, exec, ptrace, mount, bpf, keyctl, io_uring, namespaces…).
+// Real time (2026-10-18): the console's audio thread runs SCHED_FIFO at `rt_priority`; the host serves at the
+// priority just below (the CEILING, given by the engine) and the plugin may create its own real-time threads up to
+// it, never above the audio thread. Both are granted by RLIMIT_RTPRIO = ceiling, set with the other rlimits BEFORE
+// the uid change: lowering a limit needs no privilege, raising one needs CAP_SYS_RESOURCE, which the dedicated uid
+// does not have — the plugin can never lift it. The kernel lets an unprivileged task switch to SCHED_FIFO up to
+// RLIMIT_RTPRIO, so the host takes it itself once qualified (host.rs), under seccomp (sched_setscheduler /
+// sched_setattr are not in the deny-list) and no_new_privs (no effect on scheduling).
+// The guard is RLIMIT_RTTIME: a real-time thread that runs RT_TIME_SOFT_US of CPU without blocking gets SIGXCPU
+// (default action: the process dies), RT_TIME_HARD_US gets SIGKILL (for a plugin that ignores SIGXCPU). Why 200 ms:
+// a host thread blocks on the futex every block (5 ms) and its budget is 2 ms, so a legitimate thread never comes
+// near it (100 budgets); and it must stay far below what the kernel's fair server (6.12: CFS gets 50 ms per 1 s
+// when real-time tasks starve it, by preempting ALL of them, the audio thread included) waits before acting —
+// a hog dies long before the fair server would take the core from the audio thread. Measured at the bench.
 // The environment is emptied by re-exec in main.rs (clearenv() would leave the original strings on the
 // initial stack, where third-party code can still read them).
 //
@@ -43,8 +56,14 @@ pub const BASE_PATHS: &[&str] = &[
     "/proc/self/exe", "/sys/devices/system/cpu",
 ];
 
+/// RLIMIT_RTTIME (µs of real-time CPU without a blocking call): SIGXCPU at the soft limit, SIGKILL at the hard one.
+pub const RT_TIME_SOFT_US: u64 = 200_000;
+pub const RT_TIME_HARD_US: u64 = 300_000;
+
 pub struct Report {
     pub layers: u32,
+    /// RLIMIT_RTPRIO actually set: the highest SCHED_FIFO priority the host and its plugin may take (0 = none).
+    pub rt_ceiling: u32,
     pub landlock_abi: i32,
     pub errors: Vec<String>,
 }
@@ -176,6 +195,8 @@ pub const DENIED: &[(u32, &str)] = &[
     (163, "acct"), (167, "swapon"), (168, "swapoff"), (139, "sysfs"), (156, "_sysctl"),
     (134, "uselib"), (135, "personality"), (172, "iopl"), (173, "ioperm"),
     (105, "setuid"), (106, "setgid"), (117, "setresuid"), (119, "setresgid"), (116, "setgroups"),
+    // the host pins itself to its core (dedicated plugin cores) BEFORE the sandbox: the plugin may not leave it
+    (203, "sched_setaffinity"),
 ];
 
 fn seccomp(rep: &mut Report) -> Result<(), String> {
@@ -219,27 +240,36 @@ fn seccomp(rep: &mut Report) -> Result<(), String> {
     Ok(())
 }
 
-fn rlimits(rep: &mut Report) -> Result<(), String> {
-    let set = |res: c_int, v: u64| -> bool {
-        let rl = rlimit { cur: v, max: v };
+fn rlimits(rep: &mut Report, rt_prio: u32) -> Result<(), String> {
+    let set = |res: c_int, cur: u64, max: u64| -> bool {
+        let rl = rlimit { cur, max };
         unsafe { setrlimit(res, &rl) == 0 }
     };
     const RLIMIT_AS: c_int = 9;
-    let ok = set(RLIMIT_CORE, 0)
-        && set(RLIMIT_FSIZE, 0)
-        && set(RLIMIT_NOFILE, 64)
-        && set(RLIMIT_AS, 4 << 30);
+    // Never ABOVE the inherited hard limit (raising it would need CAP_SYS_RESOURCE): the ceiling actually granted is
+    // what the host will use, and what it reports.
+    let mut cur = rlimit { cur: 0, max: 0 };
+    let hard = if unsafe { getrlimit(RLIMIT_RTPRIO, &mut cur) } == 0 { cur.max } else { 0 };
+    let ceiling = (rt_prio as u64).min(hard).min(99);
+    let ok = set(RLIMIT_CORE, 0, 0)
+        && set(RLIMIT_FSIZE, 0, 0)
+        && set(RLIMIT_NOFILE, 64, 64)
+        && set(RLIMIT_AS, 4 << 30, 4 << 30)
+        && set(RLIMIT_RTPRIO, ceiling, ceiling)
+        && set(RLIMIT_RTTIME, RT_TIME_SOFT_US, RT_TIME_HARD_US);
     if !ok {
         return Err(format!("setrlimit errno {}", errno()));
     }
+    rep.rt_ceiling = ceiling as u32;
     rep.layers |= SB_RLIMIT;
     Ok(())
 }
 
 /// Apply every layer. `keep_fd` is the shared segment (already mapped; Landlock does not restrict a
-/// descriptor opened before it). `read_paths` are added to BASE_PATHS (plugin directories).
-pub fn apply(keep_fd: c_int, read_paths: &[String], env_clean: bool) -> Report {
-    let mut rep = Report { layers: 0, landlock_abi: landlock_abi(), errors: Vec::new() };
+/// descriptor opened before it). `read_paths` are added to BASE_PATHS (plugin directories). `rt_prio` = the
+/// real-time ceiling asked by the engine (0 = the console is not real time: no plugin thread may be either).
+pub fn apply(keep_fd: c_int, read_paths: &[String], env_clean: bool, rt_prio: u32) -> Report {
+    let mut rep = Report { layers: 0, rt_ceiling: 0, landlock_abi: landlock_abi(), errors: Vec::new() };
     if env_clean {
         rep.layers |= SB_ENV;
     } else {
@@ -254,7 +284,7 @@ pub fn apply(keep_fd: c_int, read_paths: &[String], env_clean: bool) -> Report {
         unsafe { syscall(SYS_CLOSE_RANGE, (keep_fd.max(2) + 1) as u32, !0u32, 0u32) }
     };
     if r == 0 { rep.layers |= SB_FDS; } else { rep.errors.push(format!("close_range errno {}", errno())); }
-    if let Err(e) = rlimits(&mut rep) { rep.errors.push(e); }
+    if let Err(e) = rlimits(&mut rep, rt_prio) { rep.errors.push(e); }
     // Identity: from root to a dedicated uid with no supplementary group (groups first, uid last).
     let root = unsafe { geteuid() } == 0;
     if root {
@@ -283,6 +313,22 @@ pub fn apply(keep_fd: c_int, read_paths: &[String], env_clean: bool) -> Report {
     if let Err(e) = landlock(rep.landlock_abi, &paths, &mut rep) { rep.errors.push(e); }
     if let Err(e) = seccomp(&mut rep) { rep.errors.push(e); }
     rep
+}
+
+/// Pins the calling thread — and every thread it creates afterwards — to `cpu`. errno, 0 when done.
+pub fn pin_cpu(cpu: u32) -> i32 {
+    let mut mask = [0u64; 16];
+    if cpu as usize >= mask.len() * 64 {
+        return 22; // EINVAL
+    }
+    mask[cpu as usize / 64] |= 1u64 << (cpu % 64);
+    if unsafe { sched_setaffinity(0, std::mem::size_of_val(&mask), mask.as_ptr()) } == 0 { 0 } else { errno() }
+}
+
+/// SCHED_FIFO at `prio` for the CALLING thread (Linux: pid 0 = the caller). errno, 0 when granted.
+pub fn go_fifo(prio: u32) -> i32 {
+    let sp = sched_param { sched_priority: prio as c_int };
+    if unsafe { sched_setscheduler(0, SCHED_FIFO, &sp) } == 0 { 0 } else { errno() }
 }
 
 impl Report {

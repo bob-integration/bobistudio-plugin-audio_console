@@ -4,12 +4,40 @@
 // Built-in plugins, URI prefix `urn:bobistudio:test:`. They need neither lilv nor any LV2 file, so the
 // whole chain (sandbox, protocol, engine op, interface) can be tested OFFLINE and checked on a node that
 // has no LV2 plugin. Deterministic on purpose (the engine test compares the Python and C executors to
-// the bit through this host). The fault plugins (nan, slow, crash, hang, escape) exist for the tests:
+// the bit through this host). The fault plugins (nan, slow, crash, hang, escape, rt-hog) exist for the tests:
 // they are never listed in the catalogue.
 
 use crate::plugin::{ParamInfo, Plugin};
 use crate::shm::{PF_INTEGER, PF_OUTPUT, PF_TOGGLED};
 use crate::sys;
+use std::sync::atomic::{AtomicI32, Ordering};
+
+/// Written by the `rt-hog` thread (the plugin's own thread, not the host's): priority it obtained (or -errno), and
+/// whether asking ONE above the ceiling was refused (1) or granted (0); -1 = not tried yet.
+static HOG_PRIO: AtomicI32 = AtomicI32::new(-1);
+static HOG_ABOVE_REFUSED: AtomicI32 = AtomicI32::new(-1);
+
+/// What a hostile plugin would do: its own thread, SCHED_FIFO as high as the limit lets it (first one ABOVE the
+/// ceiling — must be refused), then a busy loop that never blocks. Only RLIMIT_RTTIME (or the engine's watchdog
+/// when the hog outranks the service thread) can stop it.
+fn rt_hog(below: u32, ignore_xcpu: bool) {
+    if ignore_xcpu {
+        unsafe { sys::signal(sys::SIGXCPU, sys::SIG_IGN) }; // the hard limit (SIGKILL) must still end it
+    }
+    let mut rl = sys::rlimit { cur: 0, max: 0 };
+    unsafe { sys::getrlimit(sys::RLIMIT_RTPRIO, &mut rl) };
+    let ceiling = rl.cur as i32;
+    let up = sys::sched_param { sched_priority: ceiling + 1 };
+    let above = unsafe { sys::sched_setscheduler(0, sys::SCHED_FIFO, &up) } == 0;
+    HOG_ABOVE_REFUSED.store(if above { 0 } else { 1 }, Ordering::Release);
+    let want = (ceiling - below as i32).max(1);
+    let sp = sys::sched_param { sched_priority: want };
+    let got = if above { ceiling + 1 } else if unsafe { sys::sched_setscheduler(0, sys::SCHED_FIFO, &sp) } == 0 { want } else { -sys::errno() };
+    HOG_PRIO.store(got, Ordering::Release);
+    loop {
+        std::hint::spin_loop();
+    }
+}
 
 pub const PREFIX: &str = "urn:bobistudio:test:";
 /// Listed in the catalogue (harmless, useful to check a node end to end).
@@ -54,6 +82,11 @@ pub fn make(uri: &str) -> Option<Builtin> {
         "crash" => (vec![p("at", "Crash at block", 1.0, 1.0e9, 50.0, PF_INTEGER)], 2, 2),
         "hang" => (vec![p("at", "Hang at block", 1.0, 1.0e9, 50.0, PF_INTEGER),
                         p("spin", "Busy loop", 0.0, 1.0, 1.0, PF_TOGGLED)], 2, 2),
+        "rt-hog" => (vec![p("at", "Start at block", 1.0, 1.0e9, 50.0, PF_INTEGER),
+                          p("below", "Priority below the ceiling", 0.0, 98.0, 1.0, PF_INTEGER),
+                          p("ignore_xcpu", "Ignore SIGXCPU", 0.0, 1.0, 0.0, PF_TOGGLED),
+                          p("hog_prio", "Priority obtained", -100.0, 100.0, -1.0, PF_OUTPUT),
+                          p("above_refused", "Above the ceiling refused", -1.0, 1.0, -1.0, PF_OUTPUT)], 2, 2),
         "escape" => {
             let mut v = vec![p("dummy", "Dummy", 0.0, 1.0, 0.0, 0)];
             for (s, n) in ESCAPE_PROBES {
@@ -260,6 +293,14 @@ impl Plugin for Builtin {
                             // runtime's own SIGSEGV handler (stack-overflow detection), a null write is not.
                             unsafe { std::ptr::write_volatile(std::ptr::null_mut::<u32>(), 1) };
                         }
+                    }
+                    "rt-hog" => {
+                        if self.block == self.v("at") as u64 {
+                            let (below, ign) = (self.v("below") as u32, self.v("ignore_xcpu") > 0.5);
+                            let _ = std::thread::Builder::new().spawn(move || rt_hog(below, ign));
+                        }
+                        self.set_out("hog_prio", HOG_PRIO.load(Ordering::Acquire) as f32);
+                        self.set_out("above_refused", HOG_ABOVE_REFUSED.load(Ordering::Acquire) as f32);
                     }
                     "hang" => {
                         if self.block >= self.v("at") as u64 {

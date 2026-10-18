@@ -100,8 +100,9 @@ OP_DTYPE = np.dtype([("i", np.int32, 8), ("d", np.float64, 2), ("p", np.uint64, 
 OP_AM_DETECT, OP_AUTOMIX = 40, 41               # mixage automatique de micros (ABI 8), cf. Plan._automix_ops
 OP_PLUGIN = 60                                  # plugin tiers en co-processus (ABI 9), cf. Plan._plugin_ops
 # Échéance COMMUNE des inserts plugins d'un bloc (début du bloc + ce budget) : deux plugins ne cumulent pas leurs
-# budgets — au-delà, le bloc passe sec (tools/plugin_shm.h). Budget d'un insert seul : le même.
-PLUGIN_BLOCK_BUDGET_NS = 2_000_000
+# budgets — au-delà, le bloc passe sec (tools/plugin_shm.h). Budget d'un insert seul : le même. Sur le cœur de la
+# console : 2 ms ; avec des cœurs dédiés aux plugins, une part du bloc (plugin_host.block_budget_ns).
+PLUGIN_BLOCK_BUDGET_NS = plugin_host.SHARED_BUDGET_NS
 PLUGIN_LV2_PATH = os.environ.get("BOBI_LV2_PATH", "/usr/lib/lv2:/usr/local/lib/lv2:/usr/lib/x86_64-linux-gnu/lv2")
 _SIGS = {
     "gain_ramp": (None, [_VP, _VP, _I, _F, _F]),
@@ -985,7 +986,7 @@ class Plan:
             except ValueError:
                 state = b""
             h = plugin_host.PluginHost(uri, nch, self.B, int(self.fs), lv2_path=PLUGIN_LV2_PATH,
-                                       budget_ns=PLUGIN_BLOCK_BUDGET_NS).bind(self.dsp.lib)
+                                       budget_ns=plugin_host.block_budget_ns(self.B, self.fs)).bind(self.dsp.lib)
             h.plans = 0
             h.supervise(values=p.get("values") or {}, state=state)
             return h
@@ -2169,7 +2170,7 @@ class Plan:
             for gen in self._pre[key]:
                 rows += gen()
         if self._hosts:                                   # échéance commune posée EN C (CLOCK_MONOTONIC) + budget compilé
-            rows.append(_row(OP_DEADLINE, (PLUGIN_BLOCK_BUDGET_NS,), (), (_addr(self._plug_deadline),)))
+            rows.append(_row(OP_DEADLINE, (plugin_host.block_budget_ns(self.B, self.fs),), (), (_addr(self._plug_deadline),)))
         self._pre_rows = rows
         self._pre_tab = self._rows_to_table(rows)
         self._pre_p = _addr(self._pre_tab)

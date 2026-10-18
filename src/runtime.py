@@ -676,6 +676,8 @@ class Console:
         MESURER : exige la capacité SYS_NICE (manifeste : resources.cap_add) ; refus → état publié, jamais d'erreur."""
         self.rt = {"requested": int(prio or 0), "ok": False, "error": None}
         self._rt_prio = int(prio or 0)
+        # hôtes de plugins tiers : priorité juste en dessous (plancher 1), lue à chaque lancement d'hôte
+        engine.plugin_host.set_console_rt_priority(self._rt_prio)
 
     def _apply_rt(self):
         p = getattr(self, "_rt_prio", 0)
@@ -1647,6 +1649,8 @@ class Console:
             "rt": io_st["rt"],
             # fil audio demandé / actif, et pourquoi le C a été refusé (code stable : plugin.audio_console.athread.<code>)
             "audio_thread": dict(self.athread),
+            # cœurs dédiés aux plugins tiers : demandés, cœur de la console, cœurs des hôtes, refus (plugin_host.CORES)
+            "plugin_cores": {k: v for k, v in engine.plugin_host.CORES.items()},
             # scènes : la scène COURANTE (état lisible des macros), le fondu en cours, le nombre de scènes
             "scenes": {"current": d.get("scene_current"),
                        "current_number": next((x.get("number") for x in d.get("scenes") or []

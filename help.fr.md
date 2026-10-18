@@ -237,6 +237,13 @@ audio, droit de gérer les plugins audio).
   valeur aberrante, le signal **passe sec** (non traité) pendant ce bloc ; la latence et le calage ne
   bougent pas. La fiche compare son temps de calcul par bloc au budget disponible : « Proche de la limite »,
   puis « **Trop lourd pour ce cœur** », avec le nombre de blocs passés sans traitement.
+- **Temps réel** : les plugins tournent en temps réel juste sous le fil audio de la console, qui garde
+  toujours la priorité. Un plugin dont un fil tourne sans jamais s'arrêter est arrêté par le système (au
+  bout de 200 ms de calcul), puis relancé ; le son passe sec en attendant.
+- **Cœurs des plugins** (Réglages › **Cœurs des plugins**) : par défaut les plugins partagent le cœur de la
+  console, avec 2 ms par bloc à eux tous. Pour des plugins lourds, on peut leur **dédier** un ou deux cœurs,
+  réservés à cette console : leur budget passe à 3,5 ms par bloc, sans latence ajoutée. Changer ce nombre
+  **recrée** la console (coupure de quelques secondes) : à faire hors antenne.
 
 ## Routage
 

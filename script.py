@@ -145,6 +145,15 @@ def main(block=True):
         if host_bin:
             plugin_host.HOST_BIN = host_bin
         info["plugin_host"] = bool(host_bin)
+        # AVANT la console : son constructeur lance déjà les hôtes des inserts (priorité juste sous le fil audio ;
+        # cœurs dédiés : la console épinglée sur le premier cœur, ses fils à venir en héritent)
+        plugin_host.set_console_rt_priority(int(CONFIG.get("rt_priority", 10) or 0))
+        pc = plugin_host.setup_plugin_cores(int(CONFIG.get("plugin_cores", 0) or 0))
+        if pc.get("error"):
+            log("plugin cores: %s (cpuset %s, %d asked) - plugins stay on the console core"
+                % (pc["error"], pc.get("cpuset"), pc["requested"]))
+        elif pc.get("plugin_cpus"):
+            log("plugin cores: console on CPU %s, plugin hosts on %s" % (pc["console_cpu"], pc["plugin_cpus"]))
         info["ok"] = True
         info["abi"] = dsp.ABI
     except Exception as e:

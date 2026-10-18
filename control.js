@@ -8217,7 +8217,7 @@
     if (CFGP.tab === "operators" && !ME.can_assign) CFGP.tab = "monitor";
     [["monitor", T("cfgp.monitor", "Monitoring")], ["display", T("cfgp.display", "Affichage")],
       ["arrangements", T("cfgp.arrangements", "Répartitions")], ["scenes", T("cfgp.scenes", "Scènes")], ["shows", T("cfgp.shows", "Shows")], ["libraries", T("cfgp.libraries", "Bibliothèques")], ["cart", T("cfgp.cart", "Cartouchier")]].concat(ME.can_assign ? [["operators", T("cfgp.operators", "Opérateurs")]] : [],
-      [["journals", T("cfgp.journals", "Journaux")]]).forEach(([k, lab]) => {
+      [["cores", T("cfgp.cores", "Cœurs des plugins")], ["journals", T("cfgp.journals", "Journaux")]]).forEach(([k, lab]) => {
       const t = document.createElement("button");
       t.type = "button"; t.className = "ac-cfgp-tab" + (CFGP.tab === k ? " on" : ""); t.setAttribute("role", "tab");
       t.setAttribute("aria-selected", CFGP.tab === k ? "true" : "false"); t.textContent = lab;
@@ -8230,9 +8230,92 @@
     else if (CFGP.tab === "operators") { renderOperatorsTab(SETHOST); SETHOST = null; }
     else if (CFGP.tab === "scenes") { renderSceneSettings(SETHOST); SETHOST = null; }   // SCENES / SAFE
     else if (CFGP.tab === "journals") { renderJournalsTab(SETHOST); SETHOST = null; }
+    else if (CFGP.tab === "cores") { renderCoresTab(SETHOST); SETHOST = null; }   // PLUGIN CORES
     else if (CFGP.tab === "shows") { renderShowsTab(SETHOST); SETHOST = null; }   // SHOWS
     else if (CFGP.tab === "libraries") { renderLibrariesTab(SETHOST); SETHOST = null; }   // LIBRARIES
     else if (CFGP.tab === "cart") { renderCartSettings(SETHOST); SETHOST = null; }   // CART PANEL
+  }
+  // ── PLUGIN CORES (2026-10-18). Third-party plugins run on the console's core (default) or on cores DEDICATED to them,
+  // reserved by the orchestrator. Changing the number RECREATES the container: a setting with a price, so it lives
+  // here, in a window that says what each choice implies — never a control at hand in the working view.
+  function renderCoresTab(host) {
+    const pc = (STATE && STATE.plugin_cores) || {}, plugs = (STATE && STATE.plugins) || {};
+    const sec = div("ac-mon-sec", host);
+    div("ac-zones-title", sec, esc(T("cores.title", "Cœurs pour les plugins")));
+    const n = pc.requested || 0, cpus = pc.plugin_cpus || [];
+    div("ac-zones-note", sec, esc(cpus.length
+      ? fmt(T("cores.now_dedicated", "Console sur le cœur {c} ; plugins sur {p} (dédiés, réservés à cette console)."), { c: pc.console_cpu, p: cpus.join(", ") })
+      : n ? fmt(T("cores.now_refused", "{n} cœur(s) demandé(s) mais non obtenus ({e}) : les plugins tournent sur le cœur de la console."), { n, e: T("cores.err." + String(pc.error || "").split(":")[0], pc.error || "?") })
+        : T("cores.now_shared", "Les plugins tournent sur le cœur de la console (réglage par défaut).")));
+    const ids = Object.keys(plugs);
+    if (ids.length) {
+      const tb = document.createElement("table"); tb.className = "ac-cores-tab";
+      const hr = tb.insertRow();
+      [T("cores.col_plugin", "Plugin"), T("cores.col_core", "Cœur"), T("cores.col_sched", "Priorité"), T("cores.col_cost", "Coût / budget"), T("cores.col_dry", "Blocs secs")]
+        .forEach((h) => { const th = document.createElement("th"); th.textContent = h; hr.appendChild(th); });
+      ids.forEach((id) => {
+        const i = plugs[id] || {}, sc = i.sched || {}, c = i.counts || {}, r = tb.insertRow();
+        const name = String(i.uri || id).split(/[/#:]/).filter(Boolean).pop() || id;
+        [name, sc.cpus_allowed || (sc.cpu >= 0 ? String(sc.cpu) : "—"),
+          sc.policy ? (sc.policy === "fifo" ? "FIFO " + sc.priority : T("cores.normal", "normale")) : "—",
+          i.budget_us ? Math.round(i.qual_p999_us || 0) + " / " + Math.round(i.budget_us) + " µs" : "—",
+          String((c.dry_late || 0) + (c.dry_busy || 0))].forEach((v) => { r.insertCell().textContent = v; });
+      });
+      const wrap = div("ac-cores-wrap", sec); wrap.appendChild(tb);
+    }
+    if (!PUBLIC) cfgBtn(div("ac-mon-row", sec), T("cores.change", "Changer…"), () => coresDialog(n));
+  }
+  function coresDialog(cur) {
+    const ov = div("ac-tm-dlg", document.body);
+    ov.setAttribute("role", "dialog"); ov.setAttribute("aria-modal", "true"); ov.setAttribute("aria-label", T("cores.title", "Cœurs pour les plugins"));
+    const close = () => ov.remove();
+    ov.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.stopPropagation(); close(); } });
+    ov.addEventListener("pointerdown", (ev) => { if (ev.target === ov) close(); });
+    const box = div("ac-tm-dlg-in", ov), head = div("ac-tm-dlg-h", box);
+    div("ac-tm-title", head, esc(T("cores.title", "Cœurs pour les plugins")));
+    div("ac-top-sp", head);
+    const x = document.createElement("button"); x.type = "button"; x.className = "ac-fiche-btn ac-tm-btn"; x.textContent = "✕";
+    x.setAttribute("aria-label", T("close", "Fermer")); x.addEventListener("click", close); head.appendChild(x);
+    let pick = cur;
+    const choices = [
+      [0, T("cores.opt0", "Sur le cœur de la console (recommandé)"),
+        T("cores.opt0_when", "Quand s'en servir : des plugins légers (égaliseurs, compresseurs, mesureurs)."),
+        T("cores.opt0_cost", "Ce que ça implique : aucun cœur de plus ; les plugins d'un bloc ont 2 ms à eux tous, sur les 5 ms du bloc.")],
+      [1, T("cores.opt1", "1 cœur dédié aux plugins"),
+        T("cores.opt1_when", "Quand s'en servir : un plugin annonce un coût proche ou au-delà de son budget (réverbes, réflexions, convolution)."),
+        T("cores.opt1_cost", "Ce que ça implique : un cœur du nœud réservé à cette console, que plus aucun conteneur ne peut prendre ; le budget des plugins passe à 70 % du bloc (3,5 ms). Aucune latence ajoutée : la console attend toujours chaque bloc.")],
+      [2, T("cores.opt2", "2 cœurs dédiés aux plugins"),
+        T("cores.opt2_when", "Quand s'en servir : des plugins qui font travailler leurs propres fils en arrière-plan (convolution longue), à séparer."),
+        T("cores.opt2_cost", "Ce que ça implique : deux cœurs réservés. Les plugins d'un bloc passent toujours l'un après l'autre : le second cœur ne donne pas plus de budget, il isole les fils d'arrière-plan.")]];
+    const list = div("ac-cores-opts", box);
+    const draw = () => {
+      list.innerHTML = "";
+      choices.forEach(([v, lab, when, cost]) => {
+        const o = document.createElement("label"); o.className = "ac-cores-opt" + (pick === v ? " on" : "");
+        const rb = document.createElement("input"); rb.type = "radio"; rb.name = "ac-cores"; rb.checked = pick === v;
+        rb.addEventListener("change", () => { pick = v; draw(); });
+        o.appendChild(rb);
+        const t = document.createElement("span"); t.className = "ac-cores-opt-t";
+        t.innerHTML = "<b>" + esc(lab) + "</b><br>" + esc(when) + "<br>" + esc(cost);
+        o.appendChild(t); list.appendChild(o);
+      });
+    };
+    draw();
+    div("ac-zones-note", box, esc(T("cores.recreate", "Changer ce nombre RECRÉE le conteneur de la console : coupure du son de quelques secondes, le temps du redéploiement. À faire hors antenne.")));
+    const msg = div("ac-zones-note", box), row = div("ac-mon-row", box);
+    cfgBtn(row, T("cancel", "Annuler"), close);
+    cfgBtn(row, T("cores.apply", "Recréer la console"), async () => {
+      if (pick === cur) { close(); return; }
+      msg.textContent = T("cores.sending", "Envoi…");
+      try {
+        const r = await fetch("/api/containers/" + VMID + "/plugin_config", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ params: { plugin_cores: pick } }) });
+        const b = await r.json().catch(() => ({}));
+        if (!r.ok) { msg.textContent = r.status === 403 ? T("cores.forbidden", "Droit « containers.deploy » requis.") : String(b.error || r.status); return; }
+        msg.textContent = T("cores.done", "Recréation lancée : la console revient dans quelques secondes.");
+        setTimeout(close, 2500);
+      } catch (e) { msg.textContent = String(e); }
+    }, "danger");
   }
   // Onglet Affichage : préférences de l'opérateur, retenues par navigateur.
   const legendShown = () => { try { return localStorage.getItem("ac.legend") !== "0"; } catch (e) { return true; } };

@@ -13,6 +13,10 @@ use std::os::raw::c_void;
 
 /// Blocks run at load to qualify the plugin (timings) — silence, then an impulse for the latency.
 const QUAL_BLOCKS: usize = 400;
+/// First blocks of the qualification, run but not timed: the cold first calls (page faults, lazy allocations of the
+/// plugin, caches) are not what a served block costs. Measured 2026-10-18: with 400 timed blocks the « p999 » IS the
+/// maximum (index 399), i.e. the first cold call — Dragonfly Early Reflections 475 µs « p999 » for 83 µs served.
+const QUAL_WARMUP: usize = 16;
 /// Longest latency the impulse measurement looks for (samples): 1 s at 48 kHz.
 const LAT_SEARCH: usize = 48_000;
 /// Idle wait on `req`, so that commands and parameters are served without a block.
@@ -58,6 +62,14 @@ fn publish_params(shm: &Shm, m: &Mapped) {
     }
 }
 
+/// After each qualification block, sleep as long as it ran (20 µs at least): the qualification runs in real time (its
+/// timings are then those of the service, not of the contention with the console's normal threads — measured
+/// 2026-10-18: LSP Chorus 904 µs p999 contended, 230 µs served), and a blocking sleep resets RLIMIT_RTTIME and leaves
+/// half of the core to the others while it lasts.
+fn rest(dt_ns: u64) {
+    std::thread::sleep(std::time::Duration::from_nanos(dt_ns.max(20_000)));
+}
+
 /// Impulse response latency: first sample whose magnitude exceeds half of the response peak, -1 when the
 /// response stays silent (a gate, a plugin at mute) — inconclusive, never a guess.
 fn measure_latency(m: &mut Mapped, nch: usize, b: usize) -> i32 {
@@ -76,7 +88,9 @@ fn measure_latency(m: &mut Mapped, nch: usize, b: usize) -> i32 {
         }
         let ip = [inp[0].as_ptr(), inp[1].as_ptr()];
         let op = [out[0].as_mut_ptr(), out[1].as_mut_ptr()];
+        let t0 = sys::now_ns();
         m.process(&ip, &op, b);
+        rest(sys::now_ns() - t0);
         resp.extend(out[0].iter().map(|x| if x.is_finite() { x.abs() } else { 0.0 }));
     }
     let peak = resp.iter().cloned().fold(0.0f32, f32::max);
@@ -89,14 +103,17 @@ fn measure_latency(m: &mut Mapped, nch: usize, b: usize) -> i32 {
 fn qualify(shm: &Shm, m: &mut Mapped, nch: usize, b: usize) {
     let inp = vec![vec![0.0f32; b]; 2];
     let mut out = vec![vec![0.0f32; b]; 2];
-    let mut t: Vec<u64> = Vec::with_capacity(QUAL_BLOCKS);
-    for _ in 0..QUAL_BLOCKS {
+    let mut t: Vec<u64> = Vec::with_capacity(QUAL_BLOCKS + QUAL_WARMUP);
+    for _ in 0..QUAL_BLOCKS + QUAL_WARMUP {
         let ip = [inp[0].as_ptr(), inp[1].as_ptr()];
         let op = [out[0].as_mut_ptr(), out[1].as_mut_ptr()];
         let t0 = sys::now_ns();
         m.process(&ip, &op, b);
-        t.push(sys::now_ns() - t0);
+        let dt = sys::now_ns() - t0;
+        t.push(dt);
+        rest(dt);
     }
+    t.drain(0..QUAL_WARMUP);
     t.sort_unstable();
     let p999 = t[((t.len() * 999) / 1000).min(t.len() - 1)];
     shm.put64(O_QUAL_P999, p999);
@@ -136,7 +153,7 @@ fn serve_command(shm: &Shm, m: &mut Mapped, seen: &mut u32) {
     shm.put32(O_CMD_ACK, seq);
 }
 
-pub fn run(fd: i32, uri: &str, env_clean: bool) -> i32 {
+pub fn run(fd: i32, uri: &str, env_clean: bool, rt_prio: u32, cpu: i32) -> i32 {
     // The segment: size checked BEFORE mapping (a short memfd would SIGBUS us on the first write).
     let mut st = [0u8; 144];
     if unsafe { sys::fstat(fd, st.as_mut_ptr() as *mut c_void) } != 0 {
@@ -165,7 +182,15 @@ pub fn run(fd: i32, uri: &str, env_clean: bool) -> i32 {
     // Sandbox BEFORE any third-party code. Plugin directories come from LV2_PATH (read-only).
     let dirs: Vec<String> = std::env::var("LV2_PATH").unwrap_or_default()
         .split(':').filter(|d| d.starts_with('/')).map(|d| d.to_string()).collect();
-    let rep = sandbox::apply(fd, &dirs, env_clean);
+    // Dedicated plugin core: pinned BEFORE the plugin exists (its threads inherit it) and before the sandbox, which
+    // then denies sched_setaffinity. Refused: logged, the host serves where it is (the engine reads the real affinity).
+    if cpu >= 0 {
+        let e = sandbox::pin_cpu(cpu as u32);
+        if e != 0 {
+            sys::elog(&format!("pin to CPU {} refused (errno {})", cpu, e));
+        }
+    }
+    let rep = sandbox::apply(fd, &dirs, env_clean, rt_prio);
     shm.put32(O_SANDBOX, rep.layers);
     if !rep.ok() {
         return fail(&shm, ST_ERR_SANDBOX, &format!("sandbox incomplete (missing layers {:#x}): {}", rep.missing(),
@@ -208,6 +233,16 @@ pub fn run(fd: i32, uri: &str, env_clean: bool) -> i32 {
     }
     if shm.get32(O_PARAMS_GEN) != pg0 {
         apply_values(&shm, &mut m);
+    }
+    // Real time BEFORE the qualification (which rests between its blocks, see `rest`): its timings are those of the
+    // service. The plugin's own threads, created at instantiation, keep the policy THEY chose, within RLIMIT_RTPRIO.
+    // Refused (no ceiling granted, kernel policy): the host still serves, at normal priority — the engine reads the
+    // REAL policy in /proc, never what we would claim here.
+    if rep.rt_ceiling > 0 {
+        let e = sandbox::go_fifo(rep.rt_ceiling);
+        if e != 0 {
+            sys::elog(&format!("SCHED_FIFO {} refused (errno {}): serving at normal priority", rep.rt_ceiling, e));
+        }
     }
     m.activate();
     qualify(&shm, &mut m, nch, b);

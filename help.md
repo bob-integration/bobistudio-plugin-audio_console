@@ -227,6 +227,13 @@ right to manage audio plugins).
   value, the signal **passes dry** (unprocessed) for that block; latency and alignment do not move. The panel
   compares its processing time per block with the available budget: "Close to the limit", then "**Too heavy
   for this core**", with the number of blocks passed untreated.
+- **Real time**: the plugins run in real time just below the console's audio thread, which always keeps the
+  priority. A plugin with a thread that runs without ever stopping is stopped by the system (after 200 ms of
+  computation), then restarted; the sound passes dry meanwhile.
+- **Plugin cores** (Settings › **Plugin cores**): by default the plugins share the console's core, with 2 ms
+  per block between them. For heavy plugins, one or two cores can be **dedicated** to them, reserved for this
+  console: their budget goes to 3.5 ms per block, with no added latency. Changing this number **recreates**
+  the console (a few seconds of interruption): do it off air.
 
 ## Routing
 

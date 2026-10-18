@@ -18,6 +18,11 @@ pub struct timespec {
 }
 
 #[repr(C)]
+pub struct sched_param {
+    pub sched_priority: c_int,
+}
+
+#[repr(C)]
 pub struct rlimit {
     pub cur: u64,
     pub max: u64,
@@ -37,6 +42,12 @@ extern "C" {
     pub fn setgroups(n: size_t, list: *const gid_t) -> c_int;
     pub fn prctl(op: c_int, ...) -> c_int;
     pub fn setrlimit(res: c_int, rl: *const rlimit) -> c_int;
+    pub fn getrlimit(res: c_int, rl: *mut rlimit) -> c_int;
+    pub fn sched_setscheduler(pid: pid_t, policy: c_int, param: *const sched_param) -> c_int;
+    pub fn sched_getscheduler(pid: pid_t) -> c_int;
+    pub fn sched_getparam(pid: pid_t, param: *mut sched_param) -> c_int;
+    pub fn signal(sig: c_int, handler: usize) -> usize;
+    pub fn sched_setaffinity(pid: pid_t, size: size_t, mask: *const u64) -> c_int;
     pub fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
     pub fn dlsym(h: *mut c_void, name: *const c_char) -> *mut c_void;
     pub fn dlerror() -> *const c_char;
@@ -96,6 +107,12 @@ pub const RLIMIT_DATA: c_int = 2;
 pub const RLIMIT_CORE: c_int = 4;
 pub const RLIMIT_NPROC: c_int = 6;
 pub const RLIMIT_NOFILE: c_int = 7;
+pub const RLIMIT_RTPRIO: c_int = 14;
+pub const RLIMIT_RTTIME: c_int = 15;
+
+pub const SCHED_OTHER: c_int = 0;
+pub const SCHED_FIFO: c_int = 1;
+pub const SIG_IGN: usize = 1;
 
 pub const CLONE_THREAD: u32 = 0x0001_0000;
 pub const CLONE_NEWNS: c_int = 0x0002_0000;
@@ -124,6 +141,7 @@ pub const SOCK_DGRAM: c_int = 2;
 
 pub const SIGKILL: c_int = 9;
 pub const SIGSEGV: c_int = 11;
+pub const SIGXCPU: c_int = 24;
 
 pub const EPERM: u32 = 1;
 pub const ENOSYS: u32 = 38;

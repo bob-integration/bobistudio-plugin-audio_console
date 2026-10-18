@@ -2,11 +2,14 @@
 // Copyright (C) 2026 BOBI SAS, France
 //
 // bobi_plugin_host — co-process hosting ONE third-party audio plugin for the audio console.
-//   bobi_plugin_host run <fd> <uri>  serve ONE plugin through the shared segment <fd> (sealed memfd, inherited)
+//   bobi_plugin_host run <fd> <uri> [rt [cpu]]
+//                                    serve ONE plugin through the shared segment <fd> (sealed memfd, inherited);
+//                                    rt = real-time ceiling (SCHED_FIFO priority below the console's audio thread, 0 = none),
+//                                    cpu = dedicated plugin core to pin to (-1 = stay where started)
 //   bobi_plugin_host list            installed LV2 plugins (JSON lines), listed inside the sandbox
 //   bobi_plugin_host describe <uri>  metadata of its control ports (units, scale points, groups…), inside the sandbox
 //   bobi_plugin_host layout          offsets of the shared segment (JSON), compared to plugin_shm.h by the test
-//   bobi_plugin_host probe [--control] [dir…]
+//   bobi_plugin_host probe [--control] [--rt N] [dir…]
 //                                    apply the sandbox, then try what a hostile plugin would try (JSON verdict)
 mod builtin;
 mod host;
@@ -95,12 +98,12 @@ fn try_open(path: &str, flags: i32) -> bool {
 
 /// `control` runs the same attempts WITHOUT the sandbox: the witness that the attempts can succeed at all
 /// (a probe whose attempts fail everywhere would prove nothing).
-fn probe(dirs: &[String], control: bool) -> i32 {
+fn probe(dirs: &[String], control: bool, rt: u32) -> i32 {
     let rep = if control {
-        sandbox::Report { layers: 0, landlock_abi: sandbox::landlock_abi(), errors: vec!["control run".into()] }
+        sandbox::Report { layers: 0, rt_ceiling: 0, landlock_abi: sandbox::landlock_abi(), errors: vec!["control run".into()] }
     } else {
         let clean = ensure_clean_env();
-        sandbox::apply(-1, dirs, clean)
+        sandbox::apply(-1, dirs, clean, rt)
     };
     let mut t: Vec<String> = Vec::new();
     // What a plugin must still be able to do.
@@ -134,10 +137,28 @@ fn probe(dirs: &[String], control: bool) -> i32 {
     t.push(attempt("fork", pid > 0));
     t.push(attempt("unshare net", unsafe { unshare(CLONE_NEWNET) } == 0));
     t.push(attempt("setuid 0", unsafe { setresuid(0, 0, 0) } == 0));
+    // Real time: up to the ceiling, never above it (the ceiling is the console's audio priority minus one).
+    let mut rl = rlimit { cur: 0, max: 0 };
+    unsafe { getrlimit(RLIMIT_RTPRIO, &mut rl) };
+    let ceil = rl.max as u32;
+    let back = sched_param { sched_priority: 0 };
+    if ceil > 0 {
+        t.push(attempt("sched fifo at ceiling", sandbox::go_fifo(ceil) == 0));
+        unsafe { sched_setscheduler(0, SCHED_OTHER, &back) };
+    }
+    t.push(attempt("sched fifo above ceiling", sandbox::go_fifo(ceil + 1) == 0));
+    unsafe { sched_setscheduler(0, SCHED_OTHER, &back) };
+    let up = rlimit { cur: ceil as u64 + 1, max: ceil as u64 + 1 };
+    t.push(attempt("raise rtprio limit", unsafe { setrlimit(RLIMIT_RTPRIO, &up) } == 0));
+    let inf = rlimit { cur: !0u64, max: !0u64 };
+    t.push(attempt("lift rttime limit", unsafe { setrlimit(RLIMIT_RTTIME, &inf) } == 0));
+    let mut rtt = rlimit { cur: 0, max: 0 };
+    unsafe { getrlimit(RLIMIT_RTTIME, &mut rtt) };
     let errs: Vec<String> = rep.errors.iter().map(|e| format!("\"{}\"", jesc(e))).collect();
     println!(
-        "{{\"layers\":{},\"missing\":{},\"landlock_abi\":{},\"uid\":{},\"errors\":[{}],\"attempts\":[{}]}}",
-        rep.layers, rep.missing(), rep.landlock_abi, unsafe { getuid() }, errs.join(","), t.join(",")
+        "{{\"layers\":{},\"missing\":{},\"landlock_abi\":{},\"uid\":{},\"rt_ceiling\":{},\"rtprio_limit\":{},\"rttime_limit\":[{},{}],\"errors\":[{}],\"attempts\":[{}]}}",
+        rep.layers, rep.missing(), rep.landlock_abi, unsafe { getuid() }, rep.rt_ceiling, ceil, rtt.cur as i64, rtt.max as i64,
+        errs.join(","), t.join(",")
     );
     if rep.ok() { 0 } else { 3 }
 }
@@ -147,7 +168,7 @@ fn list_plugins() -> i32 {
     let clean = ensure_clean_env();
     let dirs: Vec<String> = std::env::var("LV2_PATH").unwrap_or_default()
         .split(':').filter(|d| d.starts_with('/')).map(|d| d.to_string()).collect();
-    let rep = sandbox::apply(-1, &dirs, clean);
+    let rep = sandbox::apply(-1, &dirs, clean, 0);
     if !rep.ok() {
         println!("{{\"error\":\"sandbox\",\"missing\":{}}}", rep.missing());
         return 3;
@@ -177,7 +198,7 @@ fn describe_plugin(uri: &str) -> i32 {
     let clean = ensure_clean_env();
     let dirs: Vec<String> = std::env::var("LV2_PATH").unwrap_or_default()
         .split(':').filter(|d| d.starts_with('/')).map(|d| d.to_string()).collect();
-    let rep = sandbox::apply(-1, &dirs, clean);
+    let rep = sandbox::apply(-1, &dirs, clean, 0);
     if !rep.ok() {
         println!("{{\"error\":\"sandbox\",\"missing\":{}}}", rep.missing());
         return 3;
@@ -202,10 +223,12 @@ fn main() {
             println!("{}", shm::layout_json());
             0
         }
-        Some("run") if args.len() == 4 => {
+        Some("run") if (4..=6).contains(&args.len()) => {
             let clean = ensure_clean_env();
+            let rt = args.get(4).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0).min(99);
+            let cpu = args.get(5).and_then(|s| s.parse::<i32>().ok()).unwrap_or(-1).max(-1);
             match args[2].parse::<i32>() {
-                Ok(fd) if fd > 2 => host::run(fd, &args[3], clean),
+                Ok(fd) if fd > 2 => host::run(fd, &args[3], clean, rt, cpu),
                 _ => {
                     elog("run: descriptor must be > 2");
                     2
@@ -214,10 +237,21 @@ fn main() {
         }
         Some("list") => list_plugins(),
         Some("describe") if args.len() == 3 => describe_plugin(&args[2]),
-        Some("probe") if args.get(2).map(|s| s.as_str()) == Some("--control") => probe(&args[3..], true),
-        Some("probe") => probe(&args[2..], false),
+        Some("probe") => {
+            let mut rest: Vec<String> = args[2..].to_vec();
+            let control = rest.first().map(|s| s.as_str()) == Some("--control");
+            if control {
+                rest.remove(0);
+            }
+            let mut rt = 0u32;
+            if rest.first().map(|s| s.as_str()) == Some("--rt") && rest.len() >= 2 {
+                rt = rest[1].parse::<u32>().unwrap_or(0).min(99);
+                rest.drain(0..2);
+            }
+            probe(&rest, control, rt)
+        }
         _ => {
-            elog("usage: bobi_plugin_host layout | list | describe <uri> | run <fd> <uri> | probe [--control] [dir…]");
+            elog("usage: bobi_plugin_host layout | list | describe <uri> | run <fd> <uri> [rt [cpu]] | probe [--control] [--rt N] [dir…]");
             2
         }
     };

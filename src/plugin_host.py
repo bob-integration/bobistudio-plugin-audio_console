@@ -77,6 +77,131 @@ FUTEX_WAIT_BITSET = 9                 # absolute deadline, CLOCK_MONOTONIC
 F_ADD_SEALS = 1033
 F_SEAL_SEAL, F_SEAL_SHRINK, F_SEAL_GROW = 1, 2, 4
 
+# Real time (2026-10-18). The console's audio thread runs SCHED_FIFO at rt_priority; every host serves at the priority
+# just below (floor 1) and its plugin may create real-time threads up to it, never above the audio thread (the host
+# sets RLIMIT_RTPRIO = ceiling before dropping its privileges, and RLIMIT_RTTIME as the guard: a plugin thread that
+# runs 200 ms of real-time CPU without blocking gets SIGXCPU, 300 ms SIGKILL — host/src/sandbox.rs). Console not
+# real time: ceiling 0, no plugin thread may be either. Read at EACH spawn: a restart takes the current value.
+RT_CEILING = 0
+SCHED_POLICIES = {0: "other", 1: "fifo", 2: "rr", 3: "batch", 5: "idle", 6: "deadline"}
+
+
+def rt_ceiling_for(console_prio):
+    """Host priority for a console audio thread at `console_prio` (0 = not real time)."""
+    p = int(console_prio or 0)
+    return max(1, p - 1) if p > 0 else 0
+
+
+def set_console_rt_priority(console_prio):
+    global RT_CEILING
+    RT_CEILING = rt_ceiling_for(console_prio)
+    return RT_CEILING
+
+
+# Dedicated plugin cores (2026-10-18, setting « plugin_cores »). The orchestrator reserves 1 + n cores for the
+# container (app/core_pool.py, exclusive); the console keeps the FIRST for itself (every console thread pinned there)
+# and the hosts are pinned to the others. The audio thread still waits for every plugin block synchronously inside
+# its 5 ms: no latency is added, the plugins of one block still run one after the other. What a dedicated core
+# changes is the BUDGET: the audio thread sleeps while it waits, so the time a plugin takes no longer eats into the
+# console core's share for its normal threads; the common deadline goes from 2 ms (40 % of a 5 ms block, the plugin
+# and the console share one core) to DEDICATED_BUDGET_FRACTION of the block — what is left covers the console's own
+# block work (compute_ms, measured 0.3 to 0.6 ms) and the output margin.
+SHARED_BUDGET_NS = 2_000_000
+DEDICATED_BUDGET_FRACTION = 0.7
+CORES = {"requested": 0, "console_cpu": None, "plugin_cpus": [], "error": None}
+_LIVE = []                              # hosts alive in this process (for the core choice)
+
+
+def setup_plugin_cores(n, affinity=None, pin=True):
+    """Splits the container's cores: the first for the console, the next `n` for the plugin hosts. Only when the cpuset
+    is EXACTLY 1 + n cores (what the orchestrator reserved): anything else (shared pool fallback, allocation refused,
+    old container) keeps everything on the console's cores and SAYS why (CORES["error"]). `pin`: pins every thread of
+    this process to the console core (call it before the console starts its threads: later ones inherit)."""
+    n = max(0, int(n or 0))
+    cpus = sorted(affinity if affinity is not None else os.sched_getaffinity(0))
+    CORES.update(requested=n, console_cpu=None, plugin_cpus=[], error=None, cpuset=cpus)
+    if n == 0:
+        return CORES
+    if len(cpus) != n + 1:
+        CORES["error"] = "cpuset_mismatch"            # cpus counted, not the n + 1 asked: nothing is split
+        return CORES
+    CORES.update(console_cpu=cpus[0], plugin_cpus=cpus[1:])
+    if pin:
+        try:
+            for tid in os.listdir("/proc/self/task"):
+                os.sched_setaffinity(int(tid), {cpus[0]})
+        except OSError as e:
+            CORES.update(console_cpu=None, plugin_cpus=[], error="pin_failed: %s" % e.strerror)
+    return CORES
+
+
+def block_budget_ns(block, rate):
+    """Common deadline of a block's plugin inserts (and an insert's own budget), from the block start."""
+    if CORES["plugin_cpus"]:
+        return int(block * 1e9 / rate * DEDICATED_BUDGET_FRACTION)
+    return SHARED_BUDGET_NS
+
+
+def pick_cpu(me=None):
+    """Core for a host about to start: the dedicated core whose hosts cost the least (sum of their qualified p999,
+    a host not yet qualified counting as half the budget), fewest hosts on a tie. -1 = no dedicated core.
+    Why cost and not strip: the plugins of a block run one after the other (the audio thread waits for each), so two
+    hosts on one core never compete for their blocks; what does compete is the plugins' OWN threads (convolution,
+    background work), which follow their cost — the costliest are spread first."""
+    cpus = CORES["plugin_cpus"]
+    if not cpus:
+        return -1
+    load = {c: [0.0, 0] for c in cpus}
+    for h in list(_LIVE):
+        if h is me or h.cpu not in load or h.proc is None:
+            continue
+        q = h._u64(PO_QUAL_P999) if h.ready() else 0
+        load[h.cpu][0] += q if q else h.budget_ns / 2
+        load[h.cpu][1] += 1
+    return min(cpus, key=lambda c: (load[c][0], load[c][1], c))
+
+
+def proc_cpus(pid):
+    """Cpus_allowed_list of a process (its main thread), as read in /proc; None when unreadable."""
+    try:
+        with open("/proc/%d/status" % pid) as f:
+            for line in f:
+                if line.startswith("Cpus_allowed_list:"):
+                    return line.split(":", 1)[1].strip()
+    except OSError:
+        return None
+    return None
+
+
+def proc_sched(pid):
+    """REAL scheduling of a host, read in /proc (never from the segment: the plugin writes there). Main thread
+    policy / priority, and over all its threads: count, real-time ones, highest real-time priority. None when the
+    process is gone."""
+    try:
+        tids = os.listdir("/proc/%d/task" % pid)
+    except OSError:
+        return None
+    main, n, rt, top = None, 0, 0, 0
+    for tid in tids:
+        try:
+            with open("/proc/%d/task/%s/stat" % (pid, tid), "rb") as f:
+                raw = f.read()
+            f_ = raw[raw.rindex(b")") + 2:].split()
+            prio, pol = int(f_[37]), int(f_[38])          # fields 40 (rt_priority) and 41 (policy) of stat
+        except (OSError, ValueError, IndexError):
+            continue
+        n += 1
+        if pol in (1, 2):
+            rt += 1
+            top = max(top, prio)
+        if tid == str(pid):
+            main = (pol, prio)
+    if main is None:
+        return None
+    return {"policy": SCHED_POLICIES.get(main[0], str(main[0])), "priority": main[1], "threads": n,
+            "rt_threads": rt, "rt_max": top}
+
+
 HOST_BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build", "bobi_plugin_host")
 _SYM_RE = re.compile(r"[^A-Za-z0-9_]")
 
@@ -162,7 +287,7 @@ def describe(uri, lv2_path="", host_bin=None, refresh=False):
 
 class PluginHost:
     def __init__(self, uri, nch=2, block=240, rate=48000, host_bin=None, lv2_path="", budget_ns=2_000_000,
-                 wd_blocks=PLUG_WD_BLOCKS):
+                 wd_blocks=PLUG_WD_BLOCKS, rt_prio=None):
         if nch not in (1, 2) or not 0 < block <= PLUG_MAXB:
             raise ValueError("plugin insert: 1 or 2 channels, block <= %d" % PLUG_MAXB)
         self.uri, self.nch, self.B, self.rate = str(uri), nch, block, rate
@@ -178,6 +303,13 @@ class PluginHost:
         self.proc = None
         self.error = None
         self.restarts = 0
+        self.rt_prio = rt_prio             # None = the module's RT_CEILING, read at each spawn
+        self.rt_asked = 0                  # ceiling passed to the running host
+        self.cpu = -1                      # dedicated core of the running host (-1 = the console's cores)
+        self.exits = {}                    # {"SIGXCPU": n, "SIGKILL": n, "code 1": n…} how hosts ended
+        self.rt_kills = 0                  # ended by the real-time guard (SIGXCPU, or a SIGKILL nobody here sent)
+        self.last_exit = None
+        self._kill_sent = False
         self._closed = False
         self._sup = None
         self._lib = None
@@ -242,7 +374,13 @@ class PluginHost:
         self._put32(PO_STATE_LEN, len(state))
         self._last_values.update(values or {})       # the description phase reads the LATEST values
         env = {"LV2_PATH": self.lv2_path} if self.lv2_path else {}
-        self.proc = subprocess.Popen([self.host_bin, "run", str(self.fd), self.uri], pass_fds=(self.fd,), env=env,
+        self.rt_asked = int(RT_CEILING if self.rt_prio is None else self.rt_prio)
+        self.cpu = pick_cpu(self)
+        self._kill_sent = False
+        if self not in _LIVE:
+            _LIVE.append(self)
+        self.proc = subprocess.Popen([self.host_bin, "run", str(self.fd), self.uri, str(self.rt_asked), str(self.cpu)],
+                                     pass_fds=(self.fd,), env=env,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                      close_fds=True)
         threading.Thread(target=self._drain, args=(self.proc,), daemon=True).start()
@@ -271,6 +409,7 @@ class PluginHost:
                 return False
             if proc.poll() is not None:
                 self.error = "exited"
+                self._note_exit(proc.returncode, False)
                 return False
             time.sleep(0.005)
         self.error = "timeout"
@@ -320,7 +459,20 @@ class PluginHost:
                 "block_us": self.B * 1e6 / self.rate, "budget_us": self.budget_ns / 1000.0,
                 "audio_io": [min(self._u32(PO_PLUG_AIN), 64), min(self._u32(PO_PLUG_AOUT), 64)],
                 "errmsg": _cstr(bytes(self.mm[PO_ERRMSG:PO_ERRMSG + PLUG_ERR]), PLUG_ERR - 1) if self.error else "",
-                "counts": self.counts, "rt_max_us": int(self.pst[PST_RT_MAX]) / 1000.0, "restarts": self.restarts, "log": list(self._stderr[-5:])}
+                "counts": self.counts, "rt_max_us": int(self.pst[PST_RT_MAX]) / 1000.0, "restarts": self.restarts,
+                "sched": self.sched(), "rt_kills": self.rt_kills, "last_exit": self.last_exit, "exits": dict(self.exits),
+                "log": list(self._stderr[-5:])}
+
+    def sched(self):
+        """{ceiling, policy, priority, threads, rt_threads, rt_max} of the running host (policy None: no host)."""
+        proc = self.proc
+        s = proc_sched(proc.pid) if proc is not None and proc.poll() is None else None
+        out = {"ceiling": self.rt_asked, "policy": None, "priority": 0, "threads": 0, "rt_threads": 0, "rt_max": 0,
+               "cpu": self.cpu, "cpus_allowed": None}
+        if s:
+            out.update(s)
+            out["cpus_allowed"] = proc_cpus(proc.pid)
+        return out
 
     def ready(self):
         return self.pst[PST_PID] > 0 and self._u32(PO_HOST_READY) == self.gen
@@ -330,6 +482,7 @@ class PluginHost:
         p, self.proc = self.proc, None
         if p is not None:
             if p.poll() is None:
+                self._kill_sent = True
                 p.kill()                              # SIGKILL: never blocks, the plugin gets no say
             p.wait(5)
 
@@ -358,8 +511,14 @@ class PluginHost:
                 return                                 # stays dry, error published by info()
             if ok:
                 proc = self.proc
+                kills0 = int(self.pst[PST_KILLS])
                 if proc is not None:
                     proc.wait()
+                    # the host is gone: blocks pass dry at once (« no host »), instead of being submitted to a dead
+                    # process until the restart — late, then busy, then a watchdog SIGKILL counted for nothing
+                    if self.proc is proc:
+                        self.pst[PST_PID] = 0
+                    self._note_exit(proc.returncode, int(self.pst[PST_KILLS]) != kills0)
                 if self._closed:
                     break
                 fails = 0 if self._ran_long else fails
@@ -370,6 +529,27 @@ class PluginHost:
             while not self._closed and time.monotonic() < t_end:
                 time.sleep(0.05)
 
+    def _note_exit(self, rc, watchdog_killed):
+        """How the host ended. SIGXCPU = RLIMIT_RTTIME soft limit (a real-time thread of the plugin never blocked);
+        a SIGKILL that neither the engine's watchdog nor kill() sent = its hard limit."""
+        if rc is None:
+            return
+        if rc < 0:
+            import signal as _signal
+            try:
+                name = _signal.Signals(-rc).name
+            except ValueError:
+                name = "signal %d" % -rc
+        else:
+            name = "code %d" % rc
+        self.last_exit = name
+        self.exits[name] = self.exits.get(name, 0) + 1
+        guard = rc == -24 or (rc == -9 and not watchdog_killed and not self._kill_sent)
+        if guard:
+            self.rt_kills += 1
+            self._stderr = (self._stderr + ["plugin host killed by the real-time CPU limit (%s): a plugin thread "
+                                            "ran without blocking" % name])[-20:]
+
     @property
     def _ran_long(self):
         return int(self.pst[PST_OK]) > 0
@@ -377,6 +557,8 @@ class PluginHost:
     def close(self):
         self._closed = True
         self.kill()
+        if self in _LIVE:
+            _LIVE.remove(self)
         if self._sup is not None and self._sup is not threading.current_thread():
             self._sup.join(5)
         for a in ("_in", "_out", "_values", "_pout", "_x"):
