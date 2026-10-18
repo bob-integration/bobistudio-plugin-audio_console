@@ -168,6 +168,15 @@ tab » button) and the input flows are wired on the Cables page. **Later** close
 Console** reopens it (« Start from scratch », confirmed: the structure is replaced) and saves the console as a
 template (structure only, neutral settings, no wired flow).
 
+One of **My templates** takes the same −/+ (inputs, auxes, groups, mix-minus, matrices, monitors, VCAs, flows): an
+added element copies the **last one of its kind** in the template (processing, sends and their tap point, VCA,
+zone) — or the Standard template's settings when the template has none; a removed element is taken from the
+**end**, and what it took along (sends, mix-minus outputs, return strips, patch, zones…) is said before creating.
+Recalling a saved console (with its zones) or a template also gives the **rights** back: an account that exists
+here gets its zone again (matched by its login); for an absent account, the summary asks whom to give the zone
+to, or to leave it to nobody. These rights replace those of the zones concerned, and restoring them needs the
+right to assign zones (`settings.edit`).
+
 ### Construction mode
 
 With the right to configure, "+" buttons appear wherever something can be added: aux send, processing,

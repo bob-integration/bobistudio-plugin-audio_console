@@ -34,6 +34,7 @@ the wizard shows at its first open; ANY structure applied by the console clears 
 apply). A document without the field — every console created before 0.4.139 — is never pending.
 """
 import copy
+import re
 
 try:
     from . import console_model as cm
@@ -592,6 +593,490 @@ def as_template(doc, library=None):
     return from_saved(doc, library, settings=False, wiring=False, zones=True)
 
 
+# ── « Mes modèles » adjusted (0.4.142): the same −/+ dimensions as the built-in models ─────────────
+# Starting from a SAVED template, the wizard asks for target counts; the document is changed DETERMINISTICALLY:
+#   + a new element copies the template's OWN convention for its kind — the last element of that kind is the example
+#     (processing chain, sends and their taps, assignments, VCA, automix group, zone membership; a strip of the other
+#     width when none of this width exists) — or the built-in defaults (Standard) when the template has no example;
+#   − elements are taken FROM THE END (document order, return strips never counted as inputs), and whatever referred
+#     to a removed element (sends, N-1 outputs, return strips, feeds, keys, patch, zones, VCA members…) is cleaned AND
+#     REPORTED: `removed[].impacts`, shown in the wizard before anything is created.
+# Pure, like the rest of this module; the result is canonicalised and validated by finish().
+ADJUST_KEYS = COUNT_KEYS + ("flows_in", "flows_out")
+_BUS_OF = {"aux": "aux", "groups": "group", "mixminus": "mixminus", "matrices": "matrix", "listens": cm.LISTEN}
+_LABEL_NUM = re.compile(r"^(.*?)(\d+)$")
+
+
+def _is_return(s):
+    return (s.get("input") or {}).get("kind") == "bus"
+
+
+def _sources(d, width=None):
+    return [s for s in d.get("strips") or [] if isinstance(s, dict) and not _is_return(s)
+            and (width is None or s.get("width", 1) == width)]
+
+
+def counts_of(doc):
+    """The template's own dimensions, in the wizard's terms (COUNT_KEYS + flows_in / flows_out)."""
+    buses = [b for b in doc.get("buses") or [] if isinstance(b, dict)]
+    out = {"mono": len(_sources(doc, 1)), "stereo": len(_sources(doc, 2)), "vcas": len(doc.get("vcas") or []),
+           "flows_in": len(doc.get("inputs") or []), "flows_out": len(doc.get("outputs") or [])}
+    for k, kind in _BUS_OF.items():
+        out[k] = sum(1 for b in buses if b.get("kind") == kind)
+    return out
+
+
+def adjust_limits(base):
+    """Bounds of each dimension for a template: COUNT_LIMITS / FLOWS_MAX, widened to what the template already has."""
+    lim = {k: [lo, max(hi, base.get(k, 0))] for k, (lo, hi) in COUNT_LIMITS.items()}
+    for k in ("flows_in", "flows_out"):
+        lim[k] = [0, max(FLOWS_MAX, base.get(k, 0))]
+    return lim
+
+
+def _series(labels, taken, fallback):
+    """Next label of a series, from the labels of the kind in document order: the LAST numbered one gives the series
+    (« Lecteur 7 », then « Cartouchier » → « Lecteur 8 »), continued after the highest number of that prefix; none
+    numbered → `fallback(k)` (the built-in name), k raised until the label is free."""
+    label = next((x for x in reversed(list(labels)) if _LABEL_NUM.match(x or "")), "")
+    m = _LABEL_NUM.match(label or "")
+    if m:
+        pre, n = m.group(1), int(m.group(2))
+        for t in taken:
+            mm = _LABEL_NUM.match(t or "")
+            if mm and mm.group(1) == pre:
+                n = max(n, int(mm.group(2)))
+        return (pre + str(n + 1))[:80]
+    lab, k = fallback(1), 1
+    while lab in taken:
+        k += 1
+        lab = fallback(k)
+    return lab[:80]
+
+
+def _clone(ids, ex, prefix, key):
+    """Deep copy of `ex` with a fresh id (prefix + key) and fresh ids for everything inside it; references INSIDE the
+    copy (taps, mirrors) follow, references outside (buses, VCA, automix group) are kept."""
+    c = copy.deepcopy(ex)
+    old_key = str(ex.get("id", ""))[len(prefix):]
+    new_id = ids(prefix, key)
+    new_key = new_id[len(prefix):]
+    idmap = {ex.get("id"): new_id}
+
+    def regen(o, top):
+        if isinstance(o, dict):
+            if not top and isinstance(o.get("id"), str) and len(o["id"]) > 2 and o["id"][1] == "_":
+                p, rest = o["id"][:2], o["id"][2:]
+                rest = new_key + rest[len(old_key):] if old_key and rest.startswith(old_key) else new_key + rest
+                nid = ids(p, rest)
+                idmap[o["id"]] = nid
+                o["id"] = nid
+            for k, v in o.items():
+                if k != "id":
+                    regen(v, False)
+        elif isinstance(o, list):
+            for v in o:
+                regen(v, False)
+    regen(c, True)
+    c["id"] = new_id
+
+    def remap(o):
+        if isinstance(o, dict):
+            for k, v in list(o.items()):
+                if k != "id" and isinstance(v, str) and v in idmap:
+                    o[k] = idmap[v]
+                else:
+                    remap(v)
+        elif isinstance(o, list):
+            for i, v in enumerate(o):
+                if isinstance(v, str) and v in idmap:
+                    o[i] = idmap[v]
+                else:
+                    remap(v)
+    for k, v in c.items():
+        if k != "id":
+            remap(v)
+    return c
+
+
+def _join_zones(d, ex_id, new_id):
+    for z in d.get("zones") or []:
+        if isinstance(z, dict) and ex_id in (z.get("members") or []):
+            z["members"].append(new_id)
+
+
+def _insert_after(lst, anchor, item):
+    i = next((n for n, x in enumerate(lst) if x is anchor), None)
+    lst.insert(len(lst) if i is None else i + 1, item)
+
+
+def _master(d):
+    return next((b for b in d.get("buses") or [] if b.get("kind") == "master"), None)
+
+
+def _unpatched_input(width):
+    return {"kind": "flow", "src": "", "flow": "", "channels": [0, 1] if width == 2 else [0], "gain_db": 0.0}
+
+
+def _add_strip(d, ids, lib, names, width, added):
+    taken = {s.get("label") for s in d.get("strips") or []}
+    same, other = _sources(d, width), _sources(d, 3 - width)
+    ex = (same or other or [None])[-1]
+    label = _series([x.get("label") for x in same or other], taken, lambda k: _name(names, "input", n=len(_sources(d)) + k))
+    if ex is None:                                   # nothing to copy: the built-in Standard strip and sends
+        s = _strip(ids, lib, "in%d" % (len(_sources(d)) + 1), label, width, MODELS["standard"]["procs"])
+        m = _master(d)
+        if m:
+            _assign(ids, s, m["id"])
+        for k, a in enumerate(b for b in d.get("buses") or [] if b.get("kind") == "aux"):
+            _send(ids, s, a["id"], pre=(k % 2 == 0))
+        at = next((i for i, x in enumerate(d["strips"]) if _is_return(x)), len(d["strips"]))
+        d["strips"].insert(at, s)
+        added.append({"kind": "mono" if width == 1 else "stereo", "label": label, "example": None})
+        return
+    s = _clone(ids, ex, cm.PREFIX_STRIP, label)
+    s.update(label=label, short="", width=width, input=_unpatched_input(width), input_active="a", direct_outs=[],
+             mixminus_out=None)
+    for k in ("input_b", "afv", "pfl"):
+        s.pop(k, None)
+    if width == 1:
+        s.pop("input_mode", None)
+    s["sends"] = [x for x in s.get("sends") or [] if isinstance(x, dict) and not x.get("mirror")]
+    for e in s.get("chain") or []:                   # an insert's return arrives unpatched, like the input
+        if isinstance(e, dict) and isinstance(e.get("return"), dict):
+            e["return"] = dict(e["return"], src="", flow="")
+    _insert_after(d["strips"], (same or [ex])[-1], s)
+    _join_zones(d, ex["id"], s["id"])
+    added.append({"kind": "mono" if width == 1 else "stereo", "label": label, "example": ex.get("label") or ex["id"]})
+
+
+def _add_bus(d, ids, names, key, added):
+    kind = _BUS_OF[key]
+    buses = d["buses"]
+    same = [b for b in buses if b.get("kind") == kind]
+    ex = same[-1] if same else None
+    taken = {b.get("label") for b in buses}
+    n = len(same) + 1
+    fb = {"aux": lambda k: _name(names, "aux", n=n + k - 1), "groups": lambda k: _name(names, "group", n=n + k - 1),
+          "mixminus": lambda k: _name(names, "mixminus", n=n + k - 1), "matrices": lambda k: _name(names, "matrix", n=n + k - 1),
+          "listens": lambda k: _name(names, "listen_n", n=n + k - 1)}[key]
+    label = _series([x.get("label") for x in same], taken, fb)
+    m = _master(d)
+    if ex is None:
+        if kind == "aux":
+            b = _bus(ids, "aux", label, label, 1)
+        elif kind == "group":
+            b = _bus(ids, "group", label, label, 2, route_to=[m["id"]] if m else [])
+        elif kind == "mixminus":
+            b = _bus(ids, "mixminus", label, label, 2, follow=m["id"] if m else None)
+        elif kind == "matrix":
+            b = _bus(ids, "matrix", label, label, 2, sources=[{"bus": m["id"], "level_db": 0.0, "on": True}] if m else [])
+        else:
+            b = _bus(ids, cm.LISTEN, label, label, 2, fallback=m["id"] if m else "")
+    else:
+        b = _clone(ids, ex, cm.PREFIX_BUS, label)
+        b.update(label=label, short="")
+        for k in ("afv",):
+            b.pop(k, None)
+        if "expose" in b:
+            b["expose"] = False
+        if kind == cm.LISTEN:
+            b["solo"] = {}
+        if kind == "mixminus":
+            b["chain"] = []
+    buses.insert(len(buses) if ex is None else buses.index(ex) + 1, b)
+    if ex is not None:
+        _join_zones(d, ex["id"], b["id"])
+    if kind == "aux":                                # an aux is available everywhere: its sends, at −∞
+        k_aux = len(same)
+        for s in d.get("strips") or []:
+            ref = next((x for x in s.get("sends") or [] if isinstance(x, dict) and ex and x.get("bus") == ex["id"]), None)
+            if ex is not None and ref is None:
+                continue                             # the template's convention: no send where the example has none
+            if ex is None and _is_return(s):
+                continue
+            if ref is not None:
+                s["sends"].append({"id": ids(cm.PREFIX_SEND, s["id"][2:] + b["id"][2:]), "bus": b["id"],
+                                   "after": ref.get("after"), "level_db": MINUS_INF_DB, "on": True})
+            else:
+                _send(ids, s, b["id"], pre=(k_aux % 2 == 0))
+    if kind == "mixminus":                           # fed by the next strip without an N-1 output (stereo first)
+        free = [s for s in _sources(d, 2) + _sources(d, 1) if not s.get("mixminus_out")]
+        tpl_out = next((s.get("mixminus_out") for s in d.get("strips") or []
+                        if ex and (s.get("mixminus_out") or {}).get("bus") == ex["id"]), None)
+        if free:
+            mo = copy.deepcopy(tpl_out) if isinstance(tpl_out, dict) else {"chain": [], "compensation": "minimal"}
+            mo.update(bus=b["id"], talk=False)
+            mo["chain"] = []
+            free[0]["mixminus_out"] = mo
+        if not isinstance(d.get("talkback"), dict):
+            d["talkback"] = {"input": {"kind": "flow", "flow": "", "channels": [0]}, "level_db": 0.0, "dim_db": -20.0}
+    added.append({"kind": key, "label": label, "example": (ex.get("label") or ex["id"]) if ex else None,
+                  "unassigned": kind == "mixminus" and not any((s.get("mixminus_out") or {}).get("bus") == b["id"]
+                                                              for s in d.get("strips") or [])})
+
+
+def _add_vca(d, ids, names, added):
+    vcas = d.setdefault("vcas", [])
+    ex = vcas[-1] if vcas else None
+    label = _series([v.get("label") for v in vcas], {v.get("label") for v in vcas},
+                    lambda k: _name(names, "vca", n=len(vcas) + k))
+    v = {"id": ids(cm.PREFIX_VCA, label), "label": label, "short": "", "level_db": 0.0, "mute": False,
+         "vcas": list(cm.vca_parents(ex)) if ex else []}
+    if ex is not None and ex.get("color"):
+        v["color"] = ex["color"]
+    vcas.append(v)
+    if ex is not None:
+        _join_zones(d, ex["id"], v["id"])
+    added.append({"kind": "vcas", "label": label, "example": (ex.get("label") or ex["id"]) if ex else None})
+
+
+def _add_flow(d, ids, names, side, added):
+    lst = d.setdefault("inputs" if side == "flows_in" else "outputs", [])
+    ex = lst[-1] if lst else None
+    key = "flow_in" if side == "flows_in" else "flow_out"
+    label = _series([x.get("label") for x in lst], {x.get("label") for x in lst}, lambda k: _name(names, key, n=len(lst) + k))
+    if side == "flows_in":
+        lst.append({"id": ids(cm.PREFIX_INPUT, "in%d" % (len(lst) + 1)), "label": label, "short": "", "flow": ""})
+    else:
+        lst.append({"id": ids(cm.PREFIX_OUTPUT, "out%d" % (len(lst) + 1)), "label": label, "short": "",
+                    "channels": cm.OUT_CHANNELS, "patch": []})
+    added.append({"kind": side, "label": label, "example": (ex.get("label") or ex["id"]) if ex else None})
+
+
+def _imp(out, code, n=None, labels=None):
+    """Add an impact to `out`; one entry per code (counts added, labels joined)."""
+    if not (n or labels):
+        return
+    n = n if n is not None else len(labels)
+    had = next((x for x in out if x["code"] == code), None)
+    if had is None:
+        out.append({"code": code, "n": n, "labels": list(labels or [])[:8]})
+        return
+    had["n"] += n
+    had["labels"] = (had["labels"] + [x for x in labels or [] if x not in had["labels"]])[:8]
+
+
+def _lab(o):
+    return o.get("label") or o.get("id")
+
+
+def _drop_patch(d, ids_):
+    """Patch entries of the output flows whose source is one of `ids_` (or a signal under it) — removed, counted."""
+    n = 0
+    for o in d.get("outputs") or []:
+        keep = []
+        for x in o.get("patch") or []:
+            src = (x or {}).get("src", "") if isinstance(x, dict) else ""
+            if any(src == i or src.startswith(i + "/") for i in ids_):
+                n += 1
+            else:
+                keep.append(x)
+        o["patch"] = keep
+    return n
+
+
+def _drop_keys(d, rid):
+    n = 0
+    for o in (d.get("strips") or []) + (d.get("buses") or []):
+        for e in o.get("chain") or []:
+            k = e.get("key") if isinstance(e, dict) else None
+            if isinstance(k, dict) and k.get("kind") == "signal" and k.get("src") == rid:
+                e["key"] = ({"kind": "flow", "src": "", "channels": [0]} if e.get("type") in cm.KEY_REQUIRED
+                            else {"kind": "self"})
+                n += 1
+    return n
+
+
+def _drop_common(d, rid, impacts):
+    zs = [z for z in d.get("zones") or [] if rid in (z.get("members") or [])]
+    for z in zs:
+        z["members"] = [m for m in z["members"] if m != rid]
+    for b in d.get("buses") or []:
+        if isinstance(b.get("solo"), dict):
+            b["solo"].pop(rid, None)
+    _imp(impacts, "keys", _drop_keys(d, rid))
+    _imp(impacts, "zones", labels=[_lab(z) for z in zs])
+
+
+def _remove_strip(d, s):
+    impacts = []
+    d["strips"] = [x for x in d["strips"] if x is not s]
+    _imp(impacts, "patch", _drop_patch(d, [s["id"]]))
+    if s.get("mixminus_out"):
+        b = next((x for x in d.get("buses") or [] if x.get("id") == s["mixminus_out"].get("bus")), None)
+        _imp(impacts, "nm_out", labels=[_lab(b)] if b else [s["mixminus_out"].get("bus")])
+    if s.get("direct_outs"):
+        _imp(impacts, "directs", len(s["direct_outs"]))
+    _drop_common(d, s["id"], impacts)
+    return impacts
+
+
+def _remove_bus(d, b):
+    impacts, bid = [], b["id"]
+    d["buses"] = [x for x in d["buses"] if x is not b]
+    sends = [s for s in d.get("strips") or [] if any(isinstance(x, dict) and x.get("bus") == bid for x in s.get("sends") or [])]
+    nm = [s for s in d.get("strips") or [] if (s.get("mixminus_out") or {}).get("bus") == bid]
+    rets = [s for s in d.get("strips") or [] if any((s.get(k) or {}).get("kind") == "bus" and s[k].get("bus") == bid
+                                                    for k in ("input", "input_b"))]
+    feeds = [x for x in d["buses"] if bid in (x.get("route_to") or []) or x.get("fallback") == bid or x.get("follow") == bid
+             or any(isinstance(q, dict) and q.get("bus") == bid for q in x.get("sources") or [])]
+    # its RETURN strips go with it (an FX aux and its return are one thing; left behind, a return would become an
+    # unpatched input and change the inputs' count) — said, with what they took along
+    ret_impacts = []
+    for s in [s for s in rets if (s.get("input") or {}).get("kind") == "bus" and s["input"].get("bus") == bid]:
+        ret_impacts += _remove_strip(d, s)
+    for s in d.get("strips") or []:
+        s["sends"] = [x for x in s.get("sends") or [] if not (isinstance(x, dict) and x.get("bus") == bid)]
+        if (s.get("mixminus_out") or {}).get("bus") == bid:
+            s["mixminus_out"] = None
+        for k in ("input", "input_b"):
+            if (s.get(k) or {}).get("kind") == "bus" and s[k].get("bus") == bid:
+                s[k] = dict(_unpatched_input(s.get("width", 1)), gain_db=s[k].get("gain_db", 0.0))
+        if b.get("kind") == cm.LISTEN:
+            s["pfl"] = False
+    for x in d["buses"]:
+        if x.get("route_to"):
+            x["route_to"] = [t for t in x["route_to"] if t != bid]
+        if x.get("sources"):
+            x["sources"] = [q for q in x["sources"] if not (isinstance(q, dict) and q.get("bus") == bid)]
+        if x.get("fallback") == bid:
+            x["fallback"] = ""
+        if x.get("follow") == bid:
+            x["follow"] = None
+        if b.get("kind") == cm.LISTEN and "pfl" in x:
+            x["pfl"] = False
+    _imp(impacts, "sends", len(sends))
+    _imp(impacts, "nm_outs", len(nm))
+    gone = [s for s in rets if (s.get("input") or {}).get("kind") == "bus" and s["input"].get("bus") == bid]
+    _imp(impacts, "returns_removed", labels=[_lab(s) for s in gone])
+    _imp(impacts, "returns", labels=[_lab(s) for s in rets if s not in gone])      # input B only: unwired
+    for i in ret_impacts:
+        _imp(impacts, i["code"], i["n"], i["labels"])
+    _imp(impacts, "feeds", labels=[_lab(x) for x in feeds])
+    _imp(impacts, "patch", _drop_patch(d, [bid]))
+    _drop_common(d, bid, impacts)
+    return impacts
+
+
+def _remove_vca(d, v):
+    impacts, vid = [], v["id"]
+    d["vcas"] = [x for x in d["vcas"] if x is not v]
+    members = 0
+    for o in (d.get("strips") or []) + (d.get("buses") or []):
+        ps = cm.vca_parents(o)
+        if vid in ps:
+            o.pop("vca", None)
+            o["vcas"] = [p for p in ps if p != vid]
+            members += 1
+    children = []
+    for x in d["vcas"]:                              # its children climb to its parents
+        ps = cm.vca_parents(x)
+        if vid in ps:
+            x.pop("vca", None)
+            x["vcas"] = [p for p in ps if p != vid] + [p for p in cm.vca_parents(v) if p not in ps and p != x["id"]]
+            children.append(_lab(x))
+    _imp(impacts, "vca_members", members)
+    _imp(impacts, "vca_children", labels=children)
+    _drop_common(d, vid, impacts)
+    return impacts
+
+
+def _remove_flow(d, side, o):
+    impacts, oid = [], o["id"]
+    if side == "flows_out":
+        d["outputs"] = [x for x in d["outputs"] if x is not o]
+        _imp(impacts, "flow_patch", len(o.get("patch") or []))
+        return impacts
+    d["inputs"] = [x for x in d["inputs"] if x is not o]
+    users = []
+
+    def clear(inp, who):
+        if isinstance(inp, dict) and inp.get("src") == oid:
+            inp["src"], inp["flow"] = "", ""
+            users.append(who)
+    for s in d.get("strips") or []:
+        clear(s.get("input"), _lab(s))
+        clear(s.get("input_b"), _lab(s))
+        for e in s.get("chain") or []:
+            if isinstance(e, dict):
+                clear(e.get("return"), _lab(s))
+                clear(e.get("key") if (e.get("key") or {}).get("kind") == "flow" else None, _lab(s))
+    for b in d.get("buses") or []:
+        for e in b.get("chain") or []:
+            if isinstance(e, dict):
+                clear(e.get("key") if (e.get("key") or {}).get("kind") == "flow" else None, _lab(b))
+        for x in b.get("externals") or []:
+            if isinstance(x, dict):
+                clear(x.get("input"), _lab(b))
+    if isinstance(d.get("talkback"), dict):
+        clear(d["talkback"].get("input"), "talkback")
+    _imp(impacts, "port_users", labels=sorted(set(users)))
+    return impacts
+
+
+def adjust(doc, targets, library=None, names=None):
+    """The (canonical) template `doc` brought to the dimensions `targets` ({key: count} of ADJUST_KEYS; a missing key
+    keeps the template's). Returns (validated document, report {base, counts, limits, added[], removed[]}).
+    TemplateError if a count is not a number or the result does not validate."""
+    lib = _lib(library)
+    d = copy.deepcopy(doc)
+    for k in ("strips", "buses", "vcas", "inputs", "outputs", "zones"):
+        d.setdefault(k, [])
+    base = counts_of(d)
+    lim = adjust_limits(base)
+    want = dict(base)
+    for k, v in (targets or {}).items():
+        if k not in ADJUST_KEYS or isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise TemplateError("bad_count", key=k)
+        want[k] = max(lim[k][0], min(lim[k][1], int(v)))
+    ids = _Ids_from(d)
+    added, removed = [], []
+
+    def rm(kind, o, impacts):
+        removed.append({"kind": kind, "id": o.get("id"), "label": _lab(o), "impacts": impacts})
+    # removals first, from the end of each kind
+    for key, w in (("mono", 1), ("stereo", 2)):
+        while len(_sources(d, w)) > want[key]:
+            s = _sources(d, w)[-1]
+            rm(key, s, _remove_strip(d, s))
+    for key, kind in _BUS_OF.items():
+        while sum(1 for b in d["buses"] if b.get("kind") == kind) > want[key]:
+            b = [x for x in d["buses"] if x.get("kind") == kind][-1]
+            rm(key, b, _remove_bus(d, b))
+    while len(d["vcas"]) > want["vcas"]:
+        v = d["vcas"][-1]
+        rm("vcas", v, _remove_vca(d, v))
+    for side, coll in (("flows_in", "inputs"), ("flows_out", "outputs")):
+        while len(d[coll]) > want[side]:
+            o = d[coll][-1]
+            rm(side, o, _remove_flow(d, side, o))
+    # additions: strips before auxes (a new aux sends from the new strips too), N-1 after the strips they feed
+    for key in ("groups", "matrices", "listens"):
+        while sum(1 for b in d["buses"] if b.get("kind") == _BUS_OF[key]) < want[key]:
+            _add_bus(d, ids, names, key, added)
+    while len(d["vcas"]) < want["vcas"]:
+        _add_vca(d, ids, names, added)
+    for key, w in (("mono", 1), ("stereo", 2)):
+        while len(_sources(d, w)) < want[key]:
+            _add_strip(d, ids, lib, names, w, added)
+    for key in ("aux", "mixminus"):
+        while sum(1 for b in d["buses"] if b.get("kind") == _BUS_OF[key]) < want[key]:
+            _add_bus(d, ids, names, key, added)
+    for side, coll in (("flows_in", "inputs"), ("flows_out", "outputs")):
+        while len(d[coll]) < want[side]:
+            _add_flow(d, ids, names, side, added)
+    # the mirror sends of the N-1 that follow a bus: seeded here with readable ids — canonicalize would draw random ones,
+    # and the same template with the same counts must give the same document (macros, guards)
+    for mm in d["buses"]:
+        if mm.get("kind") == "mixminus" and mm.get("follow"):
+            for s in d["strips"]:
+                if not any(isinstance(x, dict) and x.get("bus") == mm["id"] for x in s.get("sends") or []):
+                    s.setdefault("sends", []).append({"id": ids(cm.PREFIX_SEND, s["id"][2:] + mm["id"][2:]), "bus": mm["id"]})
+    out = finish(d, lib)
+    return out, {"base": base, "counts": counts_of(out), "limits": lim, "added": added, "removed": removed}
+
+
 def summarize(doc):
     """Counts the wizard shows: strips (mono / stereo / return), buses by kind, zones, VCAs, output flows, wired ports."""
     strips = [s for s in doc.get("strips") or [] if isinstance(s, dict)]
@@ -622,7 +1107,9 @@ def output_names(doc, hostname=""):
 
 def handle(body, library=None, hostname=""):
     """POST /templates/build. Body: {model, counts?, procs?, names?, flows_in?, flows_out?} for a built-in model, or
-    {from_doc, settings?, wiring?, zones?, flows?, template?} for a saved console (`template: true` → as_template).
+    {from_doc, settings?, wiring?, zones?, flows?, template?} for a saved console (`template: true` → as_template);
+    with `adjust: {key: count}` (ADJUST_KEYS, {} = unchanged) + names? a saved template is brought to those dimensions
+    (cf. adjust) and the answer carries `adjust: {base, counts, limits, added, removed}`.
     Nothing is applied. Returns {ok, doc, summary, outputs}; TemplateError otherwise."""
     if not isinstance(body, dict):
         raise TemplateError("bad_request")
@@ -635,6 +1122,11 @@ def handle(body, library=None, hostname=""):
                 raise TemplateError("bad_flows")
             d = from_saved(body["from_doc"], library, settings=body.get("settings") is not False,
                            wiring=body.get("wiring") is not False, zones=body.get("zones") is not False, flows=fl)
+            if isinstance(body.get("adjust"), dict):      # « Mes modèles » with the −/+ dimensions
+                names = body.get("names") if isinstance(body.get("names"), dict) else None
+                d, rep = adjust(d, body["adjust"], library, names)
+                return {"ok": True, "doc": d, "summary": summarize(d), "adjust": rep,
+                        "outputs": [{"label": lab, "flow": f} for lab, f in output_names(d, hostname)]}
     else:
         names = body.get("names") if isinstance(body.get("names"), dict) else None
         d = build(str(body.get("model") or DEFAULT_MODEL), library, counts=body.get("counts"), procs=body.get("procs"),

@@ -175,6 +175,15 @@ la page Câbles. **Plus tard** ferme l'assistant ; **Réglages › Console** le 
 confirmé : la structure est remplacée) et enregistre la console comme modèle (structure seule, réglages
 neutres, aucun flux branché).
 
+Un de **Mes modèles** se règle avec les mêmes −/+ (entrées, aux, groupes, N-1, matrices, écoutes, VCA, flux) :
+un élément ajouté copie le **dernier de son genre** dans le modèle (traitements, départs et leur point de
+prélèvement, VCA, zone) — ou les réglages du modèle Standard quand le modèle n'en a aucun ; un élément retiré
+part de la **fin**, et ce qu'il emportait (départs, sorties N-1, tranches de retour, patch, zones…) est dit
+avant de créer. Rappeler une console enregistrée (avec ses zones) ou un modèle rend aussi les **droits** : un
+compte qui existe ici retrouve sa zone (reconnu par son identifiant de connexion) ; pour un compte absent, le
+résumé demande à qui donner la zone, ou de la laisser sans personne. Ces droits remplacent ceux des zones
+concernées, et il faut le droit d'attribuer des zones (`settings.edit`) pour les reprendre.
+
 ### Mode Construction
 
 Avec le droit de configurer, des « + » apparaissent partout où l'on peut ajouter : départ vers un aux,

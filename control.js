@@ -11536,7 +11536,13 @@
   // « Mes modèles » = orchestrator library of kind « template » (app/plugin_shows.py) — structure only, neutral settings.
   const WIZ = { open: false, step: 1, start: "model", model: "standard", tpl: null, counts: null, procs: null, cat: null,
     shows: null, tpls: null, kindsOk: false, pick: null, ro: { settings: true, wiring: true, zones: false },
-    built: null, seq: 0, err: null, flows: null, fin: null, fout: null, saveTpl: false, tplName: "", busy: false };
+    built: null, seq: 0, err: null, flows: null, fin: null, fout: null, saveTpl: false, tplName: "", busy: false,
+    tplBase: null, tplLim: null, rights: null };
+  // « Mes modèles » (0.4.142): a saved template takes the same −/+ dimensions; the console adjusts it (src/templates.py
+  // adjust: copies of the template's own last element of each kind, removals from the end, every lost reference
+  // REPORTED). tplBase = the template's own counts, tplLim = their bounds, both from the console's answer.
+  // Zone RIGHTS (0.4.142): recalling a saved console (zones taken) or a template gives the zones back to the accounts
+  // that operated them (app/plugin_zones.py, by login); an account absent here → the user picks one, or nobody.
   const WIZ_COUNTS = () => [["mono", T("wiz.d.mono", "Entrées mono"), T("wiz.d.mono_h", "micros")],
     ["stereo", T("wiz.d.stereo", "Entrées stéréo"), T("wiz.d.stereo_h", "lecteurs, retours")],
     ["aux", T("wiz.d.aux", "Aux"), T("wiz.d.aux_h", "départs à −∞")], ["groups", T("wiz.d.groups", "Sous-groupes"), T("wiz.d.groups_h", "stéréo, vers le PGM")],
@@ -11572,15 +11578,20 @@
   function wizSetLater(on) { try { if (on) localStorage.setItem(wizLaterKey(), "1"); else localStorage.removeItem(wizLaterKey()); } catch (e) { /* private window */ } }
   function wizReset() {
     Object.assign(WIZ, { step: 1, start: "model", model: "standard", tpl: null, counts: null, procs: null, pick: null,
-      ro: { settings: true, wiring: true, zones: false }, built: null, err: null, fin: null, fout: null, saveTpl: false, tplName: "", busy: false });
+      ro: { settings: true, wiring: true, zones: false }, built: null, err: null, fin: null, fout: null, saveTpl: false, tplName: "", busy: false,
+      tplBase: null, tplLim: null, rights: null });
   }
   function wizOpen() { wizReset(); WIZ.open = true; VIEW = "console"; render(); }
   function wizClose(later) { if (later) wizSetLater(true); WIZ.open = false; render(); }
   // the model's counts and processing (catalogue served by the console), the operator's changes on top
   function wizModelOf(id) { return ((WIZ.cat || {}).models || []).find((m) => m.id === id) || null; }
-  function wizCounts() { const m = wizModelOf(WIZ.start === "blank" ? "blank" : WIZ.model); return Object.assign({}, (m || {}).counts || {}, WIZ.counts || {}); }
+  const wizTplOn = () => WIZ.start === "model" && !!WIZ.tpl;
+  function wizCounts() {
+    if (wizTplOn()) return Object.assign({}, WIZ.tplBase || {}, WIZ.counts || {});
+    const m = wizModelOf(WIZ.start === "blank" ? "blank" : WIZ.model); return Object.assign({}, (m || {}).counts || {}, WIZ.counts || {});
+  }
   function wizProcs() { const m = wizModelOf(WIZ.start === "blank" ? "blank" : WIZ.model); return Object.assign({}, (m || {}).procs || {}, WIZ.procs || {}); }
-  function wizClamp(k, v) { const l = ((WIZ.cat || {}).limits || {})[k] || [0, 99]; return Math.max(l[0], Math.min(l[1], v)); }
+  function wizClamp(k, v) { const l = ((wizTplOn() ? WIZ.tplLim : (WIZ.cat || {}).limits) || {})[k] || [0, 99]; return Math.max(l[0], Math.min(l[1], v)); }
   async function wizLoad() {
     if (!WIZ.cat) { try { WIZ.cat = await getJSON("/templates"); } catch (e) { WIZ.err = fmt(T("err.network", "Erreur réseau : {m}"), { m: e.message }); } }
     if (BASE) return;
@@ -11608,14 +11619,24 @@
     return r.body.document;
   }
   // the body of POST /templates/build for the current choices (wire = {strip: flow} of the checked rows)
-  function wizFlowCounts() { const m = wizModelOf(WIZ.start === "blank" ? "blank" : WIZ.model) || {};
+  function wizFlowCounts() {
+    const m = wizTplOn() ? { flows_in: (WIZ.tplBase || {}).flows_in, flows_out: (WIZ.tplBase || {}).flows_out }
+      : (wizModelOf(WIZ.start === "blank" ? "blank" : WIZ.model) || {});
     return { fin: WIZ.fin != null ? WIZ.fin : (m.flows_in || 0), fout: WIZ.fout != null ? WIZ.fout : (m.flows_out || 0) }; }
+  // the dimensions asked of a template: only what the user changed ({} = the template as saved)
+  function wizTplTargets() {
+    const t = Object.assign({}, WIZ.counts || {});
+    if (WIZ.fin != null) t.flows_in = WIZ.fin;
+    if (WIZ.fout != null) t.flows_out = WIZ.fout;
+    return t;
+  }
   async function wizBody() {
     if (WIZ.start === "recall" && WIZ.pick) {
       return { from_doc: await wizSavedDoc(WIZ.pick.id), settings: WIZ.ro.settings, wiring: WIZ.ro.wiring, zones: WIZ.ro.zones,
         flows: (WIZ.flows || []).map((f) => f.shm) };
     }
-    if (WIZ.start === "model" && WIZ.tpl) return { from_doc: await wizSavedDoc(WIZ.tpl.id), settings: true, wiring: false, zones: true };
+    if (WIZ.start === "model" && WIZ.tpl) return { from_doc: await wizSavedDoc(WIZ.tpl.id), settings: true, wiring: false, zones: true,
+      adjust: wizTplTargets(), names: WIZ_NAMES() };
     const fc = wizFlowCounts();
     return { model: WIZ.start === "blank" ? "blank" : WIZ.model, counts: wizCounts(), procs: wizProcs(), names: WIZ_NAMES(),
       flows_in: fc.fin, flows_out: fc.fout };
@@ -11627,6 +11648,7 @@
       if (seq !== WIZ.seq) return null;
       if (!r.ok) { WIZ.err = wizErr(r.body, r.status); WIZ.built = null; return null; }
       WIZ.err = null; WIZ.built = r.body;
+      if (r.body.adjust) { WIZ.tplBase = r.body.adjust.base; WIZ.tplLim = r.body.adjust.limits; }
       return r.body;
     } catch (e) { if (seq === WIZ.seq) { WIZ.err = e.message; WIZ.built = null; } return null; }
   }
@@ -11740,7 +11762,8 @@
     const left = div("ac-wiz-col", cols);
     div("ac-wiz-q", left, esc(WIZ.start === "blank" ? T("wiz.q_blank", "Console vierge") : T("wiz.q_model", "Modèle")));
     const ml = div("ac-wiz-models", left);
-    const pickModel = (id) => { WIZ.model = id; WIZ.tpl = null; WIZ.counts = null; WIZ.procs = null; WIZ.fin = null; WIZ.fout = null; wizRebuildSoon(); render(); };
+    const pickModel = (id) => { WIZ.model = id; WIZ.tpl = null; WIZ.counts = null; WIZ.procs = null; WIZ.fin = null; WIZ.fout = null;
+      WIZ.tplBase = null; WIZ.tplLim = null; WIZ.rights = null; wizRebuildSoon(); render(); };
     if (WIZ.start === "blank") wizCard(ml, true, "", WIZ_MODEL("blank"), WIZ_MODEL_SUB("blank"), "", () => {});
     else {
       ["standard", "duo"].forEach((id) => wizCard(ml, !WIZ.tpl && WIZ.model === id, "", WIZ_MODEL(id), WIZ_MODEL_SUB(id), "", () => pickModel(id)));
@@ -11749,27 +11772,20 @@
         if (!(WIZ.tpls || []).length) div("ac-scn-note", ml, esc(T("wiz.mine_none", "Aucun modèle enregistré. Cochez « Enregistrer aussi comme modèle » au résumé, ou Réglages › Console.")));
         (WIZ.tpls || []).forEach((t) => wizCard(ml, !!WIZ.tpl && WIZ.tpl.id === t.id, "", t.name,
           fmt(T("wiz.mine_by", "enregistré par {a} le {d}"), { a: t.author || "?", d: wizWhen(t.updated_at) }), "",
-          () => { WIZ.tpl = { id: t.id, name: t.name }; wizRebuildSoon(); render(); }));
+          () => { WIZ.tpl = { id: t.id, name: t.name }; WIZ.counts = null; WIZ.fin = null; WIZ.fout = null; WIZ.tplBase = null;
+            WIZ.tplLim = null; WIZ.built = null; WIZ.rights = null; wizRebuildSoon(); render(); }));
       } else div("ac-zones-note", ml, esc(T("wiz.mine_unavailable", "« Mes modèles » demande la mise à jour de l'orchestrateur.")));
     }
     const right = div("ac-wiz-col", cols);
     if (WIZ.tpl) {
-      div("ac-wiz-q", right, esc(WIZ.tpl.name));
-      div("ac-scn-note", right, esc(T("wiz.tpl_asis", "Un modèle enregistré s'applique tel quel (structure, réglages neutres) ; ajustez-le ensuite en mode construction.")));
+      div("ac-wiz-q", right, esc(fmt(T("wiz.q_tpl_dims", "Dimensions de « {n} », à ajuster"), { n: WIZ.tpl.name })));
+      div("ac-scn-note", right, esc(T("wiz.tpl_adjust", "Un élément ajouté copie le dernier de son genre dans le modèle (traitements, départs, zone) ; un élément retiré part de la fin, et ce qu'il emporte est dit ci-dessous. Réglages neutres, comme le modèle.")));
+      if (!WIZ.tplBase) div("ac-scn-note", right, esc(T("tm.loading", "Chargement…")));
+      else wizDims(right);
+      wizAdjNotes(right);
     } else {
       div("ac-wiz-q", right, esc(T("wiz.q_dims", "Dimensions pré-remplies par le modèle, à ajuster")));
-      const c = wizCounts(), dl = div("ac-wiz-dims", right);
-      WIZ_COUNTS().forEach(([k, lab, help]) => {
-        const r = div("ac-wiz-dim", dl);
-        div("ac-wiz-dim-l", r, esc(lab) + (help ? '<span class="ac-wiz-help">' + esc(help) + "</span>" : ""));
-        const set = (v) => { WIZ.counts = Object.assign({}, WIZ.counts || {}, { [k]: wizClamp(k, v) }); wizRebuildSoon(); render(); };
-        const minus = wizBtn(r, "−", () => set((c[k] || 0) - 1), "", "ac-wiz-step");
-        minus.setAttribute("aria-label", lab + " −1");
-        const v = div("ac-wiz-dim-v", r, esc(String(c[k] || 0)));
-        v.setAttribute("aria-live", "polite");
-        const plus = wizBtn(r, "+", () => set((c[k] || 0) + 1), "", "ac-wiz-step");
-        plus.setAttribute("aria-label", lab + " +1");
-      });
+      wizDims(right);
       div("ac-wiz-q", right, esc(T("wiz.q_procs", "Traitements d'office sur les entrées")));
       const pr = div("ac-wiz-procs", right), p = wizProcs();
       WIZ_PROCS().forEach(([k, lab]) => {
@@ -11782,6 +11798,52 @@
     const sum = div("ac-wiz-sum", body);
     sum.setAttribute("aria-live", "polite");
     sum.textContent = WIZ.built ? wizSummaryText(WIZ.built.summary) : T("tm.loading", "Chargement…");
+  }
+  // the −/+ rows of the dimensions (built-in models and « Mes modèles »)
+  function wizDims(host) {
+    const c = wizCounts(), dl = div("ac-wiz-dims", host);
+    WIZ_COUNTS().forEach(([k, lab, help]) => {
+      const r = div("ac-wiz-dim", dl);
+      div("ac-wiz-dim-l", r, esc(lab) + (help ? '<span class="ac-wiz-help">' + esc(help) + "</span>" : ""));
+      const set = (v) => { WIZ.counts = Object.assign({}, WIZ.counts || {}, { [k]: wizClamp(k, v) }); wizRebuildSoon(); render(); };
+      const minus = wizBtn(r, "−", () => set((c[k] || 0) - 1), "", "ac-wiz-step");
+      minus.setAttribute("aria-label", lab + " −1");
+      const v = div("ac-wiz-dim-v", r, esc(String(c[k] || 0)));
+      v.setAttribute("aria-live", "polite");
+      const plus = wizBtn(r, "+", () => set((c[k] || 0) + 1), "", "ac-wiz-step");
+      plus.setAttribute("aria-label", lab + " +1");
+    });
+  }
+  // What a template adjustment removes and what each removal takes with it (src/templates.py adjust, `removed`),
+  // and the N-1 left without a strip to feed — said BEFORE anything is created.
+  const WIZ_IMPACT = {
+    sends: () => T("wiz.imp.sends", "{n} départ(s) retiré(s)"), nm_outs: () => T("wiz.imp.nm_outs", "{n} sortie(s) N-1 perdue(s)"),
+    nm_out: () => T("wiz.imp.nm_out", "le N-1 {l} perd sa source"), returns_removed: () => T("wiz.imp.returns_removed", "tranche(s) de retour supprimée(s) avec lui : {l}"),
+    returns: () => T("wiz.imp.returns", "entrée B débranchée : {l}"), feeds: () => T("wiz.imp.feeds", "n'alimente plus : {l}"),
+    patch: () => T("wiz.imp.patch", "{n} canal(aux) de flux de sortie dépatché(s)"), directs: () => T("wiz.imp.directs", "{n} sortie(s) directe(s) disparaissent"),
+    keys: () => T("wiz.imp.keys", "{n} key de dynamique remise(s) sur elle-même"), zones: () => T("wiz.imp.zones", "retiré des zones : {l}"),
+    vca_members: () => T("wiz.imp.vca_members", "{n} membre(s) libéré(s)"), vca_children: () => T("wiz.imp.vca_children", "VCA rattaché(s) à son parent : {l}"),
+    port_users: () => T("wiz.imp.port_users", "entrée(s) sans source : {l}"), flow_patch: () => T("wiz.imp.flow_patch", "{n} canal(aux) patché(s) perdus") };
+  // pure (tests/verif_console_modeles_ajust.py): the lines said for an adjustment report
+  function wizAdjLines(adj) {
+    const out = [];
+    ((adj || {}).removed || []).forEach((r) => {
+      const imp = (r.impacts || []).map((i) => fmt((WIZ_IMPACT[i.code] || (() => i.code))(), { n: i.n, l: (i.labels || []).join(", ") }));
+      if (imp.length) out.push(fmt(T("wiz.imp.removed", "« {l} » retiré : {i}"), { l: r.label, i: imp.join(" ; ") }));
+    });
+    ((adj || {}).added || []).filter((a) => a.unassigned).forEach((a) =>
+      out.push(fmt(T("wiz.imp.nm_free", "« {l} » ajouté sans tranche à alimenter (toutes ont déjà un N-1)"), { l: a.label })));
+    return out;
+  }
+  function wizAdjNotes(host) {
+    const adj = (WIZ.built || {}).adjust;
+    if (!adj) return;
+    const nr = (adj.removed || []).length, na = (adj.added || []).length;
+    if (!nr && !na) return;
+    const box = div("ac-wiz-next", host);
+    box.setAttribute("aria-live", "polite");
+    div("ac-wiz-sub", box, esc(fmt(T("wiz.adj_t", "{a} ajouté(s), {r} retiré(s)"), { a: na, r: nr })));
+    wizAdjLines(adj).forEach((l) => div("ac-wiz-li", box, esc("• " + l)));
   }
   function wizRecall(body) {
     div("ac-wiz-q", body, esc(T("wiz.q_recall", "Rappeler une console enregistrée")));
@@ -11808,19 +11870,20 @@
     div("ac-wiz-q", body, esc(T("wiz.q_flows", "Flux MXL que la console déclare — 8 canaux par flux")));
     div("ac-scn-note", body, esc(T("wiz.flows_note", "Aucun routage ici : les tranches sont créées sans patch. Les flux d'entrée se branchent ensuite sur leurs producteurs (page Câbles) ; le routage interne (tranches ← canaux d'entrée, bus → flux de sortie) se fait dans l'onglet I/O de la console.")));
     const b = WIZ.built || {}, m = b.summary || {};
-    if (WIZ.start === "recall" || WIZ.tpl) {
+    if (WIZ.start === "recall") {
       div("ac-wiz-wrow", body, esc(wizFlowText(m.flows_in || 0, true)));
       div("ac-wiz-wrow", body, esc(wizFlowText(m.flows_out || 0, false)));
       if (WIZ.start === "recall") div("ac-scn-note", body, esc(WIZ.ro.wiring ? fmt(T("wiz.f_wired", "{n} flux d'entrée branché(s) sur un producteur présent ici"), { n: m.wired || 0 })
         : T("wiz.f_unwired", "Câblage non repris : les flux d'entrée sont à brancher dans Câbles.")));
       return;
     }
-    const fc = wizFlowCounts(), lim = (WIZ.cat || {}).flow_limits || [0, 64], dl = div("ac-wiz-dims", body);
+    const fc = wizFlowCounts(), dl = div("ac-wiz-dims", body);
+    const limOf = (k) => (wizTplOn() && WIZ.tplLim ? WIZ.tplLim[k === "fin" ? "flows_in" : "flows_out"] : null) || (WIZ.cat || {}).flow_limits || [0, 64];
     [["fin", T("wiz.f_in_l", "Flux d'entrée"), T("wiz.f_in_h", "8 canaux par flux ; branchés ensuite dans Câbles")],
       ["fout", T("wiz.f_out_l", "Flux de sortie"), T("wiz.f_out_h", "8 canaux par flux ; remplis ensuite depuis l'onglet I/O")]].forEach(([k, lab, help]) => {
       const r = div("ac-wiz-dim", dl);
       div("ac-wiz-dim-l", r, esc(lab) + '<span class="ac-wiz-help">' + esc(help) + "</span>");
-      const set = (v) => { WIZ[k] = Math.max(lim[0], Math.min(lim[1], v)); wizRebuildSoon(); render(); };
+      const set = (v) => { const lim = limOf(k); WIZ[k] = Math.max(lim[0], Math.min(lim[1], v)); wizRebuildSoon(); render(); };
       wizBtn(r, "−", () => set(fc[k] - 1), "", "ac-wiz-step").setAttribute("aria-label", lab + " −1");
       const v = div("ac-wiz-dim-v", r, esc(String(fc[k])));
       v.setAttribute("aria-live", "polite");
@@ -11829,6 +11892,7 @@
     const sum = div("ac-wiz-sum", body);
     sum.setAttribute("aria-live", "polite");
     sum.textContent = wizFlowText(fc.fin, true) + " · " + wizFlowText(fc.fout, false);
+    if (wizTplOn()) wizAdjNotes(body);
   }
   // the invitation to the internal routing (Résumé and the confirmation): « Ouvrir l'onglet I/O » closes the wizard
   const WIZ_IO_TEXT = () => T("wiz.io_invite", "Les tranches ne sont pas encore patchées : faites le routing interne dans l'onglet I/O.");
@@ -11854,6 +11918,8 @@
       (m.zones ? T("wiz.after2", "Zones créées : rattachez les comptes dans Réglages › Opérateurs.") : ""),
       T("wiz.after3", "Tout est modifiable ; l'assistant se rouvre depuis Réglages › Console (« Repartir de zéro », avec confirmation).")]
       .filter(Boolean).forEach((l) => div("ac-wiz-li", nx, esc("• " + l)));
+    if (wizTplOn()) wizAdjNotes(body);
+    wizRights(body);
     if (WIZ.kindsOk) {
       const o = div("ac-wiz-opts", body);
       wizCheck(o, T("wiz.save_tpl", "Enregistrer aussi comme modèle (« Mes modèles »)"), WIZ.saveTpl, (v) => { WIZ.saveTpl = v; render(); },
@@ -11866,6 +11932,83 @@
         o.appendChild(i);
       }
     }
+  }
+  // ── zone RIGHTS of a recalled console / template (Résumé; applied after the structure) ──
+  // The saved console's grants, by login (app/plugin_zones.py plan_grants): an account that exists here gets its zone
+  // back; for an absent one the user gives the zone to an existing account or leaves it to nobody. Restoring is a grant
+  // (settings.edit): without it, nothing is touched and the Résumé says so. The rights REPLACE those of these zones.
+  const wizRightsSrc = () => (WIZ.start === "recall" && WIZ.pick && WIZ.ro.zones) ? WIZ.pick.id : (wizTplOn() ? WIZ.tpl.id : null);
+  const wizZonesOf = () => (((WIZ.built || {}).doc || {}).zones || []).map((z) => ({ id: z.id, label: z.label || z.id }));
+  async function wizRightsLoad() {
+    const sid = wizRightsSrc(), zones = wizZonesOf(), key = sid + "|" + zones.map((z) => z.id).join(",");
+    if (sid == null || !zones.length || BASE) { WIZ.rights = null; return; }
+    if (WIZ.rights && WIZ.rights.key === key && !WIZ.rights.loading) return;
+    WIZ.rights = { key, loading: true, choice: {} };
+    if (!ME.can_assign) { WIZ.rights = { key, forbidden: true, choice: {} }; return; }
+    try {
+      const r = await fetch(orch("/grants/plan"), { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ show_id: sid, zones }) });
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 403) WIZ.rights = { key, forbidden: true, choice: {} };
+      else if (!r.ok) WIZ.rights = { key, err: j.error_code || j.error || ("HTTP " + r.status), choice: {} };
+      else WIZ.rights = { key, recorded: !!j.recorded, plan: j.plan || [], users: j.users || [], groups: j.groups || [], choice: {} };
+    } catch (e) { WIZ.rights = { key, err: e.message, choice: {} }; }
+  }
+  // pure (tests/verif_console_modeles_ajust.py): the grants to write — the matched ones, plus the choices made for the
+  // absent accounts ("" = nobody)
+  function wizRightsGrants(R) {
+    const out = [];
+    ((R || {}).plan || []).forEach((g, i) => {
+      if (g.match) out.push({ zone_id: g.zone_id, subject_kind: g.match.kind, subject_id: g.match.id });
+      else if (R.choice && R.choice[i]) {
+        const [kind, id] = R.choice[i].split(":");
+        out.push({ zone_id: g.zone_id, subject_kind: kind, subject_id: Number(id) });
+      }
+    });
+    return out;
+  }
+  function wizRights(body) {
+    if (wizRightsSrc() == null || !wizZonesOf().length) return;
+    const sec = div("ac-wiz-opts", body);
+    div("ac-wiz-sub", sec, esc(T("wiz.rights_t", "Droits sur les zones")));
+    const zk = wizRightsSrc() + "|" + wizZonesOf().map((z) => z.id).join(","), R = WIZ.rights && WIZ.rights.key === zk ? WIZ.rights : null;
+    if (!R || R.loading) { div("ac-scn-note", sec, esc(T("tm.loading", "Chargement…"))); if (!R) wizRightsLoad().then(wizRerender); return; }
+    if (R.forbidden) { div("ac-zones-note", sec, esc(fmt(T("wiz.rights_forbidden", "Droits non repris : il faut « {p} » pour attribuer des zones. Les attributions actuelles de ces zones ne changent pas ; un administrateur les reprendra (Réglages › Opérateurs)."), { p: "settings.edit" }))); return; }
+    if (R.err) { div("ac-shw-bad", sec, esc(fmt(T("wiz.rights_err", "Droits indisponibles ({c}) : les attributions actuelles de ces zones ne changent pas."), { c: R.err }))); return; }
+    if (!R.recorded) { div("ac-scn-note", sec, esc(T("wiz.rights_none", "Enregistré avant que les droits soient gardés : rien à reprendre, les attributions actuelles de ces zones ne changent pas."))); return; }
+    if (!R.plan.length) { div("ac-scn-note", sec, esc(T("wiz.rights_empty", "Aucun compte n'avait de zone : ces zones seront ouvertes à tous (leurs attributions actuelles sont retirées)."))); return; }
+    div("ac-scn-note", sec, esc(T("wiz.rights_note", "Ces droits REMPLACENT les attributions actuelles de ces zones.")));
+    const opts = [{ value: "", label: T("wiz.rights_nobody", "Personne (zone sans opérateur)") }]
+      .concat(R.users.map((u) => ({ value: "user:" + u.id, label: T("subj.user", "Utilisateur") + " · " + u.label })))
+      .concat(R.groups.map((g) => ({ value: "group:" + g.id, label: T("subj.group", "Groupe") + " · " + g.name })));
+    R.plan.forEach((g, i) => {
+      const row = div("ac-wiz-wrow", sec);
+      const who = (g.subject_kind === "group" ? T("subj.group", "Groupe") : T("subj.user", "Utilisateur")) + " · " + (g.label || g.name);
+      div("ac-wiz-check-t", row, esc(fmt(T("wiz.rights_row", "{z} — {who}"), { z: g.zone_label, who })));
+      if (g.match) { div("ac-wiz-li", row, esc(fmt(T("wiz.rights_back", "rendue à {l}"), { l: g.match.label }))); return; }
+      div("ac-wiz-li", row, esc(T("wiz.rights_absent", "compte absent ici, donner la zone à :")));
+      const sel = document.createElement("select");
+      sel.className = "ac-zinput ac-wiz-sel";
+      sel.setAttribute("aria-label", fmt(T("wiz.rights_pick", "Donner la zone {z} à"), { z: g.zone_label }));
+      opts.forEach((o) => { const op = document.createElement("option"); op.value = o.value; op.textContent = o.label; sel.appendChild(op); });
+      sel.value = R.choice[i] || "";
+      sel.addEventListener("change", () => { R.choice[i] = sel.value; });
+      row.appendChild(sel);
+    });
+  }
+  async function wizRightsApply() {
+    const zk = wizRightsSrc() + "|" + wizZonesOf().map((z) => z.id).join(","), R = WIZ.rights;
+    if (!R || R.key !== zk || !R.recorded || R.forbidden || R.err || !R.plan) return false;
+    try {
+      const r = await fetch(orch("/grants"), { method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ zones: wizZonesOf().map((z) => z.id), grants: wizRightsGrants(R) }) });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        showNotice("error", [fmt(T("wiz.rights_failed", "Console créée, mais droits sur les zones non repris ({c}) — attribuez-les dans Réglages › Opérateurs."), { c: j.error_code || j.error || ("HTTP " + r.status) })]);
+        return false;
+      }
+    } catch (e) { showNotice("error", [fmt(T("err.network", "Erreur réseau : {m}"), { m: e.message })]); return false; }
+    return true;
   }
   // ONE structure operation: validate → (latency jumps asked) → apply, with the toast naming the change
   async function wizApply(doc, what) {
@@ -11899,6 +12042,7 @@
       const saveAs = WIZ.saveTpl && WIZ.tplName.trim();
       wizSetLater(false); WIZ.open = false; VIEW = "console"; CONS.on = true; selHoldUntil = Date.now() + 3000;
       await fetchDoc(true);
+      if (await wizRightsApply()) await fetchMe();
       if (saveAs) await wizSaveTemplate(WIZ.tplName.trim(), doc);
       WIZ.shows = null; WIZ.tpls = null;
     }
@@ -11910,7 +12054,7 @@
     if (!r.ok) { showNotice("error", [wizErr(r.body, r.status)]); return false; }
     const file = { format: "bobistudio.plugin-show", format_version: 1, plugin_type: TYPE, plugin_version: (STATE || {}).plugin_version || "",
       name, source_hostname: (STATE || {}).hostname || "", document: r.body.doc };
-    const s = await shwPost(showsUrl("/import"), { document: file, mode: overwrite ? "overwrite" : "new", name, kind: "template" });
+    const s = await shwPost(showsUrl("/import"), { document: file, mode: overwrite ? "overwrite" : "new", name, kind: "template", grants_from: VMID });
     if (s.ok) { showNotice("ok", [fmt(T("wiz.tpl_saved", "Modèle « {n} » enregistré."), { n: name })]); WIZ.tpls = null; return true; }
     if (s.body.error === "name_taken") {
       showNotice("warn", [shwErr(s.body)], [{ label: T("shw.replace", "Remplacer"), tone: "warn", fn: () => { hideNotice(); wizSaveTemplate(name, doc, true); } },
