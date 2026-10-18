@@ -1514,3 +1514,5 @@ button.ac-hist { cursor: pointer; }
 .ac-cl-gr { overflow: hidden; min-width: 0; --ctl-len: 100%; }
 .ac-cl-gr .ctl-gr, .ac-cl-gr .ctl-gr__row { width: 100%; }
 .ac-cl-gr .ctl-scale { display: none; }
+.ac-cl-auxk .ctl-knob, .ac-cl-auxk .ac-clg { max-width: 100%; min-width: 0; }
+.ac-cl-auxk .ctl-knob-name, .ac-cl-auxk .ac-clg-n { width: 100%; text-align: center; }
