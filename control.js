@@ -5444,7 +5444,12 @@
     if (x.width === v) return false;
     x.width = v;
     if (v !== 2) x.input_mode = "normal";       // stereo input modes make no sense on a mono strip
-    if (x.input && x.input.kind === "flow") { const c0 = (x.input.channels || [0])[0] || 0; x.input.channels = v === 2 ? [c0, (x.input.channels || [])[1] != null ? x.input.channels[1] : c0 + 1] : [c0]; }
+    // ENTRÉE A, ENTRÉE B et retours d'insert AVANT le pan suivent la largeur (2026-10-18 : passer une tranche en stéréo était
+    // refusé, « 1 canal(aux) pour une largeur 2 » — seule l'entrée A était élargie)
+    const fit = (inp, w) => { if (!inp || (inp.kind || "flow") !== "flow") return; const ch = inp.channels || [0], c0 = ch[0] || 0;
+      inp.channels = w === 2 ? [c0, ch[1] != null ? ch[1] : Math.min(c0 + 1, 7)] : [c0]; };
+    fit(x.input, v); fit(x.input_b, v);
+    (x.chain || []).some((e) => { if (e.kind === "pan") return true; if (e.kind === "insert") fit(e.return, v); return false; });
   }
 
   // What a removal takes with it — said BEFORE, in the notice bar.

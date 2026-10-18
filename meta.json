@@ -1,6 +1,7 @@
 {
   "version": "0.4.48",
   "changelog": [
+    {"version": "0.4.108", "date": "2026-10-18", "notes": "LARGEUR D'UNE TRANCHE : passer en stéréo élargit aussi l'entrée B et les retours d'insert placés avant le pan (seule l'entrée A l'était : « Structure refusée : 1 canal(aux) pour une largeur 2 »). Retour en mono : un canal partout."},
     {"version": "0.4.107", "date": "2026-10-18", "notes": "PATCH : première colonne redimensionnable (poignée au bord droit du coin, souris ou doigt, double-toucher = largeur par défaut, mémorisée par navigateur, entrées et sorties séparément) ; sections du patch des entrées dans l'ordre générateurs, flux d'entrée, bus internes."},
     {"version": "0.4.106", "date": "2026-10-18", "notes": "BRANCHEMENTS : la page Câbles change le flux d'une prise sans nouvelle version du document ; la console relisait bien le document mais ne se redessinait pas, et affichait « non branché » sur une prise branchée. Elle se redessine maintenant quand les flux des prises d'entrée ou de sortie changent."},
     {"version": "0.4.105", "date": "2026-10-18", "notes": "PATCH DES ENTRÉES : en-tête des colonnes stéréo « A · L », le côté détaché du nom de l'entrée (point de séparation, côté en gras)."},
