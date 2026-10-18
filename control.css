@@ -1656,9 +1656,8 @@ button.ac-hist { cursor: pointer; }
    doigt (là où un toucher ouvre) propose Bypass / Ouvrir. Pas de légende système à l'appui long. */
 .ac-bypg { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .ac-byp { position: relative; }
-.ac-byp .ctl-push > span:last-child, .ac-byp.ac-chipbtn > span, .ac-byp.ac-blk .ac-blk-n {
-  text-decoration: line-through; text-decoration-thickness: 2px; text-decoration-color: var(--status-warning-fg); }
-.ac-byp .ctl-push, .ac-byp.ac-chipbtn { opacity: 0.75; }
+  /* buttons and chips: no strike-through nor dimming — an inactive one simply is not lit (green), as before
+     (the operator, 2026-10-18: « c'était pas la peine de le barrer ») */
 .ac-byp.ac-mini-curve svg, .ac-byp.ac-cl-curve svg, .ac-byp.ac-mini-hist svg { opacity: 0.35; }
 .ac-byp.ac-blk { border-style: dashed; border-color: var(--status-warning-fg); }
 .ac-byp.ac-blk .ac-blk-v { opacity: 0.6; }
