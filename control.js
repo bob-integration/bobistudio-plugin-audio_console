@@ -1024,7 +1024,7 @@
   // head of a tool: its on / off push (module « in » = NOT bypass) and 1 · 2, or « + TOOL » when absent (false)
   function clToolHead(host, it, base, type, label, syncs) {
     if (!clPick(it.o, type)) { clAdd(host, it, type, label); return false; }
-    syncs.push(clFlag(div("ac-cl-on", host), { label, tone: "ok" }, () => { const x = clPick(it.o, type); return x && base + ".chain." + x.id + ".params.bypass"; }, SP_IN));
+    syncs.push(clFlag(bypassable(div("ac-cl-on", host), it, () => clPick(it.o, type), null), { label, tone: "ok" }, () => { const x = clPick(it.o, type); return x && base + ".chain." + x.id + ".params.bypass"; }, SP_IN));
     clInst(host, it, type, () => syncs.forEach((f) => f()));
     return true;
   }
@@ -1117,6 +1117,7 @@
       if (!has) { div("ac-cl-curve ac-cl-curve--ghost", c).setAttribute("aria-hidden", "true"); return; }
       const cv = document.createElement("button");
       cv.type = "button"; cv.className = "ac-cl-curve"; cv.setAttribute("aria-label", toolLabel("eq") + " · " + T("tool.open", "ouvrir les réglages"));
+      bypassable(cv, it, cur, () => toolOpen(cv, it, "eq", cur()));
       cv.addEventListener("click", () => toolOpen(cv, it, "eq", cur()));
       c.appendChild(cv);
       const draw = () => { const m = cur(); cv.innerHTML = m ? eqSvg(getAt(DOC, base + ".chain." + m.id), null, 120, 26, { mini: true }) : ""; };
@@ -1148,13 +1149,16 @@
         const plug = e.kind === "module" && e.type === "plugin";
         if (!plug && e.kind !== "insert") return;
         const r = div("ac-cl-insrow", c), nm = plug ? pluginName((e.params || {}).uri) : insName(o, e);
-        if (plug) bindParam("toggle", div("ac-cl-insb", r), { label: nm, size: "small", tone: "ok" }, base + ".chain." + e.id + ".params.bypass", SP_IN);
-        else bindParam("toggle", div("ac-cl-insb", r), { label: nm, size: "small", tone: "ok" }, base + ".chain." + e.id + ".params.on", { k: "on", type: "bool" });
+        const ib = bypassable(div("ac-cl-insb", r), it, e, null);
+        if (plug) bindParam("toggle", ib, { label: nm, size: "small", tone: "ok" }, base + ".chain." + e.id + ".params.bypass", SP_IN);
+        else bindParam("toggle", ib, { label: nm, size: "small", tone: "ok" }, base + ".chain." + e.id + ".params.on", { k: "on", type: "bool" });
         const more = document.createElement("button");
         more.type = "button"; more.className = "ac-cl-more"; more.textContent = "⋯";
         more.setAttribute("aria-label", fmt(T("cl.open", "Réglages de {n}"), { n: nm })); more.title = more.getAttribute("aria-label");
         // a plugin opens in the tool pop-up (or the fiche, per the touch mode); an insert in the fiche (on / off, return)
-        more.addEventListener("click", () => { if (plug) toolOpen(more, it, "plug", e); else { CUR = o.id; DOCK_OPEN = true; FICHE.jump = null; render(); } });
+        const openMore = () => { if (plug) toolOpen(more, it, "plug", e); else { CUR = o.id; DOCK_OPEN = true; FICHE.jump = null; render(); } };
+        bypassable(more, it, e, openMore);
+        more.addEventListener("click", openMore);
         r.appendChild(more);
       });
       if (PUBLIC) return;
@@ -3975,8 +3979,74 @@
     });
   }
 
+  // ═══ BYPASS WITHOUT OPENING (2026-10-18) ═══ « un raccourci pour bypasser un plugin directement, sans avoir besoin de
+  // l'ouvrir… Maj+Clic… aussi sur un EQ, ou autre » (operator). Every processing element of a strip — module (EQ,
+  // filter, dynamics, delay, plugin… : params.bypass) or external insert (params.on) — wherever it is drawn (Console
+  // view chips / curves / histories / plugin buttons, Classic view heads / curve / insert rows, Ordre du signal blocks,
+  // fiche chips): SHIFT + CLICK toggles it through the same live /set as its own switch (journalled like it), instead
+  // of opening, selecting or switching anything else; a plain click is unchanged. Shift is free on these elements:
+  // multi-selection uses it elsewhere (Configuration minis, synoptic, arrangements — no processing chip there) and the
+  // knobs keep it for their fine mode (a knob's push already bypasses). TOUCH (no Shift): where a touch OPENS a tool,
+  // a LONG PRESS — or a right click — offers « Bypass / Rétablir » and « Ouvrir les réglages » (the GÉN idiom); where
+  // a touch already toggles (Classic view heads, fiche chips) nothing else is needed; in Ordre du signal a long press
+  // picks the block up (drag), so there the tap selects and the panel's IN switch is one touch away.
+  // A bypassed element carries `ac-byp` (+ data-byp « BYP ») in every view; control.css draws it.
+  const bypPath = (base, e) => base + ".chain." + e.id + ".params." + (e.kind === "insert" ? "on" : "bypass");
+  function isBypassed(base, e) { const v = getAt(DOC, bypPath(base, e)); return e.kind === "insert" ? v === false : !!v; }
+  const isProc = (e) => !!e && (e.kind === "insert" || e.kind === "module");
+  const procName = (o, e) => e.kind === "module" && e.type === "plugin" ? (pluginName((e.params || {}).uri) || "PLUG")
+    : e.kind === "insert" ? insName(o, e) : MOD_LABEL(e.type);
+  function toggleBypass(it, e) {
+    if (PUBLIC || !it || !isProc(e)) return false;
+    const o = it.o, name = procName(o, e) + " · " + (o.short || o.label || o.id);
+    if (!canOperate(o.id)) { toastErr(fmt(T("byp.denied", "Hors de vos zones : {name} reste tel quel"), { name })); return false; }
+    const base = baseOf(it), p = bypPath(base, e), was = isBypassed(base, e), v = e.kind === "insert" ? was : !was;
+    setAt(DOC, p, v); syncAll();               // painted before the write is pending (a pending path is not re-synced)
+    sendSet(p, v);
+    TOAST(fmt(was ? T("byp.restored", "{name} : rétabli") : T("byp.bypassed", "{name} : bypassé"), { name }), "success");
+    return true;
+  }
+  // `e`: the element, or a function returning it (Classic view: the instance 1 · 2 picked). `open`: what a plain
+  // touch opens there (null = a touch already toggles, or a long press is taken by a drag) — it gets the touch menu.
+  function bypassable(el, it, e, open) {
+    if (!el || !it || !e) return el;
+    const E = typeof e === "function" ? e : () => e;
+    el.classList.add("ac-bypg");
+    const paint = () => { const x = E(), on = isProc(x) && isBypassed(baseOf(it), x);
+      el.classList.toggle("ac-byp", on);
+      if (on) el.dataset.byp = T("byp.mark", "BYP"); else delete el.dataset.byp; };
+    paint(); SYNC.push(paint);
+    if (PUBLIC) return el;
+    let lp = null, x0 = 0, y0 = 0;
+    // capture: before the element's own click (open a tool, select a block, flip a switch)
+    el.addEventListener("click", (ev) => {
+      if (lp === "fired") { ev.preventDefault(); ev.stopImmediatePropagation(); lp = null; return; }
+      if (!ev.shiftKey) return;
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      toggleBypass(it, E());
+    }, true);
+    if (!open) return el;
+    const menu = () => { const x = E(); if (!isProc(x)) return;
+      popMenu(el, procName(it.o, x) + " · " + (it.o.short || it.o.label || it.o.id), [
+        { label: isBypassed(baseOf(it), x) ? T("byp.menu_restore", "Rétablir") : T("byp.menu_bypass", "Bypass"), fn: () => toggleBypass(it, E()) },
+        { label: T("byp.menu_open", "Ouvrir les réglages"), fn: open }]); };
+    const stop = () => { if (lp && lp !== "fired") clearTimeout(lp); if (lp !== "fired") lp = null; };
+    el.addEventListener("contextmenu", (ev) => { ev.preventDefault(); menu(); });
+    el.addEventListener("pointerdown", (ev) => {
+      if (lp === "fired") lp = null;
+      if (ev.pointerType === "mouse") return;
+      x0 = ev.clientX; y0 = ev.clientY; stop();
+      lp = setTimeout(() => { lp = "fired"; menu(); }, BYP_HOLD_MS);
+    });
+    el.addEventListener("pointermove", (ev) => { if (lp && lp !== "fired" && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 10) stop(); });
+    ["pointerup", "pointercancel", "pointerleave"].forEach((t) => el.addEventListener(t, stop));
+    return el;
+  }
+  const BYP_HOLD_MS = 550;                     // same hold as GÉN's menu
+  // ═══ END BYPASS WITHOUT OPENING
+
   // ─── One row's cell for one strip / bus ──────────────────────────────────────────────────────
-  const modOf = (o, type) => (o.chain || []).find((e) => e.kind === "module" && e.type === type);
+  const modOf =(o, type) => (o.chain || []).find((e) => e.kind === "module" && e.type === type);
   const GR_FIELD = { comp: "comp_db", gate: "gate_db", duck: "duck_db", limiter: "lim_db", limiter_tp: "lim_db" };   // TP : sa réduction par module (modules[id]) ; lim_db = le plus fort des deux limiteurs
   const CHIP = { eq4: "EQ", comp: "COMP", gate: "GATE", duck: "DUCK", limiter: "LIM", limiter_tp: "LIM TP", filter: "HPF", plugin: "PLUG" };
   // Puce d'un module. DANS UNE TRANCHE (`fromStrip`) en mode popup : un toucher ouvre l'outil dans un popup (l'état
@@ -3996,11 +4066,13 @@
         b.setAttribute("aria-pressed", off ? "false" : "true");
         b.setAttribute("aria-label", label + " · " + (off ? T("state.off", "inactif") : T("state.on", "actif")) + " · " + T("tool.open", "ouvrir les réglages")); };
       paint(); SYNC.push(paint);
+      bypassable(b, it, m, () => toolOpen(b, it, section, m));
       b.addEventListener("click", () => toolOpen(b, it, section, m));
       div("", host).appendChild(b);
       return;
     }
-    const ch = bindParam("toggle", div("", host), { label, size: "small", tone: "ok" }, bp, SP_IN);
+    const cw = bypassable(div("", host), it, m, null);
+    const ch = bindParam("toggle", cw, { label, size: "small", tone: "ok" }, bp, SP_IN);
     if (!TOOL.building) ch.on("change", () => { CUR = it.o.id; DOCK_OPEN = true; FICHE.jump = section; setTimeout(render, 150); });
   }
 
@@ -4094,6 +4166,7 @@
     const b = document.createElement("button");
     b.type = "button"; b.className = "ac-mini-hist";
     b.setAttribute("aria-label", MOD_LABEL(m.type) + " · " + T("fiche.gr", "Réduction de gain") + " · " + T("tool.open", "ouvrir les réglages"));
+    bypassable(b, it, m, () => toolOpen(b, it, "dyn", m));
     b.addEventListener("click", () => toolOpen(b, it, "dyn", m));
     host.appendChild(b);
     const field = GR_FIELD[m.type];
@@ -4144,10 +4217,11 @@
         const paint = () => { const off = !!getAt(DOC, bp); b.setAttribute("aria-pressed", off ? "false" : "true");
           b.setAttribute("aria-label", nm + " · " + (off ? T("state.off", "inactif") : T("state.on", "actif")) + " · " + T("tool.open", "ouvrir les réglages")); };
         paint(); SYNC.push(paint);
+        bypassable(b, it, e, () => toolOpen(b, it, "plug", e));
         b.addEventListener("click", () => toolOpen(b, it, "plug", e));
         div("", host).appendChild(b);
       } else if (e.kind === "insert") {
-        bindParam("toggle", div("", host), { label: insName(o, e), size: "small", tone: "ok" }, base + ".chain." + e.id + ".params.on", { k: "on", type: "bool" });
+        bindParam("toggle", bypassable(div("", host), it, e, null), { label: insName(o, e), size: "small", tone: "ok" }, base + ".chain." + e.id + ".params.on", { k: "on", type: "bool" });
       }
     });
     // ajouter un plugin d'ici (2026-10-17) : la rangée montrait les plugins sans permettre d'en poser un ; il s'insère avant
@@ -4232,6 +4306,7 @@
   function miniCurve(host, it, m, sec) {
     const b = document.createElement("button");
     b.type = "button"; b.className = "ac-mini-curve"; b.setAttribute("aria-label", toolLabel(sec) + " · " + T("tool.open", "ouvrir les réglages"));
+    bypassable(b, it, m, () => toolOpen(b, it, sec, m));
     b.addEventListener("click", () => toolOpen(b, it, sec, m));
     host.appendChild(b);
     const base = baseOf(it), draw = () => {
@@ -4540,7 +4615,8 @@
     const s = div("ac-fsec", body);
     div("ac-fsec-title", s, esc(T("fiche.inserts", "Inserts")));
     const r = div("ac-frow ac-frow--wrap", s);
-    ins.forEach((e) => bindParam("toggle", div("", r), { label: insName(o, e), size: "small", tone: "ok" }, base + ".chain." + e.id + ".params.on", { k: "on", type: "bool" }));
+    const it = findItem(o.id);
+    ins.forEach((e) => bindParam("toggle", it ? bypassable(div("", r), it, e, null) : div("", r), { label: insName(o, e), size: "small", tone: "ok" }, base + ".chain." + e.id + ".params.on", { k: "on", type: "bool" }));
   }
   // ═══ FICHE: TOOL SECTIONS + WIDTH (pure — tests/verif_console_fiche.py evaluates this block) ═════════════
   // Filter (HPF / LPF) and 4-band EQ are TWO tools (operator's decision, 2026-10-17: « soit séparés, soit regroupés ;
@@ -6129,6 +6205,7 @@
       if (ins) blk.classList.add("ac-blk--insert");
       blk.innerHTML = '<span class="ac-blk-k">' + esc(mod ? T("module", "Module") : ins ? FIXED_LABEL("insert") : T("strip_el", "Tranche")) +
         '</span><span class="ac-blk-n">' + esc(elName(o, e)) + '</span><span class="ac-blk-v">' + esc(mod ? summary(e) : fixedText(e)) + "</span>";
+      if (isProc(e)) bypassable(blk, it, e, null);   // Shift + click: bypass; no touch menu (a long press drags the block)
       blk.addEventListener("click", () => { SEL = { kind: "block", id: e.id }; render(); });
       blk.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); SEL = { kind: "block", id: e.id }; render(); }

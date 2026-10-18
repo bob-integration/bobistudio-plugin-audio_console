@@ -59,6 +59,15 @@ rotatifs, interrupteur. **Fiche complète** bascule sur le panneau latéral. Le 
 un toucher ailleurs. On peut préférer la fiche latérale à chaque toucher : Réglages › Affichage → **Réglage au
 toucher**.
 
+**Bypasser sans ouvrir** : **Maj + clic** sur un traitement — puce d'outil, mini-courbe, historique de réduction,
+plugin, insert externe, en-tête **EQ** / **COMP** de la vue classique, bloc de l'Ordre du signal, puce de la fiche —
+le bypasse ou le rétablit sans rien ouvrir (même réglage à chaud que son interrupteur, journalisé pareil ; un message
+le nomme). **Au doigt** : un **appui long** (ou un clic droit) sur un traitement qu'un toucher ouvre propose
+**Bypass** / **Rétablir** et **Ouvrir les réglages** ; là où un toucher bascule déjà (en-têtes de la vue classique,
+puces de la fiche), il suffit ; dans l'Ordre du signal, l'appui long déplace le bloc : le toucher le sélectionne et
+l'interrupteur **IN** du panneau le bypasse. Un traitement bypassé est barré et marqué **BYP** dans toutes les vues.
+Hors de vos zones, rien ne change (un message le dit). Les rotatifs gardent Maj pour le réglage fin.
+
 La **fiche** de la tranche s'ouvre à droite : onglets **ENTRÉE**, **FILTRE**, **EQ**, **DYN**, **PLUGINS**,
 **AFFECT.** (ou **SOURCES** pour une matrice), **SORTIES**, **DÉPARTS**, plus l'historique du niveau. ◀ ▶ passe à
 la tranche voisine, **✕ Fermer** la replie.

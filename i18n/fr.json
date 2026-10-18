@@ -2124,5 +2124,12 @@
   "plugin.audio_console.afv.p_simul": "Simultané",
   "plugin.audio_console.afv.p_open_first": "Ouvrir puis fermer",
   "plugin.audio_console.afv.p_close_first": "Fermer puis ouvrir",
-  "plugin.audio_console.afv.p_cut": "Coupe sèche"
+  "plugin.audio_console.afv.p_cut": "Coupe sèche",
+  "plugin.audio_console.byp.denied": "Hors de vos zones : {name} reste tel quel",
+  "plugin.audio_console.byp.restored": "{name} : rétabli",
+  "plugin.audio_console.byp.bypassed": "{name} : bypassé",
+  "plugin.audio_console.byp.mark": "BYP",
+  "plugin.audio_console.byp.menu_restore": "Rétablir",
+  "plugin.audio_console.byp.menu_bypass": "Bypass",
+  "plugin.audio_console.byp.menu_open": "Ouvrir les réglages"
 }

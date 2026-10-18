@@ -1650,3 +1650,20 @@ button.ac-hist { cursor: pointer; }
   padding-top: var(--space-3, 0.75rem); }
 .ac-wiz-sp { flex: 1 1 0; }
 @media (max-width: 760px) { .ac-wiz-cols { grid-template-columns: minmax(0, 1fr); } }
+
+/* BYPASS SANS OUVRIR (2026-10-18) : un traitement bypassé se lit pareil dans toutes les vues — nom barré (teinte
+   d'avertissement du thème), image atténuée, repère « BYP » (data-byp, traduit) ; Maj + clic le bascule, appui long au
+   doigt (là où un toucher ouvre) propose Bypass / Ouvrir. Pas de légende système à l'appui long. */
+.ac-bypg { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.ac-byp { position: relative; }
+.ac-byp .ctl-push > span:last-child, .ac-byp.ac-chipbtn > span, .ac-byp.ac-blk .ac-blk-n {
+  text-decoration: line-through; text-decoration-thickness: 2px; text-decoration-color: var(--status-warning-fg); }
+.ac-byp .ctl-push, .ac-byp.ac-chipbtn { opacity: 0.75; }
+.ac-byp.ac-mini-curve svg, .ac-byp.ac-cl-curve svg, .ac-byp.ac-mini-hist svg { opacity: 0.35; }
+.ac-byp.ac-blk { border-style: dashed; border-color: var(--status-warning-fg); }
+.ac-byp.ac-blk .ac-blk-v { opacity: 0.6; }
+.ac-byp.ac-mini-curve::after, .ac-byp.ac-cl-curve::after, .ac-byp.ac-mini-hist::after, .ac-byp.ac-blk::after {
+  content: attr(data-byp); position: absolute; top: 1px; right: 1px; padding: 0 3px; border-radius: 2px; pointer-events: none;
+  font-size: 0.6rem; font-weight: 700; line-height: 1.3; letter-spacing: 0.04em;
+  color: var(--status-warning-fg); background: var(--bg-elev); border: 1px solid var(--status-warning-fg); }
+.ac-byp.ac-mini-curve, .ac-byp.ac-cl-curve, .ac-byp.ac-mini-hist { position: relative; }

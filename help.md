@@ -59,6 +59,15 @@ mini-curve) opens **that tool alone in a pop-up**, with its real controls: curve
 switch. **Full panel** switches to the side panel. The pop-up closes with ✕, Escape or a touch elsewhere. You
 can prefer the side panel on every touch: Settings › Display → **Touch to adjust**.
 
+**Bypass without opening**: **Shift + click** on a processing element — tool chip, mini-curve, gain-reduction
+history, plugin, external insert, Classic view **EQ** / **COMP** head, Ordre du signal block, panel chip — bypasses
+it or brings it back without opening anything (the same live setting as its own switch, journalled the same way; a
+notice names it). **With a finger**: a **long press** (or a right click) on an element that a touch opens offers
+**Bypass** / **Back in** and **Open the settings**; where a touch already toggles (Classic view heads, panel chips),
+that is enough; in Ordre du signal a long press moves the block: a touch selects it and the panel's **IN** switch
+bypasses it. A bypassed element is struck through and marked **BYP** in every view. Outside your zones nothing
+changes (a notice says so). Knobs keep Shift for fine adjustment.
+
 The strip **panel** opens on the right: tabs **INPUT**, **FILTER**, **EQ**, **DYN**, **PLUGINS**, **ASSIGN** (or
 **SOURCES** for a matrix), **OUTPUTS**, **SENDS**, plus the level history. ◀ ▶ moves to the neighbouring strip,
 **✕ Close** folds it.
