@@ -1049,16 +1049,6 @@ button.ac-hist { cursor: pointer; }
 .ac-card[data-color] .ac-card-head { box-shadow: inset 0 -3px 0 var(--ac-ident); }
 .ac-mini[data-color] .ac-mini-name { box-shadow: inset 0 -3px 0 var(--ac-ident); }
 .ac-tm-colors { display: flex; flex-direction: column; gap: 0.2rem; }
-.ac-tm-sws { display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; min-width: 0; }   /* passe à la ligne selon la place : jamais sur le vumètre de la carte */
-.ac-tm-sw { width: 26px; height: 26px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--border); cursor: pointer;
-  background: var(--ac-ident, var(--bg)); color: var(--text-muted); font: inherit; padding: 0; }
-.ac-tm-sw[aria-pressed="true"] { outline: 3px solid var(--accent); outline-offset: 2px; }
-.ac-tm-sw:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.ac-tm-sw:disabled { opacity: 0.4; cursor: default; }
-/* pastilles de couleur RÉDUITES (2026-10-18, « disproportionné ») : 26 px, autant par rangée que la colonne en tient ; au doigt 32 px, la grille
-   resserrée gardant chaque pastille séparée de sa voisine (le choix d'une couleur n'est pas un geste d'antenne) */
-.ac-tm-sw[aria-pressed="true"] { outline-width: 2px; }
-@media (pointer: coarse) { .ac-tm-sw { width: 32px; height: 32px; } .ac-tm-sws { gap: 8px; } }
 .ac-tm-bar { display: flex; flex-wrap: wrap; gap: var(--space-2, 0.5rem); align-items: center; margin: var(--space-2, 0.5rem) 0; }
 .ac-tm-name { min-width: 5em; font-weight: 600; color: var(--text-muted); }
 .ac-tm-box { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); padding: var(--space-2, 0.5rem); margin-bottom: var(--space-2, 0.5rem);
@@ -1277,3 +1267,18 @@ button.ac-hist { cursor: pointer; }
 .ac-vca-line-l { font-family: var(--font-mono); color: var(--text-strong); }
 .ac-vca-line-m { font-size: 0.75em; font-weight: 700; padding: 2px 7px; border-radius: 3px; color: var(--text-muted); border: 1px solid var(--border); }
 .ac-vca-line-m.on { color: var(--status-error-fg); border-color: var(--status-error-fg); }
+/* COULEUR en menu déroulant (2026-10-18) : un bouton (pastille + nom), la liste s'ouvre au toucher */
+.ac-tm-cbtn { display: inline-flex; align-items: center; gap: var(--space-2, 0.5rem); min-height: 44px; padding: 0 var(--space-3, 0.75rem);
+  box-sizing: border-box; max-width: 100%; border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--bg-input);
+  color: var(--text); font: inherit; cursor: pointer; }
+.ac-tm-cbtn:disabled { opacity: 0.5; cursor: default; }
+.ac-tm-cbtn:focus-visible, .ac-tm-copt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ac-tm-cname { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.ac-tm-caret { color: var(--text-muted); font-size: 0.8em; }
+.ac-tm-dot { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--border); background: var(--ac-ident, transparent); box-sizing: border-box; }
+.ac-tm-dot--none { background: transparent; border-style: dashed; }
+.ac-tm-clist { display: flex; flex-direction: column; gap: 2px; }
+.ac-tm-copt { display: flex; align-items: center; gap: var(--space-2, 0.5rem); min-height: 40px; padding: 0 var(--space-2, 0.5rem); border: 0;
+  border-radius: var(--radius-small); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.ac-tm-copt:hover { background: var(--bg-hover, transparent); }
+.ac-tm-copt[aria-selected="true"] { font-weight: 700; box-shadow: inset 3px 0 0 var(--accent); }

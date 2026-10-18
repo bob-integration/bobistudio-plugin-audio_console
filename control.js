@@ -1769,13 +1769,6 @@
       return vcaSetOn(n, vid, on) ? undefined : false;
     });
   }
-  function vcaClear(it) {
-    const who = it.o.short || it.o.label || it.o.id;
-    build(who + " → " + T("vca.none_short", "aucun VCA"), (nd) => {
-      const n = (nd[vcaCollOf(it)] || []).find((x) => x.id === it.o.id); if (!n) return false;
-      const had = vcaIdsOf(n).length; delete n.vca; n.vcas = []; return had ? undefined : false;
-    });
-  }
   // several elements at once (multi-select): every one INTO `vid` — or out of it if they all already are ; null: none
   function assignVca(ids, vid) {
     const items = ids.map((id) => findItem(id)).filter(Boolean);
@@ -1806,13 +1799,7 @@
       b.addEventListener("click", () => { if (!can()) return; vcaToggle(it, v.id, vcaIdsOf(vcaLive(it)).indexOf(v.id) < 0); if (o.after) o.after(); });
       g.appendChild(b);
     });
-    const nb = document.createElement("button");
-    nb.type = "button"; nb.className = "ac-asg-btn ac-vca-none"; nb.dataset.vca = "";
-    nb.textContent = T("vca.none", "— aucun");
-    const pn = () => { nb.disabled = !can() || !vcaIdsOf(vcaLive(it)).length; };
-    pn(); SYNC.push(pn);
-    nb.addEventListener("click", () => { if (!can()) return; vcaClear(it); if (o.after) o.after(); });
-    g.appendChild(nb);
+    // pas de bouton « aucun » (2026-10-18, l'exploitant : une case cochée se décoche d'un toucher, il ne servait à rien)
     if (!can()) div("ac-scn-note", host, esc(T("vca.admin_only", "Affecter à un VCA demande le droit de configurer la console.")));
     return g;
   }
@@ -9936,28 +9923,47 @@
     }
   }
   // Colour of a strip / bus: 44 px swatches (closed palette), a hot setting (/set <coll>.<id>.color, zone-filtered).
+  // Colour of a strip / bus (closed palette, a hot setting /set <coll>.<id>.color, zone-filtered). A DROP-DOWN (2026-10-18,
+  // « on ne peut pas simplement faire un déroulant ? ça prendrait moins de place ») : one 44 px button showing the colour
+  // and its name ; a touch opens the list (swatch + name, « Aucune » first).
   function tmColorRow(host, coll, o) {
     const row = div("ac-tm-colors", host);
     div("ac-sec", row, esc(T("tm.color", "Couleur")));
-    const sw = div("ac-tm-sws", row);
-    sw.setAttribute("role", "group");
-    sw.setAttribute("aria-label", T("tm.color", "Couleur"));
     const dis = PUBLIC || !canOperate(o.id);
-    ["none"].concat(TM_COLORS).forEach((cn) => {
-      const b = document.createElement("button");
-      b.type = "button"; b.className = "ac-tm-sw" + (cn === "none" ? " ac-tm-sw--none" : "");
-      if (cn !== "none") b.dataset.color = cn;
-      b.textContent = cn === "none" ? "∅" : "";
-      b.title = TM_COLOR_LABEL(cn); b.setAttribute("aria-label", TM_COLOR_LABEL(cn));
-      b.setAttribute("aria-pressed", (o.color || "none") === cn ? "true" : "false");
-      b.disabled = dis;
-      b.addEventListener("click", () => {
-        sendSet(coll + "." + o.id + ".color", cn === "none" ? null : cn);
-        sw.querySelectorAll(".ac-tm-sw").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
-        tmColorDecorate();
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-tm-cbtn"; b.disabled = dis; b.setAttribute("aria-haspopup", "listbox");
+    const paint = () => { const cn = o.color || "none";
+      b.innerHTML = '<span class="ac-tm-dot' + (cn === "none" ? " ac-tm-dot--none" : "") + '"' + (cn === "none" ? "" : ' data-color="' + esc(cn) + '"') + "></span>"
+        + '<span class="ac-tm-cname">' + esc(TM_COLOR_LABEL(cn)) + '</span><span class="ac-tm-caret">▾</span>';
+      b.setAttribute("aria-label", T("tm.color", "Couleur") + " : " + TM_COLOR_LABEL(cn)); };
+    paint(); SYNC.push(paint);
+    b.addEventListener("click", () => {
+      const r = b.getBoundingClientRect();
+      closePop();
+      POP = div("ac-pop ctl-dense ac-tm-colpop", document.body);
+      div("ac-pop-t", POP, esc(T("tm.color", "Couleur")));
+      const list = div("ac-tm-clist", POP); list.setAttribute("role", "listbox");
+      ["none"].concat(TM_COLORS).forEach((cn) => {
+        const it = document.createElement("button");
+        it.type = "button"; it.className = "ac-tm-copt"; it.setAttribute("role", "option");
+        const on = (o.color || "none") === cn;
+        it.setAttribute("aria-selected", on ? "true" : "false");
+        it.innerHTML = '<span class="ac-tm-dot' + (cn === "none" ? " ac-tm-dot--none" : "") + '"' + (cn === "none" ? "" : ' data-color="' + esc(cn) + '"') + "></span>" + esc(TM_COLOR_LABEL(cn));
+        it.addEventListener("click", () => {
+          closePop();
+          o.color = cn === "none" ? null : cn;
+          sendSet(coll + "." + o.id + ".color", cn === "none" ? null : cn);
+          paint(); tmColorDecorate();
+        });
+        list.appendChild(it);
       });
-      sw.appendChild(b);
+      const w = Math.min(220, window.innerWidth - 32);
+      POP.style.width = w + "px";
+      POP.style.left = Math.max(16, Math.min(window.innerWidth - w - 16, r.left)) + "px";
+      POP.style.top = Math.min(window.innerHeight - 60, r.bottom + 6) + "px";
+      document.addEventListener("pointerdown", popAway, true);
     });
+    row.appendChild(b);
   }
   // Every strip / bus node drawn (console columns, detailed view, synoptic, config cards and overview) carries
   // data-color; the stylesheet draws the band. Called from syncAll: a colour set elsewhere shows up within a poll.
