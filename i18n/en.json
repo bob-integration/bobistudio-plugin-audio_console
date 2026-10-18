@@ -1628,5 +1628,6 @@
   "plugin.audio_console.plug.replace_title": "Replace {n} with…",
   "plugin.audio_console.plug.remove": "Remove",
   "plugin.audio_console.plug.remove_confirm": "Remove: touch again",
-  "plugin.audio_console.plug.removed": "{p} removed from {n}"
+  "plugin.audio_console.plug.removed": "{p} removed from {n}",
+  "plugin.audio_console.plug.refresh": "Read the installed plugins again"
 }

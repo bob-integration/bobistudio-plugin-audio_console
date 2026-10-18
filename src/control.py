@@ -84,8 +84,22 @@ TALK_BODY_LIMIT = 65536                                   # lu au plus (le manif
 IDENT_BODY_LIMIT = 30 * 48000 * 4                         # identification vocale : 30 s de float32 mono 48 kHz au plus
 
 
-_CATALOG = {"at": 0.0, "data": None}
-CATALOG_TTL_S = 300
+_CATALOG = {"at": 0.0, "data": None, "sig": None}
+_CATALOG_LOCK = threading.Lock()
+
+
+def library_signature(roots=None):
+    """What changes when a plugin is installed, updated or removed: the bundles present under each LV2 root and their
+    modification time (a few dozen stat calls). The catalogue is kept while it does not change (2026-10-18 : relire
+    les 250 plugins prenait 3,3 s à chaque ouverture du sélecteur passé 5 minutes)."""
+    out = []
+    for d in roots if roots is not None else [d for d in engine.PLUGIN_LV2_PATH.split(":") if d.startswith("/")]:
+        try:
+            with os.scandir(d) as it:
+                out.append((d, tuple(sorted((e.name, e.stat(follow_symlinks=True).st_mtime_ns) for e in it))))
+        except OSError:
+            out.append((d, None))
+    return tuple(out)
 
 
 def catalog_entry(o, roots, clean):
@@ -110,9 +124,16 @@ def catalog_entry(o, roots, clean):
 def plugin_catalog(refresh=False):
     """Plugins LV2 installés, tels que l'hôte les voit DANS son bac à sable (`bobi_plugin_host list`) : la liste
     lit des fichiers Turtle tiers, et le parseur de lilv n'a pas plus que le plugin à toucher au conteneur.
-    Tout ce qui revient est assaini (texte imprimable, longueurs bornées). Mis en cache CATALOG_TTL_S."""
+    Tout ce qui revient est assaini (texte imprimable, longueurs bornées). Gardé tant que la bibliothèque ne change
+    pas (`library_signature`) ; `refresh` relit quand même (bouton « Rafraîchir » du sélecteur)."""
+    with _CATALOG_LOCK:
+        return _plugin_catalog(refresh)
+
+
+def _plugin_catalog(refresh):
     now = time.monotonic()
-    if not refresh and _CATALOG["data"] is not None and now - _CATALOG["at"] < CATALOG_TTL_S:
+    sig = library_signature()
+    if not refresh and _CATALOG["data"] is not None and _CATALOG["sig"] == sig:
         return _CATALOG["data"]
     clean = lambda v, n=200: "".join(ch for ch in str(v) if ch.isprintable())[:n]
     try:
@@ -133,8 +154,18 @@ def plugin_catalog(refresh=False):
         out.append(catalog_entry(o, roots, clean))
     data = {"plugins": out, "error": err, "lv2_path": engine.PLUGIN_LV2_PATH,
             "categories": list(pcat.table()["order"])}
-    _CATALOG.update(at=now, data=data)
+    _CATALOG.update(at=now, data=data, sig=sig)
     return data
+
+
+def warm_catalog():
+    """Read the catalogue once in the background at start-up: the first picker opens on a ready list."""
+    def run():
+        try:
+            plugin_catalog()
+        except Exception as e:                       # never fatal: the picker reads it on demand
+            print("[catalog] warm-up failed: %s" % e, flush=True)
+    threading.Thread(target=run, name="catalog-warm", daemon=True).start()
 
 
 def meters_compact(console, query=""):

@@ -233,6 +233,8 @@
 .ac-pop { position: fixed; z-index: 50; padding: var(--space-3, 0.75rem); background: var(--bg-elev); border: 1px solid var(--border-strong, var(--border));
   border-radius: var(--radius); box-shadow: 0 12px 32px rgba(0,0,0,.45); display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); }
 .ac-pop-t { font-weight: 700; }
+.ac-plug-head { display: flex; align-items: center; gap: var(--space-2, 0.5rem); }
+.ac-plug-head .ac-pop-t { flex: 1 1 auto; min-width: 0; }
 .ac-asg-k { font-size: 0.72em; font-weight: 600; letter-spacing: .08em; color: var(--k); }
 .ac-asg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr)); gap: 6px; }
 .ac-asg-btn { min-height: 44px; padding: 0 10px; border-radius: var(--radius-small); cursor: pointer; font: inherit; font-weight: 600;

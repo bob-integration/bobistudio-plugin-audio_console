@@ -2390,9 +2390,16 @@
   }
   // Searchable list of the INSTALLED plugins usable as an insert (audio in and out, features we provide, libraries present).
   function pluginPicker(anchor, title, onPick) {
+    // the anchor may live in the pop-over closed just below (« Remplacer… » in a tool): read its place FIRST, or the
+    // picker lands in the top-left corner (2026-10-18)
+    const r = anchor.getBoundingClientRect();
     closePop();
     POP = div("ac-pop ctl-dense ac-plugpick", document.body);
-    div("ac-pop-t", POP, esc(title));
+    const hd = div("ac-plug-head", POP);
+    div("ac-pop-t", hd, esc(title));
+    const rf = document.createElement("button"); rf.type = "button"; rf.className = "ac-fiche-btn ac-plug-refresh";
+    rf.textContent = "↻"; rf.title = T("plug.refresh", "Relire les plugins installés"); rf.setAttribute("aria-label", rf.title);
+    hd.appendChild(rf);
     const cats = div("ac-plug-cats", POP);
     cats.setAttribute("role", "tablist");
     const q = document.createElement("input");
@@ -2438,15 +2445,22 @@
         : T("plug.none", "Aucun plugin installé. La bibliothèque se gère dans Réglages → Plugins audio."));
     };
     q.addEventListener("input", paint);
-    const r = anchor.getBoundingClientRect(), w = Math.min(520, window.innerWidth - 32);
+    const w = Math.min(520, window.innerWidth - 32);
     POP.style.width = w + "px";
     POP.style.left = Math.max(16, Math.min(window.innerWidth - w - 16, r.left)) + "px";
     POP.style.top = Math.min(window.innerHeight - 120, r.bottom + 6) + "px";
     document.addEventListener("pointerdown", popAway, true);
-    loadCatalog(false).then((res) => {
+    // CACHE (2026-10-18) : a list already read paints AT ONCE, no wait; the console keeps its own until the library
+    // changes, so a fresh read is cheap. ↻ forces the console to read the installed plugins again.
+    const fetchList = (refresh) => loadCatalog(refresh).then((res) => {
+      if (!POP || !POP.contains(list)) return;                 // picker closed meanwhile
       if (res && res.error && !(res.plugins || []).length) msg.textContent = T("plug.err." + res.error, T("plug.err", "Catalogue indisponible ({e})")).replace("{e}", res.error);
+      rf.disabled = false;
       paint();
     });
+    if (CATALOG) paint();
+    fetchList(false);
+    rf.addEventListener("click", () => { rf.disabled = true; msg.textContent = T("plug.loading", "Lecture des plugins installés…"); fetchList(true); });
     if (!COARSE()) setTimeout(() => q.focus(), 0);   // touch: no keyboard thrown in the operator's face
   }
 

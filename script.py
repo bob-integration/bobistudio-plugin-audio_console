@@ -184,6 +184,7 @@ def main(block=True):
     threading.Thread(target=cons.run_janitor, daemon=True).start()   # plans retirés, ramasse-miettes hors du fil audio
     threading.Thread(target=cons.run_history, daemon=True).start()   # historique de niveau (GET /history)
     threading.Thread(target=cons.run_events, args=(PLUGIN_VERSION,), daemon=True).start()   # événements (GET /events)
+    control.warm_catalog()                                           # liste des plugins prête avant la 1re ouverture du sélecteur
     ok = lambda p: (200, {{"ok": True, "ignored": True}})
     s1 = control.serve(int(CONFIG.get("metrics_port", 8080)), lambda p: (200, ctl.metrics()),
                        lambda p, b: ok(p))
