@@ -1407,6 +1407,7 @@
   "plugin.audio_console.event.input_lost": "{label} : flux d'entrée perdu ({flow})",
   "plugin.audio_console.event.input_restored": "{label} : flux d'entrée retrouvé après {lost_s} s",
   "plugin.audio_console.event.clip": "{label} : saturation, crête {peak_db} dBFS pendant {duration_s} s",
+  "plugin.audio_console.event.native_set": "{where} · {label} → {value} (interface native)",
   "plugin.audio_console.rterr.events": "Erreur dans le relevé des événements",
   "plugin.audio_console.lay.row.src": "Source en cours",
   "plugin.audio_console.legend.src": "Source",

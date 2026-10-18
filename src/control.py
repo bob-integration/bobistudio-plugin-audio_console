@@ -44,6 +44,7 @@ socket. `serve(...)` en fait des serveurs HTTP. Les chemins sont ceux que le man
 import base64
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -76,6 +77,32 @@ except ImportError:
     import tools as tls
 
 APPLY_WAIT_S = 2.0
+# Sets made in a plugin's NATIVE interface (plugin plugin_gui) carry the session's tag (`gui`, not secret, given by
+# the orchestrator): they are grouped into one journal event per gesture (events.NativeGestures, 2026-10-18).
+GUI_TAG_RE = re.compile(r"^[0-9a-f]{12}$")
+NATIVE_ELEMENT_RE = re.compile(r"^(strips|buses)\.[A-Za-z0-9_-]{1,64}\.chain\.([A-Za-z0-9_-]{1,64})$")
+NATIVE_PORT_RE = re.compile(r"^((?:strips|buses)\.[A-Za-z0-9_-]{1,64}\.chain\.([A-Za-z0-9_-]{1,64}))"
+                            r"\.params\.values\.([A-Za-z_][A-Za-z0-9_]{0,63})$")
+
+
+def _now_ms():
+    return int(time.time() * 1000)
+
+
+def _short_uri(u):
+    """Last part of a property URI (#fragment or last path segment): the journal's label of a patch:Set."""
+    u = str(u or "")
+    return (u.rsplit("#", 1)[-1] if "#" in u else u.rstrip("/").rsplit("/", 1)[-1])[:64]
+
+
+def _journal_value(v):
+    if isinstance(v, bool) or v is None or isinstance(v, str):
+        return v
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return float("%.6g" % f) if f == f and abs(f) != float("inf") else None
 SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/plugins/atoms", "/meters", "/history", "/clips", "/scenes", "/scenes/store", "/scenes/recall", "/scenes/next", "/scenes/prev", "/scenes/edit", "/scenes/delete", "/scenes/defaults", "/safe", "/tools", "/tools/capture", "/tools/apply", "/events", "/latency")
 # flux binaires : déclarés dans `control.streams` du manifeste (pas dans `control.endpoints`, qui sont du JSON)
 STREAMS = ("/listen.pcm", "/talk.pcm")
@@ -486,7 +513,7 @@ class Control:
                 return 404, {"error": "no_plugin_host", "id": body.get("id")}
             if not h.ready():
                 return 409, {"error": "not_ready", "id": body.get("id")}
-            return atw.exchange(h, body)
+            return atw.exchange(h, body, on_patch_set=self._native_atom_hook(body))
         if path == "/tools/apply":                    # coller / rappeler une mémoire d'outil (2026-10-17)
             only = body.get("only")
             if only is not None and not (isinstance(only, list) and all(isinstance(i, str) for i in only)):
@@ -565,6 +592,12 @@ class Control:
             return e.status, dict(e.extra, error=e.code)
         return 404, {"error": "inconnu"}
 
+    def _native_note_sets(self, tag, done):
+        return native_note_sets(self.c, tag, done)
+
+    def _native_atom_hook(self, body):
+        return native_atom_hook(self.c, body)
+
     def _set(self, body):
         items = body.get("sets") if isinstance(body.get("sets"), list) else [body]
         done = []
@@ -580,9 +613,63 @@ class Control:
                 return 400, {"error": "invalid", "message": str(e), "errors": getattr(e, "errors", []), "path": it["path"],
                              "done": done}
             done.append({"path": it["path"], "value": v})
+        if done and isinstance(body.get("gui"), str) and GUI_TAG_RE.match(body["gui"]):
+            self._native_note_sets(body["gui"], done)
         if len(done) == 1 and "sets" not in body:
             return 200, {"ok": True, "path": done[0]["path"], "value": done[0]["value"]}
         return 200, {"ok": True, "done": done}
+
+
+def _native_gestures(console):
+    return getattr(getattr(console, "event_watch", None), "native", None)
+
+
+def _port_names(console, eid):
+    with console.cl:
+        h = console._latest().plugin_host(eid)
+    return {p["symbol"]: p.get("name") or p["symbol"] for p in (getattr(h, "params", None) or [])}
+
+
+def native_note_sets(console, tag, done, now_ms=None):
+    """/set with a native-interface tag: every accepted port value -> one step of its gesture (the value the console
+    KEPT, bounded). Never raises: the set is made, a journal step can be lost."""
+    nat = _native_gestures(console)
+    if nat is None:
+        return 0
+    now = _now_ms() if now_ms is None else now_ms
+    names, n = {}, 0
+    for d in done:
+        m = NATIVE_PORT_RE.match(str(d.get("path") or ""))
+        if not m:
+            continue
+        subject, eid, sym = m.group(1), m.group(2), m.group(3)
+        try:
+            if eid not in names:
+                names[eid] = _port_names(console, eid)
+            nat.note(tag, subject, sym, names[eid].get(sym) or sym, _journal_value(d.get("value")), "port", now)
+            n += 1
+        except Exception:                                         # noqa: BLE001
+            continue
+    return n
+
+
+def native_atom_hook(console, body):
+    """Callback for atom_wire.exchange: a patch:Set the plugin accepted -> one step of its gesture. None when the
+    exchange carries no valid native-interface tag and element path (then nothing is journaled)."""
+    nat = _native_gestures(console)
+    tag, epath, eid = body.get("gui"), body.get("path"), str(body.get("id") or "")
+    if nat is None or not (isinstance(tag, str) and GUI_TAG_RE.match(tag)):
+        return None
+    m = NATIVE_ELEMENT_RE.match(epath) if isinstance(epath, str) else None
+    if not m or m.group(2) != eid:
+        return None
+
+    def hook(prop, port, value):
+        if prop:
+            nat.note(tag, epath, prop, _short_uri(prop), _journal_value(value), "property", _now_ms())
+        else:
+            nat.note(tag, epath, port, port, _journal_value(value), "port", _now_ms())
+    return hook
 
 
 def _handler(get, post, open_stream=None, post_raw=None):

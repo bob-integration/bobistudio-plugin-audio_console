@@ -35,12 +35,15 @@ EVENT_FILE = "/var/lib/bobi/events.json"
 SEQ_RELOAD_GAP = 10000          # seq jump at reload (an event served but not written cannot see its key reused)
 LEVELS = ("info", "warning", "error")
 # Closed vocabulary; each code has `plugin.audio_console.event.<code>` in i18n/{fr,en}.json, fed by `params` + `label`
-CODES = ("started", "rt_refused", "late_blocks", "input_lost", "input_restored", "clip")
+CODES = ("started", "rt_refused", "late_blocks", "input_lost", "input_restored", "clip", "native_set")
 
 LATE_QUIET_MS = 10000           # late-block episode closed after 10 s without a new late block
 INPUT_GRACE_MS = 10000          # a flow never read OK this long after being wired: input_lost (state "absent"/"silent")
 CLIP_CLOSE_MS = 3000            # a clip is closed when its end is older than this (ClipLog merges within 1 s)
 LOST_STATES = ("silent", "absent")   # mxl_io / audio_rt flow states; "late" (< 2 s without data) is not a loss
+NATIVE_QUIET_MS = 1500          # a native-interface gesture ends 1.5 s after its last set (a knob held still, released)
+NATIVE_MAX_MS = 300000          # … or after 5 min of uninterrupted turning: one line per 5 min, never one per set
+NATIVE_OPEN_MAX = 256           # gestures open at once (all sessions); beyond, the oldest is closed now
 
 
 def _now_ms():
@@ -138,6 +141,61 @@ class EventLog:
             return {"boot": self.boot, "rev": self.rev, "now": int(now), "keep_s": EVENT_KEEP_S, "events": ev}
 
 
+class NativeGestures:
+    """Sets made in a plugin's NATIVE interface (plugin plugin_gui, 2026-10-18), grouped into ONE event per gesture.
+
+    The interface writes a value at every step of a drag (dozens per second) and a patch:Set at every step of a
+    file or mode change: none of them may reach the operations journal one by one (operator's rule: never a
+    continuous gesture, one setting = one line). A gesture is (session tag, element, port or property); it closes
+    NATIVE_QUIET_MS after its last set, or after NATIVE_MAX_MS of uninterrupted change, and becomes
+    {code: native_set, subject: element path, label: port name / property, ts: first set, end: last set,
+     params: {gui: tag, port | property, value: the LAST value, steps: number of sets}} — no `n`: the line is ONE
+    setting, not a repeated fact.
+    The tag is the session's (not secret): the orchestrator, which gave it at /open, names the user — the console
+    only carries it. `note` runs in the control threads (one per HTTP request), `flush` in the event thread: locked.
+    Pure otherwise: no clock, no I/O."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.open = {}                           # (tag, subject, key) -> gesture
+        self._pending = []                       # closed early (room), published at the next flush
+
+    def note(self, tag, subject, key, label, value, kind, now_ms):
+        out = []
+        with self.lock:
+            g = self.open.get((tag, subject, key))
+            if g is None:
+                if len(self.open) >= NATIVE_OPEN_MAX:
+                    oldest = min(self.open, key=lambda k: self.open[k]["last"])
+                    out.append(self._event(oldest, self.open.pop(oldest)))
+                g = self.open[(tag, subject, key)] = {"ts": now_ms, "last": now_ms, "n": 0, "label": label,
+                                                      "kind": kind, "value": None}
+            g["last"] = now_ms
+            g["n"] += 1
+            g["value"] = value
+            if label:
+                g["label"] = label
+            self._pending.extend(out)
+
+    def flush(self, now_ms):
+        """Events of the gestures that ended (quiet, or too long), plus any closed early for room."""
+        with self.lock:
+            out, self._pending = self._pending, []
+            for k in [k for k, g in self.open.items()
+                      if now_ms - g["last"] >= NATIVE_QUIET_MS or g["last"] - g["ts"] >= NATIVE_MAX_MS]:
+                out.append(self._event(k, self.open.pop(k)))
+        return sorted(out, key=lambda e: (e["ts"], e["end"]))
+
+    @staticmethod
+    def _event(k, g):
+        tag, subject, key = k
+        params = {"gui": tag, g["kind"]: key, "steps": g["n"]}
+        if g["value"] is not None:
+            params["value"] = g["value"]
+        return {"code": "native_set", "level": "info", "subject": subject, "label": g["label"] or key,
+                "ts": g["ts"], "end": g["last"], "params": params}
+
+
 class EventWatch:
     """Turns published counters into events. `tick(snap, now_ms)`, snap = {
         "late_blocks": int, "reanchors": int,
@@ -152,6 +210,7 @@ class EventWatch:
         self.late_ep = None                      # {"ts", "last", "n", "reanchors"}
         self.flows = {}                          # flow -> {"since", "ok_seen", "lost", "lost_at"}
         self.rt_done = False
+        self.native = NativeGestures()           # sets made in the native interfaces (fed by control.py)
         if clips is not None and log.clip_mark is None:
             # first run with this log: clips already in the clip log are history, not news
             _rev, ev = clips.get(0)
@@ -169,6 +228,7 @@ class EventWatch:
         out += self._inputs(snap, now_ms)
         out += self._rt(snap)
         out += self._clips(now_ms)
+        out += self.native.flush(now_ms)
         return self.log.add_many(out, now_ms=now_ms) if out else []
 
     # -- late blocks: one event per episode, published when it closes ----------------------------------

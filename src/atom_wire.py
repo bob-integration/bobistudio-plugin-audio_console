@@ -39,6 +39,8 @@ KIND = {NS + "Object": "object", NS + "Blank": "object", NS + "Resource": "objec
         NS + "Literal": "literal"}
 PATCH_SET = "http://lv2plug.in/ns/ext/patch#Set"
 PATCH_PROPERTY = "http://lv2plug.in/ns/ext/patch#property"
+PATCH_VALUE = "http://lv2plug.in/ns/ext/patch#value"
+VALUE_TEXT_MAX = 120             # a patch:value shown in the operations journal (a file path, a mode name)
 
 MAX_DEPTH = 8                    # nesting of containers in one atom
 MAX_ATOM_OUT = 128 * 1024        # = PLUG_ATOM_REC_MAX_OUT
@@ -181,21 +183,56 @@ def _atom(b, off, end, depth, src_uri, dst_id):
 
 def is_patch_set(buf, src_uri):
     """(True, property URI or None) when the atom is a patch:Set object — an operator's setting (journal)."""
+    ps, prop, _v = patch_set_info(buf, src_uri)
+    return ps, prop
+
+
+def _simple_value(buf, at, size, ty_uri, src_uri):
+    """A patch:value worth a line in the journal: a number, a boolean, a short text / path / URI. Else None."""
+    t = (ty_uri or "")[len(NS):] if (ty_uri or "").startswith(NS) else None
+    if t == "Float" and size == 4:
+        return round(struct.unpack_from("<f", buf, at)[0], 6)
+    if t == "Double" and size == 8:
+        return round(struct.unpack_from("<d", buf, at)[0], 9)
+    if t == "Int" and size == 4:
+        return struct.unpack_from("<i", buf, at)[0]
+    if t == "Long" and size == 8:
+        return struct.unpack_from("<q", buf, at)[0]
+    if t == "Bool" and size == 4:
+        return bool(struct.unpack_from("<i", buf, at)[0])
+    if t == "URID" and size == 4:
+        return src_uri(struct.unpack_from("<I", buf, at)[0])
+    if t in ("String", "Path", "URI") and size >= 1:
+        raw = bytes(buf[at:at + size]).split(b"\0", 1)[0]
+        txt = raw.decode("utf-8", "replace")
+        return txt if len(txt) <= VALUE_TEXT_MAX else txt[:VALUE_TEXT_MAX - 1] + "…"
+    return None
+
+
+def patch_set_info(buf, src_uri):
+    """(is a patch:Set, property URI or None, simple value or None) — the operator's setting the native interface
+    sent, for the operations journal (2026-10-18). Read defensively: the atom was already walked by remap."""
     try:
         size, ty = struct.unpack_from("<II", buf, 0)
         if KIND.get(src_uri(ty) or "") != "object" or size < 8:
-            return False, None
+            return False, None, None
         if src_uri(struct.unpack_from("<I", buf, 12)[0]) != PATCH_SET:
-            return False, None
-        p, end = 16, 8 + size
+            return False, None, None
+        p, end = 16, min(8 + size, len(buf))
+        prop = val = None
         while p + 16 <= end:
             k, _c, vs, vt = struct.unpack_from("<IIII", buf, p)
-            if src_uri(k) == PATCH_PROPERTY and vs == 4 and p + 20 <= end:
-                return True, src_uri(struct.unpack_from("<I", buf, p + 16)[0])
+            if p + 16 + vs > end:
+                break
+            ku = src_uri(k)
+            if ku == PATCH_PROPERTY and vs == 4:
+                prop = src_uri(struct.unpack_from("<I", buf, p + 16)[0])
+            elif ku == PATCH_VALUE:
+                val = _simple_value(buf, p + 16, vs, src_uri(vt), src_uri)
             p += _pad8(16 + vs)
-        return True, None
+        return True, prop, val
     except (struct.error, TypeError):
-        return False, None
+        return False, None, None
 
 
 def identity(slot, atom, uri_of):
@@ -309,9 +346,10 @@ class Session:
         return sum(w[1] for w in self.window)
 
 
-def exchange(host, body, now=None):
+def exchange(host, body, now=None, on_patch_set=None):
     """POST /plugins/atoms on one plugin insert. `host`: PluginHost (or a test double with the same methods).
-    body {s?, urids?: {id: uri}, msgs?: [[symbol, base64]…]} -> (code, answer)."""
+    body {s?, urids?: {id: uri}, msgs?: [[symbol, base64]…]} -> (code, answer).
+    `on_patch_set(property, port, value)`: called for each patch:Set the plugin ACCEPTED (operations journal)."""
     now = time.monotonic() if now is None else now
     if not isinstance(body, dict):
         return 400, {"error": "bad_request"}
@@ -364,7 +402,7 @@ def exchange(host, body, now=None):
         except (binascii.Error, ValueError):
             c["in_bad"] += 1
             continue
-        ps, prop = is_patch_set(raw, sess.up.uri_of)
+        ps, prop, pval = patch_set_info(raw, sess.up.uri_of)
         if host.atoms_write(ins[m[0]], atom):
             accepted += 1
             c["in_msgs"] += 1
@@ -372,6 +410,11 @@ def exchange(host, body, now=None):
             if ps:                         # an operator's setting from the native interface (journal: see report)
                 c["patch_set"] += 1
                 sess.last_patch_set = {"property": prop, "port": m[0], "at": round(now, 3)}
+                if on_patch_set is not None:
+                    try:
+                        on_patch_set(prop, m[0], pval)
+                    except Exception:                                 # noqa: BLE001 (a journal never fails a set)
+                        c["journal_errors"] = c.get("journal_errors", 0) + 1
         else:
             c["in_full"] += 1              # input ring full: dropped, never waited for
     # ---- plugin -> interface

@@ -1407,6 +1407,7 @@
   "plugin.audio_console.event.input_lost": "{label}: input flow lost ({flow})",
   "plugin.audio_console.event.input_restored": "{label}: input flow restored after {lost_s} s",
   "plugin.audio_console.event.clip": "{label}: clipping, peak {peak_db} dBFS for {duration_s} s",
+  "plugin.audio_console.event.native_set": "{where} · {label} → {value} (native interface)",
   "plugin.audio_console.rterr.events": "Error in the event watcher",
   "plugin.audio_console.lay.row.src": "Source playing",
   "plugin.audio_console.legend.src": "Source",
