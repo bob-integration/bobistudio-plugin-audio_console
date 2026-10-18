@@ -41,10 +41,14 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
              {kind: "flow", src: <prise>, flow, channels[1|2]} (patché dans la grille) ; params.key_hpf : coupe-bas du key
   input_mode : tranche stéréo, après la bascule A/B (0.4.42, structure) : normal | swap (G↔D) | left (G sur les deux) |
              right | mono ((G+D)·√½ sur les deux) | ms (M/S → G/D : G = (M+S)·√½, D = (M−S)·√½ ; M sur le 1er canal)
-  vcas     : [{id v_*, label, short, level_db, mute, vca}] (0.4.36) — groupes de COMMANDE, sans signal ; `vca` (tranche,
-             groupe, aux, VCA) = SON VCA (un seul) ; le gain se plie dans le fader du membre (dB additionnés, plafond
-             +12, −∞ absorbant), le mute dans son mute (jamais écrit) ; tranche `mute_safe` : le mute d'un VCA ne la
-             coupe pas. Imbrication ≤ 3, cycles refusés.
+  vcas     : [{id v_*, label, short, level_db, mute, vcas}] (0.4.36) — groupes de COMMANDE, sans signal ; `vcas`
+             (tranche, groupe, aux, VCA) = SES VCA, une LISTE d'ids (décision du 18/10 : un élément peut appartenir à
+             PLUSIEURS VCA ; l'ancien champ unique `vca` est migré par canonicalize, et encore LU partout — cf.
+             vca_parents). Gain effectif = somme en dB des niveaux de l'ENSEMBLE de ses VCA et de leurs ancêtres,
+             chacun compté UNE fois (un ancêtre commun à deux chemins aussi), plafond +12, −∞ absorbant ; coupé si
+             UN de cet ensemble est coupé (vca_effect). Le gain se plie dans le fader du membre, le mute dans son
+             mute (jamais écrits) ; tranche `mute_safe` : le mute d'un VCA ne la coupe pas. Imbrication ≤ 3 (plus
+             long chemin), cycles refusés.
   mixminus (bus): `follow` = id d'un master | groupe | aux, ou null (0.4.32). Le N-1 SUIT ce bus : canonicalize lui
                   donne, dans chaque tranche qui y arrive (affectation directe, départ aux, ou affectation à un groupe
                   routé vers lui), un départ MIROIR {…, mirror: <id du départ suivi>} — même prise, même niveau ; le moteur
@@ -150,7 +154,7 @@ SCENE_FIELDS = ("scenes", "safe", "scene_current", "scene_defaults")
 # Mixage automatique (2026-10-16) : réglages d'un groupe (champs `automix_group.<f>` de la bibliothèque), tous à chaud
 AUTOMIX_FIELDS = ("on", "range_db", "attack_ms", "release_ms", "threshold_dbfs")
 # VCA (0.4.36, docs/chantiers/CONSOLE_VCA.md) : groupes de COMMANDE, aucun signal. Membres : tranches, groupes, aux,
-# autres VCA (imbrication ≤ VCA_MAX_DEPTH). Un membre = un seul VCA (champ `vca` côté membre).
+# autres VCA (imbrication ≤ VCA_MAX_DEPTH). Un membre peut être dans PLUSIEURS VCA (18/10) : liste `vcas` côté membre.
 VCA_MEMBER_KINDS = ("group", "aux")
 # Mode d'entrée d'une tranche STÉRÉO (0.4.42), appliqué juste après la bascule A/B : structure.
 INPUT_MODES = ("normal", "swap", "left", "right", "mono", "ms")
@@ -894,25 +898,24 @@ def validate(doc, library):
                       {k: v[k] for k in ("level_db", "mute") if k in v}, p, sub)
         if sub:
             _err(errs, "bad_vca", p, "niveau ou mute invalide")
-    parent = {v.get("id"): v.get("vca") for v in vcas if isinstance(v, dict)}
+    parent = {}
     for n, v in enumerate(vcas):
         if not isinstance(v, dict):
             continue
-        p = "vcas.%d" % n
-        if v.get("vca") not in (None, "") and v.get("vca") not in vca_ids:
-            _err(errs, "vca_unknown", p + ".vca", "VCA %r inconnu", v.get("vca"))
+        p = "vcas.%d.vcas" % n
+        ps = _vca_list_errs(v, vca_ids, p, errs)
+        if v.get("id") in ps:
+            _err(errs, "vca_cycle", p, "la chaîne de VCA boucle")
+            ps = [x for x in ps if x != v.get("id")]
+        parent[v.get("id")] = ps
+    for n, v in enumerate(vcas):
+        if not isinstance(v, dict) or not parent.get(v.get("id")):
             continue
-        cur, depth, walked = v.get("id"), 1, set()
-        while parent.get(cur):                       # remonte la chaîne des parents (bornée)
-            walked.add(cur)
-            cur = parent[cur]
-            depth += 1
-            if cur in walked or cur == v.get("id"):
-                _err(errs, "vca_cycle", p + ".vca", "la chaîne de VCA boucle")
-                break
-            if depth > VCA_MAX_DEPTH:
-                _err(errs, "vca_too_deep", p + ".vca", "imbrication > %d niveaux", VCA_MAX_DEPTH)
-                break
+        depth = _vca_depth(parent, v.get("id"), ())
+        if depth is None:
+            _err(errs, "vca_cycle", "vcas.%d.vcas" % n, "la chaîne de VCA boucle")
+        elif depth > VCA_MAX_DEPTH:
+            _err(errs, "vca_too_deep", "vcas.%d.vcas" % n, "imbrication > %d niveaux", VCA_MAX_DEPTH)
     sig_ok = {s.get("id") for s in strips} | {b.get("id") for b in buses if b.get("kind") in KEY_SIGNAL_KINDS}
     for coll, items in (("strips", strips), ("buses", buses)):
         for n, o in enumerate(items):
@@ -942,15 +945,13 @@ def validate(doc, library):
             _err(errs, "bad_input_mode", "strips.%d.input_mode" % n, "mode %r : normal|swap|left|right|mono|ms, et sur une tranche stéréo", im)
     for coll, items in (("strips", strips), ("buses", buses)):
         for n, o in enumerate(items):
-            vid = o.get("vca")
-            if vid in (None, ""):
+            p = "%s.%d.vcas" % (coll, n)
+            if not vca_parents(o) and not ("vcas" in o and not isinstance(o.get("vcas"), list)):
                 continue
-            p = "%s.%d.vca" % (coll, n)
             if coll == "buses" and o.get("kind") not in VCA_MEMBER_KINDS:
                 _err(errs, "vca_member_kind", p, "seuls tranches, groupes et aux vont dans un VCA")
-            elif vid not in vca_ids:
-                _err(errs, "vca_unknown", p, "VCA %r inconnu", vid)
-            elif not any(isinstance(e, dict) and e.get("kind") == "fader" for e in o.get("chain") or []):
+            elif _vca_list_errs(o, vca_ids, p, errs) and not any(
+                    isinstance(e, dict) and e.get("kind") == "fader" for e in o.get("chain") or []):
                 _err(errs, "vca_member_no_fader", p, "membre sans fader")
 
     _check_automix(doc, strips, buses, library, errs, seen)
@@ -1661,6 +1662,10 @@ def canonicalize(doc, library):
         d["outputs"] = outs
     _canon_afv(d, library)
     _canon_follow(d, taken)
+    # VCA multiples (18/10) : l'ancien champ unique `vca` devient la liste `vcas`, partout (migration idempotente)
+    for o in [x for k in ("strips", "buses") for x in d.get(k) or []] + (d["vcas"] if isinstance(d.get("vcas"), list) else []):
+        if isinstance(o, dict):
+            _migrate_vca(o)
     if not isinstance(d.setdefault("vcas", []), list):
         return d                                   # validate le dira (bad_vca)
     for v in d["vcas"]:
@@ -1670,17 +1675,17 @@ def canonicalize(doc, library):
             v.setdefault("short", "")
             v.setdefault("level_db", library["fields"]["vca.level_db"]["default"])
             v.setdefault("mute", library["fields"]["vca.mute"]["default"])
-            v.setdefault("vca", None)
+            v.setdefault("vcas", [])
     for s in d.get("strips", []):
         if isinstance(s, dict):
-            s.setdefault("vca", None)
+            s.setdefault("vcas", [])
             s.setdefault("mute_safe", False)           # Mute Safe : le mute d'un VCA ne coupe jamais cette tranche
             s.setdefault("input_mode", "normal")
             if s.get("width", 1) != 2 and s["input_mode"] in INPUT_MODES:
                 s["input_mode"] = "normal"             # tranche passée en mono : le mode stéréo n'a plus de sens
     for b in d.get("buses", []):
         if isinstance(b, dict) and b.get("kind") in VCA_MEMBER_KINDS:
-            b.setdefault("vca", None)
+            b.setdefault("vcas", [])
     _canon_automix(d, library, taken)
     _canon_scenes(d, taken)
     return d
@@ -1830,13 +1835,84 @@ def _canon_afv(d, library):
             a.setdefault("sources", [])
 
 
-def vca_effect(doc, vid):
-    """(somme des niveaux en dB de `vid` et de ses ancêtres, ou None si l'un est à −∞ ; muté ?) — UNE seule
-    fonction pour le moteur, l'interface (miroir JS) et les tests. Bornée (cycle/profondeur : validate)."""
+def vca_parents(o):
+    """Les VCA d'un élément (tranche, bus, VCA), dans l'ordre : la liste `vcas` (18/10), sinon l'ANCIEN champ unique
+    `vca` (lecture rétrocompatible : un document d'avant, une vue d'un conteneur plus ancien). Ids non vides, sans
+    doublon ; une valeur mal formée ne donne rien (validate la signale)."""
+    if not isinstance(o, dict):
+        return []
+    v = o.get("vcas")
+    if not isinstance(v, list):
+        old = o.get("vca")
+        v = [old] if isinstance(old, str) else []
+    out = []
+    for x in v:
+        if isinstance(x, str) and x and x not in out:
+            out.append(x)
+    return out
+
+
+def _migrate_vca(o):
+    """`vca` (un id ou None) → `vcas` ([id] ou []) ; idempotent. Si les deux existent, `vcas` gagne. Une liste bien
+    formée est dédoublonnée ; une mal formée est laissée telle quelle (validate le dira)."""
+    if "vca" in o:
+        old = o.pop("vca")
+        if not isinstance(o.get("vcas"), list):
+            o["vcas"] = [old] if isinstance(old, str) and old else []
+    if isinstance(o.get("vcas"), list) and all(isinstance(x, str) and x for x in o["vcas"]):
+        o["vcas"] = vca_parents(o)
+
+
+def _vca_list_errs(o, vca_ids, p, errs):
+    """Contrôle la liste `vcas` d'un élément (ou l'ancien `vca`) → ses ids s'ils sont tous valides, sinon [] (erreur
+    posée : bad_vca pour une forme fausse, vca_unknown par id inconnu)."""
+    raw = o.get("vcas") if "vcas" in o else ([o.get("vca")] if o.get("vca") not in (None, "") else [])
+    if not isinstance(raw, list) or not all(isinstance(x, str) and x for x in raw) or len(set(raw)) != len(raw):
+        _err(errs, "bad_vca", p, "liste d'ids de VCA distincts attendue")
+        return []
+    bad = [x for x in raw if x not in vca_ids]
+    for x in bad:
+        _err(errs, "vca_unknown", p, "VCA %r inconnu", x)
+    return [] if bad else list(raw)
+
+
+def _vca_depth(parent, vid, path):
+    """Plus long chemin (en VCA, `vid` compris) de `vid` vers ses ancêtres ; None si un cycle est rencontré."""
+    if vid in path:
+        return None
+    best = 1
+    for q in parent.get(vid) or []:
+        d = _vca_depth(parent, q, path + (vid,))
+        if d is None:
+            return None
+        best = max(best, 1 + d)
+    return best
+
+
+def vca_closure(doc, vids):
+    """Les VCA `vids` et TOUS leurs ancêtres, chacun UNE fois (un ancêtre commun à deux chemins aussi), dans l'ordre
+    de découverte en largeur — ordre FIXE : la somme en dB se fait toujours dans le même ordre. Inconnus ignorés,
+    cycles bornés."""
     vm = {v.get("id"): v for v in doc.get("vcas", []) if isinstance(v, dict)}
-    total, muted, seen = 0.0, False, set()
-    while vid and vid in vm and vid not in seen:
-        seen.add(vid)
+    if isinstance(vids, str):
+        vids = [vids]
+    out, todo = [], [x for x in (vids or []) if isinstance(x, str)]
+    while todo:
+        vid = todo.pop(0)
+        if vid in out or vid not in vm:
+            continue
+        out.append(vid)
+        todo += vca_parents(vm[vid])
+    return out
+
+
+def vca_effect(doc, vids):
+    """(somme des niveaux en dB de l'ensemble de `vids` et de leurs ancêtres — chacun une fois —, ou None si l'un est
+    à −∞ ; coupé si l'UN d'eux l'est) — UNE seule fonction pour le moteur, l'interface (miroir JS vcaEffect) et les
+    tests. `vids` : liste d'ids (ou un id, ou None : lecture rétrocompatible)."""
+    vm = {v.get("id"): v for v in doc.get("vcas", []) if isinstance(v, dict)}
+    total, muted = 0.0, False
+    for vid in vca_closure(doc, vids):
         v = vm[vid]
         lv = float(v.get("level_db", 0.0))
         if lv <= -120.0:
@@ -1844,8 +1920,22 @@ def vca_effect(doc, vid):
         elif total is not None:
             total += lv
         muted = muted or bool(v.get("mute"))
-        vid = v.get("vca")
     return total, muted
+
+
+def vca_members(doc, vid):
+    """Membres DIRECTS et INDIRECTS (par un VCA enfant) de `vid` : [(collection, id)] des tranches et bus, dans
+    l'ordre du document — la vue « spill » d'un VCA et le contrat des surfaces de contrôle."""
+    kids, grew = {vid}, True
+    vl = [v for v in doc.get("vcas", []) if isinstance(v, dict)]
+    while grew:
+        grew = False
+        for v in vl:
+            if v.get("id") not in kids and kids & set(vca_parents(v)):
+                kids.add(v.get("id"))
+                grew = True
+    return [(coll, o.get("id")) for coll in ("strips", "buses") for o in doc.get(coll) or []
+            if isinstance(o, dict) and kids & set(vca_parents(o))]
 
 
 def _canon_follow(d, taken):

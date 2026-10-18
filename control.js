@@ -1181,6 +1181,7 @@
       else if (r.k === "pfl") { if (lbus) rows.push(r); }
       else if (r.k === "talk") { if (hasTalk) rows.push(r); }
       else if (r.k === "src") { if (srcHasPorts()) rows.push(r); }   // only when a port has a status-publishing producer
+      else if (r.k === "vca") { if (vcaList().length) rows.push(r); }   // only when the console has VCAs
       else rows.push(r);
     });
     if (CONS.on && canBuild()) {            // construction: rows to add an aux row, a direct out, a mix-minus
@@ -1223,7 +1224,7 @@
     const lg = showLegend ? div("ac-st ac-st--legend", grid) : document.createElement("div");
     const LG = { trim: T("el.trim", "Trim"), hpf: T("legend.hpf", "Filtre"), pan: T("el.pan", "Pan"), fader: T("legend.level", "Niveau"), pfl: (((lbus && lbus.mode) || "auto") === "auto" ? "PFL · AFL" : ((lbus && lbus.mode) || "pfl").toUpperCase()),
       talk: T("legend.talk", "Ordre"), gen: T("legend.gen", "Générateur"), input: T("legend.input", "Entrée"), eq: T("legend.eq", "EQ"), dyn: T("legend.dyn", "Dynamique"),
-      assign: T("legend.assign", "Affect."), src: T("legend.src", "Source"), ins: T("legend.ins_plug", "Inserts et plugins"), auxbars: T("legend.auxbars", "Aux"), dout: T("legend.dout", "Direct out"), lvlhist: T("legend.hist", "Historique") };
+      assign: T("legend.assign", "Affect."), src: T("legend.src", "Source"), ins: T("legend.ins_plug", "Inserts et plugins"), auxbars: T("legend.auxbars", "Aux"), dout: T("legend.dout", "Direct out"), lvlhist: T("legend.hist", "Historique"), vca: "VCA" };
     const CLG = { c_do: "Direct Out", c_nm: T("asg.nm", "N-1") };
     rows.forEach((r) => {
       if (r.k === "c_aux") { const c = div("ac-cell ac-lg", lg); plusBtn(c, T("cons.aux", "Aux"), "k-aux", () => (CONS.batch ? build("Aux", (nd) => { addBusTo(nd, "aux", 2); }) : addBus("aux", 2))); return; }
@@ -1265,7 +1266,7 @@
     return same.length > 1 ? name + " " + (same.findIndex((b) => b.id === o.id) + 1) : name;
   }
   const CELL_CLS = { hpf: "ac-cell--chip", src: "ac-cell--src", c_do: "ac-cell--cons", c_nm: "ac-cell--cons", name: "ac-cell--label", eq: "ac-cell--chip", dyn: "ac-cell--chip", fader: "ac-cell--fader", num: "ac-cell--num",
-    ins: "ac-cell--chip ac-cell--ins", auxbars: "ac-cell--chip", dout: "ac-cell--cons", lvlhist: "ac-cell--chip" };
+    ins: "ac-cell--chip ac-cell--ins", auxbars: "ac-cell--chip", dout: "ac-cell--cons", lvlhist: "ac-cell--chip", vca: "ac-cell--chip" };
   // Selecting = touching the strip's NUMBER (at the bottom, under the thumb) or its name.
   function selectStrip(id) { CUR = id; DOCK_OPEN = true; SEL = null; render(); }
   function compactCell(c, r, it, n, list, lbus) {
@@ -1305,6 +1306,7 @@
         if (CONS.on && r.k === "dyn" && (it.t === "strip" || ["group", "master", "aux", "matrix"].indexOf(o.kind) >= 0)) plusBtn(c, "", "", (ev, b) => consAddModule(b, it));
         return;
       case "assign": assignCell(c, it); return;
+      case "vca": vcaCell(c, it); return;
       case "send": { const x = (o.sends || []).find((q) => q.bus === r.o);
         if (x) bindSend(div("", c), base, x, "");
         else if (CONS.on && it.t === "strip") { const bb = (DOC.buses || []).find((q) => q.id === r.o); if (bb) plusBtn(c, "", "k-aux", () => consAddSend(it, bb)); }
@@ -1360,7 +1362,7 @@
         const fh = div("ac-fm-fader", fr);
         if (fad) { const fi = bindParam("fader", fh, { min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: "", ticks: [10, 0, -10, -30, -Infinity] },
           base + ".chain." + fad.id + ".params.gain_db", SP_FADER);
-          if (o.vca) vcaMark(fi, base + ".chain." + fad.id + ".params.gain_db", o); }
+          if (vcaIdsOf(o).length) vcaMark(fi, base + ".chain." + fad.id + ".params.gain_db", o); }
         // ÉCOUTE (2026-10-18) : le bus d'écoute n'a pas de fader dans sa chaîne, son niveau est `level_db` (contrôle de
         // moniteur, réglable en direct, persisté) — le fader de la tranche Écoute le règle
         else if (o.kind === "listen") bindParam("fader", fh, { min: -120, max: 10, scale: "db", unit: "dB", default: 0, label: "", ticks: [10, 0, -10, -30, -60] },
@@ -1435,7 +1437,7 @@
       { k: "name" }, { k: "src" }, { k: "gen" }, { k: "trim" }, { k: "hpf", items: [{ el: "hpf.on" }, { el: "hpf.freq" }] }, { k: "eq", items: [{ el: "on" }] },
       { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "gate.on" }, { el: "gate.gr" }, { el: "lim.on" }, { el: "lim.gr" },
         { el: "limtp.on" }, { el: "limtp.gr" }] },
-      { k: "auxes" }, { k: "talk" }, { k: "pan" }, { k: "assign" }, { k: "mute" }, { k: "pfl" }, { k: "fader" }, { k: "num" }] },
+      { k: "auxes" }, { k: "talk" }, { k: "pan" }, { k: "assign" }, { k: "vca" }, { k: "mute" }, { k: "pfl" }, { k: "fader" }, { k: "num" }] },
     // VUE D'ENSEMBLE (2026-10-17) : tout se VOIT (courbe d'EQ, historique de réduction de gain, inserts et plugins,
     // niveaux des départs aux, sorties directes, affectations), un toucher ouvre l'outil (mode popup). Même ordre
     // du signal que Standard ; les départs aux sont alignés bus par bus d'une tranche à l'autre.
@@ -1443,7 +1445,7 @@
       { k: "name" }, { k: "src" }, { k: "gen" }, { k: "trim" }, { k: "hpf", items: [{ el: "hpf.curve" }] }, { k: "eq", items: [{ el: "curve" }] },
       { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.hist" }, { el: "gate.on" }, { el: "gate.gr" }, { el: "lim.on" }, { el: "lim.gr" },
         { el: "limtp.on" }, { el: "limtp.gr" }] },
-      { k: "ins" }, { k: "auxbars" }, { k: "talk" }, { k: "dout" }, { k: "pan" }, { k: "assign" }, { k: "mute" }, { k: "pfl" }, { k: "lvlhist" }, { k: "fader" }, { k: "num" }] },
+      { k: "ins" }, { k: "auxbars" }, { k: "talk" }, { k: "dout" }, { k: "pan" }, { k: "assign" }, { k: "vca" }, { k: "mute" }, { k: "pfl" }, { k: "lvlhist" }, { k: "fader" }, { k: "num" }] },
     { id: "stage", builtin: true, width: "normal", auto_min: null, auto_max: null, rows: [
       { k: "name" }, { k: "input" },
       { k: "dyn", items: [{ el: "comp.on" }, { el: "comp.gr" }, { el: "comp.threshold", form: "knob" }] },
@@ -1469,10 +1471,11 @@
     ins: {}, auxbars: {}, dout: {},          // vue d'ensemble (2026-10-17) : inserts / plugins, départs aux en barres, sorties directes
     lvlhist: {},                             // historique de niveau (gardé par la console)
     src: {},                                 // ce que joue la source de la tranche : titre, décompte, intro / fin
+    vca: {},                                 // les VCA de l'élément (pastilles), un toucher ouvre les cases (18/10)
   };
   const ROW_LABEL = (k) => T("lay.row." + k, ({ name: "Nom", input: "Entrée A / B", trim: "Trim", hpf: "Filtre", eq: "Égaliseur", assign: "Affectations",
     dyn: "Dynamique", auxes: "Départs aux", send: "Départ", pan: "Pan", mute: "Mute", pfl: "PFL", talk: "Ordre",
-    gen: "Générateur", fader: "Niveau", num: "Numéro", ins: "Inserts · plugins", auxbars: "Départs aux (barres)", dout: "Sorties directes", lvlhist: "Historique du niveau", src: "Source en cours" })[k] || k);
+    gen: "Générateur", fader: "Niveau", num: "Numéro", ins: "Inserts · plugins", auxbars: "Départs aux (barres)", dout: "Sorties directes", lvlhist: "Historique du niveau", src: "Source en cours", vca: "VCA" })[k] || k);
   const MODKEY = { comp: "comp", gate: "gate", lim: "limiter", limtp: "limiter_tp", hpf: "filter" };
   const elLabel = (el) => {
     const [a, b] = el.split(".");
@@ -1588,7 +1591,7 @@
   let POP = null;
   function closePop(rebuild) { if (!rebuild) TOOL.cur = null; if (POP) { POP.remove(); POP = null; document.removeEventListener("pointerdown", popAway, true); document.removeEventListener("keydown", popEsc); } }
   function popEsc(ev) { if (ev.key === "Escape") closePop(); }
-  function popAway(ev) { if (POP && !POP.contains(ev.target) && !ev.target.closest(".ac-asg") && !ev.target.closest(".ac-chipbtn, .ac-mini-curve, .ac-tm-dlg")) closePop(); }
+  function popAway(ev) { if (POP && !POP.contains(ev.target) && !ev.target.closest(".ac-asg, .ac-vcacell") && !ev.target.closest(".ac-chipbtn, .ac-mini-curve, .ac-tm-dlg")) closePop(); }
   function assignPop(anchor, it) {
     closePop();
     POP = div("ac-pop ctl-dense", document.body);
@@ -1710,30 +1713,165 @@
   const SPILL = { id: null };
   const vcaList = () => DOC.vcas || [];
   const SP_VCA = { k: "level_db", min: -Infinity, max: 10, scale: "db", unit: "dB", def: 0, inf: true };
-  // mirror of console_model.vca_effect: [sum in dB or null (−∞), muted]
-  function vcaEffect(vid) {
+  // VCA MULTIPLES (18/10) : un élément (tranche, groupe, aux, VCA) peut appartenir à PLUSIEURS VCA — liste `vcas`.
+  // Miroir de console_model.vca_parents : la liste, sinon l'ANCIEN champ unique `vca` (document d'avant).
+  function vcaIdsOf(o) {
+    let v = o && o.vcas;
+    if (!Array.isArray(v)) v = o && typeof o.vca === "string" && o.vca ? [o.vca] : [];
+    const out = []; v.forEach((x) => { if (typeof x === "string" && x && out.indexOf(x) < 0) out.push(x); });
+    return out;
+  }
+  // miroir de console_model.vca_closure : les VCA et TOUS leurs ancêtres, chacun UNE fois, en largeur (même ordre)
+  function vcaClosure(vids) {
     const vm = {}; vcaList().forEach((v) => { vm[v.id] = v; });
-    let tot = 0, muted = false; const seen = new Set();
-    while (vid && vm[vid] && !seen.has(vid)) { seen.add(vid); const v = vm[vid];
+    const out = [], todo = (typeof vids === "string" ? [vids] : (vids || [])).slice();
+    while (todo.length) { const vid = todo.shift(); if (out.indexOf(vid) >= 0 || !vm[vid]) continue; out.push(vid); vcaIdsOf(vm[vid]).forEach((x) => todo.push(x)); }
+    return out;
+  }
+  // miroir de console_model.vca_effect : [somme en dB de l'ensemble ou null (−∞), coupé si l'UN l'est]
+  function vcaEffect(vids) {
+    const vm = {}; vcaList().forEach((v) => { vm[v.id] = v; });
+    let tot = 0, muted = false;
+    vcaClosure(vids).forEach((vid) => { const v = vm[vid];
       if ((v.level_db || 0) <= -120) tot = null; else if (tot !== null) tot += v.level_db || 0;
-      muted = muted || !!v.mute; vid = v.vca; }
+      muted = muted || !!v.mute; });
     return [tot, muted];
   }
   const vcaName = (vid) => { const v = vcaList().find((x) => x.id === vid); return v ? (v.short || v.label || v.id) : vid; };
+  const vcaFull = (vid) => { const v = vcaList().find((x) => x.id === vid); return v ? (v.label || v.id) : vid; };
   function vcaMembers(vid) {              // direct and indirect members (strips and buses)
     const kids = new Set([vid]); let grew = true;
-    while (grew) { grew = false; vcaList().forEach((v) => { if (v.vca && kids.has(v.vca) && !kids.has(v.id)) { kids.add(v.id); grew = true; } }); }
-    return itemsOf().filter((it) => it.o.vca && kids.has(it.o.vca));
+    while (grew) { grew = false; vcaList().forEach((v) => { if (!kids.has(v.id) && vcaIdsOf(v).some((x) => kids.has(x))) { kids.add(v.id); grew = true; } }); }
+    return itemsOf().filter((it) => vcaIdsOf(it.o).some((x) => kids.has(x)));
   }
-  const vcaOpts = (exclude) => [{ value: "", label: T("vca.none", "— aucun") }].concat(vcaList().filter((v) => v.id !== exclude)
-    .map((v) => ({ value: v.id, label: v.label || v.id })));
+  // may this element go into a VCA? strips, groups and aux buses carrying a fader (console_model: vca_member_kind / no_fader)
+  const vcaCanMember = (it) => !!it && (it.t === "strip" || ["group", "aux"].indexOf(it.o.kind) >= 0) && (it.o.chain || []).some((e) => e.kind === "fader");
+  // pure: put `o` into VCA `vid` (on) or take it out; false if nothing changes. The former `vca` field goes away.
+  function vcaSetOn(o, vid, on) {
+    const l = vcaIdsOf(o), has = l.indexOf(vid) >= 0;
+    delete o.vca;
+    if (!!on === has) { o.vcas = l; return false; }
+    o.vcas = on ? l.concat([vid]) : l.filter((x) => x !== vid);
+    return true;
+  }
+  const vcaLive = (it) => ((it.t === "vca" ? DOC.vcas : it.t === "strip" ? DOC.strips : DOC.buses) || []).find((x) => x.id === it.o.id) || it.o;
+  const vcaCollOf = (it) => (it.t === "vca" ? "vcas" : it.t === "strip" ? "strips" : "buses");
+  // ONE structure change, labelled for the operator (« Entrée 1 → VCA Plateau », « Entrée 1 ✕ VCA Plateau »)
+  function vcaToggle(it, vid, on) {
+    const who = it.o.short || it.o.label || it.o.id;
+    build(who + (on ? " → " : " ✕ ") + vcaFull(vid), (nd) => {
+      const n = (nd[vcaCollOf(it)] || []).find((x) => x.id === it.o.id); if (!n) return false;
+      return vcaSetOn(n, vid, on) ? undefined : false;
+    });
+  }
+  function vcaClear(it) {
+    const who = it.o.short || it.o.label || it.o.id;
+    build(who + " → " + T("vca.none_short", "aucun VCA"), (nd) => {
+      const n = (nd[vcaCollOf(it)] || []).find((x) => x.id === it.o.id); if (!n) return false;
+      const had = vcaIdsOf(n).length; delete n.vca; n.vcas = []; return had ? undefined : false;
+    });
+  }
+  // several elements at once (multi-select): every one INTO `vid` — or out of it if they all already are ; null: none
+  function assignVca(ids, vid) {
+    const items = ids.map((id) => findItem(id)).filter(Boolean);
+    const all = vid && items.length && items.every((it) => vcaIdsOf(vcaLive(it)).indexOf(vid) >= 0);
+    const label = (vid ? (all ? "✕ " : "→ ") + vcaFull(vid) : "→ " + T("vca.none_short", "aucun VCA")) + " · " + fmt(T("vca.n_elems", "{n} élément(s)"), { n: items.length });
+    build(label, (nd) => { let n = 0;
+      ids.forEach((id) => { const o = (nd.strips || []).find((x) => x.id === id) || (nd.buses || []).find((x) => x.id === id); if (!o) return;
+        if (!vid) { const had = vcaIdsOf(o).length; delete o.vca; o.vcas = []; if (had) n++; }
+        else if (vcaSetOn(o, vid, !all)) n++; });
+      return n ? undefined : false; });
+  }
+  // the CHECKBOXES of an element's VCAs (row pop-over, fiche, Configuration cards): one 44 px target per VCA, then « none ».
+  // Re-read from the LIVE document at every paint (the object of the render goes stale after the first change).
+  function vcaChecks(host, it, opts) {
+    const o = opts || {};
+    const g = div("ac-asg-grid ac-vca-checks", host);
+    const can = () => !PUBLIC && canBuild();
+    vcaList().forEach((v) => {
+      if (it.t === "vca" && (v.id === it.o.id || vcaClosure([v.id]).indexOf(it.o.id) >= 0)) return;   // no cycle offered
+      const b = document.createElement("button");
+      b.type = "button"; b.setAttribute("role", "checkbox"); b.dataset.vca = v.id;
+      const paint = () => { const on = vcaIdsOf(vcaLive(it)).indexOf(v.id) >= 0;
+        b.className = "ac-asg-btn ac-vca-check" + (on ? " on" : "");
+        b.setAttribute("aria-checked", on ? "true" : "false");
+        b.textContent = (on ? "☑ " : "☐ ") + (v.label || v.id);
+        b.disabled = !can(); };
+      paint(); SYNC.push(paint);
+      b.addEventListener("click", () => { if (!can()) return; vcaToggle(it, v.id, vcaIdsOf(vcaLive(it)).indexOf(v.id) < 0); if (o.after) o.after(); });
+      g.appendChild(b);
+    });
+    const nb = document.createElement("button");
+    nb.type = "button"; nb.className = "ac-asg-btn ac-vca-none"; nb.dataset.vca = "";
+    nb.textContent = T("vca.none", "— aucun");
+    const pn = () => { nb.disabled = !can() || !vcaIdsOf(vcaLive(it)).length; };
+    pn(); SYNC.push(pn);
+    nb.addEventListener("click", () => { if (!can()) return; vcaClear(it); if (o.after) o.after(); });
+    g.appendChild(nb);
+    if (!can()) div("ac-scn-note", host, esc(T("vca.admin_only", "Affecter à un VCA demande le droit de configurer la console.")));
+    return g;
+  }
+  // pastilles: the element's VCAs by short name (the row cell and the name cell); « M » when one of them cuts it
+  function vcaPills(host, it) {
+    const box = div("ac-vca-pills", host);
+    const paint = () => {
+      const o = vcaLive(it), l = vcaIdsOf(o);
+      box.innerHTML = "";
+      l.forEach((vid) => { const [, mu] = vcaEffect([vid]); div("ac-vca-pill" + (mu && !o.mute_safe ? " muted" : ""), box, esc(vcaName(vid))); });
+      if (!l.length) div("ac-vca-pill ac-vca-pill--none", box, "—");
+    };
+    paint(); SYNC.push(paint);
+    return box;
+  }
+  // ROW « VCA » (overview / standard): the pills, a touch opens the checkboxes (console.build ; else read only)
+  function vcaCell(c, it) {
+    if (!vcaList().length || !vcaCanMember(it)) return;
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "ac-vcacell";
+    b.setAttribute("aria-label", fmt(T("vca.open", "VCA de {n}"), { n: it.o.label || it.o.id }));
+    b.disabled = PUBLIC || !canBuild();
+    vcaPills(b, it);
+    b.addEventListener("click", () => vcaPop(b, it));
+    c.appendChild(b);
+  }
+  function vcaPop(anchor, it) {
+    closePop();
+    POP = div("ac-pop ctl-dense ac-vca-pop", document.body);
+    div("ac-pop-t", POP, esc((it.o.label || it.o.id) + " · " + T("vca.pop", "VCA")));
+    vcaChecks(POP, it);
+    const r = anchor.getBoundingClientRect(), w = Math.min(440, window.innerWidth - 32);
+    POP.style.width = w + "px";
+    POP.style.left = Math.max(16, Math.min(window.innerWidth - w - 16, r.left)) + "px";
+    POP.style.top = Math.min(window.innerHeight - 40, r.bottom + 6) + "px";
+    document.addEventListener("pointerdown", popAway, true);
+    POP.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closePop(); });
+  }
+  // FICHE, section VCA: the checkboxes, then for each VCA of the element its level and its mute, READ ONLY
+  function ficheVca(s, it) {
+    vcaChecks(s, it);
+    const box = div("ac-vca-read", s);
+    const paint = () => {
+      const o = vcaLive(it), l = vcaIdsOf(o);
+      box.innerHTML = "";
+      l.forEach((vid) => { const v = vcaList().find((x) => x.id === vid); if (!v) return;
+        const r = div("ac-frow ac-vca-line", box);
+        div("ac-vca-line-n", r, esc(v.label || v.id));
+        div("ac-vca-line-l", r, esc((v.level_db || 0) <= -120 ? "−∞" : ((v.level_db > 0 ? "+" : "") + (v.level_db || 0).toFixed(1) + " dB")));
+        div("ac-vca-line-m" + (v.mute ? " on" : ""), r, esc(v.mute ? T("vca.muted", "Coupé") : T("vca.open_state", "Ouvert"))); });
+      if (l.length) { const [tot, mu] = vcaEffect(l);
+        div("ac-out-sub ac-vca-total", box, esc(fmt(T("vca.total", "Total des VCA (ancêtres compris) : {v}"), { v: tot === null ? "−∞" : (tot > 0 ? "+" : "") + tot.toFixed(1) + " dB" })
+          + (mu ? " · " + (o.mute_safe ? T("vca.mute_safe", "Mute Safe") : T("vca.muted", "Coupé")) : ""))); }
+    };
+    paint(); SYNC.push(paint);
+  }
   function vcaChip(host, o) {
-    if (!o.vca) return;
+    const l = vcaIdsOf(o);
+    if (!l.length) return;
     const ch = div("ac-vca-chip", host);
-    const paint = () => { const [tot, muted] = vcaEffect(o.vca); const cut = muted && !o.mute_safe;
-      ch.textContent = vcaName(o.vca) + (cut ? " · M" : "");
+    const paint = () => { const [tot, muted] = vcaEffect(l); const cut = muted && !o.mute_safe;
+      ch.textContent = l.map(vcaName).join(" · ") + (cut ? " · M" : "");
       ch.classList.toggle("muted", cut);
-      ch.title = fmt(T("vca.member_of", "Membre du VCA {v}"), { v: vcaName(o.vca) }) + (tot === null ? " · −∞" : " · " + (tot > 0 ? "+" : "") + tot.toFixed(1) + " dB")
+      ch.title = fmt(T("vca.member_of", "Membre des VCA : {v}"), { v: l.map(vcaFull).join(", ") }) + (tot === null ? " · −∞" : " · " + (tot > 0 ? "+" : "") + tot.toFixed(1) + " dB")
         + (o.mute_safe ? " · " + T("vca.mute_safe", "Mute Safe") : ""); };
     paint(); SYNC.push(paint);
   }
@@ -1769,11 +1907,11 @@
     const body = fi && fi.el && fi.el.querySelector(".ctl-fader__body"); if (!body || !fi.scale) return;
     const m = document.createElement("span"); m.className = "ac-vca-mark"; m.setAttribute("aria-hidden", "true"); body.appendChild(m);
     const paint = () => {
-      const g = fromWire(getAt(DOC, path), SP_FADER), [tot] = vcaEffect(o.vca);
+      const g = fromWire(getAt(DOC, path), SP_FADER), [tot] = vcaEffect(vcaIdsOf(o));
       const eff = tot === null || g === -Infinity ? -Infinity : Math.min(10, g + tot);
-      m.hidden = tot === 0 || !o.vca;
+      m.hidden = tot === 0 || !vcaIdsOf(o).length;
       m.style.setProperty("--ctl-tp", fi.scale.toPos(Math.max(fi.scale.min, eff)).toFixed(5));
-      m.title = fmt(T("vca.effective", "Niveau réel avec le VCA : {v}"), { v: eff === -Infinity ? "−∞" : eff.toFixed(1) + " dB" });
+      m.title = fmt(T("vca.effective", "Niveau réel avec les VCA : {v}"), { v: eff === -Infinity ? "−∞" : eff.toFixed(1) + " dB" });
     };
     paint(); SYNC.push(paint);
   }
@@ -1792,22 +1930,17 @@
       paint(); syncAll(); });
     host.appendChild(b); paint(); SYNC.push(paint);
   }
-  function assignVca(ids, vid, coll) {
-    editStructure((nd) => { let n = 0;
-      ids.forEach((id) => { const o = (nd[coll || "strips"] || []).find((x) => x.id === id) || (nd.buses || []).find((x) => x.id === id);
-        if (o && (o.vca || "") !== (vid || "")) { o.vca = vid || null; n++; } });
-      return n ? undefined : false; });
-  }
   function addVca(nd) {
     const taken = idsOf(nd);
     const label = seriesLabels("VCA {n}", 1, nd.vcas || [])[0];
-    (nd.vcas = nd.vcas || []).push({ id: freshId("v", taken), label, short: "", level_db: 0, mute: false, vca: null });
+    (nd.vcas = nd.vcas || []).push({ id: freshId("v", taken), label, short: "", level_db: 0, mute: false, vcas: [] });
   }
   function removeVca(vid) {
     editStructure((nd) => {
       const v = (nd.vcas || []).find((x) => x.id === vid); if (!v) return false;
-      (nd.strips || []).concat(nd.buses || []).forEach((o) => { if (o.vca === vid) o.vca = null; });   // members back to 0 dB, visibly
-      (nd.vcas || []).forEach((x) => { if (x.vca === vid) x.vca = v.vca || null; });                  // children climb to the parent
+      (nd.strips || []).concat(nd.buses || []).forEach((o) => { if (vcaIdsOf(o).indexOf(vid) >= 0) vcaSetOn(o, vid, false); });   // members back, visibly
+      (nd.vcas || []).forEach((x) => { const l = vcaIdsOf(x); if (l.indexOf(vid) < 0) return;                                  // children climb to its parents
+        delete x.vca; x.vcas = l.filter((q) => q !== vid).concat(vcaIdsOf(v).filter((q) => l.indexOf(q) < 0 && q !== x.id)); });
       nd.vcas = nd.vcas.filter((x) => x.id !== vid);
       if (SPILL.id === vid) SPILL.id = null;
     });
@@ -1827,8 +1960,7 @@
       div("ac-sec", sr, esc(T("cfg.short", "Court")));
       cfgText(sr, v.short, T("cfg.short_aria", "Nom court"), (val) => editStructure((nd) => { const x = nd.vcas.find((q) => q.id === v.id); x.short = val; }),
         { empty: true, placeholder: shortOf(Object.assign({}, v, { short: "" })), max: 12, cls: "ac-cfg-short" });
-      const par = mk("select", div("", main), { label: T("vca.parent", "Dans le VCA"), options: vcaOpts(v.id), value: v.vca || "" });
-      par.on("change", (val) => { if ((v.vca || "") !== val) editStructure((nd) => { nd.vcas.find((q) => q.id === v.id).vca = val || null; }); });
+      if (vcaList().length > 1) { div("ac-sec", main, esc(T("vca.parent", "Dans le VCA"))); vcaChecks(main, { t: "vca", o: v }); }
       div("ac-out-sub", main, esc(fmt(T("vca.n_members", "{n} membre(s)"), { n: vcaMembers(v.id).length })));
       const f = div("ac-card-foot", c);
       cfgBtn(f, "✕", () => removeVca(v.id), "danger", T("cfg.remove", "Supprimer"));
@@ -2769,8 +2901,8 @@
     }
     if (vcaList().length && canBuild()) {
       g = group(T("vca.assign", "AFFECTER À UN VCA"));
-      const ids = ts.filter((x) => x.t === "strip" || ["group", "aux"].indexOf(x.o.kind) >= 0).map((x) => x.o.id);
-      vcaList().forEach((v) => btn(g, v.short || v.label || v.id, null, () => assignVca(ids, v.id)));
+      const ids = ts.filter(vcaCanMember).map((x) => x.o.id);
+      vcaList().forEach((v) => btn(g, v.short || v.label || v.id, null, () => assignVca(ids, v.id)));   // tous dedans, ou tous dehors s'ils y sont
       btn(g, T("vca.none", "— aucun"), null, () => assignVca(ids, null));
     }
     g = group(T("multi.g.level", "NIVEAU · RELATIF"));
@@ -3272,6 +3404,8 @@
     const plainSends = (o.sends || []).filter((x) => !isAssign(x) && !x.mirror);   // assignments: own section ; mirrors: driven
     const hasAux = plainSends.length > 0 || auxMissingList(it).length > 0;
     if (hasAux) secs.push(["sends", T("fiche.tab.aux", "AUX")]);
+    const hasVca = vcaList().length > 0 && vcaCanMember(it);              // VCA (18/10) : après AUX, avant AFFECT.
+    if (hasVca) secs.push(["vca", T("fiche.tab.vca", "VCA")]);
     if (hasAsg) secs.push(["assign", o.kind === "matrix" ? T("fiche.tab.sources", "SOURCES") : T("fiche.tab.assign", "AFFECT.")]);
     if (it.t === "strip") secs.push(["outs", T("fiche.tab.outs", "SORTIES")]);
     const tabs = div("ac-fiche-tabs", f), body = div("ac-fiche-body", f), anchors = {};
@@ -3308,6 +3442,7 @@
       plainSends.forEach((x) => bindSend(div("", r), base, x, busLabel(x.bus)));
       auxMissing(s, it);
     }
+    if (hasVca) ficheVca(section("vca", T("fiche.vca", "VCA")), it);
     if (hasAsg && o.kind !== "matrix") assignControls(section("assign", T("fiche.assign", "Affectations")), it);
     if (o.kind === "matrix") ficheSources(section("assign", T("fiche.sources", "Sources")), it, base);
     if (it.t === "strip") ficheOutputs(section("outs", T("fiche.outs", "Sorties")), it, base);
@@ -5912,8 +6047,15 @@
     const sa = mk("select", div("", acts), { label: T("align.label", "Calage"), options: [{ value: "", label: "—" }].concat(alignOpts()), value: "" });
     sa.on("change", (v) => { if (v) editMany(CFG.sel, (x) => { if (x.align === v) return false; x.align = v; }); });
     if (vcaList().length) {
-      const sv = mk("select", div("", acts), { label: "VCA", options: [{ value: "*", label: "—" }].concat(vcaOpts()), value: "*" });
-      sv.on("change", (v) => { if (v !== "*") editMany(CFG.sel, (x) => { if ((x.vca || "") === v) return false; x.vca = v || null; }); });
+      // « Affecter à un VCA » (18/10) : un VCA de plus pour toutes, ou retiré de toutes ; « aucun » les vide
+      const sv = mk("select", div("", acts), { label: T("vca.assign_cfg", "Affecter à un VCA"), options: [{ value: "*", label: "—" }, { value: "", label: T("vca.none", "— aucun") }]
+        .concat(vcaList().map((v) => ({ value: "+" + v.id, label: "+ " + (v.label || v.id) })), vcaList().map((v) => ({ value: "-" + v.id, label: "− " + (v.label || v.id) }))), value: "*" });
+      sv.on("change", (v) => { if (v === "*") return;
+        const vid = v.slice(1), on = v.charAt(0) === "+";
+        build((v ? (on ? "→ " : "✕ ") + vcaFull(vid) : "→ " + T("vca.none_short", "aucun VCA")) + " · " + fmt(T("vca.n_elems", "{n} élément(s)"), { n: CFG.sel.size }), (nd) => { let n = 0;
+          nd.strips.forEach((x) => { if (!CFG.sel.has(x.id)) return;
+            if (!v) { const had = vcaIdsOf(x).length; delete x.vca; x.vcas = []; if (had) n++; } else if (vcaSetOn(x, vid, on)) n++; });
+          return n ? undefined : false; }); });
     }
     cfgBtn(acts, T("cfg.rename_series", "Renommer en série…"), () => { CFG.series = CFG.series || { tpl: T("cfg.strip_tpl", "Entrée {n}") }; render(); });
     cfgBtn(acts, T("cfg.remove", "Supprimer"), () => askRemove("strips", list.map((s) => s.id)), "danger");
@@ -6083,8 +6225,7 @@
     const al = mk("select", div("", main), { label: T("align.label", "Calage"), options: alignOpts(), value: s.align || (alignGroups()[0] || {}).id });
     al.on("change", (v) => { if (v && v !== s.align) editItem("strips", s.id, (x) => { x.align = v; }); });
     if (vcaList().length) {
-      const vs = mk("select", div("", main), { label: "VCA", options: vcaOpts(), value: s.vca || "" });
-      vs.on("change", (v) => { if ((s.vca || "") !== v) editItem("strips", s.id, (x) => { x.vca = v || null; }); });
+      div("ac-sec", main, esc("VCA")); vcaChecks(main, { t: "strip", o: s });
     }
     if (s.width === 2) {
       const im = mk("select", div("", main), { label: T("im.label", "Entrée stéréo"), value: s.input_mode || "normal", options: [
@@ -6904,8 +7045,7 @@
       cp.on("change", (v) => { if (v && v !== (b.compensation || "aligned")) editItem("buses", b.id, (x) => { x.compensation = v; }); });
     }
     if ((b.kind === "group" || b.kind === "aux") && vcaList().length) {
-      const vs = mk("select", div("", main), { label: "VCA", options: vcaOpts(), value: b.vca || "" });
-      vs.on("change", (v) => { if ((b.vca || "") !== v) editItem("buses", b.id, (x) => { x.vca = v || null; }); });
+      div("ac-sec", main, esc("VCA")); vcaChecks(main, { t: "bus", o: b });
     }
     if (b.kind === "group" || b.kind === "aux") afvRow(main, "buses", b);
     if (b.kind === "master" || b.kind === "listen") {

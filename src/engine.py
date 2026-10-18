@@ -499,18 +499,20 @@ class Plan:
                   lambda: [_row(OP_GAIN, (buf.nch,), (), (buf.p[0], _addr(gain.a)))])
 
     def _vca_owner(self, path):
-        """La tranche / le bus dont `path` est la chaîne PROPRE, s'il est membre d'un VCA ; sinon None."""
+        """La tranche / le bus dont `path` est la chaîne PROPRE, s'il est membre d'au moins un VCA ; sinon None."""
         parts = path.split(".")
         if len(parts) != 2 or parts[0] not in ("strips", "buses"):
             return None                          # chaîne d'une sortie directe / d'un N-1 : pas de VCA
         o = next((x for x in self.doc.get(parts[0], []) if x.get("id") == parts[1]), None)
-        return o if o is not None and o.get("vca") else None
+        return o if o is not None and cm.vca_parents(o) else None
 
+    # VCA multiples (18/10) : TOUS les VCA du membre et leurs ancêtres, chacun une fois (cm.vca_effect) — somme en dB,
+    # coupé si l'un l'est, −∞ absorbant. Le C ne voit que le gain plié (base du fader) : rien à changer dans le plan.
     def _vca_muted(self, o):
-        return (not o.get("mute_safe")) and cm.vca_effect(self.doc, o.get("vca"))[1]
+        return (not o.get("mute_safe")) and cm.vca_effect(self.doc, cm.vca_parents(o))[1]
 
     def _vca_fader(self, p, o, fold_mute):
-        tot, _ = cm.vca_effect(self.doc, o.get("vca"))
+        tot, _ = cm.vca_effect(self.doc, cm.vca_parents(o))
         if tot is None or p["gain_db"] <= -120.0 or (fold_mute and self._vca_muted(o)):
             return 0.0
         return db_lin(min(12.0, p["gain_db"] + tot))

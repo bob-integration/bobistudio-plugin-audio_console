@@ -319,6 +319,14 @@ dans deux groupes (filtre en peigne possible).
   seuls membres. Un repère ivoire sur le fader de chaque membre montre son niveau réel ; le fader du membre ne
   bouge pas. Le PFL d'un VCA écoute tous ses membres. **Mute Safe** (carte de la tranche) : le mute d'un VCA ne
   coupe jamais cette tranche.
+  Une tranche, un groupe ou un aux peut appartenir à **plusieurs VCA** ; un VCA peut lui-même être dans d'autres VCA
+  (sans boucle, trois niveaux au plus). Le niveau appliqué est la **somme en dB** de tous ses VCA et de leurs
+  parents, chacun compté **une seule fois** (un parent commun à deux VCA de la tranche ne compte qu'une fois) ; un
+  seul de ces VCA coupé coupe la tranche (sauf Mute Safe), un seul à −∞ la ferme. Affecter : rangée **VCA** des vues
+  Standard et Vue d'ensemble (un toucher ouvre les cases à cocher, « aucun » les vide), onglet **VCA** de la fiche
+  (avec le niveau et le mute de chaque VCA coché), cartes et sélection multiple de Configuration, **AFFECTER À UN
+  VCA** de la sélection multiple (un VCA de plus pour tous, ou retiré de tous s'ils y sont déjà). Droit de
+  configurer la console.
 - **Mixage automatique** (Tranches et bus → Bus → **+ Automix**) : le gain se partage entre les micros du
   groupe selon qui parle ; un seul qui parle est à 0 dB, deux à égalité à −3 dB, le bruit de fond ne monte pas.
   Pendant un silence, le dernier partage tient. **Poids** : priorité d'un micro. Témoin « AUTO −n » sous le nom.

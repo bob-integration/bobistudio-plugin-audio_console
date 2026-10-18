@@ -257,7 +257,7 @@ def history_view(console, query=""):
 
 def fader_view(d):
     """`GET /doc?faders=1` — what the orchestrator's FADER START triggers poll (~10 Hz): per strip/bus
-    carrying a `fader` element, its gain (dB, -120 = -inf), its `mute` element, its VCA and Mute Safe,
+    carrying a `fader` element, its gain (dB, -120 = -inf), its `mute` element, its VCAs and Mute Safe,
     plus the VCA levels/mutes; `options` doubles as the live list for the trigger editor.
     Why not /doc: polling the whole document (≈ 21 KB, deep copy + JSON) at 10 Hz was MEASURED to add
     late audio blocks on the one-core bench (2026-10-16: 4 to 17 late blocks/min vs 0-1 idle); this view
@@ -277,9 +277,12 @@ def fader_view(d):
             if gain is None:
                 continue
             opts.append({"value": it["id"], "label": it.get("label") or it["id"], "kind": kind})
-            faders[it["id"]] = {"gain_db": gain, "mute": bool(mute), "vca": it.get("vca"),
+            vl = cm.vca_parents(it)
+            faders[it["id"]] = {"gain_db": gain, "mute": bool(mute), "vcas": vl, "vca": vl[0] if vl else None,
                                 "mute_safe": bool(it.get("mute_safe"))}
-    vcas = {v["id"]: {"level_db": float(v.get("level_db", 0.0)), "mute": bool(v.get("mute")), "vca": v.get("vca")}
+    # VCA multiples (18/10) : `vcas` = la liste ; `vca` (le premier) reste pour un orchestrateur d'avant
+    vcas = {v["id"]: {"level_db": float(v.get("level_db", 0.0)), "mute": bool(v.get("mute")), "vcas": cm.vca_parents(v),
+                      "vca": (cm.vca_parents(v) or [None])[0]}
             for v in d.get("vcas") or [] if isinstance(v, dict) and v.get("id")}
     return {"version": d.get("version"), "options": opts, "faders": faders, "vcas": vcas}
 

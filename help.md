@@ -305,6 +305,13 @@ therefore has one latency per group. A warning flags a source entering two group
 - **VCA**: control groups with no signal, as columns on the left of the Console view. **VCA n** spills its
   members only. An ivory mark on each member's fader shows its real level; the member's fader does not move.
   A VCA's PFL listens to all its members. **Mute Safe** (strip card): a VCA mute never cuts this strip.
+  A strip, group or aux can belong to **several VCAs**; a VCA can itself sit in other VCAs (no loop, three levels
+  at most). The applied level is the **sum in dB** of all its VCAs and their parents, each counted **once** (a
+  parent shared by two of the strip's VCAs counts once); one of these VCAs muted mutes the strip (except Mute
+  Safe), one at −∞ closes it. Assigning: the **VCA** row of the Standard and Overview layouts (a touch opens the
+  checkboxes, "none" clears them), the fiche's **VCA** tab (with each checked VCA's level and mute),
+  Configuration cards and multi-selection, **ASSIGN TO A VCA** in the multi-selection (one more VCA for all, or
+  taken out of all if they all are in it). Requires the right to configure the console.
 - **Automatic mixing** (Strips and buses → Buses → **+ Automix**): gain is shared between the group's
   microphones according to who speaks; one speaker is at 0 dB, two equal speakers at −3 dB, background noise
   does not rise. During a silence the last share holds. **Weight**: a microphone's priority. "AUTO −n" indicator

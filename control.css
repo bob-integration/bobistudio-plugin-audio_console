@@ -1251,3 +1251,22 @@ button.ac-hist { cursor: pointer; }
 .ac-pcw { all: unset; position: absolute; top: 0; right: -10px; width: 20px; height: 100%; cursor: col-resize; touch-action: none; z-index: 4; }
 .ac-pcw::after { content: ""; position: absolute; top: 15%; bottom: 15%; left: 9px; width: 2px; border-radius: 1px; background: var(--border); }
 .ac-pcw:hover::after, .ac-pcw:focus-visible::after { background: var(--accent); }
+/* VCA MULTIPLES (18/10) : rangée « VCA » (pastilles des VCA de l'élément, un toucher ouvre les cases), cases à cocher
+   (pop-over, fiche, Configuration), lecture du niveau / mute de chaque VCA dans la fiche. Jetons seulement. */
+.ac-vcacell { all: unset; box-sizing: border-box; cursor: pointer; min-height: 44px; width: 100%; display: flex; align-items: center; justify-content: center;
+  padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-small); background: var(--bg); }
+.ac-vcacell:disabled { cursor: default; }
+.ac-vcacell:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ac-vca-pills { display: flex; flex-wrap: wrap; gap: 3px; justify-content: center; }
+.ac-vca-pill { font-size: 0.62em; font-weight: 700; padding: 1px 5px; border-radius: 3px; color: var(--bg); background: var(--k-vca); max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-vca-pill.muted { color: var(--status-error-fg); background: color-mix(in srgb, var(--status-error-fg) 22%, var(--bg)); }
+.ac-vca-pill--none { color: var(--text-muted); background: transparent; }
+.ac-vca-checks { --k: var(--k-vca); }
+.ac-vca-check { text-align: left; }
+.ac-vca-read { display: flex; flex-direction: column; gap: 4px; margin-top: var(--space-2, 0.5rem); }
+.ac-vca-line { display: flex; align-items: center; gap: var(--space-2, 0.5rem); min-height: 32px; }
+.ac-vca-line-n { flex: 1 1 auto; min-width: 0; font-weight: 600; color: var(--k-vca); }
+.ac-vca-line-l { font-family: var(--font-mono); color: var(--text-strong); }
+.ac-vca-line-m { font-size: 0.75em; font-weight: 700; padding: 2px 7px; border-radius: 3px; color: var(--text-muted); border: 1px solid var(--border); }
+.ac-vca-line-m.on { color: var(--status-error-fg); border-color: var(--status-error-fg); }
