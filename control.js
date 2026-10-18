@@ -1243,7 +1243,7 @@
     return same.length > 1 ? name + " " + (same.findIndex((b) => b.id === o.id) + 1) : name;
   }
   const CELL_CLS = { hpf: "ac-cell--chip", src: "ac-cell--src", c_do: "ac-cell--cons", c_nm: "ac-cell--cons", name: "ac-cell--label", eq: "ac-cell--chip", dyn: "ac-cell--chip", fader: "ac-cell--fader", num: "ac-cell--num",
-    ins: "ac-cell--chip", auxbars: "ac-cell--chip", dout: "ac-cell--cons", lvlhist: "ac-cell--chip" };
+    ins: "ac-cell--chip ac-cell--ins", auxbars: "ac-cell--chip", dout: "ac-cell--cons", lvlhist: "ac-cell--chip" };
   // Selecting = touching the strip's NUMBER (at the bottom, under the thumb) or its name.
   function selectStrip(id) { CUR = id; DOCK_OPEN = true; SEL = null; render(); }
   function compactCell(c, r, it, n, list, lbus) {
@@ -6615,7 +6615,9 @@
       const st = r.w > 1, open = st && PATCH.oopen.has(r.id);
       // un signal stéréo se DÉPLIE (▸ / ▾) en deux lignes L et R qui se patchent séparément (2026-10-17)
       const lab = div("ac-pl" + (st ? " ac-pl--fold" : ""), grid, (st ? '<span class="ac-pfold">' + (open ? "▾" : "▸") + "</span> " : "")
-        + '<span class="ac-pbadge">' + esc(r.badge) + "</span> " + esc(r.label) + (st ? ' <span class="ac-pst">ST</span>' : ""));
+        + '<span class="ac-pbadge">' + esc(r.badge) + "</span> " + esc(r.label) + (st ? ' <span class="ac-pst">ST</span>' : "")
+        // latence EN CLAIR (2026-10-18) : au survol seul, elle était invisible au doigt
+        + (L ? ' <span class="ac-plat">' + esc(num(L.latency_ms, { unit: "ms", precision: 1 })) + "</span>" : ""));
       lab.title = r.label + (L ? " · " + compLabel(L.mode) + " " + num(L.latency_ms, { unit: "ms", precision: 1 }) : "");
       if (st) {
         lab.setAttribute("role", "button"); lab.tabIndex = 0; lab.setAttribute("aria-expanded", open ? "true" : "false");
@@ -7538,6 +7540,75 @@
     } catch (e) { toastErr(T("mon.err_assign", "Attribution refusée")); }
     await fetchMe(); render();
   }
+  // ═══ LATENCIES — Réglages › Latences (2026-10-18, lecture seule) ═══════════════════════════════════════════════
+  // « Est-ce qu'on affiche quelque part les différentes latences ? » : elles l'étaient, mais en sept endroits. Ici, d'où
+  // vient le total de CHAQUE sortie : base de la console (bloc + marge de lecture) + traitements sur le chemin + calage
+  // (retard ajouté pour s'aligner sur la sortie la plus tardive de son groupe), puis la liste des éléments qui ajoutent
+  // de la latence. Source : GET /latency (console_model.latency_detail, le même plan que le moteur).
+  const LATV = { data: null, at: 0, busy: false };
+  function latOutLabel(oid) {
+    const [a, b] = String(oid).split("/");
+    const n = (DOC && findIn(DOC, a)) || null, nm = n ? (n.label || n.id) : a;
+    if (!b) return nm;
+    if (b === "mixminus_out") return nm + " · " + T("lat.nminus", "retour N-1");
+    const d = n && (n.direct_outs || []).find((x) => x.id === b);
+    if (d) return nm + " · " + (d.label || T("lat.direct", "sortie directe"));
+    const e = n && (n.chain || []).find((x) => x.id === b);
+    return nm + " · " + (e ? insName(n, e) : b);
+  }
+  function renderLatencyTab(host) {
+    const sec = div("ac-mon-sec", host);
+    div("ac-zones-title", sec, esc(T("lat.title", "Latences des sorties")));
+    div("ac-zones-note", sec, esc(T("lat.note", "Total = base de la console (un bloc + la marge de lecture) + traitements sur le chemin + calage. Le calage retarde une sortie alignée pour qu'elle parte en phase avec la plus tardive de son groupe ; une sortie minimale n'en a pas.")));
+    if (!LATV.data || Date.now() - LATV.at > 5000) {
+      if (!LATV.busy) { LATV.busy = true; getJSON("/latency").then((r) => { LATV.data = r; LATV.at = Date.now(); }).catch(() => { LATV.data = LATV.data || { error: true }; })
+        .finally(() => { LATV.busy = false; if (alive && VIEW === "settings" && CFGP.tab === "latency") render(); }); }
+      if (!LATV.data) { div("ac-zones-note", sec, esc(T("loading", "Chargement…"))); return; }
+    }
+    const L = LATV.data;
+    if (L.error || !L.outputs) { div("ac-zgrants-err", sec, esc(T("lat.err", "Latences indisponibles"))); return; }
+    const fs = L.fs || 48000, ms = (n) => num(n * 1000 / fs, { unit: "ms", precision: 1 });
+    const table = (host2, heads, numCols) => {
+      const w = div("ac-stab-wrap", host2), tb = document.createElement("table"); tb.className = "ac-stab"; w.appendChild(tb);
+      const hr = tb.createTHead().insertRow();
+      heads.forEach((h, i) => { const th = document.createElement("th"); th.scope = "col"; th.textContent = h; if (numCols.indexOf(i) >= 0) th.className = "ac-stab-num"; hr.appendChild(th); });
+      return tb.createTBody();
+    };
+    const multi = new Set(Object.values(L.groups || {})).size > 1;
+    const body = table(sec, [T("lat.col_out", "Sortie"), T("lat.col_mode", "Mode")].concat(multi ? [T("lat.col_group", "Groupe")] : [])
+      .concat([T("lat.col_base", "Base"), T("lat.col_path", "Traitements"), T("lat.col_pad", "Calage"), T("lat.col_total", "Total")]), multi ? [3, 4, 5, 6] : [2, 3, 4, 5]);
+    const base = (L.B || 0) + (L.M || 0);
+    Object.keys(L.outputs).sort((x, y) => latOutLabel(x).localeCompare(latOutLabel(y))).forEach((oid) => {
+      const o = L.outputs[oid], gs = Object.keys(o.latency || {});
+      gs.forEach((G, gi) => {
+        const r = body.insertRow(), tot = o.latency[G], path = (o.path || {})[G] || 0, pad = Math.max(0, tot - base - path);
+        const c0 = r.insertCell(); c0.textContent = gi === 0 ? latOutLabel(oid) : "";
+        r.insertCell().textContent = gi === 0 ? (o.mode === "aligned" ? T("lat.aligned", "alignée") : T("lat.minimal", "minimale")) : "";
+        if (multi) r.insertCell().textContent = G;
+        [base, path, pad].forEach((n) => { const c = r.insertCell(); c.className = "ac-stab-num"; c.textContent = n ? ms(n) : "—"; });
+        const ct = r.insertCell(); ct.className = "ac-stab-num ac-stab-strong"; ct.textContent = ms(tot);
+      });
+    });
+    const sec2 = div("ac-mon-sec", host);
+    div("ac-zones-title", sec2, esc(T("lat.elements", "Ce qui ajoute de la latence")));
+    const ids = Object.keys(L.elements || {});
+    if (!ids.length) { div("ac-zones-note", sec2, esc(T("lat.no_elements", "Aucun traitement n'ajoute de latence : seule la base de la console compte."))); return; }
+    div("ac-zones-note", sec2, esc(T("lat.elements_note", "Toucher une ligne ouvre l'ordre du signal de la tranche ou du bus.")));
+    const b2 = table(sec2, [T("lat.col_where", "Tranche / bus"), T("lat.col_el", "Élément"), T("lat.col_lat", "Latence")], [2]);
+    ids.forEach((id) => {
+      const n = DOC && findIn(DOC, id);
+      (L.elements[id] || []).forEach((e) => {
+        const r = b2.insertRow(); r.className = "ac-stab-link"; r.tabIndex = 0; r.setAttribute("role", "button");
+        r.insertCell().textContent = n ? (n.label || n.id) : id;
+        r.insertCell().textContent = e.type === "plugin" ? pluginName(e.uri) : e.kind === "insert" ? (n ? insName(n, e) : T("lat.insert", "Insert")) : MOD_LABEL(e.type || e.kind);
+        const c = r.insertCell(); c.className = "ac-stab-num"; c.textContent = ms(e.samples) + " (" + e.samples + ")";
+        const go = () => setView("chain", id);
+        r.addEventListener("click", go);
+        r.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); go(); } });
+      });
+    });
+  }
+
   function renderOperatorsTab(host) {
     if (!ARR.monAdmin && !ARR.err) { loadOperatorData().then(() => { if (alive && VIEW === "settings") render(); }); div("ac-zones-note", host, esc(T("loading", "Chargement…"))); return; }
     const sec = div("ac-mon-sec", host);
@@ -7545,17 +7616,33 @@
     div("ac-zones-note", sec, esc(T("ops.monitors_note", "Chaque opérateur bascule entre le monitoring qui lui est attribué et celui de la console, rien d'autre. Sa surface le suit.")));
     if (ARR.err) { div("ac-zgrants-err", sec, esc(ARR.err === "forbidden" ? fmt(T("err.perm", "Droit manquant : {p}"), { p: "settings.edit" }) : T("err.grants", "Attributions indisponibles"))); return; }
     const M = ARR.monAdmin, ls = M.listens || [];
+    // TABLES (2026-10-18, « c'est pas très joli cette page, on peut faire ça sous forme de tableau ? ») : une ligne par
+    // opérateur, le libellé de la colonne une seule fois en tête, au lieu d'un libellé au-dessus de chaque menu
+    const sel = (label, value, options, onChange) => {
+      const x = document.createElement("select"); x.className = "ac-zinput ac-stab-sel"; x.setAttribute("aria-label", label);
+      options.forEach((o) => { const op = document.createElement("option"); op.value = o.value; op.textContent = o.label; if (o.value === value) op.selected = true; x.appendChild(op); });
+      x.addEventListener("change", () => onChange(x.value));
+      return x;
+    };
+    const table = (host2, heads) => {
+      const w = div("ac-stab-wrap", host2), tb = document.createElement("table"); tb.className = "ac-stab"; w.appendChild(tb);
+      const hr = tb.createTHead().insertRow();
+      heads.forEach((h) => { const th = document.createElement("th"); th.scope = "col"; th.textContent = h; hr.appendChild(th); });
+      return tb.createTBody();
+    };
     if (!ls.length) { div("ac-zones-note", sec, esc(T("mon.no_listen", "Aucun bus d'écoute dans cette console (kind « listen »)."))); }
     else {
-      const d = mk("select", div("ac-mon-row", sec), { label: T("ops.default", "Monitoring de la console (par défaut)"), value: M.default || "",
-        options: [{ value: "", label: T("ops.default_first", "— le premier") + " · " + (ls[0].label || ls[0].id) }].concat(ls.map((b) => ({ value: b.id, label: b.label || b.id }))) });
-      d.on("change", (v) => monAdminPut({ default: v || null }));
+      const busOpts = ls.map((b) => ({ value: b.id, label: b.label || b.id }));
+      const body = table(sec, [T("ops.col_user", "Opérateur"), T("ops.assigned", "Monitoring attribué")]);
+      const r0 = body.insertRow(); r0.className = "ac-stab-default";
+      r0.insertCell().textContent = T("ops.default", "Monitoring de la console (par défaut)");
+      r0.insertCell().appendChild(sel(T("ops.default", "Monitoring de la console (par défaut)"), M.default || "",
+        [{ value: "", label: T("ops.default_first", "— le premier") + " · " + (ls[0].label || ls[0].id) }].concat(busOpts), (v) => monAdminPut({ default: v || null })));
       (ARR.users || []).forEach((usr) => {
-        const r = div("ac-arr-line", sec);
-        div("ac-arr-chip-n", r, esc(usr.label || ("#" + usr.id)));
-        const s = mk("select", div("", r), { label: T("ops.assigned", "Monitoring attribué"), value: (M.assigned || {})[String(usr.id)] || "",
-          options: [{ value: "", label: T("ops.none", "— aucun (celui de la console)") }].concat(ls.map((b) => ({ value: b.id, label: b.label || b.id }))) });
-        s.on("change", (v) => monAdminPut({ user_id: usr.id, bus: v || null }));
+        const r = body.insertRow(), nm = usr.label || ("#" + usr.id);
+        r.insertCell().textContent = nm;
+        r.insertCell().appendChild(sel(nm + " · " + T("ops.assigned", "Monitoring attribué"), (M.assigned || {})[String(usr.id)] || "",
+          [{ value: "", label: T("ops.none", "— aucun (celui de la console)") }].concat(busOpts), (v) => monAdminPut({ user_id: usr.id, bus: v || null })));
       });
       if (!ARR.users) div("ac-zones-note", sec, esc(T("ops.no_users", "Liste des utilisateurs indisponible")));
     }
@@ -7563,14 +7650,17 @@
     const sh = div("ac-mon-sec", host);
     div("ac-zones-title", sh, esc(T("ops.arrangements", "Répartitions partagées")));
     if (!ARR.canShare) { div("ac-zones-note", sh, esc(fmt(T("err.perm", "Droit manquant : {p}"), { p: "console.build" }))); return; }
-    if (!ARR.shared.length) div("ac-zones-note", sh, esc(T("ops.no_shared", "Aucune répartition partagée : partagez-en une depuis l'onglet Répartitions.")));
+    if (!ARR.shared.length) { div("ac-zones-note", sh, esc(T("ops.no_shared", "Aucune répartition partagée : partagez-en une depuis l'onglet Répartitions."))); return; }
     // à qui chacune est proposée : tous, ou des utilisateurs / groupes précis (ex-`for_user`, un seul utilisateur) — réglé
     // dans le panneau « Partager… » de l'éditeur, le même que pour une répartition personnelle
+    const body2 = table(sh, [T("ops.col_arr", "Répartition"), T("ops.col_who", "Proposée à"), ""]);
     ARR.shared.forEach((a) => {
-      const r = div("ac-arr-line", sh);
+      const r = body2.insertRow();
       const who = arrSharesOf("shared", a.id).map((x) => x.label).join(", ");
-      div("ac-arr-chip-n", r, esc(a.name + " · " + (who ? fmt(T("ops.for_who", "proposée à : {who}"), { who }) : T("ops.for_all", "Tous les opérateurs"))));
-      cfgBtn(r, T("arr.share_open", "Partager…"), () => {
+      r.insertCell().textContent = a.name;
+      r.insertCell().textContent = who || T("ops.for_all", "Tous les opérateurs");
+      const c = r.insertCell(); c.className = "ac-stab-act";
+      cfgBtn(c, T("arr.share_open", "Partager…"), () => {
         ARE.more = true; ARE.share = true; ARE.sharePick = new Set(); ARE.shareQ = "";
         if (!ARR.recips) arrRecips();
         areOpen("shared", a.id);
@@ -8217,7 +8307,7 @@
     if (CFGP.tab === "operators" && !ME.can_assign) CFGP.tab = "monitor";
     [["monitor", T("cfgp.monitor", "Monitoring")], ["display", T("cfgp.display", "Affichage")],
       ["arrangements", T("cfgp.arrangements", "Répartitions")], ["scenes", T("cfgp.scenes", "Scènes")], ["shows", T("cfgp.shows", "Shows")], ["libraries", T("cfgp.libraries", "Bibliothèques")], ["cart", T("cfgp.cart", "Cartouchier")]].concat(ME.can_assign ? [["operators", T("cfgp.operators", "Opérateurs")]] : [],
-      [["cores", T("cfgp.cores", "Cœurs des plugins")], ["journals", T("cfgp.journals", "Journaux")]]).forEach(([k, lab]) => {
+      [["cores", T("cfgp.cores", "Cœurs des plugins")], ["latency", T("cfgp.latency", "Latences")], ["journals", T("cfgp.journals", "Journaux")]]).forEach(([k, lab]) => {
       const t = document.createElement("button");
       t.type = "button"; t.className = "ac-cfgp-tab" + (CFGP.tab === k ? " on" : ""); t.setAttribute("role", "tab");
       t.setAttribute("aria-selected", CFGP.tab === k ? "true" : "false"); t.textContent = lab;
@@ -8231,6 +8321,7 @@
     else if (CFGP.tab === "scenes") { renderSceneSettings(SETHOST); SETHOST = null; }   // SCENES / SAFE
     else if (CFGP.tab === "journals") { renderJournalsTab(SETHOST); SETHOST = null; }
     else if (CFGP.tab === "cores") { renderCoresTab(SETHOST); SETHOST = null; }   // PLUGIN CORES
+    else if (CFGP.tab === "latency") { renderLatencyTab(SETHOST); SETHOST = null; }   // LATENCIES
     else if (CFGP.tab === "shows") { renderShowsTab(SETHOST); SETHOST = null; }   // SHOWS
     else if (CFGP.tab === "libraries") { renderLibrariesTab(SETHOST); SETHOST = null; }   // LIBRARIES
     else if (CFGP.tab === "cart") { renderCartSettings(SETHOST); SETHOST = null; }   // CART PANEL
@@ -8255,7 +8346,7 @@
         .forEach((h) => { const th = document.createElement("th"); th.textContent = h; hr.appendChild(th); });
       ids.forEach((id) => {
         const i = plugs[id] || {}, sc = i.sched || {}, c = i.counts || {}, r = tb.insertRow();
-        const name = String(i.uri || id).split(/[/#:]/).filter(Boolean).pop() || id;
+        const name = pluginName(i.uri) || id;
         [name, sc.cpus_allowed || (sc.cpu >= 0 ? String(sc.cpu) : "—"),
           sc.policy ? (sc.policy === "fifo" ? "FIFO " + sc.priority : T("cores.normal", "normale")) : "—",
           i.budget_us ? Math.round(i.qual_p999_us || 0) + " / " + Math.round(i.budget_us) + " µs" : "—",
@@ -10177,6 +10268,9 @@
     ARR.edit = null; ARE.on = false; ARE.sel = []; ARE.arm = null; ARR.page = 0; ARR.monAdmin = null; ARR.users = null; MONLOCAL = false;
     loadArrangements().then(() => { if (alive && activeArrangement()) render(); });
     loadSelections().then(() => { if (alive && MULTI.on) render(); });
+    // plugin NAMES on the strips come from the catalogue: read it at mount (the console keeps it cached), not only when
+    // the picker opens — or the strips show URI fragments (« CHORUS_… », « EARLY ») until then (2026-10-18)
+    if (!PUBLIC) loadCatalog(false).then((r) => { if (alive && r && (r.plugins || []).length) render(); });
     window.addEventListener("resize", onResize);
     fwOpen();
     poll();

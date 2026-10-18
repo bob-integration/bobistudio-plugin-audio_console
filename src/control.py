@@ -75,7 +75,7 @@ except ImportError:
     import tools as tls
 
 APPLY_WAIT_S = 2.0
-SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/meters", "/history", "/clips", "/scenes", "/scenes/store", "/scenes/recall", "/scenes/next", "/scenes/prev", "/scenes/edit", "/scenes/delete", "/scenes/defaults", "/safe", "/tools", "/tools/capture", "/tools/apply", "/events")
+SERVED = ("/state", "/doc", "/mutables", "/solos", "/loudness", "/set", "/mute", "/structure/validate", "/structure/apply", "/plugins/catalog", "/plugins/params", "/plugins/save_state", "/meters", "/history", "/clips", "/scenes", "/scenes/store", "/scenes/recall", "/scenes/next", "/scenes/prev", "/scenes/edit", "/scenes/delete", "/scenes/defaults", "/safe", "/tools", "/tools/capture", "/tools/apply", "/events", "/latency")
 # flux binaires : déclarés dans `control.streams` du manifeste (pas dans `control.endpoints`, qui sont du JSON)
 STREAMS = ("/listen.pcm", "/talk.pcm")
 LISTEN_CONTENT_TYPE = "audio/L16;rate=48000;channels=2"
@@ -321,6 +321,10 @@ class Control:
                     [(x["id"], x.get("label") or x["id"]) for x in d["buses"] if x["kind"] in cm.PFL_KINDS]
             return 200, {"options": [{"value": "buses.%s.solo.%s" % (lb["id"], n), "label": "%s · %s" % (lb.get("label") or lb["id"], lab)}
                                      for lb in d["buses"] if lb["kind"] == cm.LISTEN for n, lab in nodes]}
+        if path == "/latency":                         # détail des latences (onglet Latences des réglages)
+            with self.c.cl:
+                plan = self.c._latest()
+            return 200, cm.latency_detail(plan.doc, self.c.lib, plan.fs, plan.B, self.c.margin)
         if path == "/loudness":
             with self.c.cl:
                 plan = self.c._latest()

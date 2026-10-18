@@ -2275,6 +2275,33 @@ def latency_report(doc, library, sample_rate=48000, block_samples=None, read_mar
     return rep
 
 
+def latency_detail(doc, library, sample_rate=48000, block_samples=None, read_margin_samples=None):
+    """Détail des latences pour l'onglet « Latences » des réglages (2026-10-18, lecture seule) : d'où vient le
+    total de chaque sortie. Même source que le moteur (`latency_plan`), rien de recalculé à part.
+
+    {fs, B, M, groups {sid: G}, outputs {oid: {mode, latency {G: n}, path {G: n}, pad}},
+     elements {id: [{id, kind, type, uri, label, samples}]}  (éléments de chaîne à latence NON nulle),
+     bus_in {bid: {G: n}}, strip_in {sid: {G: n}}}  — n en échantillons."""
+    B = block_samples or doc.get("block_samples") or library["console"]["block_samples"]["default"]
+    M = library["console"]["read_margin_samples"] if read_margin_samples is None else read_margin_samples
+    lp = latency_plan(doc, library, sample_rate, B, M)
+    els = {}
+    for o in list(doc.get("strips", [])) + list(doc.get("buses", [])):
+        row = []
+        for e in o.get("chain") or []:
+            n = module_latency_samples(e, library, sample_rate, B, M)
+            if n:
+                row.append({"id": e["id"], "kind": e.get("kind"), "type": e.get("type"), "label": e.get("label") or "",
+                            "uri": ((e.get("params") or {}).get("uri") or "") if e.get("type") == "plugin" else "",
+                            "samples": int(n)})
+        if row:
+            els[o["id"]] = row
+    outs = {oid: {"mode": o["mode"], "latency": dict(o["latency"]), "path": dict(o.get("paths") or {}), "pad": o.get("pad")}
+            for oid, o in lp["outputs"].items()}
+    return {"fs": sample_rate, "B": int(B), "M": int(M), "groups": dict(lp.get("group_of") or {}), "outputs": outs,
+            "elements": els, "bus_in": dict(lp.get("bus_in") or {}), "strip_in": dict(lp.get("strip_in") or {})}
+
+
 # ───────────────────────── adressage ─────────────────────────
 
 def _flat(prefix, params):

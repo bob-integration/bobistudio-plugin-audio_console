@@ -1207,3 +1207,24 @@ button.ac-hist { cursor: pointer; }
 .ac-cores-opt { display: flex; gap: var(--space-2, 0.5rem); align-items: flex-start; padding: var(--space-2, 0.5rem); border: 1px solid var(--line, rgba(127,127,127,0.25)); border-radius: 6px; cursor: pointer; min-height: 44px; }
 .ac-cores-opt.on { border-color: var(--accent, #3b82f6); }
 .ac-cores-opt input { margin-top: 0.2rem; }
+/* INSERTS (2026-10-18, « plus uniforme ») : chaque plugin / insert occupe toute la largeur de la tranche, nom centré,
+   coupé par des points de suspension — plus de puces de largeurs différentes, tantôt centrées tantôt à gauche */
+.ac-cell--ins { align-items: stretch; }
+.ac-cell--ins > div { display: flex; width: 100%; min-width: 0; }
+.ac-cell--ins .ctl-push { flex: 1 1 auto; width: 100%; min-width: 0; box-sizing: border-box; justify-content: center; }
+.ac-cell--ins .ctl-push > span:last-child { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+/* TABLEAUX DES RÉGLAGES (2026-10-18) : opérateurs, répartitions partagées, latences — une ligne par objet, en-têtes une fois */
+.ac-stab-wrap { overflow-x: auto; max-width: 100%; }
+.ac-stab { border-collapse: collapse; width: 100%; max-width: 56rem; }
+.ac-stab th { text-align: left; font-size: 0.72em; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted, var(--text));
+  padding: var(--space-2, 0.5rem) var(--space-3, 0.75rem); border-bottom: 1px solid var(--border); }
+.ac-stab td { padding: var(--space-1, 0.25rem) var(--space-3, 0.75rem); border-bottom: 1px solid var(--border); vertical-align: middle; min-height: 44px; }
+.ac-stab tbody tr:hover td { background: var(--bg-hover, transparent); }
+.ac-stab-default td:first-child { font-weight: 600; }
+.ac-stab-sel { min-height: 44px; width: 100%; max-width: 22rem; }
+.ac-stab-act { text-align: right; white-space: nowrap; width: 1%; }
+.ac-stab-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ac-stab-strong { font-weight: 700; }
+.ac-stab-link { cursor: pointer; }
+.ac-stab-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ac-plat { margin-left: 0.4em; font-size: 0.8em; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
