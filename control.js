@@ -3110,6 +3110,9 @@
       add.title = T("mod.plugin_add", "Plugin…");
       // INSERT externe à côté du plugin (2026-10-18, « on peut ajouter des plugins, mais plus des inserts ») : envoi /
       // retour par flux, même place par défaut (avant le mute / le fader), le retour se branche ensuite dans la fiche
+      // seulement en mode CONSTRUCTION (2026-10-18) : un insert externe se pose rarement, il n'a pas à encombrer chaque
+      // tranche en exploitation ; « + Plugin » reste toujours là
+      if (CONS.on) {
       const ai = plusBtn(host, T("mod.insert_short", "Insert"), "ac-ins-add", () =>
         build(T("mod.insert_short", "Insert") + " → " + (o.short || o.label || o.id), (nd) => {
           const n = findIn(nd, o.id); if (!n) return false;
@@ -3120,6 +3123,7 @@
           e.return.channels = widthBefore(n, e.id) === 2 ? [0, 1] : [0];
         }));
       ai.title = T("mod.insert_add", "Insert externe (envoi / retour)");
+      }
     }
   }
   // Spec + path of an element bound to a module parameter ("b3.gain", "comp.threshold", "hpf.freq").
