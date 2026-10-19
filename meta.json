@@ -1,6 +1,7 @@
 {
   "version": "0.4.48",
   "changelog": [
+    {"version": "0.4.154", "date": "2026-10-19", "notes": "SURFACES DANS LA BARRE. La barre de la console nomme chaque surface de contrôle qui la pilote, avec son opérateur (« Pupitre 1 · Opérateur 1 ») : en couleur si elle suit VOTRE sélection, en gris si elle suit celle d'un autre opérateur (l'infobulle le dit), en pointillé si elle est hors ligne."},
     {"version": "0.4.153", "date": "2026-10-19", "notes": "SÉLECTION PARTAGÉE AVEC LA SURFACE. La tranche sélectionnée est la même dans tous les navigateurs d'un opérateur et sur sa surface de contrôle : Select sur la surface la sélectionne ici, un clic ici allume la LED Select de la surface. Sélectionner n'ouvre rien de plus qu'avant. Chaque opérateur a sa propre sélection."},
     {"version": "0.4.152", "date": "2026-10-19", "notes": "AFFICHAGE : « Propre à cet écran » est un interrupteur, comme les autres réglages marche/arrêt, et non plus une grosse case à cocher."},
     {"version": "0.4.151", "date": "2026-10-19", "notes": "RÉGLAGES DE LA CONSOLE : les onglets passent à la ligne au lieu d'écrire leurs noms sur trois lignes et de faire défiler toute la page en largeur."},

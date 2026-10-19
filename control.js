@@ -847,6 +847,7 @@
     top.appendChild(cb); shell.clipBtn = cb; clipPaint();
     const stat = div("ac-stat", top);
     stat.innerHTML = '<span class="ac-conn" id="ac-conn"></span><span class="ac-ver" id="ac-ver"></span><span class="ac-st-txt" id="ac-st-txt"></span>';
+    if (!PUBLIC) { const sf = div("ac-surf", top); sf.id = "ac-surf"; sf.hidden = true; surfPaint(); }
     if (!PUBLIC) {
       const right = div("ac-top-r", top);
       const scb = labIconBtn(right, "scenes", T("scn.title", "Scènes"), () => { SCN.open = !SCN.open; scb.setAttribute("aria-pressed", SCN.open ? "true" : "false");
@@ -8969,14 +8970,32 @@
       if (!r.ok) return;
       const j = await r.json();
       const nm = { restricted: !!j.restricted, zones: (j.zones || []).slice().sort(), user: j.user || "",
-        user_id: j.user_id == null ? null : j.user_id, monitor: j.monitor || null, screen: j.screen || null, can_assign: !!j.can_assign };
+        user_id: j.user_id == null ? null : j.user_id, monitor: j.monitor || null, screen: j.screen || null, can_assign: !!j.can_assign,
+        surfaces: Array.isArray(j.surfaces) ? j.surfaces : [] };
       if (JSON.stringify(nm) !== JSON.stringify(ME)) {
         const was = ME.monitor && ME.monitor.current;          // chosen on another screen: the browser follows
         ME = nm;
         if (LST.on && !MONLOCAL && (nm.monitor || {}).current !== was && was !== undefined) { listenStop(); listenStart(); }
         if (DOC && ELV) render();
+        surfPaint();
       }
     } catch (e) { /* stays open */ }
+  }
+  // CONTROL SURFACES on this console (2026-10-19): the selection is shared PER OPERATOR, so the bar says whose
+  // selection each surface follows — a browser under another account took Select for broken. Mine: accented;
+  // another operator's: muted, the tooltip says it does not follow this screen.
+  function surfPaint() {
+    const host = EL && EL.querySelector("#ac-surf");
+    if (!host) return;
+    host.innerHTML = "";
+    (ME.surfaces || []).forEach((x) => {
+      const c = div("ac-surf-chip" + (x.mine ? " ac-surf-chip--mine" : "") + (x.connected ? "" : " ac-surf-chip--off"), host);
+      c.textContent = (x.name || T("surf.name", "Pupitre")) + " · " + (x.operator || "");
+      c.title = !x.connected ? fmt(T("surf.off", "{s} : hors ligne"), { s: x.name || "" })
+        : x.mine ? T("surf.mine", "Ce pupitre suit votre sélection")
+        : fmt(T("surf.other", "Ce pupitre suit la sélection de {who}, pas la vôtre"), { who: x.operator || "" });
+    });
+    host.hidden = !(ME.surfaces || []).length;
   }
   async function loadZoneData() {
     const u = orch("");

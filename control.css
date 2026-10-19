@@ -983,6 +983,11 @@ html.ac-light .ac-auxbar--none .ac-auxbar-t { outline-color: var(--border); }
 .ac-pc--sub:hover:not(:disabled)::after { content: attr(data-hover); font-weight: 700; color: var(--accent); }
 .ac-pc--sub.on:hover::after, .ac-pc--sub.taken:hover::after { content: none; }
 /* Saturation : alerte CLIP dans la barre du haut, liste au toucher */
+.ac-surf { display: flex; gap: var(--space-1, 0.25rem); align-items: center; }
+.ac-surf-chip { padding: 2px var(--space-2, 0.5rem); border-radius: var(--radius-small); font-size: 0.85em; white-space: nowrap;
+  color: var(--text-muted); border: 1px solid var(--border); }
+.ac-surf-chip--mine { color: var(--accent); border-color: var(--accent); }
+.ac-surf-chip--off { opacity: 0.55; border-style: dashed; }
 .ac-clip-btn { min-height: 44px; padding: 0 var(--space-3, 0.75rem); cursor: pointer; font: inherit; font-family: var(--font-mono); font-weight: 700;
   color: var(--bg); background: var(--status-error-fg); border: 0; border-radius: var(--radius-small); }
 .ac-clip-pop { display: flex; flex-direction: column; gap: var(--space-2, 0.5rem); }

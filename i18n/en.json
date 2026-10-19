@@ -2169,5 +2169,9 @@
   "plugin.audio_console.lat.preset.reduced": "Reduced",
   "plugin.audio_console.lat.preset.reduced_when": "When to use it: headphone returns or talkback where every millisecond counts, with 2110 sources, players or consoles of this version.",
   "plugin.audio_console.lat.preset.reduced_cost": "What it implies: 4 ms less on every output; about 1.5 times more computation (measured: 35 %, peaks at 77 %); 2 ms margin, too short for the cart player and older consoles (dry reads).",
-  "plugin.audio_console.verr.bad_read_margin": "read margin expected between {0} and {1} samples"
+  "plugin.audio_console.verr.bad_read_margin": "read margin expected between {0} and {1} samples",
+  "plugin.audio_console.surf.name": "Surface",
+  "plugin.audio_console.surf.off": "{s}: offline",
+  "plugin.audio_console.surf.mine": "This surface follows your selection",
+  "plugin.audio_console.surf.other": "This surface follows {who}'s selection, not yours"
 }

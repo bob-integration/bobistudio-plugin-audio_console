@@ -2169,5 +2169,9 @@
   "plugin.audio_console.lat.preset.reduced": "Réduite",
   "plugin.audio_console.lat.preset.reduced_when": "Quand s'en servir : retours casque ou ordres où chaque milliseconde compte, avec des sources 2110, des lecteurs ou des consoles de cette version.",
   "plugin.audio_console.lat.preset.reduced_cost": "Ce que ça implique : 4 ms de moins sur chaque sortie ; environ 1,5 fois plus de calcul (mesuré : 35 %, pointes à 77 %) ; marge de 2 ms, trop courte pour le cartouchier et les consoles plus anciennes (lectures à sec).",
-  "plugin.audio_console.verr.bad_read_margin": "marge de lecture attendue entre {0} et {1} échantillons"
+  "plugin.audio_console.verr.bad_read_margin": "marge de lecture attendue entre {0} et {1} échantillons",
+  "plugin.audio_console.surf.name": "Pupitre",
+  "plugin.audio_console.surf.off": "{s} : hors ligne",
+  "plugin.audio_console.surf.mine": "Ce pupitre suit votre sélection",
+  "plugin.audio_console.surf.other": "Ce pupitre suit la sélection de {who}, pas la vôtre"
 }
