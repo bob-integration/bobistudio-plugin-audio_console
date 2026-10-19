@@ -9555,7 +9555,7 @@
       sel.on("change", (v) => { if (v) setScreen("mine", v); });
     }
     const lr = div("ac-lay-el" + (screenLocal() ? " on" : ""), sec);
-    const cb = document.createElement("input"); cb.type = "checkbox"; cb.id = "ac-scr-local"; cb.checked = !!screenLocal();
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.className = "ios-toggle"; cb.id = "ac-scr-local"; cb.checked = !!screenLocal();
     cb.addEventListener("change", () => {
       try { if (cb.checked) localStorage.setItem(scrKey(), JSON.stringify(screenChoice())); else localStorage.removeItem(scrKey()); } catch (e) { /* private window */ }
       ARR.page = 0; render();

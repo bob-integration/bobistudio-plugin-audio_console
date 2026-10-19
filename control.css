@@ -429,7 +429,7 @@ html.ac-light .ac-root, html.ac-light .ac-pop { --k-vca: var(--text-muted); --k-
 .ac-lay-add:hover, .ac-lay-add:focus-visible { border-color: var(--accent); color: var(--accent); }
 .ac-lay-el { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 6px; border-radius: var(--radius-small); }
 .ac-lay-el.on { background: var(--bg); }
-.ac-lay-el input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); }
+.ac-lay-el input[type=checkbox]:not(.ios-toggle) { width: 22px; height: 22px; accent-color: var(--accent); }
 .ac-lay-el label { flex: 1; cursor: pointer; }
 .ac-lay-warn { font-size: 0.8em; color: var(--status-warning-fg); }
 .ac-lay-acts { display: flex; gap: var(--space-2, 0.5rem); flex-wrap: wrap; justify-content: flex-end; }
