@@ -949,6 +949,7 @@
     else if (VIEW === "chain") renderChain(ELV); else if (VIEW === "detail") renderDetail();
     else if (VIEW === "settings") renderSettings(); else if (VIEW === "config" || VIEW === "io") renderConfig(); else if (VIEW === "synoptic") renderSynoptic(); else renderCompact();
     if (FW.ch) { if (WIN) { if (FW.sent !== CUR && !FW.locked) { FW.sent = CUR; fwPost({ t: "sel", id: CUR }); } } else fwSendSel(false); }
+    selPush();
     renderZones();
     renderScenes(); scnDecorate();                   // SCENES / SAFE
     if (VIEW !== "settings" || CFGP.tab !== "monitor") SETHOST = null;
@@ -8926,6 +8927,38 @@
   }
 
 
+  // ═══ SHARED SELECTION (2026-10-19) ═══════════════════════════════════════════════════════════
+  // app/console_operator.py: ONE selected strip per operator and console, shared by their browsers and their control
+  // surface — Select on the surface selects the strip here, a click here lights its Select LED. It opens nothing (the
+  // panel stays this screen's business). Short poll, not a long one: the server has few threads.
+  const SEL_POLL_MS = 400;
+  const SELSH = { id: null, seq: null, gen: 0, timer: null };     // id = last shared; gen = pushes made (stale answers)
+  function selPush() {
+    if (WIN || !CUR || CUR === SELSH.id || SELSH.seq === null) return;   // nothing before the first read: the surface wins
+    const u = orch("/selection");
+    if (!u) return;
+    SELSH.id = CUR; SELSH.gen++;
+    fetch(u, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: CUR }) })
+      .then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) SELSH.seq = j.seq; }).catch(() => { /* next click */ });
+  }
+  async function selPoll() {
+    SELSH.timer = null;
+    const u = orch("/selection"), vmid = VMID, gen = SELSH.gen;
+    if (!u || !alive || WIN) return;
+    try {
+      const r = await fetch(u + "?since=" + (SELSH.seq === null ? "" : SELSH.seq), { cache: "no-store" });
+      if (r.status === 200 && vmid === VMID && gen === SELSH.gen) {
+        const j = await r.json(), first = SELSH.seq === null;
+        SELSH.seq = j.seq;
+        if (j.id && j.id !== SELSH.id) {
+          SELSH.id = j.id;
+          if (j.id !== CUR && findItem(j.id)) { CUR = j.id; SEL = null; render(); }
+        } else if (first) render();                // nothing shared yet: this screen's selection becomes it
+      }
+    } catch (e) { /* retried */ }
+    if (alive && vmid === VMID) SELSH.timer = setTimeout(selPoll, SEL_POLL_MS);
+  }
+
   // ═══ Zones panel (button in the top bar) ═════════════════════════════════════════════════════
   async function fetchMe() {
     const u = orch("/me");
@@ -13187,6 +13220,9 @@
     window.addEventListener("resize", onResize);
     fwOpen();
     poll();
+    if (SELSH.timer) clearTimeout(SELSH.timer);
+    SELSH.id = null; SELSH.seq = null; SELSH.timer = null;
+    selPoll();
     listenAutoResume();
   }
   // « auto » layout: a new screen width can pick another layout (debounced, never during a drag)
@@ -13205,6 +13241,7 @@
     listenStop(); micDisarm();
     if (window.BobiListen && VMID) window.BobiListen.clear("audio_console:" + VMID);
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    if (SELSH.timer) { clearTimeout(SELSH.timer); SELSH.timer = null; }
     resetRegistries();
     if (EL) EL.innerHTML = "";
     EL = null; VMID = null; BASE = null; PUBLIC = false; DOC = null; STATE = null; ELV = null;
