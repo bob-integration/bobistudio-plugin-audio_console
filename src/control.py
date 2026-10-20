@@ -53,6 +53,7 @@ import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
 
 _prio = threading.local()
 
@@ -328,6 +329,12 @@ def warm_catalog():
     threading.Thread(target=run, name="catalog-warm", daemon=True).start()
 
 
+def parse_query(query):
+    """Query string → {key: last value}, DECODED: the workspace sends `ids=a,b` and the browser then the plugin proxy
+    turn the comma into `%2C` — split by hand, `ids` never matched and the meters stayed still (2026-10-20)."""
+    return {k: v[-1] for k, v in parse_qs(query or "", keep_blank_values=True).items()}
+
+
 def meters_compact(console, query=""):
     """`GET /meters[?ids=a,b,…][&step=0.5][&x=1]` — vu-mètres compacts pour les SURFACES DE CONTRÔLE (2026-10-17) :
     quelques centaines d'octets pour une page de 8 tranches, là où /state pèse ~15 Ko. Une ligne par tranche (« s »)
@@ -335,7 +342,7 @@ def meters_compact(console, query=""):
     défaut), plancher -120 (= silence / -∞). `seq` change à chaque relève (10 par seconde, `every_ms`) : un client
     qui interroge plus vite n'envoie à sa surface que les relèves nouvelles. Les crêtes sont celles de la relève
     (remise à zéro à chaque relève) ; la retombée des LED est faite par la surface."""
-    q = dict(kv.split("=", 1) for kv in (query or "").split("&") if "=" in kv)
+    q = parse_query(query)
     ids = set(x for x in q.get("ids", "").split(",") if x) or None
     try:
         step = max(0.01, min(10.0, float(q.get("step", "0.5"))))
@@ -373,7 +380,7 @@ def history_view(console, query=""):
     survit au rechargement de la page) : `res=100` = une valeur par relève (60 s au plus), `res=1000` = la crête max
     de chaque seconde (10 min au plus). Par id : [crêtes…, ] et [rms…] en dBFS au pas `step`, plancher -120, de la
     plus ancienne à la plus récente ; `t` = instant (ms, horloge murale) de la DERNIÈRE valeur."""
-    q = dict(kv.split("=", 1) for kv in (query or "").split("&") if "=" in kv)
+    q = parse_query(query)
     ids = set(x for x in q.get("ids", "").split(",") if x) or None
     coarse = q.get("res") == "1000"
     try:
@@ -511,12 +518,12 @@ class Control:
                                     [{"value": b, "label": labels.get(b, b)} for b in lm],
                          "buses": {b: r.integ_info() for b, r in lm.items()}}
         if path == "/plugins/params":                 # description assainie des réglages d'un insert + valeurs courantes
-            eid = dict(kv.split("=", 1) for kv in query.split("&") if "=" in kv).get("id", "")
+            eid = parse_query(query).get("id", "")
             with self.c.cl:
                 h = self.c._latest().plugin_host(eid)
             if h is None:
                 return 404, {"error": "no_plugin_host", "id": eid}
-            q = dict(kv.split("=", 1) for kv in query.split("&") if "=" in kv)
+            q = parse_query(query)
             if q.get("outputs") == "1":             # mesures publiées par le plugin (ports de SORTIE) seules : relues
                 outs = {p["symbol"] for p in h.params if p["output"]}   # en direct par la fiche ouverte, peu d'octets
                 return 200, {"id": eid, "ready": h.ready(), "out": {k: v for k, v in h.values().items() if k in outs}}
@@ -533,7 +540,7 @@ class Control:
                          "groups": meta.get("groups") or {}, "main_input": meta.get("main_input") or [],
                          "atom_out": sum(1 for a in h.atom_ports() if a["output"])}
         if path == "/clips":                          # journal des saturations, 24 h (2026-10-17)
-            q = dict(kv.split("=", 1) for kv in query.split("&") if "=" in kv)
+            q = parse_query(query)
             try:
                 since = float(q.get("since", "0"))
             except ValueError:
@@ -544,13 +551,11 @@ class Control:
             try:
                 if path == "/tools":
                     return 200, self.c.tools_list()
-                from urllib.parse import unquote
-                q = dict(kv.split("=", 1) for kv in query.split("&") if "=" in kv)
-                return 200, self.c.tools_capture(unquote(q.get("path", "")))
+                return 200, self.c.tools_capture(parse_query(query).get("path", ""))
             except tls.ToolError as e:
                 return e.status, dict(e.extra, error=e.code)
         if path == "/events":                         # événements internes, 24 h (journal d'exploitation, 2026-10-17)
-            q = dict(kv.split("=", 1) for kv in query.split("&") if "=" in kv)
+            q = parse_query(query)
             try:
                 since = int(float(q.get("since", "0")))
             except ValueError:
@@ -569,8 +574,7 @@ class Control:
     # ------------------------------------------------------------------ flux audio
     @staticmethod
     def _query(path):
-        from urllib.parse import parse_qs
-        return {k: v[-1] for k, v in parse_qs(path.partition("?")[2]).items()}
+        return parse_query(path.partition("?")[2])
 
     def open_listen(self, path):
         """Ouvre un écouteur : (200, client) ou (code, erreur JSON). Le serveur écrit les octets de `client.get()`."""
