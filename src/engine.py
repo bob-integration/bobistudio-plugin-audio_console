@@ -807,6 +807,8 @@ class Plan:
                         tgt = lambda p=p: 0.0 if p["on"] else 1.0
                 elif kind == "module":
                     tgt = lambda p=p: db_lin(p["gain_db"]) * (-1.0 if p["invert"] else 1.0)
+                elif kind == "trim":                     # polarity folded into the coefficient, as the gain module
+                    tgt = lambda p=p: db_lin(p["gain_db"]) * (-1.0 if p.get("invert") else 1.0)
                 elif owner is not None:                  # VCA : somme en dB fader + ancêtres, plafond +12, −∞ absorbant
                     nomute = not any(e.get("kind") == "mute" for e in chain)
                     tgt = lambda p=p, o=owner, nm=nomute: self._vca_fader(p, o, nm)

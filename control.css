@@ -1545,6 +1545,9 @@ button.ac-hist { cursor: pointer; }
 .ac-cl-row--k3, .ac-cl-row--k4 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); justify-items: center; }
 .ac-cl-row--k4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .ac-cl-row--mute { justify-content: center; gap: 4px; }
+.ac-cl-row--trim { justify-content: center; gap: 6px; }
+/* trim polarity ⌀ (0.4.155): a finger-sized switch on a touch screen (iPad reference) */
+@media (pointer: coarse) { .ac-trim-inv .ctl-push { min-width: 44px; min-height: 44px; } }
 .ac-cl-hd { display: flex; align-items: center; gap: 3px; min-width: 0; }
 .ac-cl-hd--col { flex-direction: column; align-items: stretch; width: 3.6rem; }
 .ac-cl-cap { font-size: 0.6em; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }

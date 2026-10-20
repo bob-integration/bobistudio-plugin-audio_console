@@ -2173,5 +2173,7 @@
   "plugin.audio_console.surf.name": "Pupitre",
   "plugin.audio_console.surf.off": "{s} : hors ligne",
   "plugin.audio_console.surf.mine": "Ce pupitre suit votre sélection",
-  "plugin.audio_console.surf.other": "Ce pupitre suit la sélection de {who}, pas la vôtre"
+  "plugin.audio_console.surf.other": "Ce pupitre suit la sélection de {who}, pas la vôtre",
+  "plugin.audio_console.trim.invert_short": "⌀",
+  "plugin.audio_console.trim.invert_title": "Inverser la polarité (phase)"
 }

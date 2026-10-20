@@ -487,7 +487,7 @@ def finish(raw, library):
 def neutralize(doc, library):
     """Settings of a (canonical) document brought back to NEUTRAL, the structure untouched: module params to the library
     defaults + NEUTRAL (structural params — plugin uri, latency, stereo link — kept; a plugin's values and state
-    dropped), faders / trims / pans / input gains at 0, strips muted and buses open, sends at −∞ (assignments stay at
+    dropped), faders / trims / pans / input gains at 0 (trim polarity normal), strips muted and buses open, sends at −∞ (assignments stay at
     0 dB, the model's rule), matrix sources at 0 dB on, VCAs at 0 dB open, monitors at their defaults, generators off,
     scenes and recall protections removed. Labels, colours, zones and wiring are not settings: kept."""
     d = copy.deepcopy(doc)
@@ -512,7 +512,9 @@ def neutralize(doc, library):
                     new["state"], new["values"] = "", {}
                 new.update(_neutral(e.get("type"), lib))
                 e["params"] = new
-            elif e.get("kind") in ("fader", "trim"):
+            elif e.get("kind") == "trim":
+                e["params"] = dict(e.get("params") or {}, gain_db=0.0, invert=False)
+            elif e.get("kind") == "fader":
                 e["params"] = dict(e.get("params") or {}, gain_db=0.0)
             elif e.get("kind") == "pan":
                 e["params"] = dict(e.get("params") or {}, pos=0.0)

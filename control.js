@@ -135,6 +135,7 @@
   const FIXED_LABEL = (k) => ({ trim: T("el.trim", "Trim"), mute: T("el.mute", "Mute"),
     fader: T("el.fader", "Fader"), pan: T("el.pan", "Pan"), insert: T("el.insert", "Insert") })[k] || k;
   const SP_TRIM = { k: "gain_db", min: -24, max: 24, step: 0.1, unit: "dB", def: 0 };
+  const SP_TRIM_INV = { k: "invert", type: "bool", def: false };   // trim polarity (0.4.155)
   const SP_PAN = { k: "pos", min: -1, max: 1, step: 0.01, def: 0 };
   const SP_FADER = { k: "gain_db", min: -Infinity, max: 10, scale: "db", unit: "dB", def: 0, inf: true };
   const SP_LISTEN = { k: "level_db", min: -120, max: 10, scale: "db", unit: "dB", def: 0 };   // niveau d'écoute (bornes de listen.level_db)
@@ -416,6 +417,16 @@
     SYNC.push(() => { if (writing(path)) return; const v = getAt(DOC, path); if (v !== undefined) inst.set(!!fromWire(v, sp)); });
     return inst;
   }
+  // Trim polarity (0.4.155): a ⌀ switch beside the trim knob, wherever the trim is drawn. The engine folds the sign
+  // into the trim's gain (same as the gain module's invert): no other block to insert for a phase flip.
+  function trimInvert(host, base, tr) {
+    const inst = bindFlag(div("ac-trim-inv", host), base + ".chain." + tr.id + ".params.invert",
+      { label: T("trim.invert_short", "⌀"), tone: "warn", size: "small" }, null);
+    const tip = T("trim.invert_title", "Inverser la polarité (phase)"), btn = inst.el.querySelector("button");
+    inst.el.title = tip;
+    if (btn) btn.setAttribute("aria-label", tip);
+    return inst;
+  }
   function bindMomentary(host, path, opts) {
     const needsTalk = opts.needsTalk, dis0 = PUBLIC || CURDIS;
     const inst = mk("toggle", host, Object.assign({ mode: "momentary" }, opts));
@@ -542,7 +553,7 @@
   }
   function fixedText(e) {
     const p = e.params || {};
-    if (e.kind === "trim") return num(p.gain_db, { unit: "dB", precision: 1 });
+    if (e.kind === "trim") return num(p.gain_db, { unit: "dB", precision: 1 }) + (p.invert ? " ⌀" : "");
     if (e.kind === "fader") return num(fromWire(p.gain_db, SP_FADER), { unit: "dB", precision: 1 });
     if (e.kind === "pan") return Math.abs(p.pos) < 0.005 ? "C" : (p.pos < 0 ? "L" : "R") + Math.round(Math.abs(p.pos) * 100);
     if (e.kind === "mute") return p.on ? T("muted", "coupé") : "";
@@ -1153,7 +1164,10 @@
     },
     trim(c, it, base) {
       const tr = elOf(it.o, "trim");
-      if (tr) bindParam("knob", div("ac-cl-k", c), knobOpts(SP_TRIM, { label: "" }), base + ".chain." + tr.id + ".params.gain_db", SP_TRIM);
+      if (!tr) return;
+      const row = div("ac-cl-row ac-cl-row--trim", c);
+      bindParam("knob", div("ac-cl-k", row), knobOpts(SP_TRIM, { label: "" }), base + ".chain." + tr.id + ".params.gain_db", SP_TRIM);
+      trimInvert(row, base, tr);
     },
     hpf(c, it, base) {
       if (!clTools(it)) return;
@@ -1717,7 +1731,7 @@
           base + ".input_active", { k: "input_active", type: "enum" });
         return;
       case "trim": { const trim = elOf(o, "trim");
-        if (trim) bindParam("knob", div("", c), knobOpts(SP_TRIM, { label: "" }), base + ".chain." + trim.id + ".params.gain_db", SP_TRIM);
+        if (trim) { bindParam("knob", div("", c), knobOpts(SP_TRIM, { label: "" }), base + ".chain." + trim.id + ".params.gain_db", SP_TRIM); trimInvert(c, base, trim); }
         return; }
       case "hpf": itemCell(c, it, base, r); return;        // own row, own chip: the filter is not the EQ (2026-10-17)
       case "eq": case "dyn": itemCell(c, it, base, r);
@@ -4696,7 +4710,7 @@
       bindParam("knob", div("", g), knobOpts(SP_IN_GAIN, { label: T("fiche.trim_a", "Trim A") }), base + ".input.gain_db", SP_IN_GAIN).el.title = srcText(o.input);
       if (o.input_b) bindParam("knob", div("", g), knobOpts(SP_IN_GAIN, { label: T("fiche.trim_b", "Trim B") }), base + ".input_b.gain_db", SP_IN_GAIN).el.title = srcText(o.input_b);
       const tr = elOf(o, "trim");
-      if (tr) bindParam("knob", div("", g), knobOpts(SP_TRIM, { label: T("fiche.trim_strip", "Trim tranche") }), base + ".chain." + tr.id + ".params.gain_db", SP_TRIM);
+      if (tr) { bindParam("knob", div("", g), knobOpts(SP_TRIM, { label: T("fiche.trim_strip", "Trim tranche") }), base + ".chain." + tr.id + ".params.gain_db", SP_TRIM); trimInvert(g, base, tr); }
       // pas de mémoire d'outil pour le trim (2026-10-18, l'exploitant : un trim se sauvegarde dans une scène ou un show, pas seul)
       if (o.gen) { const gs = div("ac-fsub", s); genControls(gs, base); }
     }
@@ -6388,7 +6402,7 @@
         const structural = spec ? spec.params.filter((sp) => sp.structural || e.type === "gain") : [];   // gain / polarity: no panel section, kept here
         structural.forEach((sp) => paramControl(div("ac-pctl", ctl), pb + "." + sp.k, sp, {}));
         if (structural.some((sp) => sp.structural)) div("ac-panel-note", ctl, esc(T("structural_note", "Ce réglage change une latence : il passe par une modification de structure (validation puis application).")));
-      } else if (e.kind === "trim") paramControl(div("ac-pctl", ctl), pb + ".gain_db", SP_TRIM, {});
+      } else if (e.kind === "trim") { paramControl(div("ac-pctl", ctl), pb + ".gain_db", SP_TRIM, {}); paramControl(div("ac-pctl", ctl), pb + ".invert", SP_TRIM_INV, {}); }
       else if (e.kind === "pan") bindParam("knob", div("ac-pctl", ctl), knobOpts(SP_PAN, { label: FIXED_LABEL("pan"), zero: 0 }), pb + ".pos", SP_PAN);
       else if (e.kind === "fader") bindParam("fader", div("ac-pctl ac-pctl--wide", ctl), { orientation: "horizontal", min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: FIXED_LABEL("fader") }, pb + ".gain_db", SP_FADER);
       else if (e.kind === "mute") bindParam("toggle", div("ac-pctl", ctl), { label: FIXED_LABEL("mute").toUpperCase(), tone: "danger" }, pb + ".on", { k: "on", type: "bool" });

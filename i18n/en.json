@@ -2173,5 +2173,7 @@
   "plugin.audio_console.surf.name": "Surface",
   "plugin.audio_console.surf.off": "{s}: offline",
   "plugin.audio_console.surf.mine": "This surface follows your selection",
-  "plugin.audio_console.surf.other": "This surface follows {who}'s selection, not yours"
+  "plugin.audio_console.surf.other": "This surface follows {who}'s selection, not yours",
+  "plugin.audio_console.trim.invert_short": "⌀",
+  "plugin.audio_console.trim.invert_title": "Invert polarity (phase)"
 }
