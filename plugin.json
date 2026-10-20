@@ -6,7 +6,7 @@
   "lv2_volume": true,
   "lv2_categories": "src/lv2_categories.json",
   "state_volume": true,
-  "version": "0.4.155",
+  "version": "0.4.156",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -374,6 +374,17 @@
     "state_endpoint": "/state"
   },
   "control": {
+    "meters": {
+      "endpoint": "/meters",
+      "extras_query": "x=1",
+      "format": "rows_v1",
+      "rate_hz": 10,
+      "unit": "dBFS",
+      "floor": -120,
+      "min": -60,
+      "max": 0,
+      "kinds": {"s": "strip", "b": "bus"}
+    },
     "endpoints": [
       "/state",
       "/doc",

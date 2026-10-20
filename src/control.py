@@ -329,7 +329,7 @@ def warm_catalog():
 
 
 def meters_compact(console, query=""):
-    """`GET /meters[?ids=a,b,…][&step=0.5]` — vu-mètres compacts pour les SURFACES DE CONTRÔLE (2026-10-17) :
+    """`GET /meters[?ids=a,b,…][&step=0.5][&x=1]` — vu-mètres compacts pour les SURFACES DE CONTRÔLE (2026-10-17) :
     quelques centaines d'octets pour une page de 8 tranches, là où /state pèse ~15 Ko. Une ligne par tranche (« s »)
     ou bus (« b ») : [id, genre, nb canaux, crête c1…cn, rms c1…cn], en dBFS arrondis au pas `step` (0,5 par
     défaut), plancher -120 (= silence / -∞). `seq` change à chaque relève (10 par seconde, `every_ms`) : un client
@@ -356,7 +356,16 @@ def meters_compact(console, query=""):
             pk = g.get("peak_db_ch") or [g.get("peak_db")]
             rm = g.get("rms_db_ch") or [g.get("rms_db")]
             rows.append([mid, kind, len(pk)] + [qz(v) for v in pk] + [qz(v) for v in rm])
-    return {"seq": console.meter_seq(), "every_ms": getattr(console, "meters_every_ms", 100), "m": rows}
+    out = {"seq": console.meter_seq(), "every_ms": getattr(console, "meters_every_ms", 100), "m": rows}
+    if q.get("x") == "1":
+        # `x=1` (2026-10-20, workspace) : atténuations courantes en dB (0 = rien), sans lire /state (~15 Ko) :
+        # `am` = automix par tranche membre, `afv` = gain AFV par nœud qui suit la vidéo (tranche, groupe, aux)
+        out["am"] = {mid: qz(g["automix_db"]) for mid, g in (m.get("strips") or {}).items()
+                     if "automix_db" in g and (ids is None or mid in ids)}
+        plan = getattr(console, "plan", None)
+        nodes = ((plan.afv_state() if plan is not None and hasattr(plan, "afv_state") else {}) or {}).get("nodes") or {}
+        out["afv"] = {nid: qz(n.get("gain_db", 0.0)) for nid, n in nodes.items() if ids is None or nid in ids}
+    return out
 
 
 def history_view(console, query=""):
