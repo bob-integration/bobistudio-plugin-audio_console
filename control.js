@@ -6942,9 +6942,14 @@
       ch.textContent = "⏱ " + num(smpMs(dl), { precision: 0 }) + " ms" + (late ? " !" : "");
       ch.classList.toggle("ac-rd-chip--late", late);
       ch.title = fmt(T("rd.chip", "Délai de lecture du groupe {g} : {d} ms"), { g: alignName(s.align), d: num(smpMs(dl), { precision: 0 }) })
-        + (late ? " · " + st.txt + " · " + T("rd.chip_fix", "à régler dans Configuration → Groupes de calage") : "");
+        + (late ? " · " + st.txt + " · " + T("rd.chip_fix", "à régler dans Tranches et bus → Calage…") : "");
     };
     paint(); TEXTS.push(paint);
+    if (PUBLIC) return;
+    ch.setAttribute("role", "button"); ch.tabIndex = 0;            // le clic ouvre le panneau où le délai se règle
+    const go = (ev) => { ev.stopPropagation(); CFG.page = "strips"; CFG.alignOpen = true; setView("config"); };
+    ch.addEventListener("click", go);
+    ch.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); go(ev); } });
   }
   function stateBar(host, fn) {
     const bar = div("ac-mini-bar", host);

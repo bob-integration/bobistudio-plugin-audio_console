@@ -2179,7 +2179,7 @@
   "plugin.audio_console.event.input_late": "{label}: the source arrives {lag_ms} ms after the time it carries, the console reads it at {read_point_ms} ms. Set the read delay of its calage group ({group}) to {suggested_ms} ms",
   "plugin.audio_console.cfg.st_late": "late: arrives at {lag} ms, read at {rp} ms",
   "plugin.audio_console.rd.chip": "Read delay of group {g}: {d} ms",
-  "plugin.audio_console.rd.chip_fix": "set it in Configuration → Alignment groups",
+  "plugin.audio_console.rd.chip_fix": "set it in Strips and buses → Alignment… (tap the badge to open it)",
   "plugin.audio_console.rd.what": "Read delay {g} → {d} ms",
   "plugin.audio_console.rd.title": "Read delay",
   "plugin.audio_console.rd.no_measure": "No measurement: no source read in this group.",
