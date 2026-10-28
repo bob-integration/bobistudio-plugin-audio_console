@@ -1,6 +1,7 @@
 {
   "version": "0.4.48",
   "changelog": [
+    {"version": "0.4.160", "date": "2026-10-28", "notes": "Les groupes de calage et leur délai de lecture se règlent aussi dans Réglages → Latences, à côté de la latence de base."},
     {"version": "0.4.159", "date": "2026-10-28", "notes": "Pastille « ⏱ » d'une tranche : elle nommait un menu qui n'existe pas. Elle indique maintenant Tranches et bus → Calage…, et la toucher ouvre directement ce panneau."},
     {"version": "0.4.158", "date": "2026-10-28", "notes": "SON DES ENTRÉES SDI ABSENT : corrigé. L'audio d'une capture SDI arrive par paquets d'une image, 20 à 40 ms après l'instant qu'il porte ; la console le cherchait plus tôt et ne le trouvait jamais, sans rien dire. Chaque groupe de calage a maintenant un délai de lecture, réglé dans Tranches et bus → Calage… : seules ses tranches attendent, le reste de la console ne bouge pas. La console mesure en continu le retard de chaque source, l'affiche sur la tranche, signale une source en retard (journal d'exploitation et pastille rouge) et propose la valeur à appliquer."},
     {"version": "0.4.157", "date": "2026-10-20", "notes": "VU-MÈTRES DU WORKSPACE IMMOBILES : corrigé. Quand un workspace demandait les vu-mètres de plusieurs tranches à la fois, la virgule qui sépare les tranches arrivait encodée à la console, qui ne reconnaissait alors aucune tranche et ne renvoyait rien. La console décode maintenant ce qu'on lui demande, pour les vu-mètres comme pour l'historique de niveau, le journal des saturations, les événements et les réglages des plugins."},

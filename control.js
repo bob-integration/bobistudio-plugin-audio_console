@@ -7635,7 +7635,7 @@
     };
     paint(); TEXTS.push(paint);
   }
-  function renderAlignPanel(box) {
+  function renderAlignPanel(box, inSettings) {     // aussi dans Réglages → Latences (sans « Fermer »), 2026-10-28
     const p = div("ac-addpanel", box);
     div("ac-addpanel-title", p, esc(T("align.title", "Groupes de calage")));
     div("ac-cfg-hint", p, esc(T("align.note", "La console garde la phase DANS un groupe (les micros d'un même plateau) et n'ajoute aucun retard ENTRE groupes : une source indépendante ne paie pas l'insert d'un micro du plateau. Libre = un groupe à elle seule.")));
@@ -7662,7 +7662,8 @@
       const ag = nd.align_groups = alignGroups(nd).slice();
       ag.push({ id: freshId("g", idsOf(nd)), label: fmt(T("align.n", "Groupe {n}"), { n: ag.length + 1 }) });
     }), "ok");
-    cfgBtn(acts, T("close", "Fermer"), () => { CFG.alignOpen = false; render(); });
+    if (!inSettings) cfgBtn(acts, T("close", "Fermer"), () => { CFG.alignOpen = false; render(); });
+    else div("ac-cfg-hint", p, esc(T("align.members_hint", "Le groupe d'une tranche se choisit dans Tranches et bus : champ « Calage » de sa carte, ou pour plusieurs tranches à la fois depuis la sélection multiple.")));
   }
 
   function renderAddPanel(box) {
@@ -9859,6 +9860,7 @@
   }
   function renderLatencyTab(host) {
     const bsec = div("ac-mon-sec", host);           // LATENCE DE BASE (bloc + marge), réglable : rempli quand /latency est là
+    renderAlignPanel(div("ac-mon-sec", host), true);   // groupes de calage et leur délai de lecture : le MÊME panneau
     const sec = div("ac-mon-sec", host);
     div("ac-zones-title", sec, esc(T("lat.title", "Latences des sorties")));
     div("ac-zones-note", sec, esc(T("lat.note", "Total = base de la console (un bloc + la marge de lecture) + traitements sur le chemin + calage. Le calage retarde une sortie alignée pour qu'elle parte en phase avec la plus tardive de son groupe ; une sortie minimale n'en a pas.")));

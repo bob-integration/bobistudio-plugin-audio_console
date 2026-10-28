@@ -2186,5 +2186,6 @@
   "plugin.audio_console.rd.late": "Late source: {flow} arrives up to {lag} ms after the time it carries, the console reads it at {rp} ms — it stays silent until the delay covers it.",
   "plugin.audio_console.rd.measured": "Measured: the latest source ({flow}) arrives up to {lag} ms after the time it carries.",
   "plugin.audio_console.rd.beyond": "It would need more than the maximum ({m} ms).",
-  "plugin.audio_console.rd.apply": "Apply {d} ms"
+  "plugin.audio_console.rd.apply": "Apply {d} ms",
+  "plugin.audio_console.align.members_hint": "A strip's group is chosen in Strips and buses: the « Alignment » field of its card, or for several strips at once from the multiple selection."
 }
