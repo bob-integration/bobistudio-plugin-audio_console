@@ -14,6 +14,8 @@ Rules (all tested in tests/verif_console_events.py):
   orchestrator never counts them twice; a restart is visible as the `started` event. Every add is written to disk
   BEFORE it becomes visible (same lock), and a reload jumps `seq` by SEQ_RELOAD_GAP: an event served but lost by a
   failed write can never have its key reused by a different one.
+- `input_late` (2026-10-28) replaces `input_lost` when the cause is measured: the source delivers after the read point
+  of its calage group (flow `arrival.state` "late", runtime.arrival_verdict). Same episode, closed by input_restored.
 - An event never changes once published. An episode is published when it CLOSES (ts, end, n) — late blocks, clips —
   or as two events (input_lost, then input_restored).
 - `since` filters on `end` for an episode, on `ts` otherwise (same as /clips).
@@ -35,7 +37,7 @@ EVENT_FILE = "/var/lib/bobi/events.json"
 SEQ_RELOAD_GAP = 10000          # seq jump at reload (an event served but not written cannot see its key reused)
 LEVELS = ("info", "warning", "error")
 # Closed vocabulary; each code has `plugin.audio_console.event.<code>` in i18n/{fr,en}.json, fed by `params` + `label`
-CODES = ("started", "rt_refused", "late_blocks", "input_lost", "input_restored", "clip", "native_set")
+CODES = ("started", "rt_refused", "late_blocks", "input_lost", "input_late", "input_restored", "clip", "native_set")
 
 LATE_QUIET_MS = 10000           # late-block episode closed after 10 s without a new late block
 INPUT_GRACE_MS = 10000          # a flow never read OK this long after being wired: input_lost (state "absent"/"silent")
@@ -268,7 +270,18 @@ class EventWatch:
             if t is None:
                 t = self.flows[f] = {"since": now, "ok_seen": False, "lost": False, "lost_at": None}
             st = (states.get(f) or {}).get("state") or "absent"
+            arr = (states.get(f) or {}).get("arrival") or {}
             base = {"subject": subject or f, "label": label or f}
+            if arr.get("state") == "late" and not t["lost"]:
+                # la CAUSE est connue (2026-10-28) : la source livre après le point de lecture de son groupe de calage.
+                # Publié à la place d'input_lost (même épisode, clos par input_restored), avec le réglage qui manque.
+                out.append(dict(base, code="input_late", level="warning",
+                                params={"flow": f, "lag_ms": arr.get("lag_ms"), "read_point_ms": arr.get("read_point_ms"),
+                                        "suggested_ms": arr.get("suggested_delay_ms"),
+                                        "beyond_max": bool(arr.get("beyond_max")),
+                                        "group": ", ".join(arr.get("group_labels") or arr.get("groups") or [])}))
+                t.update(lost=True, lost_at=now)
+                continue
             if st == "ok":
                 if t["lost"]:
                     out.append(dict(base, code="input_restored", level="info",

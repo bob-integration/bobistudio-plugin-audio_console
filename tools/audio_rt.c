@@ -288,7 +288,9 @@ static void run_block(audio_rt_t *rt, ar_plan_t *p, int64_t now_ns, int64_t due,
         if (k >= 0) {
             float *buf = k < AR_MAX_IN ? __atomic_load_n(&rt->inbuf[k], __ATOMIC_ACQUIRE) : NULL;
             if (rt->mx && buf && B <= LDR(rt->inmax[k])) {
-                int rc = mxl_rt_read_in(rt->mx, k, (uint64_t)rt->r0, (size_t)B, (uint64_t)now_ns, buf, LDR(rt->inrows[k]));
+                int64_t dl = p->flow_delay ? p->flow_delay[f] : 0;
+                int rc = rt->r0 >= dl ? mxl_rt_read_in(rt->mx, k, (uint64_t)(rt->r0 - dl), (size_t)B, (uint64_t)now_ns, buf,
+                                                       LDR(rt->inrows[k])) : 0;
                 if (rc > 0) { p->fp[f] = (uint64_t)(uintptr_t)buf; p->fr[f] = rc; }
             }
         } else if (k == AR_FLOW_WEB) {

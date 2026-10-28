@@ -378,6 +378,9 @@ class Plan:
         self.outputs = {}                        # oid -> (Buf)
         self.latency = {}                        # oid -> latence de traitement (échantillons)
         self.inputs_needed = set()
+        self.flow_delay = {}                     # flux -> délai de lecture (échantillons) : celui du groupe de calage de
+        self.flow_delay_conflicts = {}           # ses tranches (2026-10-28) ; flux -> {délais} si des groupes divergent
+        self._strips_by_id = {s_["id"]: s_ for s_ in (doc.get("strips") or []) if isinstance(s_, dict) and "id" in s_}
         self._insert_sends = []                                  # inserts (cf. _insert_ops)
         self._pre = {"fade": [], "afv": [], "gate": []}         # préambule du bloc : générateurs d'enregistrements C (cf. _build_pre)
         self._spawn_hosts = hosts
@@ -1528,6 +1531,7 @@ class Plan:
             return Op("input", run_unwired, 0, path,
                       lambda: [_row(OP_COPY, (buf.nch * B,), (), (_addr(zeros), buf.p[0]))])
         self.inputs_needed.add(flow)
+        self._note_flow_delay(flow, s.get("id"))
         need = (max(chs) + 1) if chs else 1
         plan = self
         chs_a = np.array(chs, np.int32)
@@ -1546,6 +1550,18 @@ class Plan:
         return Op("input", run, 0, path,
                   lambda: [_row(OP_INPUT, (plan._flow_idx[flow], need, len(chs)), (),
                                 (buf.p[0], _addr(miss), _addr(chs_a)))])
+
+    def _note_flow_delay(self, flow, sid):
+        """Délai de lecture de `flow` : celui du groupe de calage de la tranche `sid` (0 hors tranche : insert, clé,
+        voix). Lu par plusieurs groupes de délais différents : le plus grand (jamais une lecture à sec), écart noté."""
+        if flow == WEB_FLOW or flow.startswith(VOICE_PREFIX):     # pas un flux MXL : rien n'est lu sur le bus
+            return
+        st = self._strips_by_id.get(sid)
+        d = cm.group_read_delay(self.doc, cm.align_key(st, self.doc)) if st is not None else 0
+        prev = self.flow_delay.get(flow)
+        if prev is not None and prev != d:
+            self.flow_delay_conflicts.setdefault(flow, {prev}).add(d)
+        self.flow_delay[flow] = max(d, prev or 0)
 
     def _bus_input_op(self, bid, buf, path):
         """Entrée d'une TRANCHE DE RETOUR (2026-10-17) : la sortie du bus `bid` (après sa chaîne et sa surimpression,

@@ -373,6 +373,14 @@ and adds no delay **between** groups: an independent source (remote, phone, play
 studio microphone's insert. **Free** = a group on its own. By default, a single group ("Main"). An output
 therefore has one latency per group. A warning flags a source entering two groups (possible comb filtering).
 
+**Group read delay**: a source that delivers its audio later than the others (SDI capture: the audio comes in
+packets of one frame, 20 to 40 ms after the time it carries) is only read if its group waits for it. Put its strips
+in a group (for instance "SDI") and set its delay: only those strips wait, the console and the other groups do not
+move, output latencies include it. The console continuously measures each source's real lateness, shows it in the
+panel and **proposes** the value ("Apply" button) — it never changes it on its own. A source arriving after its
+group's read point is flagged: red "⏱" badge on the strip, "late" state in the configuration, an operations-journal
+line with the missing setting. 200 ms at most; beyond that, the console says so.
+
 **Bus latency** (bus card, Strips and buses): **aligned** — in phase with the programme, the output waits for the
 whole console's latency; **minimal** — nothing at the output, but the bus sources wait for the slowest of them;
 **direct** (aux and listen buses) — no alignment: each source arrives with the latency of its own path, a strip

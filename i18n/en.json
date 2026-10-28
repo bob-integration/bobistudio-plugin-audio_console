@@ -2175,5 +2175,16 @@
   "plugin.audio_console.surf.mine": "This surface follows your selection",
   "plugin.audio_console.surf.other": "This surface follows {who}'s selection, not yours",
   "plugin.audio_console.trim.invert_short": "⌀",
-  "plugin.audio_console.trim.invert_title": "Invert polarity (phase)"
+  "plugin.audio_console.trim.invert_title": "Invert polarity (phase)",
+  "plugin.audio_console.event.input_late": "{label}: the source arrives {lag_ms} ms after the time it carries, the console reads it at {read_point_ms} ms. Set the read delay of its calage group ({group}) to {suggested_ms} ms",
+  "plugin.audio_console.cfg.st_late": "late: arrives at {lag} ms, read at {rp} ms",
+  "plugin.audio_console.rd.chip": "Read delay of group {g}: {d} ms",
+  "plugin.audio_console.rd.chip_fix": "set it in Configuration → Alignment groups",
+  "plugin.audio_console.rd.what": "Read delay {g} → {d} ms",
+  "plugin.audio_console.rd.title": "Read delay",
+  "plugin.audio_console.rd.no_measure": "No measurement: no source read in this group.",
+  "plugin.audio_console.rd.late": "Late source: {flow} arrives up to {lag} ms after the time it carries, the console reads it at {rp} ms — it stays silent until the delay covers it.",
+  "plugin.audio_console.rd.measured": "Measured: the latest source ({flow}) arrives up to {lag} ms after the time it carries.",
+  "plugin.audio_console.rd.beyond": "It would need more than the maximum ({m} ms).",
+  "plugin.audio_console.rd.apply": "Apply {d} ms"
 }

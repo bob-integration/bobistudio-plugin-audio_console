@@ -390,6 +390,15 @@ pas l'insert d'un micro du plateau. **Libre** = un groupe à elle seule. Par dé
 (« Principal »). Une sortie a donc une latence par groupe. Un avertissement signale une même source entrée
 dans deux groupes (filtre en peigne possible).
 
+**Délai de lecture d'un groupe** : une source qui livre son son plus tard que les autres (capture SDI : l'audio
+arrive par paquets d'une image, 20 à 40 ms après l'instant qu'il porte) n'est lue que si son groupe l'attend.
+Mettez ses tranches dans un groupe (par exemple « SDI ») et réglez son délai : seules ces tranches attendent, la
+console et les autres groupes ne bougent pas, la latence des sorties le compte. La console mesure en continu le
+retard réel de chaque source, l'affiche dans le panneau et **propose** la valeur (bouton « Appliquer ») — elle ne
+la change jamais seule. Une source qui arrive après le point de lecture de son groupe est signalée : pastille rouge
+« ⏱ » sur la tranche, état « en retard » dans la configuration, ligne au journal d'exploitation avec le réglage qui
+manque. Maximum 200 ms ; au-delà, la console le dit.
+
 **Latence d'un bus** (carte du bus, Tranches et bus) : **aligné** — en phase avec le programme, la sortie attend
 la latence de toute la console ; **minimal** — rien en sortie, mais les sources du bus attendent la plus lente
 d'entre elles ; **direct** (aux et écoutes) — aucun calage : chaque source arrive avec la latence de son propre

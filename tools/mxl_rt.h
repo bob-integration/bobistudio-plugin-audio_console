@@ -58,7 +58,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define MXL_RT_ABI_TAG 1u          /* version de la structure mxl_rt_abi_t et des stats ci-dessous */
+#define MXL_RT_ABI_TAG 2u          /* version de la structure mxl_rt_abi_t et des stats ci-dessous (2 : avance des lectures, 2026-10-28) */
+#define MXL_RT_NO_SLACK INT64_MAX  /* slack_min sans mesure dans la fenêtre */
 
 #define MXL_RT_OK            0
 #define MXL_RT_E_ABI_TAG    -1     /* étiquette d'ABI du module différente */
@@ -103,6 +104,8 @@ typedef int (*mxl_rt_open_samples_fn)(void *writer, uint64_t index, size_t count
 typedef int (*mxl_rt_commit_fn)(void *writer);
 typedef int (*mxl_rt_cancel_fn)(void *writer);        /* facultatif (NULL toléré) */
 typedef uint64_t (*mxl_rt_time_fn)(void);
+/* mxlFlowReaderGetRuntimeInfo : `info` = mxlFlowRuntimeInfo (64 octets), headIndex (uint64, ONE-PAST-THE-END) en tête. */
+typedef int (*mxl_rt_runtime_info_fn)(void *reader, void *info);
 
 /* Ce que Python déclare à mxl_rt_init. */
 typedef struct {
@@ -120,6 +123,7 @@ typedef struct {
     mxl_rt_commit_fn        commit_samples;   /* mxlFlowWriterCommitSamples */
     mxl_rt_cancel_fn        cancel_samples;   /* mxlFlowWriterCancelSamples (optionnel) */
     mxl_rt_time_fn          get_time;         /* mxlGetTime */
+    mxl_rt_runtime_info_fn  get_runtime_info; /* mxlFlowReaderGetRuntimeInfo (optionnel : NULL = avance non mesurée) */
 } mxl_rt_abi_t;
 
 /* Stats d'un flux d'ENTRÉE. Tous les mots sont 32/64 bits alignés. */
@@ -136,6 +140,12 @@ typedef struct {
     uint64_t faults;         /* dont fautes mémoire (SIGBUS gardé) */
     uint64_t miss_streak;    /* manques consécutifs depuis la dernière lecture réussie */
     uint64_t last_ok_ns;     /* now_ns passé à la dernière lecture réussie */
+    /* AVANCE de la source sur la lecture (2026-10-28) : head − (start + n), en échantillons, mesurée à CHAQUE lecture,
+     * réussie ou non. Négative = les échantillons demandés ne sont pas encore écrits (source en retard sur le point de
+     * lecture). slack_min = la plus petite depuis le dernier mxl_rt_in_take_slack (MXL_RT_NO_SLACK : aucune mesure). */
+    int64_t  slack_last;
+    int64_t  slack_min;
+    uint64_t slack_n;        /* mesures depuis l'enregistrement */
 } mxl_rt_in_stats_t;
 
 typedef struct {
@@ -174,6 +184,8 @@ const mxl_rt_in_stats_t *mxl_rt_in_stats(const mxl_rt_t *t, int slot);
 const mxl_rt_out_stats_t *mxl_rt_out_stats(const mxl_rt_t *t, int slot);
 uint64_t mxl_rt_busy(const mxl_rt_t *t);        /* compteur de quiescence (diagnostic) */
 int mxl_rt_n_in(const mxl_rt_t *t);
+/* Rend la plus petite avance depuis l'appel précédent (MXL_RT_NO_SLACK si aucune) et rouvre la fenêtre. */
+int64_t mxl_rt_in_take_slack(mxl_rt_t *t, int slot);
 int mxl_rt_n_out(const mxl_rt_t *t);
 
 /* ---- FIL AUDIO : sans allocation ni verrou ---- */

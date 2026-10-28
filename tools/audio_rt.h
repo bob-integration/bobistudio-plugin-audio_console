@@ -17,7 +17,7 @@
 #include "talk_jitter.h"
 #include "rt_rings.h"
 
-#define AUDIO_RT_ABI 1             /* version de ar_plan_t / ar_stats_t (Python les déclare en ctypes) */
+#define AUDIO_RT_ABI 2             /* version de ar_plan_t / ar_stats_t (Python les déclare en ctypes) */
 
 #define AR_MAX_LISTEN 16           /* bus d'écoute adressables (un diffuseur rt_listen par bus) */
 #define AR_MAX_VOICE 64            /* clips d'identification vocale (un rt_voice par nœud) */
@@ -73,6 +73,8 @@ typedef struct {
     const uint64_t *r128_mem;
     double *snap;                  /* snap_n doubles : zone de rassemblement (fil audio) */
     rt_meter_t *meter;             /* publication de l'instantané (rt_meter_publish) */
+    const int32_t *flow_delay;     /* nflows : DÉLAI DE LECTURE (échantillons, >= 0) — le flux est lu à r0 − délai, celui de
+                                    * son groupe de calage (2026-10-28) ; l'échéance du bloc ne bouge pas */
 } ar_plan_t;
 
 /* État publié (un écrivain : le fil audio ; lecture Python sans verrou, valeurs relâchées). */

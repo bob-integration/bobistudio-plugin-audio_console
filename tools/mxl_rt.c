@@ -26,7 +26,7 @@ _Static_assert(sizeof(mxl_rt_buf_t) == 16, "mxlBufferSlice");
 _Static_assert(sizeof(mxl_rt_multi_t) == 48, "mxlWrappedMultiBufferSlice");
 _Static_assert(offsetof(mxl_rt_multi_t, stride) == 32, "stride");
 _Static_assert(offsetof(mxl_rt_multi_t, count) == 40, "count");
-_Static_assert(sizeof(mxl_rt_in_stats_t) == 72, "stats entrée : Python les lit par ctypes");
+_Static_assert(sizeof(mxl_rt_in_stats_t) == 96, "stats entrée : Python les lit par ctypes");
 _Static_assert(sizeof(mxl_rt_out_stats_t) == 88, "stats sortie : Python les lit par ctypes");
 
 #define LIB_MAJOR_MIN 1
@@ -86,6 +86,7 @@ int mxl_rt_init(const mxl_rt_abi_t *a, int n_in, int n_out, mxl_rt_t **out)
     if (n_in && posix_memalign((void **)&t->in, 64, sizeof(in_slot_t) * (size_t)n_in)) { free(t); return MXL_RT_E_NOMEM; }
     if (n_out && posix_memalign((void **)&t->out, 64, sizeof(out_slot_t) * (size_t)n_out)) { free(t->in); free(t); return MXL_RT_E_NOMEM; }
     if (n_in) memset(t->in, 0, sizeof(in_slot_t) * (size_t)n_in);
+    for (int i = 0; i < n_in; i++) t->in[i].st.slack_min = MXL_RT_NO_SLACK;
     if (n_out) memset(t->out, 0, sizeof(out_slot_t) * (size_t)n_out);
     *out = t;
     return MXL_RT_OK;
@@ -133,6 +134,7 @@ int mxl_rt_reg_in(mxl_rt_t *t, int slot, void *reader, int max_rows, size_t max_
     ST(s->st.channels, 0);
     ST(s->st.last_err, 0);
     ST(s->st.miss_streak, 0);
+    ST(s->st.slack_min, (int64_t)MXL_RT_NO_SLACK);
     INC(s->st.gen, 1);
     __atomic_store_n(&s->st.state, MXL_RT_ST_OK, __ATOMIC_RELEASE);
     return MXL_RT_OK;
@@ -206,6 +208,7 @@ typedef struct { mxl_rt_t *t; void *h; uint64_t idx; size_t n; mxl_rt_multi_t *s
 static int call_get(void *c) { lib_call_t *x = c; return x->t->abi.get_samples_nb(x->h, x->idx, x->n, x->slc); }
 static int call_open(void *c) { lib_call_t *x = c; return x->t->abi.open_samples(x->h, x->idx, x->n, x->slc); }
 static int call_commit(void *c) { lib_call_t *x = c; return x->t->abi.commit_samples(x->h); }
+static int call_info(void *c) { lib_call_t *x = c; return x->t->abi.get_runtime_info(x->h, x->slc); }
 
 /* Statut libmxl, ou MXL_RT_GUARDED_FAULT si l'appel a fauté (-1 de rt_guarded_call) / MXL_RT_GUARDED_NOGUARD. */
 #define MXL_RT_GUARDED_FAULT  (-1000001)
@@ -227,6 +230,20 @@ static int in_fault(in_slot_t *s, int err, int lib_status, int mem)
     return err;
 }
 
+static void slack_note(in_slot_t *s, int64_t v)
+{
+    ST(s->st.slack_last, v);
+    int64_t cur = __atomic_load_n(&s->st.slack_min, __ATOMIC_RELAXED);
+    while (v < cur && !__atomic_compare_exchange_n(&s->st.slack_min, &cur, v, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+    INC(s->st.slack_n, 1);
+}
+
+int64_t mxl_rt_in_take_slack(mxl_rt_t *t, int slot)
+{
+    if (!t || slot < 0 || slot >= t->n_in) return MXL_RT_NO_SLACK;
+    return __atomic_exchange_n(&t->in[slot].st.slack_min, (int64_t)MXL_RT_NO_SLACK, __ATOMIC_RELAXED);
+}
+
 static int in_miss(in_slot_t *s)
 {
     INC(s->st.misses, 1);
@@ -239,6 +256,14 @@ static int read_core(mxl_rt_t *t, in_slot_t *s, uint64_t start, size_t n, uint64
 {
     if (__atomic_load_n(&s->st.state, __ATOMIC_ACQUIRE) != MXL_RT_ST_OK) return MXL_RT_E_NOT_ACTIVE;
     if (!n || !dst || rows_cap < 1) { ST(s->st.last_err, MXL_RT_E_ARG); return MXL_RT_E_ARG; }
+    if (t->abi.get_runtime_info) {                   /* avance de la source, AVANT la lecture (la tête peut bouger après) */
+        uint64_t info[8] = {0};
+        lib_call_t li = { t, s->reader, 0, 0, (mxl_rt_multi_t *)(void *)info };
+        int si = guarded(call_info, &li);
+        if (si == MXL_RT_GUARDED_FAULT) return in_fault(s, MXL_RT_E_FAULT, 0, 1);
+        if (si == MXL_RT_LIB_OK && info[0] != UINT64_MAX)
+            slack_note(s, (int64_t)(info[0] - (start + n)));
+    }
     mxl_rt_multi_t slc;
     memset(&slc, 0, sizeof slc);
     /* ONE-PAST-THE-END : l'API rend [index - n, index) ; pour [start, start + n) on passe start + n. */

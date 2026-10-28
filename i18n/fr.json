@@ -2175,5 +2175,16 @@
   "plugin.audio_console.surf.mine": "Ce pupitre suit votre sélection",
   "plugin.audio_console.surf.other": "Ce pupitre suit la sélection de {who}, pas la vôtre",
   "plugin.audio_console.trim.invert_short": "⌀",
-  "plugin.audio_console.trim.invert_title": "Inverser la polarité (phase)"
+  "plugin.audio_console.trim.invert_title": "Inverser la polarité (phase)",
+  "plugin.audio_console.event.input_late": "{label} : la source arrive {lag_ms} ms après l'instant qu'elle porte, la console la lit à {read_point_ms} ms. Réglez le délai de lecture de son groupe de calage ({group}) à {suggested_ms} ms",
+  "plugin.audio_console.cfg.st_late": "en retard : arrive à {lag} ms, lue à {rp} ms",
+  "plugin.audio_console.rd.chip": "Délai de lecture du groupe {g} : {d} ms",
+  "plugin.audio_console.rd.chip_fix": "à régler dans Configuration → Groupes de calage",
+  "plugin.audio_console.rd.what": "Délai de lecture {g} → {d} ms",
+  "plugin.audio_console.rd.title": "Délai de lecture",
+  "plugin.audio_console.rd.no_measure": "Aucune mesure : pas de source lue dans ce groupe.",
+  "plugin.audio_console.rd.late": "Source en retard : {flow} arrive jusqu'à {lag} ms après l'instant qu'elle porte, la console la lit à {rp} ms — elle reste muette tant que le délai ne la couvre pas.",
+  "plugin.audio_console.rd.measured": "Mesuré : la source la plus tardive ({flow}) arrive jusqu'à {lag} ms après l'instant qu'elle porte.",
+  "plugin.audio_console.rd.beyond": "Il faudrait plus que le maximum ({m} ms).",
+  "plugin.audio_console.rd.apply": "Appliquer {d} ms"
 }

@@ -30,6 +30,36 @@ RECREATE_AFTER_S = 10.0         # flux muet depuis plus longtemps : lecteur jet�
 POLL_STALE_S = 1.0
 SILENT_AFTER_S = 2.0            # None depuis plus longtemps : « silent » plutôt que « late »
 RETRY_BACKOFF = (0.5, 1.0, 2.0, 5.0)
+ARRIVAL_WINDOW_S = 10.0         # avance des sources : la PIRE sur 10 s (l'audio d'une capture arrive en dent de scie)
+UNDEFINED_INDEX = 2 ** 64 - 1
+
+
+class Arrival:
+    """AVANCE d'une source sur le point de lecture (2026-10-28) : head − (start + n) en échantillons, notée à chaque
+    lecture ; < 0 = les échantillons demandés n'étaient pas encore écrits. On garde la plus petite par seconde sur
+    ARRIVAL_WINDOW_S : c'est le PIRE moment qui fait la lecture à sec, pas une valeur isolée."""
+    __slots__ = ("buckets", "last")
+
+    def __init__(self):
+        self.buckets = collections.deque()          # [seconde, plus petite avance]
+        self.last = None
+
+    def note(self, v, now):
+        v = int(v)
+        self.last = v
+        sec = int(now)
+        if self.buckets and self.buckets[-1][0] == sec:
+            if v < self.buckets[-1][1]:
+                self.buckets[-1][1] = v
+        else:
+            self.buckets.append([sec, v])
+        while self.buckets and self.buckets[0][0] <= sec - ARRIVAL_WINDOW_S:
+            self.buckets.popleft()
+
+    def worst(self, now):
+        lo = int(now) - ARRIVAL_WINDOW_S
+        vals = [v for sec, v in self.buckets if sec > lo]
+        return min(vals) if vals else None
 
 
 def chunk_size(block_samples):
@@ -42,7 +72,7 @@ def chunk_size(block_samples):
 class FlowIn:
     __slots__ = ("name", "reader", "state", "next_try", "attempt", "none_since", "last_ok",
                  "next_poll", "reads", "misses", "reopens", "recreated", "errors", "last_error",
-                 "channels")
+                 "channels", "arrival")
 
     def __init__(self, name):
         self.name = name
@@ -56,11 +86,13 @@ class FlowIn:
         self.reads = self.misses = self.reopens = self.recreated = self.errors = 0
         self.last_error = None
         self.channels = None
+        self.arrival = Arrival()
 
-    def info(self):
+    def info(self, now=None):
         return {"state": self.state, "reads": self.reads, "misses": self.misses,
                 "reopens": self.reopens, "recreated": self.recreated, "errors": self.errors,
-                "channels": self.channels, "last_error": self.last_error}
+                "channels": self.channels, "last_error": self.last_error,
+                "slack": self.arrival.worst(time.monotonic() if now is None else now), "slack_last": self.arrival.last}
 
 
 class OutPort:
@@ -234,6 +266,12 @@ class Io:
                 fi.next_try = mono + RETRY_BACKOFF[min(fi.attempt, len(RETRY_BACKOFF) - 1)]
                 fi.attempt += 1
                 return None
+        try:
+            head = int(fi.reader.head_index())       # avance de la source, AVANT la lecture (comme le fil C)
+            if head != UNDEFINED_INDEX:
+                fi.arrival.note(head - (int(start) + int(n)), mono)
+        except Exception:
+            pass
         try:
             a = fi.reader.read_from(int(start), int(n))
         except Exception as e:                      # SIGBUS levé, flux détruit : on repart de zéro

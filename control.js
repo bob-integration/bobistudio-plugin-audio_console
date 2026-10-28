@@ -1720,6 +1720,7 @@
         zoneMarker(c, o.id);
         vcaChip(c, o);
         if (it.t === "strip") amChip(c, o);
+        if (it.t === "strip") readDelayChip(c, o);
         afvChip(c, it.t === "strip" ? "strips" : "buses", o);
         if (it.t === "strip") fsChip(c, o);
         return;
@@ -6917,7 +6918,33 @@
     if (!inp.flow) return { k: "none", txt: T("cfg.st_none", "pas de source") };
     const fi = STATE && STATE.inputs && STATE.inputs[inp.flow];
     if (!fi || fi.state === "absent") return { k: "wait", txt: T("cfg.st_wait", "attendue, absente") };
+    const ar = fi.arrival;                           // la source livre APRÈS le point de lecture de son groupe (2026-10-28)
+    if (ar && ar.state === "late") return { k: "late", txt: fmt(T("cfg.st_late", "en retard : arrive à {lag} ms, lue à {rp} ms"),
+      { lag: num(ar.lag_ms, { precision: 0 }), rp: num(ar.read_point_ms, { precision: 0 }) }) };
     return { k: "ok", txt: T("cfg.st_ok", "présente") };
+  }
+  // DÉLAI DE LECTURE du groupe de calage d'une tranche (échantillons ; console_model.group_read_delay) — 0 pour Libre
+  function groupReadDelay(s, d) {
+    d = d || DOC;
+    if (!s || s.align === "free") return 0;
+    const gs = alignGroups(d), g = gs.find((x) => x.id === s.align) || gs[0];
+    return (g && g.read_delay_samples) || 0;
+  }
+  const smpMs = (n) => n * 1000 / ((STATE && STATE.structure && STATE.structure.sample_rate) || 48000);
+  // Vue console : la tranche MONTRE le délai de lecture de son groupe (décision du 25/10 : jamais transparent), et dit
+  // quand sa source arrive après le point de lecture (au lieu d'une tranche muette sans explication)
+  function readDelayChip(host, s) {
+    const ch = div("ac-vca-chip ac-rd-chip", host);
+    const paint = () => {
+      const dl = groupReadDelay(s), st = srcState(s), late = st.k === "late";
+      ch.hidden = !dl && !late;
+      if (ch.hidden) return;
+      ch.textContent = "⏱ " + num(smpMs(dl), { precision: 0 }) + " ms" + (late ? " !" : "");
+      ch.classList.toggle("ac-rd-chip--late", late);
+      ch.title = fmt(T("rd.chip", "Délai de lecture du groupe {g} : {d} ms"), { g: alignName(s.align), d: num(smpMs(dl), { precision: 0 }) })
+        + (late ? " · " + st.txt + " · " + T("rd.chip_fix", "à régler dans Configuration → Groupes de calage") : "");
+    };
+    paint(); TEXTS.push(paint);
   }
   function stateBar(host, fn) {
     const bar = div("ac-mini-bar", host);
@@ -7552,6 +7579,57 @@
     });
     return out;
   }
+  // DÉLAI DE LECTURE d'un groupe (2026-10-28, décision : RÉGLÉ par l'opérateur, jamais automatique) : la console mesure
+  // l'avance de chaque source sur son point de lecture (/state inputs.*.arrival) et PROPOSE la valeur — une source qui
+  // livre en retard (capture SDI : l'audio arrive par paquets d'une image) n'est lue qu'une fois son groupe réglé.
+  const READ_DELAY_MAX = 9600;
+  function setReadDelay(gid, n) {
+    n = Math.max(0, Math.min(READ_DELAY_MAX, Math.round(n)));
+    return editStructure((nd) => {
+      const x = alignGroups(nd).find((y) => y.id === gid);
+      if (!x || (x.read_delay_samples || 0) === n) return false;
+      if (n) x.read_delay_samples = n; else delete x.read_delay_samples;
+    }, fmt(T("rd.what", "Délai de lecture {g} → {d} ms"), { g: alignName(gid), d: num(smpMs(n), { precision: 0 }) }));
+  }
+  function alignMeasure(gid) {
+    // les flux lus par les tranches du groupe : le pire relevé, et le délai qui le couvre
+    const flows = new Set();
+    (DOC.strips || []).forEach((s) => { if ((s.align || (alignGroups()[0] || {}).id) !== gid) return;
+      ["input", "input_b"].forEach((k) => { const i = s[k]; if (i && i.kind !== "generator" && i.kind !== "bus" && i.flow) flows.add(i.flow); }); });
+    let worst = null;
+    flows.forEach((f) => {
+      const ar = ((STATE && STATE.inputs && STATE.inputs[f]) || {}).arrival;
+      if (!ar || ar.state === "unknown") return;
+      if (!worst || ar.suggested_delay_ms > worst.suggested_delay_ms) worst = Object.assign({ flow: f }, ar);
+    });
+    return worst;
+  }
+  function alignDelayRow(g, grp) {
+    div("ac-sec", g, esc(T("rd.title", "Délai de lecture")));
+    const v = div("ac-addpanel-val", g), cur = grp.read_delay_samples || 0, step = 48;
+    if (!PUBLIC) cfgBtn(v, "−", () => setReadDelay(grp.id, cur - step), null, T("cfg.less", "Moins"));
+    const rd = BC().create("readout", div("", v), { precision: 0, unit: "ms" }); CTLS.push(rd); rd.set(smpMs(cur));
+    if (!PUBLIC) cfgBtn(v, "+", () => setReadDelay(grp.id, cur + step), null, T("cfg.more", "Plus"));
+    const hint = div("ac-cfg-hint", v), act = div("", v);
+    let shown = null;
+    const paint = () => {
+      const w = alignMeasure(grp.id), key = w ? [w.flow, w.state, w.suggested_delay_ms, Math.round(w.lag_ms), w.beyond_max].join("|") : "";
+      if (key === shown) return;                     // le bouton n'est pas recréé sous le doigt à chaque relève
+      shown = key;
+      act.innerHTML = "";
+      if (!w) { hint.className = "ac-cfg-hint"; hint.textContent = T("rd.no_measure", "Aucune mesure : pas de source lue dans ce groupe."); return; }
+      const sug = Math.round(w.suggested_delay_ms * 48), late = w.state === "late";
+      hint.className = late ? "ac-cfg-warn" : "ac-cfg-hint";
+      hint.textContent = fmt(T(late ? "rd.late" : "rd.measured", late
+        ? "Source en retard : {flow} arrive jusqu'à {lag} ms après l'instant qu'elle porte, la console la lit à {rp} ms — elle reste muette tant que le délai ne la couvre pas."
+        : "Mesuré : la source la plus tardive ({flow}) arrive jusqu'à {lag} ms après l'instant qu'elle porte."),
+        { flow: w.flow, lag: num(w.lag_ms, { precision: 0 }), rp: num(w.read_point_ms, { precision: 0 }) })
+        + (w.beyond_max ? " " + fmt(T("rd.beyond", "Il faudrait plus que le maximum ({m} ms)."), { m: num(smpMs(READ_DELAY_MAX), { precision: 0 }) }) : "");
+      if (!PUBLIC && Math.abs(sug - cur) >= step)
+        cfgBtn(act, fmt(T("rd.apply", "Appliquer {d} ms"), { d: num(w.suggested_delay_ms, { precision: 0 }) }), () => setReadDelay(grp.id, sug), late ? "ok" : null);
+    };
+    paint(); TEXTS.push(paint);
+  }
   function renderAlignPanel(box) {
     const p = div("ac-addpanel", box);
     div("ac-addpanel-title", p, esc(T("align.title", "Groupes de calage")));
@@ -7563,6 +7641,7 @@
       const v = div("ac-addpanel-val", g);
       cfgText(v, grp.label, T("cfg.name", "Nom"), (val) => editStructure((nd) => { const x = alignGroups(nd).find((y) => y.id === grp.id); if (!x || x.label === val) return false; x.label = val; }),
         { empty: true, placeholder: alignName(grp.id) });
+      alignDelayRow(g, grp);
       if (gs.length > 1 && !PUBLIC) cfgBtn(v, "✕", () => editStructure((nd) => {
         const rest = alignGroups(nd).filter((y) => y.id !== grp.id);
         nd.align_groups = rest;

@@ -75,6 +75,48 @@ VOICE_DIR = "/var/lib/bobi/voices"       # clips d'identification vocale (2026-1
 CLIP_FILE = "/var/lib/bobi/clips.json"   # volume d'état du conteneur (manifeste : state_volume) ; absent = mémoire seule
 
 
+
+ARRIVAL_GUARD = 96                  # marge ajoutée au délai conseillé : 2 ms au-delà du pire relevé (2026-10-28)
+
+
+def arrival_verdict(plan, inputs):
+    """AVANCE des sources comparée à l'INTENTION (2026-10-28) : chaque flux lu est attendu au point de lecture de son
+    groupe de calage (marge M + délai du groupe). Ajoute à inputs[flux] `arrival` = {state, read_point_ms, lag_ms,
+    delay_ms, suggested_delay_ms, beyond_max, groups} :
+      state « late »    : sur la fenêtre (mxl_io.ARRIVAL_WINDOW_S), la source a livré APRÈS le point de lecture — les
+                          lectures tombent à sec ;
+            « ok »      : toujours en avance sur le point de lecture ;
+            « unknown » : aucune mesure (flux absent, ou libmxl sans GetRuntimeInfo).
+    `suggested_delay_ms` = le délai de groupe qui couvre le pire relevé + ARRIVAL_GUARD, en ms entières — plus grand
+    que l'actuel pour une source en retard, plus petit quand la source s'est mise à livrer plus tôt (jamais appliqué
+    seul : l'opérateur décide, décision du 28/10).
+    `lag_ms` = retard de la source sur l'instant qu'elle porte (le pire de la fenêtre). `beyond_max` : il faudrait plus
+    que le délai maximal d'un groupe (cm.READ_DELAY_MAX) — dit, jamais plafonné en silence."""
+    M, fs = int(plan.margin), int(plan.fs)
+    ms = lambda n: round(n * 1000.0 / fs, 1)
+    groups = {}
+    labels = {g.get("id"): g.get("label") or "" for g in plan.doc.get("align_groups") or [] if isinstance(g, dict)}
+    for st in plan.doc.get("strips") or []:
+        ins = [st.get("input"), st.get("input_b")]
+        for i in ins:
+            if isinstance(i, dict) and i.get("kind", "flow") == "flow" and i.get("flow"):
+                groups.setdefault(i["flow"], set()).add(cm.align_key(st, plan.doc))
+    for f, v in inputs.items():
+        d = int(plan.flow_delay.get(f, 0))
+        slack = v.get("slack")
+        gids = sorted(groups.get(f, ()))
+        a = {"delay_ms": ms(d), "read_point_ms": ms(M + d), "groups": gids,
+             "group_labels": [labels.get(g) or g for g in gids]}
+        if slack is None:
+            a.update(state="unknown", lag_ms=None, suggested_delay_ms=None, beyond_max=False)
+        else:
+            need = max(0, d - int(slack) + ARRIVAL_GUARD)      # en retard : ce qui manque ; en avance : ce qui suffirait
+            need = -(-need // 48) * 48                  # milliseconde entière au-dessus
+            a.update(state="late" if slack < 0 else "ok", lag_ms=ms(M + d - int(slack)),
+                     suggested_delay_ms=ms(min(need, cm.READ_DELAY_MAX)), beyond_max=need > cm.READ_DELAY_MAX)
+        v["arrival"] = a
+    return inputs
+
 class ClipLog:
     """Journal des saturations (crête ≥ 0 dBFS) par tranche et par bus : début et fin à la milliseconde (horloge
     murale), crête maximale, nombre de relèves. 24 h glissantes, écrit sur le volume d'état s'il existe (survit à un
@@ -638,7 +680,7 @@ class Console:
                 if blk is not None:
                     inputs[flow] = blk
                 continue
-            a = io.read(flow, self.r0, B)
+            a = io.read(flow, self.r0 - plan.flow_delay.get(flow, 0), B)    # délai de lecture de son groupe de calage
             if a is not None:
                 inputs[flow] = a
         if plan.talk_web and engine.WEB_FLOW not in plan.inputs_needed:
@@ -1538,7 +1580,7 @@ class Console:
         crt = self._crt
         if crt is None:
             return {"outputs": {oid: p.info() for oid, p in self.io.ports.items()},
-                    "inputs": {f: fi.info() for f, fi in self.io.flows.items()},
+                    "inputs": {f: fi.info(getattr(self.io, "clock", time.monotonic)()) for f, fi in self.io.flows.items()},
                     "blocks": self.blocks, "late_blocks": self.late_blocks, "reanchors": self.reanchors,
                     "cpu": self.cpu, "pacer_pending_samples": self.pacer.pending(), "pacer_chunks": self.pacer.chunks,
                     "sigbus": self.io.sigbus, "meters": self.meters, "errors": self.errors,
@@ -1615,7 +1657,8 @@ class Console:
         if crt is not None:
             inputs = crt.inputs_info()
         else:
-            inputs = {f: fi.info() for f, fi in list(self.io.flows.items())}
+            inputs = {f: fi.info(getattr(self.io, "clock", time.monotonic)()) for f, fi in list(self.io.flows.items())}
+        arrival_verdict(plan, inputs)
         by_flow = {}
         for i in d.get("inputs") or []:
             if isinstance(i, dict) and i.get("flow") and i["flow"] not in by_flow:
@@ -1649,6 +1692,7 @@ class Console:
             plan, pend = self.plan, self._pending
             d = plan.doc
         io_st = self._io_state(plan)
+        arrival_verdict(plan, io_st["inputs"])
         outs_io = io_st["outputs"]
         latency = {}
         for oid, r in self.report.items():
@@ -1676,6 +1720,7 @@ class Console:
             "meters": meters,
             "missing": {sid: m.get("missing_blocks", 0) for sid, m in meters["strips"].items()},
             "inputs": io_st["inputs"],
+            "late_inputs": sorted(f for f, v in io_st["inputs"].items() if (v.get("arrival") or {}).get("state") == "late"),
             "outputs": outs_io,
             "sigbus": io_st["sigbus"],
             "mutes": {k: {"label": v["label"], "kind": v["kind"], "on": v["on"]}

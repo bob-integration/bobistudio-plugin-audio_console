@@ -26,13 +26,14 @@ except ImportError:                                  # modules de tête (tests)
     import engine
     import mxl_io
 
-AUDIO_RT_ABI = 1
+AUDIO_RT_ABI = 2
 AR_MAX_LISTEN, AR_MAX_VOICE, AR_MAX_IN, AR_PACER_Q, AR_SCHED_RING = 16, 64, 256, 8, 12000
 N_OUT = 256
 FLOW_WEB, FLOW_VOICE, FLOW_NONE = -1, -2, -3
 IN_ROWS, IN_MAX_N = 64, 4800                         # tampon de lecture d'une entrée : pages touchées à la demande
 MXL_ST_ABSENT, MXL_ST_OK, MXL_ST_FAULT = 0, 1, 2
 KEEP_IO_EVERY_S = 0.02
+MXL_NO_SLACK = 2 ** 63 - 1            # mxl_rt.h : MXL_RT_NO_SLACK
 
 _VP, _I, _I64, _U64, _SZ = ctypes.c_void_p, ctypes.c_int, ctypes.c_int64, ctypes.c_uint64, ctypes.c_size_t
 _I32, _U32, _D = ctypes.c_int32, ctypes.c_uint32, ctypes.c_double
@@ -64,7 +65,7 @@ class PlanDesc(ctypes.Structure):
                 ("pacer_store", _VP), ("chunk", _I32), ("meter_every", _I32), ("nlisten", _I32), ("nseg", _I32),
                 ("listen_slot", _VP), ("listen_ptr", _VP), ("listen_nch", _VP),
                 ("seg_ptr", _VP), ("seg_n", _VP), ("seg_mask", _VP), ("nr128", _I32), ("snap_n", _I32),
-                ("r128_mem", _VP), ("snap", _VP), ("meter", _VP)]
+                ("r128_mem", _VP), ("snap", _VP), ("meter", _VP), ("flow_delay", _VP)]
 
 
 class Stats(ctypes.Structure):
@@ -99,13 +100,14 @@ class MxlAbi(ctypes.Structure):
                 ("sizeof_buffer_slice", _U32), ("sizeof_wrapped_multi", _U32), ("sizeof_mutable_multi", _U32),
                 ("offset_stride", _U32), ("offset_count", _U32), ("pad2", _U32),
                 ("get_samples_nb", _VP), ("open_samples", _VP), ("commit_samples", _VP), ("cancel_samples", _VP),
-                ("get_time", _VP)]
+                ("get_time", _VP), ("get_runtime_info", _VP)]
 
 
 class InStats(ctypes.Structure):
     _fields_ = [("state", _U32), ("gen", _U32), ("channels", _U32), ("last_err", _I32), ("last_status", _I32),
                 ("pad", _U32), ("reads", _U64), ("misses", _U64), ("errors", _U64), ("faults", _U64),
-                ("miss_streak", _U64), ("last_ok_ns", _U64)]
+                ("miss_streak", _U64), ("last_ok_ns", _U64), ("slack_last", _I64), ("slack_min", _I64),
+                ("slack_n", _U64)]
 
 
 class OutStats(ctypes.Structure):
@@ -157,6 +159,10 @@ def mxl_abi(binding):
         ver = lib.mxlGetVersion
     except AttributeError as e:
         raise Refused("mxl_binding_unsupported", str(e))
+    try:                                     # avance des sources (2026-10-28) : facultatif, sans elle rien n'est mesuré
+        a.get_runtime_info = fn("mxlFlowReaderGetRuntimeInfo")
+    except AttributeError:
+        a.get_runtime_info = None
     try:
         a.cancel_samples = fn("mxlFlowWriterCancelSamples")
     except AttributeError:
@@ -168,7 +174,7 @@ def mxl_abi(binding):
     BS = getattr(binding, "mxlBufferSlice", _BufSlice)
     WM = getattr(binding, "mxlWrappedMultiBufferSlice", _Multi)
     MM = getattr(binding, "mxlMutableWrappedMultiBufferSlice", _Multi)
-    a.abi_tag = 1
+    a.abi_tag = 2
     a.lib_major, a.lib_minor, a.lib_bugfix = v.major, v.minor, v.bugfix
     a.sizeof_buffer_slice, a.sizeof_wrapped_multi = ctypes.sizeof(BS), ctypes.sizeof(WM)
     a.sizeof_mutable_multi = ctypes.sizeof(MM)
@@ -262,7 +268,7 @@ class CListenHub:
 # ------------------------------------------------------------------ flux MXL (politique de mxl_io.Io)
 class _In:
     __slots__ = ("name", "slot", "reader", "buf", "state", "next_try", "attempt", "none_since", "next_poll",
-                 "reopens", "recreated", "errors", "last_error", "seen_reads", "seen_errors", "channels")
+                 "reopens", "recreated", "errors", "last_error", "seen_reads", "seen_errors", "channels", "arrival")
 
     def __init__(self, name, slot):
         self.name, self.slot = name, slot
@@ -277,6 +283,7 @@ class _In:
         self.last_error = None
         self.seen_reads = self.seen_errors = 0
         self.channels = None
+        self.arrival = mxl_io.Arrival()
 
 
 class _Out:
@@ -345,6 +352,7 @@ class CRuntime:
             _sig(L, "mxl_rt_unreg_out", _I, [_VP, _I, _I64])
             _sig(L, "mxl_rt_in_stats", ctypes.POINTER(InStats), [_VP, _I])
             _sig(L, "mxl_rt_out_stats", ctypes.POINTER(OutStats), [_VP, _I])
+            _sig(L, "mxl_rt_in_take_slack", _I64, [_VP, _I])
             _sig(L, "talk_jitter_create", _VP, [_D, _D, _D])
             _sig(L, "talk_jitter_destroy", None, [_VP])
             _sig(L, "talk_jitter_put", _I, [_VP, _I64, _VP, _I, _I64])
@@ -483,6 +491,7 @@ class CRuntime:
             else:
                 kinds[i] = self.in_slot(f).slot
                 d.in_names.append(f)
+        delays = arr([int(plan.flow_delay.get(f, 0)) for f in names] or [0], np.int32)
         special = arr(np.zeros(max(len(names), 1) * B), np.float32)
         d.voice_prm = arr(np.zeros(max(len(names), 1) * 2), np.float64)
         self.refresh_voice(d)
@@ -538,6 +547,7 @@ class CRuntime:
         st.nr128, st.snap_n = len(r128), snap_n
         st.r128_mem = arr([plan.states["r128:" + e][1][0].addr for e in r128] or [0], np.uint64).ctypes.data
         st.snap, st.meter = snap.ctypes.data, d.meter
+        st.flow_delay = delays.ctypes.data
         self.descs[d.gen] = d
         return d
 
@@ -638,6 +648,10 @@ class CRuntime:
         for name in need_in:
             x = self.ins[name]
             st = L.mxl_rt_in_stats(mx, x.slot).contents
+            if x.reader is not None:                  # avance de la source : la pire depuis le tour précédent
+                v = L.mxl_rt_in_take_slack(mx, x.slot)
+                if v != MXL_NO_SLACK:
+                    x.arrival.note(v, now)
             if x.reader is None:
                 if now < x.next_try:
                     continue
@@ -727,13 +741,13 @@ class CRuntime:
 
     # ------------------------------------------------------------------ état publié
     def inputs_info(self):
-        out = {}
+        out, now = {}, self.io.clock()
         for name, x in self.ins.items():
             st = self.lib.mxl_rt_in_stats(self.mx, x.slot).contents
             out[name] = {"state": x.state, "reads": int(st.reads), "misses": int(st.misses), "reopens": x.reopens,
                          "recreated": x.recreated, "errors": x.errors + int(st.errors),
                          "channels": x.channels if x.channels is not None else (int(st.channels) or None),
-                         "last_error": x.last_error}
+                         "last_error": x.last_error, "slack": x.arrival.worst(now), "slack_last": x.arrival.last}
         return out
 
     def outputs_info(self, oids):

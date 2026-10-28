@@ -122,6 +122,11 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
              groupe ou "free" (Libre). La phase est gardée DANS un groupe, aucun retard n'est ajouté ENTRE
              groupes (cf. latency_plan). Défaut : un groupe « g_main » (libellé "" = « Principal » à l'écran),
              toutes les tranches dedans = la règle d'avant.
+             `read_delay_samples` (2026-10-28, facultatif, entier dans [0, READ_DELAY_MAX], absent = 0) : DÉLAI DE
+             LECTURE du groupe — les flux de ses tranches sont lus à « maintenant − marge − délai ». Pour une source qui
+             livre plus tard que les autres (capture SDI : l'audio arrive par paquets d'une image) : seul ce groupe
+             attend, l'échéance de la console et les autres groupes ne bougent pas. Compté dans la latence des sorties
+             (latency_report). Un flux lu par des tranches de groupes différents est lu au plus grand de leurs délais.
   automix_groups : [{id a_*, label, on, mode, hold, ambient, ambient_db, range_db, attack_ms, release_ms,
              threshold_dbfs}] — MIXAGE AUTOMATIQUE de micros (2026-10-16). Tranche `automix` = id d'un groupe ou null,
              `automix_weight` (dB, posé sur les membres) = son poids, `automix_mode` (auto | override | mute, posé sur les
@@ -739,6 +744,9 @@ def validate(doc, library):
                 _check_id(g.get("id"), PREFIX_ALIGN, gp, errs, seen)
                 if not isinstance(g.get("label", ""), str):
                     _err(errs, "bad_align_group", gp + ".label", "texte attendu")
+                rd = g.get("read_delay_samples", 0)
+                if isinstance(rd, bool) or not isinstance(rd, int) or not 0 <= rd <= READ_DELAY_MAX:
+                    _err(errs, "bad_align_group", gp + ".read_delay_samples", "entier dans [0, %d] attendu", READ_DELAY_MAX)
                 align_ids.add(g.get("id"))
     else:
         align_ids.add(DEFAULT_ALIGN)
@@ -2293,6 +2301,24 @@ def align_key(strip, doc):
     return a
 
 
+READ_DELAY_MAX = 9600              # délai de lecture d'un groupe de calage : 200 ms au plus (2026-10-28)
+
+
+def group_read_delay(doc, group):
+    """Délai de lecture (échantillons) du groupe de calage `group` (id, ou « free:<sid> » = 0). Valeur hors bornes
+    (document non validé) : 0 plutôt qu'une lecture fausse."""
+    for g in doc.get("align_groups") or []:
+        if isinstance(g, dict) and g.get("id") == group:
+            v = g.get("read_delay_samples", 0)
+            return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= READ_DELAY_MAX else 0
+    return 0
+
+
+def _plus_read_delay(lat, doc):
+    """{G: n} + délai de lecture de chaque groupe G (latence d'une sortie vue de la SOURCE)."""
+    return {G: v + group_read_delay(doc, G) for G, v in lat.items()}
+
+
 def latency_plan(doc, library, sample_rate=48000, block_samples=None, read_margin_samples=None):
     """Latences de la console, PAR GROUPE DE CALAGE (2026-10-15). Source UNIQUE : le moteur aligne avec ce
     plan, `latency_report` le résume — ils ne peuvent plus diverger.
@@ -2611,11 +2637,12 @@ def latency_report(doc, library, sample_rate=48000, block_samples=None, read_mar
     ms = lambda n: n * 1000.0 / sample_rate
     rep = {}
     for oid, o in lp["outputs"].items():
-        n = max(o["latency"].values())
+        lat = _plus_read_delay(o["latency"], doc)
+        n = max(lat.values())
         rep[oid] = {"mode": o["mode"], "latency_samples": n, "latency_ms": ms(n),
-                    "groups": {G: {"latency_samples": v, "latency_ms": ms(v)} for G, v in o["latency"].items()}}
+                    "groups": {G: {"latency_samples": v, "latency_ms": ms(v)} for G, v in lat.items()}}
         if o.get("sources"):            # bus direct : la plus RAPIDE de ses sources aussi (la plus lente = latency)
-            lo = min(max(x["latency"].values()) for x in o["sources"])
+            lo = min(max(_plus_read_delay(x["latency"], doc).values()) for x in o["sources"])
             rep[oid].update(min_samples=lo, min_ms=ms(lo))
     return rep
 
@@ -2645,15 +2672,18 @@ def latency_detail(doc, library, sample_rate=48000, block_samples=None, read_mar
             els[o["id"]] = row
     outs = {}
     for oid, o in lp["outputs"].items():
-        r = {"mode": o["mode"], "latency": dict(o["latency"]), "path": dict(o.get("paths") or {}), "pad": o.get("pad")}
+        r = {"mode": o["mode"], "latency": _plus_read_delay(o["latency"], doc), "path": dict(o.get("paths") or {}),
+             "pad": o.get("pad")}
         if "sources" in o:
-            r["sources"] = [dict(x, latency=dict(x["latency"])) for x in o["sources"]]
+            r["sources"] = [dict(x, latency=_plus_read_delay(x["latency"], doc)) for x in o["sources"]]
             tot = [(max(x["latency"].values()), x["id"]) for x in o["sources"] if x["latency"]]
             if tot:
                 r["min"], r["max"] = min(tot)[0], max(tot)[0]
                 r["slowest"] = max(tot, key=lambda t: t[0])[1]
         outs[oid] = r
+    rd = {G: group_read_delay(doc, G) for G in set((lp.get("group_of") or {}).values())}
     return {"fs": sample_rate, "B": int(B), "M": int(M), "groups": dict(lp.get("group_of") or {}), "outputs": outs,
+            "read_delay": {G: n for G, n in rd.items() if n},
             "elements": els, "bus_in": dict(lp.get("bus_in") or {}), "strip_in": dict(lp.get("strip_in") or {}),
             "warnings": [dict(w) for w in lp.get("warnings") or []]}
 
