@@ -426,7 +426,8 @@ dry with it. The tab reports live, since the change, late blocks (block too smal
 - **Audio follow video** (**Follows video**, **AFV** section of the fiche of a strip, group or aux): the strip opens
   when its **video source** goes on air — its **tally**, on the chosen **tally level** — and closes when it leaves.
   The fader never moves: a dashed **ghost cap** shows the level actually applied and slides down while closing
-  (hidden while the strip is open). The followed video source is the one the **Labels** page links to the audio flow of the
+  (hidden while the strip is open). On a control surface the motor fader follows this real level (a surface setting,
+  AFV by default); moving it holds AFV open while it is held (orchestrator help, "Control surfaces"). The followed video source is the one the **Labels** page links to the audio flow of the
   strip's input ("Followed video source: … (linked in Labels)"); otherwise **Follow a video source…** picks one from
   the list, by label (several possible: open when one is on air). Choosing sources and level requires the right to
   configure the console.

@@ -435,6 +435,22 @@ def fader_view(d):
     return {"version": d.get("version"), "options": opts, "faders": faders, "vcas": vcas}
 
 
+def afv_view(console):
+    """`afv` de la vue faders (2026-10-29) : {id: {gain_db, hold}} des nœuds que l'AFV atténue EN CE MOMENT (gain < 0 dB,
+    fondu compris) ou qu'une surface tient ouverts. Une surface de contrôle dont le fader motorisé suit l'AFV y lit le
+    niveau réel ; absent = AFV ouverte (ou pas d'AFV)."""
+    try:
+        with console.cl:
+            plan = console._latest()
+        nodes = plan.afv_state()["nodes"]
+        doc = plan.doc
+    except Exception:
+        return {}
+    held = {o["id"] for _, o in cm.afv_nodes(doc) if (o.get("afv") or {}).get("hold")}
+    return {k: {"gain_db": round(float(n["gain_db"]), 2), "hold": k in held}
+            for k, n in nodes.items() if n.get("gain_db", 0.0) < -0.05 or k in held}
+
+
 class Control:
     def __init__(self, console, plugin_version="", hostname="", extra_state=None):
         self.c, self.version, self.hostname = console, plugin_version, hostname
@@ -487,6 +503,7 @@ class Control:
                 with self.c.cl:
                     d = self.c._latest().doc
                 v = fader_view(d)
+                v["afv"] = afv_view(self.c)
                 v["rev"] = getattr(self.c, "rev", 0) + int(d.get("version") or 0) * 1000003   # change à CHAQUE écriture, structure comprise
                 return 200, v
             return 200, self.c.doc(live="live=1" in query.split("&"))

@@ -334,6 +334,7 @@ class Console:
         self.meters_every_ms = int(round(METERS_EVERY_S * 1000))
         self.level_history = LevelHistory()            # (self.history = versions du document : autre chose)
         self.rev = 0                                  # compteur d'écritures (toute écriture acceptée, structure comprise)
+        self._afv_hold = {}                           # chemin `….afv.hold` -> échéance du bail (cf. cm.AFV_HOLD_S)
         self.clips = ClipLog()                        # journal des saturations, 24 h
         # internal events for the orchestrator's operations journal (GET /events, 2026-10-17): read by run_events
         self.events = evm.EventLog(event_file or evm.EVENT_FILE)
@@ -782,6 +783,7 @@ class Console:
         génération la plus jeune chaque passe (courte), l'intermédiaire toutes les MID_GC_EVERY_S ; (3) une
         collecte complète au plus toutes les FULL_GC_EVERY_S."""
         now = time.monotonic() if now is None else now
+        self._afv_hold_expire(now)
         if now - self._sched_at >= SCHED_SUMMARY_S:
             self._sched_at = now
             self.sched = self.sched_summary()
@@ -902,8 +904,24 @@ class Console:
             v = self._set_color(parts[0], parts[1], value)
         else:
             v = self._set(path, value)
+        if parts[-2:] == ["afv", "hold"]:            # bail : renouvelé par chaque écriture vraie, échu dans housekeeping
+            if v:
+                self._afv_hold[path] = time.monotonic() + cm.AFV_HOLD_S
+            else:
+                self._afv_hold.pop(path, None)
         self.rev += 1
         return v
+
+    def _afv_hold_expire(self, now):
+        """Relâche les `afv.hold` dont le bail est échu : une surface débranchée en plein geste ne laisse pas une tranche
+        ouverte. Passe par `set`, comme une surface qui relâcherait."""
+        for p, until in list(self._afv_hold.items()):
+            if now >= until:
+                self._afv_hold.pop(p, None)
+                try:
+                    self.set(p, False)
+                except (ValueError, KeyError, engine.StructureChange):
+                    pass                              # nœud retiré entre-temps : rien à relâcher
 
     # Un départ ou une source de matrice RALLUMÉ à chaud ne repasse pas par la validation de structure : rallumer, par
     # macro ou depuis une surface, un départ coupé pouvait fermer une boucle externe que la page Câbles aurait refusée

@@ -393,6 +393,10 @@
    "type": "bool",
    "default": false
   },
+  "afv.hold": {
+   "type": "bool",
+   "default": false
+  },
   "afv.fade_ms": {
    "type": "float",
    "min": 0,

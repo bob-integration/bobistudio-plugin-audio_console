@@ -448,7 +448,9 @@ de structure : chaque sortie saute de la différence, confirmation demandée.
 - **Audio suit la vidéo** (**Suit la vidéo**, section **AFV** de la fiche d'une tranche, d'un groupe ou d'un
   aux) : la tranche s'ouvre quand sa **source vidéo** passe à l'antenne — son **tally**, sur le **niveau de tally**
   choisi — et se referme quand elle la quitte. Le fader ne bouge jamais : un **capot fantôme** en pointillés montre
-  le niveau réellement appliqué et descend pendant la fermeture (caché quand la tranche est ouverte). La source vidéo suivie est celle que la page
+  le niveau réellement appliqué et descend pendant la fermeture (caché quand la tranche est ouverte). Sur une surface
+  de contrôle, le fader motorisé suit ce niveau réel (réglage de la surface, AFV par défaut) ; le bouger tient l'AFV
+  ouverte tant qu'il est tenu (aide de l'orchestrateur, « Surfaces de contrôle »). La source vidéo suivie est celle que la page
   **Libellés** lie au flux audio de l'entrée de la tranche (« Source vidéo suivie : … (liée dans Libellés) ») ; sinon,
   **Suivre une source vidéo…** la choisit dans la liste, par libellé (plusieurs possibles : ouverte si l'une est à
   l'antenne). Le choix des sources et du niveau demande le droit de configurer la console.

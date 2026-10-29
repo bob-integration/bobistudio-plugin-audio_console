@@ -200,8 +200,11 @@ VCA_MAX_DEPTH = 3
 # les VCA (le fader du membre n'est jamais écrit). Cf. `afv_gain` et engine.py (_afv_*).
 AFV_KINDS = ("group", "aux")                               # bus qui peuvent suivre la vidéo (et toutes les tranches)
 AFV_TRANSITION = ("in_delay_ms", "in_ms", "out_delay_ms", "out_ms", "shape", "closed_db")   # la transition (2026-10-18)
-AFV_LIVE = ("on", "open", "ramp_ms", "own") + AFV_TRANSITION   # réglables à chaud (`sources`, `follow` = structure)
-AFV_MOMENTARY = ("open", "ramp_ms")                        # pilotés par l'orchestrateur, jamais persistés
+AFV_LIVE = ("on", "open", "ramp_ms", "own", "hold") + AFV_TRANSITION   # réglables à chaud (`sources`, `follow` = structure)
+AFV_MOMENTARY = ("open", "ramp_ms", "hold")                # pilotés à chaud (orchestrateur, surface), jamais persistés
+# `hold` (2026-10-29) : une surface de contrôle dont le fader motorisé suit l'AFV la force OUVERTE tant que l'opérateur
+# tient le fader. Bail : sans nouvelle écriture pendant AFV_HOLD_S il retombe seul (surface débranchée en plein geste).
+AFV_HOLD_S = 1.0
 AFV_DOC_FIELDS = ("enabled", "mode") + AFV_TRANSITION      # document : interrupteur, règle, défauts de la transition
 AFV_RETIRED_DOC = ("follow_transition",)                   # champs du document retirés (canonicalize les ôte)
 AFV_LEGACY_NODE = ("fade_ms",)                             # ancien champ de nœud, migré (alias à chaud, cf. engine)
@@ -670,9 +673,9 @@ def afv_closed(node, doc=None):
 
 def afv_target(doc, node):
     """Position visée (1.0 ouvert / 0.0 fermé) : fermée seulement si l'AFV général est en service, que le nœud
-    suit (`on`) et que l'orchestrateur ne l'a pas ouvert."""
+    suit (`on`), que l'orchestrateur ne l'a pas ouvert et qu'aucune surface ne la tient ouverte (`hold`)."""
     a = node.get("afv") or {}
-    if not (doc.get("afv") or {}).get("enabled", True) or not a.get("on") or a.get("open"):
+    if not (doc.get("afv") or {}).get("enabled", True) or not a.get("on") or a.get("open") or a.get("hold"):
         return 1.0
     return 0.0
 
@@ -2188,12 +2191,12 @@ def _carry_afv(new_node, old_node):
 # états MOMENTANÉS : ne se persistent pas (un ORDRE ouvert ne doit pas revenir après un redémarrage)
 def without_momentary(doc):
     """Copie du document où les sélections PFL (`solo` des bus d'écoute), `mixminus_out.talk`, `dim` / `cut`
-    de l'écoute et l'AFV vivant (`afv.open`, `afv.ramp_ms`) sont ramenés à vide / faux / 0."""
+    de l'écoute et l'AFV vivant (`afv.open`, `afv.ramp_ms`, `afv.hold`) sont ramenés à vide / faux / 0."""
     d = copy.deepcopy(doc)
     for _, o in afv_nodes(d):                   # AFV : l'orchestrateur repose `open` (resynchronisation périodique)
         for f in AFV_MOMENTARY:
             if f in o["afv"]:
-                o["afv"][f] = False if f == "open" else 0.0
+                o["afv"][f] = 0.0 if f == "ramp_ms" else False
     for s in d.get("strips", []):
         s.pop("pfl", None)
         if isinstance(s.get("mixminus_out"), dict) and "talk" in s["mixminus_out"]:
