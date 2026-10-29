@@ -1797,7 +1797,8 @@
         const fh = div("ac-fm-fader", fr);
         if (fad) { const fi = bindParam("fader", fh, { min: -Infinity, max: 10, scale: "db", unit: "dB", default: 0, label: "", ticks: [10, 0, -10, -30, -Infinity] },
           base + ".chain." + fad.id + ".params.gain_db", SP_FADER);
-          if (vcaIdsOf(o).length) vcaMark(fi, base + ".chain." + fad.id + ".params.gain_db", o); }
+          if (vcaIdsOf(o).length) vcaMark(fi, base + ".chain." + fad.id + ".params.gain_db", o);
+          if (o.afv) afvGhost(fi, o.id); }
         // ÉCOUTE (2026-10-18) : le bus d'écoute n'a pas de fader dans sa chaîne, son niveau est `level_db` (contrôle de
         // moniteur, réglable en direct, persisté) — le fader de la tranche Écoute le règle
         else if (o.kind === "listen") bindParam("fader", fh, { min: -120, max: 10, scale: "db", unit: "dB", default: 0, label: "", ticks: [10, 0, -10, -30, -60] },
@@ -8269,6 +8270,17 @@
       propIf(ch, "title", T("afv.title", "Audio suit la vidéo") + " · " + (closed ? T("afv.state_closed", "fermée") : T("afv.state_open", "ouverte")));
     };
     paint(); SYNC.push(paint);
+  }
+  // FADER FANTÔME (2026-10-29) : l'AFV multiplie la cible du fader sans écrire `gain_db` ; le capot fantôme du catalogue
+  // montre le niveau qu'il applique (consigne + gain AFV publié dans /state afv.nodes), suivi à chaque /state pendant le
+  // fondu. AFV seul (décision de l'utilisateur) : ni les VCA ni l'automix n'y entrent. Caché AFV ouverte.
+  function afvGhost(fi, id) {
+    if (!fi || !fi.setGhost) return;
+    GRAPHS.push((s) => {
+      const n = (((s && s.afv) || {}).nodes || {})[id], g = fi.get();
+      const a = n && typeof n.gain_db === "number" ? n.gain_db : 0;
+      fi.setGhost(a > -0.05 ? null : (a <= -119.9 || g === -Infinity ? -Infinity : Math.min(10, g + a)));
+    });
   }
   // (console-level rules — enabled, mode, default tally level and transition — live in Réglages › Suivi vidéo (AFV),
   // renderAfvTab, 2026-10-18 ; « fondu calé sur la transition vidéo » retired the same day)

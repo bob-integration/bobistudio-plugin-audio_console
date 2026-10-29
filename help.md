@@ -425,7 +425,8 @@ dry with it. The tab reports live, since the change, late blocks (block too smal
   empty = the range reached (Console view, classic view, synoptic). "AUTO −n" indicator under the name.
 - **Audio follow video** (**Follows video**, **AFV** section of the fiche of a strip, group or aux): the strip opens
   when its **video source** goes on air — its **tally**, on the chosen **tally level** — and closes when it leaves.
-  The fader never moves. The followed video source is the one the **Labels** page links to the audio flow of the
+  The fader never moves: a dashed **ghost cap** shows the level actually applied and slides down while closing
+  (hidden while the strip is open). The followed video source is the one the **Labels** page links to the audio flow of the
   strip's input ("Followed video source: … (linked in Labels)"); otherwise **Follow a video source…** picks one from
   the list, by label (several possible: open when one is on air). Choosing sources and level requires the right to
   configure the console.
