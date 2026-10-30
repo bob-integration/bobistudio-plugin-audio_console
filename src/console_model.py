@@ -592,6 +592,10 @@ def _check_afv(doc, strips, buses, library, errs):
                 _err(errs, "bad_afv_follow", p + ".follow", "liste de %d références au plus attendue", AFV_MAX_SOURCES)
                 fol = []
             for k, x in enumerate(fol):
+                # "" = a project port not assigned when the project was reloaded (app/project_ports.materialize_params,
+                # Z8 #220 2026-10-30): no source to follow, not a broken document — refusing it stopped the console
+                if x == "":
+                    continue
                 if not (isinstance(x, str) and AFV_REF_RE.match(x)):
                     _err(errs, "bad_afv_follow", "%s.follow.%d" % (p, k), "référence de source vidéo attendue")
                 elif x in fol[:k]:
@@ -617,7 +621,7 @@ def _check_afv(doc, strips, buses, library, errs):
                 if key in seen_src:
                     _err(errs, "afv_source_duplicate", xp, "source %s · %d en double", x["mixer"], x["input"])
                 seen_src.add(key)
-            if (a.get("on") is True or src or fol) and \
+            if (a.get("on") is True or src or any(fol)) and \
                     not any(isinstance(e, dict) and e.get("kind") == "fader" for e in o.get("chain") or []):
                 _err(errs, "afv_no_fader", p, "le suivi vidéo agit sur le fader : il en faut un")
 

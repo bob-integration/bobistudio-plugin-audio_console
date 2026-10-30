@@ -1,6 +1,7 @@
 {
-  "version": "0.4.163",
+  "version": "0.4.164",
   "changelog": [
+    {"version": "0.4.164", "date": "2026-10-30", "notes": "Suivi vidéo : une source suivie vide (port de projet non affecté au rechargement du projet) n'empêche plus la console de démarrer. Elle refusait jusqu'ici tout son document (« bad_afv_follow », console à l'arrêt) ; la référence vide est désormais ignorée et peut être retirée dans la fiche de la tranche."},
     {"version": "0.4.163", "date": "2026-10-30", "notes": "Ressources : la limite mémoire déclarée porte désormais sa MESURE datée (relevé du 2026-10-30, conteneur et configuration nommés) — garde générique tests/verif_resources_mesurees.py. La limite elle-même ne change pas ; rien à redéployer."},
     {"version": "0.4.162", "date": "2026-10-29", "notes": "Surfaces de contrôle : la console publie aux surfaces ce que l'AFV retire à chaque tranche, pour que leurs faders motorisés montrent le niveau réel. Une surface peut tenir l'AFV ouverte pendant qu'on bouge le fader ; sans nouvelle de la surface, la console la relâche d'elle-même en une à deux secondes."},
     {"version": "0.4.161", "date": "2026-10-29", "notes": "Audio suit la vidéo : un capot fantôme en pointillés sur le fader montre le niveau que l'AFV applique vraiment. On voit la tranche se fermer et se rouvrir, au rythme de la transition ; le vrai fader ne bouge pas."},
