@@ -9557,7 +9557,7 @@
     users: null, monAdmin: null, err: null, recips: null, share: null };
   const arrOffered = (a) => (ARR.offered ? ARR.offered.indexOf(a.id) >= 0 : a.for_user == null || a.for_user === ME.user_id);
   const arrAll = () => ARR.mine.concat(ARR.shared.filter(arrOffered), ARR.with_me);
-  // « · partagée » / « · partagée par <opérateur> » after a name (nothing for my own)
+  // « · partagée » / « · partagée par Léo » after a name (nothing for my own)
   const arrTag = (a) => (ARR.mine.indexOf(a) >= 0 ? "" : a.author ? " · " + fmt(T("arr.shared_by", "partagée par {who}"), { who: a.author.name || "" })
     : " · " + T("arr.shared_short", "partagée"));
   const arrSharesOf = (which, id) => ARR.shares[which + ":" + id] || [];
