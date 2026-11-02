@@ -2187,5 +2187,7 @@
   "plugin.audio_console.rd.measured": "Mesuré : la source la plus tardive ({flow}) arrive jusqu'à {lag} ms après l'instant qu'elle porte.",
   "plugin.audio_console.rd.beyond": "Il faudrait plus que le maximum ({m} ms).",
   "plugin.audio_console.rd.apply": "Appliquer {d} ms",
+  "plugin.audio_console.rd.take": "Reprendre la mesure : {d} ms",
+  "plugin.audio_console.rd.input": "Délai de lecture de {g}, en ms",
   "plugin.audio_console.align.members_hint": "Le groupe d'une tranche se choisit dans Tranches et bus : champ « Calage » de sa carte, ou pour plusieurs tranches à la fois depuis la sélection multiple."
 }

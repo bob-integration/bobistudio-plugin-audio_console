@@ -7600,20 +7600,13 @@
       const x = alignGroups(nd).find((y) => y.id === gid);
       if (!x || (x.read_delay_samples || 0) === n) return false;
       if (n) x.read_delay_samples = n; else delete x.read_delay_samples;
-    }, fmt(T("rd.what", "Délai de lecture {g} → {d} ms"), { g: alignName(gid), d: num(smpMs(n), { precision: 0 }) }), own);
+    }, fmt(T("rd.what", "Délai de lecture {g} → {d} ms"), { g: alignName(gid), d: num(smpMs(n), { precision: 1 }) }), own);
   }
-  // Pas rapides sur − / + : la valeur visée s'accumule ici et part EN UNE FOIS après une courte pause — sans quoi
-  // chaque clic repart de la valeur appliquée (le rendu n'a pas encore suivi) et ceux tombés pendant un envoi sont perdus.
-  const RD_PENDING = {};
-  function nudgeReadDelay(gid, cur, delta, rd) {
-    const p = RD_PENDING[gid] = RD_PENDING[gid] || { target: cur, timer: null };
-    p.target = Math.max(0, Math.min(READ_DELAY_MAX, p.target + delta));
-    rd.set(smpMs(p.target));
-    clearTimeout(p.timer);
-    const send = () => { if (editBusy) { p.timer = setTimeout(send, 200); return; }   // un envoi en cours : attendre, pas perdre
-      delete RD_PENDING[gid]; setReadDelay(gid, p.target); };
-    p.timer = setTimeout(send, 450);
-  }
+  // RÉGLER puis APPLIQUER (décision produit, 2026-11-02) : − / + et la saisie ne touchent qu'une valeur EN ATTENTE, par groupe ;
+  // « Appliquer » l'envoie en une fois. Elle survit aux re-rendus (relève /state, autre édition) tant qu'elle n'est ni
+  // appliquée ni annulée.
+  const RD_PENDING = {};                              // gid → délai visé, en échantillons
+  const msSmp = (ms) => Math.round(ms * ((STATE && STATE.structure && STATE.structure.sample_rate) || 48000) / 1000);
   function alignMeasure(gid) {
     // les flux lus par les tranches du groupe : le pire relevé, et le délai qui le couvre
     const flows = new Set();
@@ -7629,12 +7622,36 @@
   }
   function alignDelayRow(g, grp) {
     div("ac-sec", g, esc(T("rd.title", "Délai de lecture")));
-    const v = div("ac-addpanel-val", g), cur = grp.read_delay_samples || 0, step = 48;
-    let rd = null;
-    if (!PUBLIC) cfgBtn(v, "−", () => nudgeReadDelay(grp.id, cur, -step, rd), null, T("cfg.less", "Moins"));
-    rd = BC().create("readout", div("", v), { precision: 0, unit: "ms" }); CTLS.push(rd);
-    rd.set(smpMs(RD_PENDING[grp.id] ? RD_PENDING[grp.id].target : cur));
-    if (!PUBLIC) cfgBtn(v, "+", () => nudgeReadDelay(grp.id, cur, step, rd), null, T("cfg.more", "Plus"));
+    const v = div("ac-addpanel-val", g), cur = grp.read_delay_samples || 0, step = msSmp(1), gid = grp.id;
+    let setPend = null;
+    if (PUBLIC) {
+      const rd = BC().create("readout", div("", v), { precision: 1, unit: "ms" }); CTLS.push(rd); rd.set(smpMs(cur));
+    } else {
+      const pend = () => (gid in RD_PENDING ? RD_PENDING[gid] : cur);
+      const inp = document.createElement("input");
+      let pa = null;
+      const sync = () => {                            // champ et boutons Appliquer / Annuler, sans re-rendu (le champ garde le focus)
+        if (document.activeElement !== inp) inp.value = String(Math.round(smpMs(pend()) * 10) / 10);
+        pa.innerHTML = "";
+        if (!(gid in RD_PENDING) || RD_PENDING[gid] === cur) return;
+        cfgBtn(pa, fmt(T("rd.apply", "Appliquer {d} ms"), { d: num(smpMs(RD_PENDING[gid]), { precision: 1 }) }), () => {
+          const n = RD_PENDING[gid]; delete RD_PENDING[gid]; setReadDelay(gid, n);
+        }, "ok");
+        cfgBtn(pa, T("cancel", "Annuler"), () => { delete RD_PENDING[gid]; sync(); });
+      };
+      setPend = (n) => { n = Math.max(0, Math.min(READ_DELAY_MAX, Math.round(n))); if (n === cur) delete RD_PENDING[gid]; else RD_PENDING[gid] = n; sync(); };
+      cfgBtn(v, "−", () => setPend(pend() - step), null, T("cfg.less", "Moins"));
+      inp.type = "number"; inp.min = "0"; inp.max = String(smpMs(READ_DELAY_MAX)); inp.step = "0.1"; inp.inputMode = "decimal";
+      inp.className = "ac-zinput ac-rd-num";
+      inp.setAttribute("aria-label", fmt(T("rd.input", "Délai de lecture de {g}, en ms"), { g: alignName(gid) }));
+      inp.addEventListener("change", () => { const x = Number(String(inp.value).replace(",", ".")); if (Number.isFinite(x)) setPend(msSmp(x)); else sync(); });
+      inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") inp.blur(); });
+      v.appendChild(inp);
+      div("ac-cfg-hint", v, "ms");
+      cfgBtn(v, "+", () => setPend(pend() + step), null, T("cfg.more", "Plus"));
+      pa = div("ac-addpanel-acts", v);
+      sync();
+    }
     const hint = div("ac-cfg-hint", v), act = div("", v);
     let shown = null;
     const paint = () => {
@@ -7643,15 +7660,15 @@
       shown = key;
       act.innerHTML = "";
       if (!w) { hint.className = "ac-cfg-hint"; hint.textContent = T("rd.no_measure", "Aucune mesure : pas de source lue dans ce groupe."); return; }
-      const sug = Math.round(w.suggested_delay_ms * 48), late = w.state === "late";
+      const sug = msSmp(w.suggested_delay_ms), late = w.state === "late";
       hint.className = late ? "ac-cfg-warn" : "ac-cfg-hint";
       hint.textContent = fmt(T(late ? "rd.late" : "rd.measured", late
         ? "Source en retard : {flow} arrive jusqu'à {lag} ms après l'instant qu'elle porte, la console la lit à {rp} ms — elle reste muette tant que le délai ne la couvre pas."
         : "Mesuré : la source la plus tardive ({flow}) arrive jusqu'à {lag} ms après l'instant qu'elle porte."),
         { flow: w.flow, lag: num(w.lag_ms, { precision: 0 }), rp: num(w.read_point_ms, { precision: 0 }) })
         + (w.beyond_max ? " " + fmt(T("rd.beyond", "Il faudrait plus que le maximum ({m} ms)."), { m: num(smpMs(READ_DELAY_MAX), { precision: 0 }) }) : "");
-      if (!PUBLIC && Math.abs(sug - cur) >= step)
-        cfgBtn(act, fmt(T("rd.apply", "Appliquer {d} ms"), { d: num(w.suggested_delay_ms, { precision: 0 }) }), () => setReadDelay(grp.id, sug), late ? "ok" : null);
+      if (setPend && Math.abs(sug - cur) >= step)     // la mesure PROPOSE : elle remplit la valeur en attente, « Appliquer » l'envoie
+        cfgBtn(act, fmt(T("rd.take", "Reprendre la mesure : {d} ms"), { d: num(w.suggested_delay_ms, { precision: 0 }) }), () => setPend(sug), late ? "warn" : null);
     };
     paint(); TEXTS.push(paint);
   }

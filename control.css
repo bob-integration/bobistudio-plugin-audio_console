@@ -454,6 +454,7 @@ html.ac-light .ac-root, html.ac-light .ac-pop { --k-vca: var(--text-muted); --k-
 .ac-zinput { font: inherit; color: var(--text); background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius-small);
   padding: 0.3rem 0.5rem; min-width: 12rem; }
 .ac-zinput:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ac-zinput.ac-rd-num { min-width: 0; width: 6rem; min-height: 44px; text-align: right; }   /* délai de lecture : un nombre, pas un nom */
 .ac-zgrants { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, 0.5rem) var(--space-3, 0.75rem); }
 .ac-zgrant { display: inline-flex; align-items: center; gap: var(--space-2, 0.5rem); padding: 0 0 0 var(--space-2, 0.5rem); border: 1px solid var(--border-soft); border-radius: var(--radius-small); }
 .ac-zgrant-add { display: inline-flex; align-items: flex-end; gap: var(--space-2, 0.5rem); }
