@@ -6783,8 +6783,7 @@
   }
 
   // validate -> (ask for latency jumps) -> apply, always with base_version.
-  // ownJumps(jumps) → true : les sauts sont CE QUE le geste demande (délai de lecture d'un groupe), pas un effet de bord — pas de question
-  async function editStructure(mutator, what, ownJumps) {   // what : ce que fait la modification, en mots (« Insert → Entrée 1 »)
+  async function editStructure(mutator, what) {   // what : ce que fait la modification, en mots (« Insert → Entrée 1 »)
     if (PUBLIC || editBusy || !DOC) return;
     const nd = clone(DOC), savedSel = SEL;
     if (mutator(nd) === false) { SEL = savedSel; return; }
@@ -6797,13 +6796,12 @@
       const jumps = v.body.latency_jump || [];
       let accept = false;
       if (jumps.length) {
-        if (!(ownJumps && ownJumps(jumps)) && !(await askJumps(jumps))) { return; }
+        if (!(await askJumps(jumps))) { return; }
         accept = true;
       }
       let a = await post("/structure/apply", { doc: nd, base_version, accept_latency_jump: accept });
       if (!a.ok && a.body.error === "latency_jump") {
-        const aj = a.body.latency_jump || [];
-        if (!(ownJumps && ownJumps(aj)) && !(await askJumps(aj))) return;
+        if (!(await askJumps(a.body.latency_jump || []))) return;
         a = await post("/structure/apply", { doc: nd, base_version, accept_latency_jump: true });
       }
       if (!a.ok) return await structureFailure(a, nd);
@@ -7593,17 +7591,15 @@
   const READ_DELAY_MAX = 9600;
   function setReadDelay(gid, n) {
     n = Math.max(0, Math.min(READ_DELAY_MAX, Math.round(n)));
-    // Régler le délai d'un groupe DÉCALE sa latence : c'est le geste, on ne le redemande pas (décision produit, 2026-11-02 : une
-    // confirmation par pas rendait +20 ms infaisable). Un saut ailleurs que dans ce groupe reste demandé.
-    const own = (jumps) => jumps.every((j) => j.group === gid || (!j.group && alignGroups().length === 1));
     return editStructure((nd) => {
       const x = alignGroups(nd).find((y) => y.id === gid);
       if (!x || (x.read_delay_samples || 0) === n) return false;
       if (n) x.read_delay_samples = n; else delete x.read_delay_samples;
-    }, fmt(T("rd.what", "Délai de lecture {g} → {d} ms"), { g: alignName(gid), d: num(smpMs(n), { precision: 1 }) }), own);
+    }, fmt(T("rd.what", "Délai de lecture {g} → {d} ms"), { g: alignName(gid), d: num(smpMs(n), { precision: 1 }) }));
   }
   // RÉGLER puis APPLIQUER (décision produit, 2026-11-02) : − / + et la saisie ne touchent qu'une valeur EN ATTENTE, par groupe ;
-  // « Appliquer » l'envoie en une fois. Elle survit aux re-rendus (relève /state, autre édition) tant qu'elle n'est ni
+  // « Appliquer » l'envoie en une fois — et c'est là, UNE fois, que le saut de latence est annoncé et confirmé (askJumps),
+  // plus à chaque pas. Elle survit aux re-rendus (relève /state, autre édition) tant qu'elle n'est ni
   // appliquée ni annulée.
   const RD_PENDING = {};                              // gid → délai visé, en échantillons
   const msSmp = (ms) => Math.round(ms * ((STATE && STATE.structure && STATE.structure.sample_rate) || 48000) / 1000);
