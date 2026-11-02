@@ -6783,7 +6783,8 @@
   }
 
   // validate -> (ask for latency jumps) -> apply, always with base_version.
-  async function editStructure(mutator, what) {   // what : ce que fait la modification, en mots (« Insert → Entrée 1 »)
+  // ownJumps(jumps) → true : les sauts sont CE QUE le geste demande (délai de lecture d'un groupe), pas un effet de bord — pas de question
+  async function editStructure(mutator, what, ownJumps) {   // what : ce que fait la modification, en mots (« Insert → Entrée 1 »)
     if (PUBLIC || editBusy || !DOC) return;
     const nd = clone(DOC), savedSel = SEL;
     if (mutator(nd) === false) { SEL = savedSel; return; }
@@ -6796,12 +6797,13 @@
       const jumps = v.body.latency_jump || [];
       let accept = false;
       if (jumps.length) {
-        if (!(await askJumps(jumps))) { return; }
+        if (!(ownJumps && ownJumps(jumps)) && !(await askJumps(jumps))) { return; }
         accept = true;
       }
       let a = await post("/structure/apply", { doc: nd, base_version, accept_latency_jump: accept });
       if (!a.ok && a.body.error === "latency_jump") {
-        if (!(await askJumps(a.body.latency_jump || []))) return;
+        const aj = a.body.latency_jump || [];
+        if (!(ownJumps && ownJumps(aj)) && !(await askJumps(aj))) return;
         a = await post("/structure/apply", { doc: nd, base_version, accept_latency_jump: true });
       }
       if (!a.ok) return await structureFailure(a, nd);
@@ -7591,11 +7593,26 @@
   const READ_DELAY_MAX = 9600;
   function setReadDelay(gid, n) {
     n = Math.max(0, Math.min(READ_DELAY_MAX, Math.round(n)));
+    // Régler le délai d'un groupe DÉCALE sa latence : c'est le geste, on ne le redemande pas (décision produit, 2026-11-02 : une
+    // confirmation par pas rendait +20 ms infaisable). Un saut ailleurs que dans ce groupe reste demandé.
+    const own = (jumps) => jumps.every((j) => j.group === gid || (!j.group && alignGroups().length === 1));
     return editStructure((nd) => {
       const x = alignGroups(nd).find((y) => y.id === gid);
       if (!x || (x.read_delay_samples || 0) === n) return false;
       if (n) x.read_delay_samples = n; else delete x.read_delay_samples;
-    }, fmt(T("rd.what", "Délai de lecture {g} → {d} ms"), { g: alignName(gid), d: num(smpMs(n), { precision: 0 }) }));
+    }, fmt(T("rd.what", "Délai de lecture {g} → {d} ms"), { g: alignName(gid), d: num(smpMs(n), { precision: 0 }) }), own);
+  }
+  // Pas rapides sur − / + : la valeur visée s'accumule ici et part EN UNE FOIS après une courte pause — sans quoi
+  // chaque clic repart de la valeur appliquée (le rendu n'a pas encore suivi) et ceux tombés pendant un envoi sont perdus.
+  const RD_PENDING = {};
+  function nudgeReadDelay(gid, cur, delta, rd) {
+    const p = RD_PENDING[gid] = RD_PENDING[gid] || { target: cur, timer: null };
+    p.target = Math.max(0, Math.min(READ_DELAY_MAX, p.target + delta));
+    rd.set(smpMs(p.target));
+    clearTimeout(p.timer);
+    const send = () => { if (editBusy) { p.timer = setTimeout(send, 200); return; }   // un envoi en cours : attendre, pas perdre
+      delete RD_PENDING[gid]; setReadDelay(gid, p.target); };
+    p.timer = setTimeout(send, 450);
   }
   function alignMeasure(gid) {
     // les flux lus par les tranches du groupe : le pire relevé, et le délai qui le couvre
@@ -7613,9 +7630,11 @@
   function alignDelayRow(g, grp) {
     div("ac-sec", g, esc(T("rd.title", "Délai de lecture")));
     const v = div("ac-addpanel-val", g), cur = grp.read_delay_samples || 0, step = 48;
-    if (!PUBLIC) cfgBtn(v, "−", () => setReadDelay(grp.id, cur - step), null, T("cfg.less", "Moins"));
-    const rd = BC().create("readout", div("", v), { precision: 0, unit: "ms" }); CTLS.push(rd); rd.set(smpMs(cur));
-    if (!PUBLIC) cfgBtn(v, "+", () => setReadDelay(grp.id, cur + step), null, T("cfg.more", "Plus"));
+    let rd = null;
+    if (!PUBLIC) cfgBtn(v, "−", () => nudgeReadDelay(grp.id, cur, -step, rd), null, T("cfg.less", "Moins"));
+    rd = BC().create("readout", div("", v), { precision: 0, unit: "ms" }); CTLS.push(rd);
+    rd.set(smpMs(RD_PENDING[grp.id] ? RD_PENDING[grp.id].target : cur));
+    if (!PUBLIC) cfgBtn(v, "+", () => nudgeReadDelay(grp.id, cur, step, rd), null, T("cfg.more", "Plus"));
     const hint = div("ac-cfg-hint", v), act = div("", v);
     let shown = null;
     const paint = () => {
