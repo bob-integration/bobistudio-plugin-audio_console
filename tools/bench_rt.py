@@ -23,15 +23,22 @@ import dsp  # noqa: E402
 import engine  # noqa: E402
 import templates  # noqa: E402
 
-BINS, BIN_US = 5000, 2.0
+BINS, BIN_US, EVENTS = 5000, 2.0, 256
+
+
+class Ev(ctypes.Structure):
+    _fields_ = [("t_s", ctypes.c_double), ("wake_us", ctypes.c_double), ("comp_us", ctypes.c_double),
+                ("smi", ctypes.c_int64)]
 
 
 class Res(ctypes.Structure):
     _fields_ = [("blocks", ctypes.c_uint64), ("missed", ctypes.c_uint64), ("late_half", ctypes.c_uint64),
                 ("wake_max_us", ctypes.c_double), ("comp_max_us", ctypes.c_double), ("tot_max_us", ctypes.c_double),
                 ("comp_sum_us", ctypes.c_double), ("rt_ok", ctypes.c_int32), ("affinity_ok", ctypes.c_int32),
-                ("mlock_ok", ctypes.c_int32), ("pad", ctypes.c_int32),
-                ("h_wake", ctypes.c_uint32 * BINS), ("h_comp", ctypes.c_uint32 * BINS), ("h_tot", ctypes.c_uint32 * BINS)]
+                ("mlock_ok", ctypes.c_int32), ("nevents", ctypes.c_int32),
+                ("smi_total", ctypes.c_int64), ("smi_in_blocks", ctypes.c_int64),
+                ("h_wake", ctypes.c_uint32 * BINS), ("h_comp", ctypes.c_uint32 * BINS), ("h_tot", ctypes.c_uint32 * BINS),
+                ("ev", Ev * EVENTS)]
 
 
 def make_doc(model, lib):
@@ -87,6 +94,7 @@ def main():
     ap.add_argument("--model", default="duo")
     ap.add_argument("--label", default="")
     ap.add_argument("--out", default="")
+    ap.add_argument("--msr", action="store_true", help="compte les SMI (/dev/cpu/<cpu>/msr : module msr, CAP_SYS_RAWIO)")
     a = ap.parse_args()
     D = dsp.load(a.so)
     so = D.lib
@@ -96,7 +104,8 @@ def main():
     so.bench_rt_run.restype = ctypes.c_int
     VP, I = ctypes.c_void_p, ctypes.c_int
     so.bench_rt_run.argtypes = [VP, I, VP, ctypes.c_int64, VP, ctypes.c_int64, I, I, VP, VP, I, I, I, I,
-                                ctypes.c_double, ctypes.c_double, ctypes.POINTER(Res)]
+                                ctypes.c_double, ctypes.c_double, I, ctypes.POINTER(Res)]
+    msr_fd = os.open("/dev/cpu/%d/msr" % a.cpu, os.O_RDONLY) if a.msr else -1
     lib = cm.load_library()
     rng = np.random.default_rng(1)
     for B in [int(x) for x in a.B.split(",")]:
@@ -109,13 +118,14 @@ def main():
         t0 = time.time()
         rc = so.bench_rt_run(pl._tab_p, pl.nrows, pl._pool_p, pl._pool.mem.size, pl._pool64_p, pl._pool64.mem.size,
                              B, 48000, pl._fp_p, pl._fr_p, len(pl._flow_names), a.cpu, a.prio, a.spin_us,
-                             a.seconds, a.warmup, ctypes.byref(r))
+                             a.seconds, a.warmup, msr_fd, ctypes.byref(r))
         del keep
         period = B * 1e6 / 48000
         out = {"label": a.label, "model": a.model, "strips": len(doc["strips"]), "B": B, "period_us": round(period, 1),
                "cpu": a.cpu, "prio": a.prio, "spin_us": a.spin_us, "rc": rc, "rt_ok": r.rt_ok, "affinity_ok": r.affinity_ok,
                "mlock_ok": r.mlock_ok, "seconds": round(time.time() - t0, 1), "blocks": r.blocks,
-               "missed": r.missed, "late_half": r.late_half,
+               "missed": r.missed, "late_half": r.late_half, "smi_total": r.smi_total, "smi_in_blocks": r.smi_in_blocks,
+               "events": [[round(e.t_s, 3), round(e.wake_us, 1), round(e.comp_us, 1), e.smi] for e in r.ev[:r.nevents]],
                "comp_mean_us": round(r.comp_sum_us / max(r.blocks, 1), 1),
                "max_us": {"wake": round(r.wake_max_us, 1), "comp": round(r.comp_max_us, 1), "tot": round(r.tot_max_us, 1)}}
         for name, h in (("wake", r.h_wake), ("comp", r.h_comp), ("tot", r.h_tot)):
