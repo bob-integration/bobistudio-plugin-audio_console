@@ -422,7 +422,11 @@ une écoute directe, écouter ensemble une tranche et le groupe qui la porte pro
 latence, c'est une modification de structure (saut de latence confirmé), jamais un réglage de macro.
 
 **Latence de base** (Réglages › Latences, **Changer…**) : chaque sortie paie un bloc (5 ms par défaut) plus une
-marge de lecture (3 ms), soit 8 ms avant tout traitement. Préréglage **Réduite** : bloc de 2 ms + marge de 2 ms =
+marge de lecture (3 ms), soit 8 ms avant tout traitement. Ce sont deux **attentes** : le bloc (la console accumule
+un paquet d'échantillons avant de le calculer) et la marge (le temps laissé aux sources pour écrire) ; le tableau des
+sorties les montre en colonnes séparées, **Bloc** et **Marge**. Le **temps de calcul**, mesuré en direct et affiché à
+part, n'ajoute rien : il se fait pendant que le bloc suivant s'accumule et doit seulement tenir dans sa durée (il est
+signalé s'il la dépasse). Préréglage **Réduite** : bloc de 2 ms + marge de 2 ms =
 4 ms, pour environ 1,5 fois plus de calcul (mesuré : 35 % du cœur au lieu de 24 % pour 34 tranches et 3 plugins).
 Préréglage **Faible latence** : bloc de 1 ms + marge de 1,5 ms = 2,5 ms, pour une console sur un cœur **dédié**
 (mesuré : 20 % du cœur pour 34 tranches, aucune lecture à sec en 10 min avec des sources qui écrivent à l'heure ; sur

@@ -403,7 +403,10 @@ the group that carries it does the same. Like any latency, it is a structure cha
 never a macro setting.
 
 **Base latency** (Settings › Latencies, **Change…**): every output pays one block (5 ms by default) plus a read
-margin (3 ms), 8 ms before any processing. **Reduced** preset: 2 ms block + 2 ms margin = 4 ms, for about 1.5 times
+margin (3 ms), 8 ms before any processing. Both are **waits**: the block (the console gathers a packet of samples
+before computing it) and the margin (the time left to the sources to write); the output table shows them in separate
+columns, **Block** and **Margin**. The **computation time**, measured live and shown apart, adds nothing: it runs while
+the next block accumulates and only has to fit in its duration (flagged if it does not). **Reduced** preset: 2 ms block + 2 ms margin = 4 ms, for about 1.5 times
 more computation (measured: 35 % of the core instead of 24 % for 34 strips and 3 plugins). **Low latency** preset:
 1 ms block + 1.5 ms margin = 2.5 ms, for a console on a **dedicated** core (measured: 20 % of the core for 34 strips,
 no dry read in 10 min with sources that write on time; on a shared core, blocks come late). A short margin only suits

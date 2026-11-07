@@ -9914,6 +9914,22 @@
     div("ac-zones-note", sec, esc(fmt(T("lat.base_now", "Bloc de {b} ({bms}) + marge de lecture de {m} ({mms}) = {t} sur chaque sortie, avant les traitements."),
       { b: B, bms: ms(B), m: M, mms: ms(M), t: ms(B + M) }) + " " + (cur ? T("lat.preset." + cur.id, cur.id) : T("lat.preset.custom", "Réglage personnalisé"))
       + (b.is_default ? " · " + T("lat.base_default", "réglage par défaut") : "")));
+    // TEMPS DE CALCUL (2026-11-07, demande utilisateur : « le temps de process et l'attente, on peut les afficher indépendamment ? ») :
+    // la base n'est faite que d'ATTENTES (bloc = accumuler B échantillons, marge = laisser les sources écrire) ; le calcul
+    // se fait pendant que le bloc suivant s'accumule et n'ajoute rien à la latence — il doit seulement tenir dans le bloc.
+    // Mesuré par le fil audio : /state cpu.compute_ms (moyenne) et sched.done_us (fin de bloc depuis l'échéance).
+    const cl = div("ac-zones-note", sec);
+    cl.setAttribute("role", "status");
+    const paintCompute = () => {
+      const c = (STATE && STATE.cpu) || {}, sd = ((STATE && STATE.sched) || {}).done_us || {};
+      if (c.compute_ms == null) { cl.textContent = ""; return; }
+      const over = sd.p999 != null && sd.p999 / 1000 > B * 1000 / (L.fs || 48000);
+      cl.className = "ac-zones-note" + (over ? " ac-zgrants-err" : "");
+      cl.textContent = fmt(T("lat.compute", "Temps de calcul mesuré : {avg} en moyenne, bloc terminé en {p} pour 99,9 % des blocs (au pire {mx}) — il se fait pendant que le bloc suivant s'accumule et n'ajoute rien à la latence ; il doit seulement rester sous la durée du bloc ({b})."),
+        { avg: num(c.compute_ms, { unit: "ms", precision: 2 }), p: sd.p999 != null ? num(sd.p999 / 1000, { unit: "ms", precision: 2 }) : "—",
+          mx: sd.max != null ? num(sd.max / 1000, { unit: "ms", precision: 2 }) : "—", b: ms(B) });
+    };
+    paintCompute(); TEXTS.push(paintCompute);
     if (!b.is_default && h.blocks > 0) {
       const bad = (h.late || 0) + (h.dry || 0) > 0;
       const line = div("ac-zones-note" + (bad ? " ac-zgrants-err" : ""), sec);
@@ -10008,8 +10024,11 @@
       b.textContent = lab; b.addEventListener("click", () => { LATV.f = k; paint(); }); fl.appendChild(b); fbtn[k] = b; });
     const count = div("ac-zones-note", sec);
     const body = table(sec, [T("lat.col_out", "Sortie"), T("lat.col_mode", "Mode")].concat(multi ? [T("lat.col_group", "Groupe")] : [])
-      .concat([T("lat.col_base", "Base"), T("lat.col_path", "Traitements"), T("lat.col_pad", "Calage"), T("lat.col_total", "Total")]), multi ? [3, 4, 5, 6] : [2, 3, 4, 5]);
-    const base = (L.B || 0) + (L.M || 0);
+      .concat([T("lat.col_block", "Bloc"), T("lat.col_margin", "Marge"), T("lat.col_path", "Traitements"), T("lat.col_pad", "Calage"), T("lat.col_total", "Total")]),
+      multi ? [3, 4, 5, 6, 7] : [2, 3, 4, 5, 6]);
+    // la base en DEUX attentes distinctes (2026-11-07) : le bloc (accumuler B échantillons) et la marge (laisser les
+    // sources écrire) — le temps de calcul, lui, n'y est pas (cf. renderBaseLatency)
+    const blk = L.B || 0, mrg = L.M || 0, base = blk + mrg;
     const all = Object.keys(L.outputs).sort((x, y) => latOutLabel(x).localeCompare(latOutLabel(y)));
     const keep = (oid) => {
       const o = L.outputs[oid], f = LATV.f || "all", txt = (LATV.q || "").trim().toLowerCase();
@@ -10037,7 +10056,7 @@
         const c0 = r.insertCell(); c0.textContent = gi === 0 ? latOutLabel(oid) : "";
         r.insertCell().textContent = gi === 0 ? modeName(o.mode) : "";
         if (multi) r.insertCell().textContent = G;
-        [base, path, pad].forEach((n) => { const c = r.insertCell(); c.className = "ac-stab-num"; c.textContent = n ? ms(n) : "—"; });
+        [blk, mrg, path, pad].forEach((n) => { const c = r.insertCell(); c.className = "ac-stab-num"; c.textContent = n ? ms(n) : "—"; });
         const ct = r.insertCell(); ct.className = "ac-stab-num ac-stab-strong"; ct.textContent = ms(tot);
       });
     }
@@ -10049,7 +10068,7 @@
         ? " · " + fmt(T("lat.slowest", "plus lente : {s}"), { s: sn ? (sn.label || sn.id) : o.slowest }) : "");
       r.insertCell().textContent = modeName(o.mode);
       if (multi) r.insertCell().textContent = "";
-      [base, 0, 0].forEach((v) => { const c = r.insertCell(); c.className = "ac-stab-num"; c.textContent = v ? ms(v) : "—"; });
+      [blk, mrg, 0, 0].forEach((v) => { const c = r.insertCell(); c.className = "ac-stab-num"; c.textContent = v ? ms(v) : "—"; });
       const ct = r.insertCell(); ct.className = "ac-stab-num ac-stab-strong";
       ct.textContent = o.min != null && o.min !== o.max ? ms(o.min) + " – " + ms(o.max) : ms(o.max != null ? o.max : Math.max(...Object.values(o.latency)));
       const VIA = { pfl: "PFL", afl: "AFL", fallback: T("lat.via_fallback", "repli"), send: "" };
@@ -10059,7 +10078,7 @@
         rr.insertCell().textContent = "   ↳ " + (n ? (n.label || n.id) : x.id) + (VIA[x.via] ? " · " + VIA[x.via] : "");
         rr.insertCell().textContent = x.id === o.slowest && o.min !== o.max ? T("lat.sources", "source") + " ▲" : T("lat.sources", "source");
         if (multi) rr.insertCell().textContent = Object.keys(x.latency).join(", ");
-        [base, tot - base, 0].forEach((v) => { const c = rr.insertCell(); c.className = "ac-stab-num"; c.textContent = v ? ms(v) : "—"; });
+        [blk, mrg, tot - base, 0].forEach((v) => { const c = rr.insertCell(); c.className = "ac-stab-num"; c.textContent = v ? ms(v) : "—"; });
         const c = rr.insertCell(); c.className = "ac-stab-num"; c.textContent = ms(tot);
       });
     }
