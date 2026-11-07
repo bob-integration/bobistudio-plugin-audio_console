@@ -242,12 +242,17 @@ All are adjusted live, in the pop-up or the panel.
   panel, where two choices name it: **Low latency · 0.5 ms** (default of a new limiter: the ceiling still holds, the
   attack is less clean — a slight grain on transients and low end while it works) and **Precise · 1.5 ms** (smoother
   attack, 1 ms more).
-- **Delay**.
+- **Delay**: an **effect** — it shifts ITS strip, and only that one, against the others (an ambience to realign, a
+  distant mic). It is not compensated: the console does not delay the other strips for it, output latencies do not
+  change. The **Latencies** tab still shows it, under "What adds latency", marked "effect, not counted". **Bypassing**
+  it removes it (with a fade). **Compensated by alignment** option (off by default): the former behaviour — the delay
+  counts as a processing latency, every strip of the group is delayed as much to stay in phase, and bypassing it does
+  not remove it; keep it for when you want to delay the whole group.
 
 The same tool can appear several times on a strip: each has its own numbered section and its own gain
 reduction.
 
-A setting that changes a latency (delay, limiter lookahead) goes through a structure change: the console
+A setting that changes a latency (compensated delay, limiter lookahead) goes through a structure change: the console
 announces the latency jump and asks for confirmation.
 
 ### Signal order

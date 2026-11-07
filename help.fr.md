@@ -252,12 +252,18 @@ Tous se règlent à chaud, dans le popup ou la fiche.
   0,5 ms au moins, réglable aussi dans sa fiche, où deux choix la nomment : **Faible latence · 0,5 ms** (défaut d'un
   limiteur neuf : le plafond reste tenu, l'attaque est moins propre — léger grain sur les transitoires et les basses
   quand il travaille) et **Précis · 1,5 ms** (attaque plus douce, 1 ms de plus).
-- **Retard**.
+- **Retard** : un **effet** — il décale SA tranche, et elle seule, par rapport aux autres (une ambiance à recaler, un
+  micro éloigné). Il n'est pas compensé : la console ne retarde pas les autres tranches pour lui, la latence des
+  sorties ne change pas. L'onglet **Latences** le montre quand même, dans « Ce qui ajoute de la latence », marqué
+  « effet, hors calcul ». Le **contourner** l'enlève (avec un fondu). Option **Compensé par le calage** (éteinte par
+  défaut) : l'ancien comportement — le retard compte comme une latence de traitement, toutes les tranches du groupe
+  sont retardées d'autant pour rester en phase, et le contourner ne l'enlève pas ; à réserver au cas où l'on veut
+  justement retarder tout le groupe.
 
 Un même outil peut figurer plusieurs fois sur une tranche : chacun a sa section, numérotée, et sa propre
 réduction de gain.
 
-Un réglage qui change une latence (retard, anticipation du limiteur) passe par une modification de
+Un réglage qui change une latence (retard compensé, anticipation du limiteur) passe par une modification de
 structure : la console annonce le saut de latence et demande confirmation.
 
 ### Ordre du signal

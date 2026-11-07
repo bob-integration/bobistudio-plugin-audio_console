@@ -1680,6 +1680,8 @@
   "plugin.audio_console.lat.col_mode": "Mode",
   "plugin.audio_console.lat.col_group": "Groupe",
   "plugin.audio_console.lat.col_base": "Base",
+  "plugin.audio_console.lat.effect": "{d} · effet, hors calcul",
+  "plugin.audio_console.p.compensated": "Compensé par le calage",
   "plugin.audio_console.lat.col_block": "Bloc",
   "plugin.audio_console.lat.col_margin": "Marge",
   "plugin.audio_console.lat.compute": "Temps de calcul mesuré : {avg} en moyenne, bloc terminé en {p} pour 99,9 % des blocs (au pire {mx}) — il se fait pendant que le bloc suivant s'accumule et n'ajoute rien à la latence ; il doit seulement rester sous la durée du bloc ({b}).",

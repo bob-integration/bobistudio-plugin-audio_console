@@ -126,7 +126,9 @@
       { k: "lookahead_ms", min: 0.5, max: 20, step: 0.1, unit: "ms", def: 0.5, structural: true, fiche: true },
       { k: "release_ms", min: 5, max: 1000, step: 1, unit: "ms", def: 50 }] },
     delay: { params: [
-      { k: "ms", min: 0, max: 1000, step: 0.1, unit: "ms", def: 0, structural: true }] },
+      { k: "ms", min: 0, max: 1000, step: 0.1, unit: "ms", def: 0, structural: true },
+      // EFFET par défaut (2026-11-07) : décale SA tranche, jamais compensé sur les autres ; « compensé » = ancien sens
+      { k: "compensated", type: "bool", def: false, structural: true, fiche: true }] },
     plugin: { params: [] },   // third-party plugin: its settings come from the plugin itself (/plugins/params)
   };
   const MOD_ORDER = ["filter", "eq4", "comp", "gate", "limiter", "limiter_tp", "delay", "gain"];
@@ -347,7 +349,8 @@
   const specLabel = (sp) => T("p." + sp.k, ({ gain_db: "Gain", invert: "Inverser", mode: "Mode", freq: "Fréq.", slope: "Pente", q: "Q",
     type: "Type", gain: "Gain", enabled: "Actif", threshold: "Seuil", ratio: "Ratio", attack_ms: "Attaque",
     release_ms: "Relâche", makeup_db: "Makeup", knee_db: "Genou", range_db: "Plage", hold_ms: "Maintien",
-    ceiling_db: "Plafond", lookahead_ms: "Anticipation", ms: "Retard", pos: "Pan", level_db: "Niveau", link: "Lien stéréo", key_hpf: "Coupe-bas key" })[sp.k] || sp.k);
+    ceiling_db: "Plafond", lookahead_ms: "Anticipation", ms: "Retard", pos: "Pan", level_db: "Niveau", link: "Lien stéréo", key_hpf: "Coupe-bas key",
+    compensated: "Compensé par le calage" })[sp.k] || sp.k);
 
   // A control bound to one document path.
   function bindParam(kind, host, opts, path, sp) {
@@ -10105,7 +10108,10 @@
         const r = b2.insertRow(); r.className = "ac-stab-link"; r.tabIndex = 0; r.setAttribute("role", "button");
         r.insertCell().textContent = n ? (n.label || n.id) : id;
         r.insertCell().textContent = e.type === "plugin" ? pluginName(e.uri) : e.kind === "insert" ? (n ? insName(n, e) : T("lat.insert", "Insert")) : MOD_LABEL(e.type || e.kind);
-        const c = r.insertCell(); c.className = "ac-stab-num"; c.textContent = ms(e.samples) + " (" + e.samples + ")";
+        const c = r.insertCell(); c.className = "ac-stab-num";
+        // retard d'EFFET (module Retard non compensé) : dit ici, hors du calcul — il décale sa tranche, pas les sorties
+        c.textContent = e.effect_samples ? fmt(T("lat.effect", "{d} · effet, hors calcul"), { d: ms(e.effect_samples) + " (" + e.effect_samples + ")" })
+          : ms(e.samples) + " (" + e.samples + ")";
         const go = () => setView("chain", id);
         r.addEventListener("click", go);
         r.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); go(); } });

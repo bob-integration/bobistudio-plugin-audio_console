@@ -891,10 +891,11 @@ class Plan:
             parent, slot = slot, np.zeros(SLOT_N)
             self._mod_slots.setdefault(id(parent), []).append((eid, t, slot))
         lat_param = spec["latency"].get("param") if spec["latency"]["kind"] == "param_ms" else None
-        # bypass : poids du TRAITÉ {cur, cible} (1 = actif, 0 = bypassé). Un retard n'en a pas : il EST
-        # une latence, son « bypass » (passe-plat retardé) serait identique au signal traité.
+        # bypass : poids du TRAITÉ {cur, cible} (1 = actif, 0 = bypassé). Un retard COMPENSÉ n'en a pas : il EST
+        # une latence, son « bypass » (passe-plat retardé) serait identique au signal traité. Un retard d'EFFET (défaut
+        # depuis 0.4.171) se contourne comme un effet : le sec est l'entrée, sans retard, après le fondu.
         wet = (self._st(eid + "/bp", ("gain",), lambda: Gain(0.0 if p.get("bypass") else 1.0))
-               if t != "delay" else None)
+               if t != "delay" or not p.get("compensated") else None)
         bp_refresh = (lambda: setattr(wet, "target", 0.0 if p.get("bypass") else 1.0)) if wet else (lambda: None)
         bp_refresh()
         # réduction lue : 0 tant que le module est bypassé (l'état, lui, reste chaud)

@@ -2277,6 +2277,11 @@ def module_latency_samples(el, library, sample_rate=48000, block_samples=None, m
     else:
         spec = library["elements"].get(el.get("kind"))
     rule = (spec or {}).get("latency", {"kind": "none"})
+    # `only_if` (2026-11-07) : latence COMPENSÉE seulement si ce paramètre booléen est vrai — le module Retard est un
+    # EFFET (il décale sa tranche, rien d'autre) sauf « compensé » demandé ; cf. effect_delay_samples
+    oi = rule.get("only_if")
+    if oi and not (el.get("params") or {}).get(oi, ((spec or {}).get("params") or {}).get(oi, {}).get("default", False)):
+        return 0
     if rule["kind"] == "insert":
         B = block_samples or library["console"]["block_samples"]["default"]
         M = library["console"]["read_margin_samples"] if margin_samples is None else margin_samples
@@ -2289,6 +2294,18 @@ def module_latency_samples(el, library, sample_rate=48000, block_samples=None, m
         ms = (el.get("params") or {}).get(rule["param"], spec_p["default"])
         return int(round(ms * sample_rate / 1000.0)) + int(rule.get("extra_samples", 0))
     return 0
+
+
+def effect_delay_samples(el, library, sample_rate=48000):
+    """Retard VOULU d'un module Retard non compensé (échantillons ; 0 sinon) : il décale sa tranche par effet, sans
+    entrer dans le calage — affiché à part dans l'onglet Latences (décision produit, 2026-11-07, console #220 de la
+    Z8 : 100 ms posés sur une tranche d'ambiance, contournés, retardaient TOUTE la console par le calage)."""
+    if el.get("kind") != "module" or el.get("type") != "delay":
+        return 0
+    p = el.get("params") or {}
+    if p.get("compensated") or p.get("bypass"):
+        return 0
+    return int(round(float(p.get("ms", 0.0)) * sample_rate / 1000.0))
 
 
 def _upto(chain, after):
@@ -2691,10 +2708,11 @@ def latency_detail(doc, library, sample_rate=48000, block_samples=None, read_mar
         row = []
         for e in o.get("chain") or []:
             n = module_latency_samples(e, library, sample_rate, B, M)
-            if n:
+            fx = effect_delay_samples(e, library, sample_rate)      # retard d'effet : dit, jamais compté
+            if n or fx:
                 row.append({"id": e["id"], "kind": e.get("kind"), "type": e.get("type"), "label": e.get("label") or "",
                             "uri": ((e.get("params") or {}).get("uri") or "") if e.get("type") == "plugin" else "",
-                            "samples": int(n)})
+                            "samples": int(n), **({"effect_samples": fx} if fx else {})})
         if row:
             els[o["id"]] = row
     outs = {}

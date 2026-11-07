@@ -1680,6 +1680,8 @@
   "plugin.audio_console.lat.col_mode": "Mode",
   "plugin.audio_console.lat.col_group": "Group",
   "plugin.audio_console.lat.col_base": "Base",
+  "plugin.audio_console.lat.effect": "{d} · effect, not counted",
+  "plugin.audio_console.p.compensated": "Compensated by alignment",
   "plugin.audio_console.lat.col_block": "Block",
   "plugin.audio_console.lat.col_margin": "Margin",
   "plugin.audio_console.lat.compute": "Measured computation: {avg} on average, block done in {p} for 99.9 % of blocks (worst {mx}) — it runs while the next block accumulates and adds nothing to the latency; it only has to stay under the block duration ({b}).",

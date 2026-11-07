@@ -1010,11 +1010,16 @@
     "bypass": {
      "type": "bool",
      "default": false
+    },
+    "compensated": {
+      "type": "bool",
+      "default": false
     }
    },
    "latency": {
     "kind": "param_ms",
-    "param": "ms"
+    "param": "ms",
+    "only_if": "compensated"
    }
   },
   "plugin": {
