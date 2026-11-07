@@ -269,6 +269,57 @@ static void meters_collect(audio_rt_t *rt, const ar_plan_t *p)
     STR(rt->st.meter_pubs, rt->st.meter_pubs + 1);
 }
 
+/* ------------------------------------------------------------------ « au fil de l'eau » (2026-11-07)
+ * Un flux d'un groupe « au fil de l'eau » n'est pas calé sur l'horloge de la console : on le lit derrière SA tête
+ * d'écriture. AVANT la lecture : si [r0 − délai, + B) n'est pas encore écrit, le délai MONTE d'un coup jusqu'à couvrir
+ * la tête + la garde (on lit ce qui est arrivé, jamais à sec). Sinon on retient l'avance la plus faible de la fenêtre.
+ * APRÈS la lecture : fenêtre de AR_FOLLOW_WIN_NS écoulée et avance toujours > 2 gardes → le délai REDESCEND à « garde
+ * derrière la tête », mais seulement si le bloc lu est silencieux (sauter des échantillons de silence ne s'entend
+ * pas) ; sinon on attend le prochain bloc silencieux. Règle copiée dans runtime.Follow (boucle Python). */
+static int64_t follow_round_up(int64_t n) { return (n + AR_FOLLOW_STEP - 1) / AR_FOLLOW_STEP * AR_FOLLOW_STEP; }
+
+static int64_t follow_before(audio_rt_t *rt, ar_plan_t *p, int64_t *fw, int k)
+{
+    int64_t d = fw[0];
+    int64_t head = mxl_rt_in_head(rt->mx, k);
+    if (head < 0) return d;
+    int64_t slack = head - (rt->r0 - d + p->B);               /* échantillons écrits au-delà de la fin du bloc à lire */
+    if (slack < 0) {
+        int64_t nd = follow_round_up(d - slack + AR_FOLLOW_GUARD);
+        if (nd > AR_FOLLOW_MAX) nd = AR_FOLLOW_MAX;
+        if (nd != d) {
+            __atomic_store_n(&fw[0], nd, __ATOMIC_RELAXED);
+            __atomic_store_n(&fw[3], fw[3] + 1, __ATOMIC_RELAXED);
+        }
+        fw[1] = INT64_MAX;                                      /* la fenêtre repart du nouveau délai */
+        fw[2] = 0;
+        return nd;
+    }
+    if (slack < fw[1]) fw[1] = slack;
+    fw[2]++;
+    return d;
+}
+
+static void follow_after(ar_plan_t *p, int64_t *fw, const float *buf, int rows, int B)
+{
+    int64_t win_blocks = AR_FOLLOW_WIN_NS * p->fs / 1000000000LL / B;
+    if (fw[2] < (win_blocks > 0 ? win_blocks : 1)) return;
+    int64_t extra = fw[1] - AR_FOLLOW_GUARD;                    /* avance au-delà de la garde, sur toute la fenêtre */
+    if (fw[1] == INT64_MAX || extra < AR_FOLLOW_GUARD) { fw[1] = INT64_MAX; fw[2] = 0; return; }
+    if (!buf || rows < 1) return;                               /* rien lu : on attendra un bloc lu et silencieux */
+    float pk = 0.0f;
+    for (int i = 0; i < rows * B; i++) { float a = fabsf(buf[i]); if (a > pk) pk = a; }
+    if (pk >= AR_FOLLOW_QUIET) return;                          /* fenêtre close, mais on ne saute pas dans le son */
+    int64_t d = fw[0], nd = d - extra / AR_FOLLOW_STEP * AR_FOLLOW_STEP;
+    if (nd < 0) nd = 0;
+    if (nd != d) {
+        __atomic_store_n(&fw[0], nd, __ATOMIC_RELAXED);
+        __atomic_store_n(&fw[3], fw[3] + 1, __ATOMIC_RELAXED);
+    }
+    fw[1] = INT64_MAX;
+    fw[2] = 0;
+}
+
 /* ------------------------------------------------------------------ un bloc */
 static void run_block(audio_rt_t *rt, ar_plan_t *p, int64_t now_ns, int64_t due, int64_t talk_ns)
 {
@@ -288,10 +339,13 @@ static void run_block(audio_rt_t *rt, ar_plan_t *p, int64_t now_ns, int64_t due,
         if (k >= 0) {
             float *buf = k < AR_MAX_IN ? __atomic_load_n(&rt->inbuf[k], __ATOMIC_ACQUIRE) : NULL;
             if (rt->mx && buf && B <= LDR(rt->inmax[k])) {
-                int64_t dl = p->flow_delay ? p->flow_delay[f] : 0;
+                int64_t *fw = p->follow ? p->follow + (size_t)f * AR_FOLLOW_W : NULL;
+                int follow = fw && __atomic_load_n(&fw[0], __ATOMIC_RELAXED) >= 0;
+                int64_t dl = follow ? follow_before(rt, p, fw, k) : (p->flow_delay ? p->flow_delay[f] : 0);
                 int rc = rt->r0 >= dl ? mxl_rt_read_in(rt->mx, k, (uint64_t)(rt->r0 - dl), (size_t)B, (uint64_t)now_ns, buf,
                                                        LDR(rt->inrows[k])) : 0;
                 if (rc > 0) { p->fp[f] = (uint64_t)(uintptr_t)buf; p->fr[f] = rc; }
+                if (follow) follow_after(p, fw, rc > 0 ? buf : NULL, rc, B);
             }
         } else if (k == AR_FLOW_WEB) {
             if (rt->tj) talk_jitter_pull(rt->tj, o, B, talk_ns);

@@ -313,9 +313,10 @@ same real time, declared latency, saved state; the picker shows each plugin's fo
 - **Real time**: the plugins run in real time just below the console's audio thread, which always keeps the
   priority. A plugin with a thread that runs without ever stopping is stopped by the system (after 200 ms of
   computation), then restarted; the sound passes dry meanwhile.
-- **Plugin cores** (Settings › **Plugin cores**): by default the plugins share the console's core, with 2 ms
-  per block between them. For heavy plugins, one or two cores can be **dedicated** to them, reserved for this
-  console: their budget goes to 3.5 ms per block, with no added latency. Changing this number **recreates**
+- **Plugin cores** (Settings › **Plugin cores**): by default the plugins share the console's core, with 40 % of
+  each block between them (2 ms for the standard 5 ms block, 0.4 ms in Low latency; beyond it, the block passes dry
+  rather than coming late). For heavy plugins, one or two cores can be **dedicated** to them, reserved for this
+  console: their budget goes to 70 % of the block (3.5 ms at standard), with no added latency. Changing this number **recreates**
   the console (a few seconds of interruption): do it off air.
 
 ## Routing
@@ -379,9 +380,17 @@ therefore has one latency per group. A warning flags a source entering two group
 packets of one frame, 20 to 40 ms after the time it carries) is only read if its group waits for it. Put its strips
 in a group (for instance "SDI") and set its delay: only those strips wait, the console and the other groups do not
 move, output latencies include it. The console continuously measures each source's real lateness, shows it in the
-panel and **proposes** the value ("Apply" button) — it never changes it on its own. A source arriving after its
-group's read point is flagged: red "⏱" badge on the strip, "late" state in the configuration, an operations-journal
-line with the missing setting. 200 ms at most; beyond that, the console says so.
+panel and **proposes** the value ("Use the measurement" stages it, **Apply** sends it) — it never changes it on its
+own. A source arriving after its group's read point is flagged: red "⏱" badge on the strip, "late" state in the
+configuration, an operations-journal line with the missing setting. 200 ms at most; beyond that, the console says so.
+
+**Follow-source reading** (each group's **Aligned / Follows source** choice, in the same panel): for sources whose
+arrival time does not matter — players, cart player, returns, music. Each source of the group is read as soon as it
+arrives, right behind its own writing (2 ms guard): the delay is **automatic**, the source is never read dry and
+delays no one, neither the console nor the mics. If it falls behind, the delay rises at once; it only comes back down
+during a silent passage, so the jump cannot be heard. The strip's "〰" badge and the panel show the current delay;
+published output latencies do not include it (it varies). Sources of such a group are not in phase with each other:
+do not put the mics of one set there. A source also read by an aligned group stays aligned.
 
 **Bus latency** (bus card, Strips and buses): **aligned** — in phase with the programme, the output waits for the
 whole console's latency; **minimal** — nothing at the output, but the bus sources wait for the slowest of them;
@@ -395,9 +404,12 @@ never a macro setting.
 
 **Base latency** (Settings › Latencies, **Change…**): every output pays one block (5 ms by default) plus a read
 margin (3 ms), 8 ms before any processing. **Reduced** preset: 2 ms block + 2 ms margin = 4 ms, for about 1.5 times
-more computation (measured: 35 % of the core instead of 24 % for 34 strips and 3 plugins). The reduced margin only
-suits sources that write on time: 2110, players, consoles of this version; the cart player and older consoles read
-dry with it. The tab reports live, since the change, late blocks (block too small for the core) and dry reads
+more computation (measured: 35 % of the core instead of 24 % for 34 strips and 3 plugins). **Low latency** preset:
+1 ms block + 1.5 ms margin = 2.5 ms, for a console on a **dedicated** core (measured: 20 % of the core for 34 strips,
+no dry read in 10 min with sources that write on time; on a shared core, blocks come late). A short margin only suits
+aligned sources that write on time: 2110, mics, consoles of this version. The cart player, players and returns do
+not count: put in a **follows source** group (see "Alignment groups"), they are read when they arrive and impose
+nothing on the margin; an SDI capture that must stay in phase goes in an aligned group, with its delay. The tab reports live, since the change, late blocks (block too small for the core) and dry reads
 (source too slow for the margin). Structure change: every output jumps by the difference, confirmation asked.
 
 ### VCAs, automatic mixing, audio follow video

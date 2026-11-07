@@ -17,7 +17,7 @@
 #include "talk_jitter.h"
 #include "rt_rings.h"
 
-#define AUDIO_RT_ABI 2             /* version de ar_plan_t / ar_stats_t (Python les déclare en ctypes) */
+#define AUDIO_RT_ABI 3             /* version de ar_plan_t / ar_stats_t (Python les déclare en ctypes) ; 3 : follow */
 
 #define AR_MAX_LISTEN 16           /* bus d'écoute adressables (un diffuseur rt_listen par bus) */
 #define AR_MAX_VOICE 64            /* clips d'identification vocale (un rt_voice par nœud) */
@@ -25,6 +25,15 @@
 #define AR_PACER_Q 8               /* blocs retenus par le pacer au plus (au-delà : le plus ancien est jeté, compté) */
 #define AR_SCHED_RING 12000        /* = runtime.SCHED_RING : 60 s à B = 240 */
 #define AR_REANCHOR_NS 500000000LL /* = runtime.REANCHOR_S */
+
+/* GROUPE « AU FIL DE L'EAU » (2026-11-07) : le flux est lu derrière SA tête d'écriture, délai automatique — mêmes
+ * constantes que runtime.FOLLOW_* (la boucle Python applique la même règle). État par flux : 4 mots int64. */
+#define AR_FOLLOW_W     4          /* {délai (éch., -1 = flux calé), avance mini de la fenêtre, blocs de la fenêtre, sauts} */
+#define AR_FOLLOW_GUARD 96         /* avance gardée derrière la tête : 2 ms */
+#define AR_FOLLOW_STEP  48         /* le délai bouge par millisecondes entières */
+#define AR_FOLLOW_MAX   9600       /* = console_model.READ_DELAY_MAX */
+#define AR_FOLLOW_WIN_NS 2000000000LL  /* fenêtre d'observation avant de redescendre : 2 s */
+#define AR_FOLLOW_QUIET 1e-3f      /* redescente seulement sur un bloc sous −60 dBFS : le saut ne s'entend pas */
 
 /* nature d'un flux d'entrée du plan (flow_kind) : >= 0 = case mxl_rt */
 #define AR_FLOW_WEB   (-1)         /* ordre web : talk_jitter */
@@ -75,6 +84,8 @@ typedef struct {
     rt_meter_t *meter;             /* publication de l'instantané (rt_meter_publish) */
     const int32_t *flow_delay;     /* nflows : DÉLAI DE LECTURE (échantillons, >= 0) — le flux est lu à r0 − délai, celui de
                                     * son groupe de calage (2026-10-28) ; l'échéance du bloc ne bouge pas */
+    int64_t *follow;               /* nflows × AR_FOLLOW_W : flux d'un groupe « au fil de l'eau » (délai >= 0) ou calé (-1) ;
+                                    * ÉCRIT par le fil audio (seul écrivain), lu par Python sans verrou (relâché) */
 } ar_plan_t;
 
 /* État publié (un écrivain : le fil audio ; lecture Python sans verrou, valeurs relâchées). */

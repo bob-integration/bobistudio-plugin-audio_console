@@ -77,6 +77,57 @@ CLIP_FILE = "/var/lib/bobi/clips.json"   # volume d'état du conteneur (manifest
 
 
 ARRIVAL_GUARD = 96                  # marge ajoutée au délai conseillé : 2 ms au-delà du pire relevé (2026-10-28)
+# GROUPES « AU FIL DE L'EAU » (2026-11-07) : mêmes constantes que tools/audio_rt.h AR_FOLLOW_*
+FOLLOW_GUARD, FOLLOW_STEP, FOLLOW_WIN_S, FOLLOW_QUIET = 96, 48, 2.0, 1e-3
+
+
+class Follow:
+    """Délai AUTOMATIQUE des flux « au fil de l'eau », boucle Python — la règle de tools/audio_rt.c (follow_before /
+    follow_after), à l'identique : avant la lecture, le délai MONTE d'un coup si le bloc n'est pas encore écrit (tête +
+    garde) ; une fenêtre de FOLLOW_WIN_S où l'avance reste au-delà de deux gardes le fait REDESCENDRE, sur un bloc
+    silencieux seulement. État par flux : [délai, avance mini de la fenêtre, blocs de la fenêtre, sauts]."""
+    BIG = 2 ** 62
+
+    def __init__(self):
+        self.st = {}
+
+    def before(self, flow, head, r0, B):
+        w = self.st.setdefault(flow, [0, self.BIG, 0, 0])
+        if head is None:
+            return w[0]
+        slack = head - (r0 - w[0] + B)
+        if slack < 0:
+            nd = min(cm.READ_DELAY_MAX, -(-(w[0] - slack + FOLLOW_GUARD) // FOLLOW_STEP) * FOLLOW_STEP)
+            if nd != w[0]:
+                w[0], w[3] = nd, w[3] + 1
+            w[1], w[2] = self.BIG, 0
+            return nd
+        w[1] = min(w[1], slack)
+        w[2] += 1
+        return w[0]
+
+    def after(self, flow, a, B, fs):
+        w = self.st.get(flow)
+        if w is None or w[2] < max(1, int(FOLLOW_WIN_S * fs) // B):
+            return
+        extra = w[1] - FOLLOW_GUARD
+        if w[1] == self.BIG or extra < FOLLOW_GUARD:
+            w[1], w[2] = self.BIG, 0
+            return
+        if a is None or float(abs(a).max()) >= FOLLOW_QUIET:
+            return
+        nd = max(0, w[0] - extra // FOLLOW_STEP * FOLLOW_STEP)
+        if nd != w[0]:
+            w[0], w[3] = nd, w[3] + 1
+        w[1], w[2] = self.BIG, 0
+
+    def keep(self, flows):
+        for f in list(self.st):
+            if f not in flows:
+                del self.st[f]
+
+    def info(self):
+        return {f: {"delay": w[0], "moves": w[3]} for f, w in self.st.items()}
 
 
 def arrival_verdict(plan, inputs):
@@ -102,7 +153,8 @@ def arrival_verdict(plan, inputs):
             if isinstance(i, dict) and i.get("kind", "flow") == "flow" and i.get("flow"):
                 groups.setdefault(i["flow"], set()).add(cm.align_key(st, plan.doc))
     for f, v in inputs.items():
-        d = int(plan.flow_delay.get(f, 0))
+        fol = v.get("follow")                          # au fil de l'eau : le délai est celui que tient le fil audio
+        d = int(fol["delay_samples"]) if fol else int(plan.flow_delay.get(f, 0))
         slack = v.get("slack")
         gids = sorted(groups.get(f, ()))
         a = {"delay_ms": ms(d), "read_point_ms": ms(M + d), "groups": gids,
@@ -114,6 +166,9 @@ def arrival_verdict(plan, inputs):
             need = -(-need // 48) * 48                  # milliseconde entière au-dessus
             a.update(state="late" if slack < 0 else "ok", lag_ms=ms(M + d - int(slack)),
                      suggested_delay_ms=ms(min(need, cm.READ_DELAY_MAX)), beyond_max=need > cm.READ_DELAY_MAX)
+            if fol:                                    # rattrapée seule : « en retard » seulement au-delà du délai maximal
+                a.update(follow=True, suggested_delay_ms=None,
+                         state="late" if slack < 0 and d >= cm.READ_DELAY_MAX else "ok")
         v["arrival"] = a
     return inputs
 
@@ -323,6 +378,8 @@ class Console:
         self._voices_load()
         self.hubs_lock = threading.Lock()
         self.talk_jb = mxl_io.TalkJitter()         # /talk.pcm : micro du navigateur (ordre « web »)
+        self.follow = Follow()                      # délais « au fil de l'eau » de la boucle Python (le fil C a les siens)
+        self._follow_plan = None
         self.margin = lib["console"]["read_margin_samples"]
         # Le fil audio partage UN cœur et le GIL avec le fil des requêtes : 0,5 ms au lieu de 5 ms pour
         # qu'il reprenne la main vite quand une requête calcule (compilation d'un plan, /doc, /state).
@@ -681,7 +738,15 @@ class Console:
                 if blk is not None:
                     inputs[flow] = blk
                 continue
-            a = io.read(flow, self.r0 - plan.flow_delay.get(flow, 0), B)    # délai de lecture de son groupe de calage
+            if self._follow_plan is not plan:       # plan neuf : on oublie les flux qui ne sont plus au fil de l'eau
+                self._follow_plan = plan
+                self.follow.keep(plan.follow_flows)
+            if flow in plan.follow_flows:           # au fil de l'eau : derrière SA tête d'écriture, délai automatique
+                d = self.follow.before(flow, io.head(flow), self.r0, B)
+                a = io.read(flow, self.r0 - d, B)
+                self.follow.after(flow, a, B, plan.fs)
+            else:
+                a = io.read(flow, self.r0 - plan.flow_delay.get(flow, 0), B)    # délai de lecture de son groupe de calage
             if a is not None:
                 inputs[flow] = a
         if plan.talk_web and engine.WEB_FLOW not in plan.inputs_needed:
@@ -1665,6 +1730,22 @@ class Console:
             rt["error"] = "rt_not_permitted" if int(st.rt_err) == 1 else "rt_failed"
         return rt
 
+    def _merge_follow(self, plan, inputs):
+        """inputs[flux].follow = {delay_samples, delay_ms, moves} pour les flux « au fil de l'eau » du plan : le délai
+        automatique EN SERVICE (fil C : lu dans son état, sans verrou ; boucle Python : runtime.Follow)."""
+        ff = plan.follow_flows
+        if not ff:
+            return inputs
+        crt = self._crt
+        info = crt.follow_info() if crt is not None else self.follow.info()
+        fs = int(plan.fs)
+        for f in ff:
+            w = info.get(f)
+            if w is not None and f in inputs:
+                inputs[f]["follow"] = {"delay_samples": w["delay"], "delay_ms": round(w["delay"] * 1000.0 / fs, 1),
+                                       "moves": w["moves"]}
+        return inputs
+
     def events_snapshot(self):
         """What EventWatch reads, taken from counters ALREADY published (nothing added to the audio path): late
         blocks, states of the flows the plan in service reads (with the console input they come from), real time."""
@@ -1676,6 +1757,7 @@ class Console:
             inputs = crt.inputs_info()
         else:
             inputs = {f: fi.info(getattr(self.io, "clock", time.monotonic)()) for f, fi in list(self.io.flows.items())}
+        self._merge_follow(plan, inputs)
         arrival_verdict(plan, inputs)
         by_flow = {}
         for i in d.get("inputs") or []:
@@ -1710,6 +1792,7 @@ class Console:
             plan, pend = self.plan, self._pending
             d = plan.doc
         io_st = self._io_state(plan)
+        self._merge_follow(plan, io_st["inputs"])
         arrival_verdict(plan, io_st["inputs"])
         outs_io = io_st["outputs"]
         latency = {}

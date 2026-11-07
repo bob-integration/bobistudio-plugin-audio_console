@@ -302,6 +302,23 @@ static int read_core(mxl_rt_t *t, in_slot_t *s, uint64_t start, size_t n, uint64
     return (int)ch;
 }
 
+int64_t mxl_rt_in_head(mxl_rt_t *t, int slot)
+{
+    if (!t || slot < 0 || slot >= t->n_in || !t->abi.get_runtime_info) return -1;
+    in_slot_t *s = &t->in[slot];
+    enter(t);
+    int64_t head = -1;
+    if (__atomic_load_n(&s->st.state, __ATOMIC_ACQUIRE) == MXL_RT_ST_OK) {
+        uint64_t info[8] = {0};
+        lib_call_t li = { t, s->reader, 0, 0, (mxl_rt_multi_t *)(void *)info };
+        int si = guarded(call_info, &li);
+        if (si == MXL_RT_GUARDED_FAULT) in_fault(s, MXL_RT_E_FAULT, 0, 1);
+        else if (si == MXL_RT_LIB_OK && info[0] != UINT64_MAX && info[0] <= (uint64_t)INT64_MAX) head = (int64_t)info[0];
+    }
+    leave(t);
+    return head;
+}
+
 int mxl_rt_read_in(mxl_rt_t *t, int slot, uint64_t start, size_t n, uint64_t now_ns, float *dst2, int rows_cap)
 {
     if (!t || slot < 0 || slot >= t->n_in) return MXL_RT_E_ARG;

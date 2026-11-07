@@ -196,6 +196,9 @@ int mxl_rt_read_all(mxl_rt_t *t, uint64_t start, size_t n, uint64_t now_ns, floa
 /* Une seule entrée, vers dst2 (rows_cap × n) ; rend le nombre de canaux (>0), ou MXL_RT_E_MISS /
  * MXL_RT_E_NOT_ACTIVE / MXL_RT_E_FAULT / MXL_RT_E_LIB / MXL_RT_E_LAYOUT / MXL_RT_E_WIDTH. */
 int mxl_rt_read_in(mxl_rt_t *t, int slot, uint64_t start, size_t n, uint64_t now_ns, float *dst2, int rows_cap);
+/* Tête d'écriture de l'entrée (index one-past-the-end du dernier échantillon publié), ou -1 (inconnue, entrée pas OK,
+ * faute). Pour le mode « au fil de l'eau » des groupes de calage (audio_rt.c). */
+int64_t mxl_rt_in_head(mxl_rt_t *t, int slot);
 /* Écrit data (rows lignes de n floats, `ld` floats entre lignes) dont le premier échantillon a l'index
  * `start` — même logique que mxl_io.OutPort.put. Rend 0 ou le dernier MXL_RT_E_* rencontré. */
 int mxl_rt_put(mxl_rt_t *t, int slot, uint64_t start, uint64_t now_ns, const float *data, int rows, size_t ld, size_t n);

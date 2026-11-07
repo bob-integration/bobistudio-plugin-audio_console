@@ -328,8 +328,9 @@ format de chaque plugin.
   toujours la priorité. Un plugin dont un fil tourne sans jamais s'arrêter est arrêté par le système (au
   bout de 200 ms de calcul), puis relancé ; le son passe sec en attendant.
 - **Cœurs des plugins** (Réglages › **Cœurs des plugins**) : par défaut les plugins partagent le cœur de la
-  console, avec 2 ms par bloc à eux tous. Pour des plugins lourds, on peut leur **dédier** un ou deux cœurs,
-  réservés à cette console : leur budget passe à 3,5 ms par bloc, sans latence ajoutée. Changer ce nombre
+  console, avec 40 % de chaque bloc à eux tous (2 ms pour le bloc standard de 5 ms, 0,4 ms en Faible latence ;
+  au-delà, le bloc passe sec plutôt que d'arriver en retard). Pour des plugins lourds, on peut leur **dédier** un ou
+  deux cœurs, réservés à cette console : leur budget passe à 70 % du bloc (3,5 ms en standard), sans latence ajoutée. Changer ce nombre
   **recrée** la console (coupure de quelques secondes) : à faire hors antenne.
 
 ## Routage
@@ -396,10 +397,19 @@ dans deux groupes (filtre en peigne possible).
 arrive par paquets d'une image, 20 à 40 ms après l'instant qu'il porte) n'est lue que si son groupe l'attend.
 Mettez ses tranches dans un groupe (par exemple « SDI ») et réglez son délai : seules ces tranches attendent, la
 console et les autres groupes ne bougent pas, la latence des sorties le compte. La console mesure en continu le
-retard réel de chaque source, l'affiche dans le panneau et **propose** la valeur (bouton « Appliquer ») — elle ne
-la change jamais seule. Une source qui arrive après le point de lecture de son groupe est signalée : pastille rouge
-« ⏱ » sur la tranche, état « en retard » dans la configuration, ligne au journal d'exploitation avec le réglage qui
-manque. Maximum 200 ms ; au-delà, la console le dit.
+retard réel de chaque source, l'affiche dans le panneau et **propose** la valeur (« Reprendre la mesure » la met en
+attente, **Appliquer** l'envoie) — elle ne la change jamais seule. Une source qui arrive après le point de lecture de
+son groupe est signalée : pastille rouge « ⏱ » sur la tranche, état « en retard » dans la configuration, ligne au
+journal d'exploitation avec le réglage qui manque. Maximum 200 ms ; au-delà, la console le dit.
+
+**Lecture au fil de l'eau** (choix **Calée / Au fil de l'eau** de chaque groupe, dans le même panneau) : pour les
+sources dont le moment d'arrivée n'a pas d'importance — lecteurs, cartouchier, retours, musique. Chaque source du
+groupe est lue dès qu'elle arrive, juste derrière sa propre écriture (2 ms de garde) : le délai est **automatique**,
+la source n'est jamais lue à sec et ne retarde personne, ni la console ni les micros. Si elle prend du retard, le
+délai monte aussitôt ; s'il redescend, c'est seulement sur un passage silencieux, pour que le saut ne s'entende pas.
+La pastille « 〰 » de la tranche et le panneau montrent le délai du moment ; la latence publiée des sorties ne le
+compte pas (il varie). Les sources d'un tel groupe ne sont pas en phase entre elles : n'y mettez pas des micros d'un
+même plateau. Une source lue aussi par un groupe calé reste calée.
 
 **Latence d'un bus** (carte du bus, Tranches et bus) : **aligné** — en phase avec le programme, la sortie attend
 la latence de toute la console ; **minimal** — rien en sortie, mais les sources du bus attendent la plus lente
@@ -414,8 +424,12 @@ latence, c'est une modification de structure (saut de latence confirmé), jamais
 **Latence de base** (Réglages › Latences, **Changer…**) : chaque sortie paie un bloc (5 ms par défaut) plus une
 marge de lecture (3 ms), soit 8 ms avant tout traitement. Préréglage **Réduite** : bloc de 2 ms + marge de 2 ms =
 4 ms, pour environ 1,5 fois plus de calcul (mesuré : 35 % du cœur au lieu de 24 % pour 34 tranches et 3 plugins).
-La marge réduite ne convient qu'aux sources qui écrivent à l'heure : 2110, lecteurs, consoles de cette version ; le
-cartouchier et les consoles plus anciennes y lisent à sec. L'onglet signale en direct, depuis le changement, les
+Préréglage **Faible latence** : bloc de 1 ms + marge de 1,5 ms = 2,5 ms, pour une console sur un cœur **dédié**
+(mesuré : 20 % du cœur pour 34 tranches, aucune lecture à sec en 10 min avec des sources qui écrivent à l'heure ; sur
+un cœur partagé, des blocs arrivent en retard). Une marge courte ne convient qu'aux sources calées qui écrivent à
+l'heure : 2110, micros, consoles de cette version. Le cartouchier, les lecteurs et les retours ne comptent pas :
+rangés dans un groupe **au fil de l'eau** (voir « Groupes de calage »), ils sont lus quand ils arrivent et
+n'imposent rien à la marge ; une capture SDI qui doit rester en phase va dans un groupe calé, avec son délai. L'onglet signale en direct, depuis le changement, les
 blocs en retard (bloc trop petit pour le cœur) et les lectures à sec (source trop lente pour la marge). Modification
 de structure : chaque sortie saute de la différence, confirmation demandée.
 

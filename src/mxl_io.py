@@ -246,6 +246,18 @@ class Io:
         fi.none_since = None
         fi.last_error = str(why)
 
+    def head(self, flow):
+        """Tête d'écriture du flux (index one-past-the-end), ou None (lecteur pas encore ouvert, tête inconnue). Pour
+        le mode « au fil de l'eau » (runtime.Follow) : la lecture qui suit ouvre le lecteur au besoin."""
+        fi = self.flows.get(flow)
+        if fi is None or fi.reader is None:
+            return None
+        try:
+            h = int(fi.reader.head_index())
+        except Exception:
+            return None
+        return None if h == UNDEFINED_INDEX else h
+
     def read(self, flow, start, n):
         fi = self.flows.get(flow)
         if fi is None:

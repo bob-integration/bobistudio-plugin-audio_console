@@ -380,6 +380,7 @@ class Plan:
         self.inputs_needed = set()
         self.flow_delay = {}                     # flux -> délai de lecture (échantillons) : celui du groupe de calage de
         self.flow_delay_conflicts = {}           # ses tranches (2026-10-28) ; flux -> {délais} si des groupes divergent
+        self._flow_follow = {}                   # flux -> lu SEULEMENT par des groupes « au fil de l'eau » (2026-11-07)
         self._strips_by_id = {s_["id"]: s_ for s_ in (doc.get("strips") or []) if isinstance(s_, dict) and "id" in s_}
         self._insert_sends = []                                  # inserts (cf. _insert_ops)
         self._pre = {"fade": [], "afv": [], "gate": []}         # préambule du bloc : générateurs d'enregistrements C (cf. _build_pre)
@@ -1557,11 +1558,27 @@ class Plan:
         if flow == WEB_FLOW or flow.startswith(VOICE_PREFIX):     # pas un flux MXL : rien n'est lu sur le bus
             return
         st = self._strips_by_id.get(sid)
-        d = cm.group_read_delay(self.doc, cm.align_key(st, self.doc)) if st is not None else 0
+        key = cm.align_key(st, self.doc) if st is not None else None
+        d = cm.group_read_delay(self.doc, key) if key is not None else 0
+        fol = key is not None and cm.group_follows(self.doc, key)       # insert, clé, voix : calés (hors tranche)
+        self._flow_follow[flow] = fol and self._flow_follow.get(flow, True)
         prev = self.flow_delay.get(flow)
         if prev is not None and prev != d:
             self.flow_delay_conflicts.setdefault(flow, {prev}).add(d)
         self.flow_delay[flow] = max(d, prev or 0)
+
+    @property
+    def follow_flows(self):
+        """Flux lus derrière leur tête d'écriture, délai automatique : ceux que SEULS des groupes « au fil de l'eau »
+        lisent. Un flux lu aussi par un groupe calé reste calé — `follow_mixed` les nomme."""
+        return {f for f, v in self._flow_follow.items() if v}
+
+    @property
+    def follow_mixed(self):
+        """Flux lus à la fois par un groupe « au fil de l'eau » et par un groupe calé (le calage l'emporte)."""
+        fol = {i.get("flow") for s in self.doc.get("strips") or [] for i in (s.get("input"), s.get("input_b"))
+               if isinstance(i, dict) and i.get("flow") and cm.group_follows(self.doc, cm.align_key(s, self.doc))}
+        return sorted(f for f in fol if f in self._flow_follow and not self._flow_follow[f])
 
     def _bus_input_op(self, bid, buf, path):
         """Entrée d'une TRANCHE DE RETOUR (2026-10-17) : la sortie du bus `bid` (après sa chaîne et sa surimpression,

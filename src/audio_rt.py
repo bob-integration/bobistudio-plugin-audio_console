@@ -26,7 +26,7 @@ except ImportError:                                  # modules de tête (tests)
     import engine
     import mxl_io
 
-AUDIO_RT_ABI = 2
+AUDIO_RT_ABI = 3
 AR_MAX_LISTEN, AR_MAX_VOICE, AR_MAX_IN, AR_PACER_Q, AR_SCHED_RING = 16, 64, 256, 8, 12000
 N_OUT = 256
 FLOW_WEB, FLOW_VOICE, FLOW_NONE = -1, -2, -3
@@ -65,7 +65,8 @@ class PlanDesc(ctypes.Structure):
                 ("pacer_store", _VP), ("chunk", _I32), ("meter_every", _I32), ("nlisten", _I32), ("nseg", _I32),
                 ("listen_slot", _VP), ("listen_ptr", _VP), ("listen_nch", _VP),
                 ("seg_ptr", _VP), ("seg_n", _VP), ("seg_mask", _VP), ("nr128", _I32), ("snap_n", _I32),
-                ("r128_mem", _VP), ("snap", _VP), ("meter", _VP), ("flow_delay", _VP)]
+                ("r128_mem", _VP), ("snap", _VP), ("meter", _VP), ("flow_delay", _VP), ("follow", _VP)]
+FOLLOW_W = 4             # = AR_FOLLOW_W : {délai (-1 = calé), avance mini de la fenêtre, blocs de la fenêtre, sauts}
 
 
 class Stats(ctypes.Structure):
@@ -311,6 +312,7 @@ class Desc:
         self.voice_idx = []
         self.out_keys = []
         self.in_names = []
+        self.follow, self.follow_names = None, []
         self.pub_seen = 0
         self.meters_cache = None
 
@@ -391,6 +393,7 @@ class CRuntime:
         self.voice_slots, self.voice_obj = {}, {}     # id du nœud -> case ; -> rt_voice
         self.voice_want, self.voice_keep, self.voice_meta = {}, {}, {}
         self.descs = {}                               # gen -> Desc (publiés, pas encore démontés)
+        self.follow_last = {}                         # flux « au fil de l'eau » -> dernier délai lu : repris au plan suivant
         self._io_at = 0.0
         self.io_lock = threading.Lock()               # enregistrements (fil de contrôle) — jamais pris par le C
 
@@ -492,6 +495,16 @@ class CRuntime:
                 kinds[i] = self.in_slot(f).slot
                 d.in_names.append(f)
         delays = arr([int(plan.flow_delay.get(f, 0)) for f in names] or [0], np.int32)
+        # « au fil de l'eau » : le délai acquis par le plan en service est REPRIS (un changement de structure ne doit pas
+        # renvoyer la source à sec le temps qu'elle se recale) ; le C est seul écrivain ensuite
+        self.follow_info()
+        follow = np.full((max(len(names), 1), FOLLOW_W), -1, np.int64)
+        ff = getattr(plan, "follow_flows", ())
+        for i, f in enumerate(names):
+            if f in ff:
+                follow[i] = (int(self.follow_last.get(f, 0)), np.iinfo(np.int64).max, 0, 0)
+        follow = arr(follow, np.int64)
+        d.follow, d.follow_names = follow, list(names)
         special = arr(np.zeros(max(len(names), 1) * B), np.float32)
         d.voice_prm = arr(np.zeros(max(len(names), 1) * 2), np.float64)
         self.refresh_voice(d)
@@ -548,6 +561,7 @@ class CRuntime:
         st.r128_mem = arr([plan.states["r128:" + e][1][0].addr for e in r128] or [0], np.uint64).ctypes.data
         st.snap, st.meter = snap.ctypes.data, d.meter
         st.flow_delay = delays.ctypes.data
+        st.follow = follow.ctypes.data
         self.descs[d.gen] = d
         return d
 
@@ -748,6 +762,20 @@ class CRuntime:
                          "recreated": x.recreated, "errors": x.errors + int(st.errors),
                          "channels": x.channels if x.channels is not None else (int(st.channels) or None),
                          "last_error": x.last_error, "slack": x.arrival.worst(now), "slack_last": x.arrival.last}
+        return out
+
+    def follow_info(self):
+        """{flux : {delay, moves}} des flux « au fil de l'eau » du plan EN SERVICE (accusé) — lu sans verrou, le C est
+        seul écrivain. Retient le dernier délai de chaque flux pour le plan suivant (make_desc)."""
+        cur = self.descs.get(int(self.stats.ack_gen))
+        if cur is None or getattr(cur, "follow", None) is None:
+            return {}
+        out = {}
+        for i, f in enumerate(cur.follow_names):
+            d = int(cur.follow[i, 0])
+            if d >= 0:
+                out[f] = {"delay": d, "moves": int(cur.follow[i, 3])}
+                self.follow_last[f] = d
         return out
 
     def outputs_info(self, oids):

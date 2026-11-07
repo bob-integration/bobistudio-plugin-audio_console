@@ -123,6 +123,10 @@ def set_console_rt_priority(console_prio):
 # console core's share for its normal threads; the common deadline goes from 2 ms (40 % of a 5 ms block, the plugin
 # and the console share one core) to DEDICATED_BUDGET_FRACTION of the block — what is left covers the console's own
 # block work (compute_ms, measured 0.3 to 0.6 ms) and the output margin.
+# On the console core the budget is a SHARE of the block too (2026-11-07): it was a fixed 2 ms — 40 % of the 5 ms
+# block it was chosen for, but TWICE a 1 ms block (low-latency preset): a slow plugin made the block late instead of
+# passing it dry. SHARED_BUDGET_NS stays the value at the default block (240 / 48 kHz).
+SHARED_BUDGET_FRACTION = 0.4
 SHARED_BUDGET_NS = 2_000_000
 DEDICATED_BUDGET_FRACTION = 0.7
 CORES = {"requested": 0, "console_cpu": None, "plugin_cpus": [], "error": None}
@@ -156,7 +160,7 @@ def block_budget_ns(block, rate):
     """Common deadline of a block's plugin inserts (and an insert's own budget), from the block start."""
     if CORES["plugin_cpus"]:
         return int(block * 1e9 / rate * DEDICATED_BUDGET_FRACTION)
-    return SHARED_BUDGET_NS
+    return int(round(block * 1e9 / rate * SHARED_BUDGET_FRACTION))
 
 
 def pick_cpu(me=None):

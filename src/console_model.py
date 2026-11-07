@@ -127,6 +127,11 @@ Forme des champs (précisions du § 3, qui laisse le schéma ouvert) :
              livre plus tard que les autres (capture SDI : l'audio arrive par paquets d'une image) : seul ce groupe
              attend, l'échéance de la console et les autres groupes ne bougent pas. Compté dans la latence des sorties
              (latency_report). Un flux lu par des tranches de groupes différents est lu au plus grand de leurs délais.
+             `mode` (2026-11-07, facultatif) : "follow" = AU FIL DE L'EAU — lecteurs, cartouchier, retours : chaque flux
+             du groupe est lu derrière SA tête d'écriture, délai AUTOMATIQUE (tools/audio_rt.c follow_*, runtime.Follow),
+             jamais calé sur les autres groupes ; `read_delay_samples` y est ignoré, et la latence publiée du groupe
+             ne compte pas ce délai variable. Absent (ou "aligned") = calé : délai réglé par l'opérateur. Un flux lu
+             aussi par un groupe calé reste calé (le calage l'emporte).
   automix_groups : [{id a_*, label, on, mode, hold, ambient, ambient_db, range_db, attack_ms, release_ms,
              threshold_dbfs}] — MIXAGE AUTOMATIQUE de micros (2026-10-16). Tranche `automix` = id d'un groupe ou null,
              `automix_weight` (dB, posé sur les membres) = son poids, `automix_mode` (auto | override | mute, posé sur les
@@ -754,6 +759,8 @@ def validate(doc, library):
                 rd = g.get("read_delay_samples", 0)
                 if isinstance(rd, bool) or not isinstance(rd, int) or not 0 <= rd <= READ_DELAY_MAX:
                     _err(errs, "bad_align_group", gp + ".read_delay_samples", "entier dans [0, %d] attendu", READ_DELAY_MAX)
+                if g.get("mode", ALIGN_ALIGNED) not in ALIGN_MODES:
+                    _err(errs, "bad_align_group", gp + ".mode", "%s attendu", " | ".join(ALIGN_MODES))
                 align_ids.add(g.get("id"))
     else:
         align_ids.add(DEFAULT_ALIGN)
@@ -2309,13 +2316,26 @@ def align_key(strip, doc):
 
 
 READ_DELAY_MAX = 9600              # délai de lecture d'un groupe de calage : 200 ms au plus (2026-10-28)
+ALIGN_ALIGNED, ALIGN_FOLLOW = "aligned", "follow"   # mode d'un groupe de calage : calé (défaut) / au fil de l'eau
+ALIGN_MODES = (ALIGN_ALIGNED, ALIGN_FOLLOW)
+
+
+def group_follows(doc, group):
+    """Le groupe de calage `group` est-il « au fil de l'eau » ? (« free:<sid> » : non, Libre est calé.)"""
+    for g in doc.get("align_groups") or []:
+        if isinstance(g, dict) and g.get("id") == group:
+            return g.get("mode") == ALIGN_FOLLOW
+    return False
 
 
 def group_read_delay(doc, group):
     """Délai de lecture (échantillons) du groupe de calage `group` (id, ou « free:<sid> » = 0). Valeur hors bornes
-    (document non validé) : 0 plutôt qu'une lecture fausse."""
+    (document non validé) : 0 plutôt qu'une lecture fausse. Groupe « au fil de l'eau » : 0 — son délai est automatique,
+    variable, tenu par le fil audio, jamais dans le plan ni dans la latence publiée."""
     for g in doc.get("align_groups") or []:
         if isinstance(g, dict) and g.get("id") == group:
+            if g.get("mode") == ALIGN_FOLLOW:
+                return 0
             v = g.get("read_delay_samples", 0)
             return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= READ_DELAY_MAX else 0
     return 0
@@ -2706,7 +2726,10 @@ def latency_detail(doc, library, sample_rate=48000, block_samples=None, read_mar
 #   console d'avant ce correctif 129 (la dernière tranche attendait le calcul du bloc suivant), après 93 (B 240) / 75
 #   (B 96) ; cartouchier 302 — déjà à sec quelques fois par minute avec la marge par défaut.
 #   → 96 + 96 tient avec tout sauf le cartouchier et les consoles d'avant ce correctif ; le défaut ne change pas.
-LATENCY_PRESETS = (("standard", 240, 144), ("reduced", 96, 96))
+# FAIBLE LATENCE (2026-11-07, banc dl360-1 : tools/bench_rt + vraie console #1332 sur cœur dédié, 34 tranches, sources =
+# sorties de consoles) : B 48 — calcul ~20 % du bloc, fin de bloc p99.9 ≈ 350 µs ; M 72 — 0 lecture sèche en 10 min
+# (M 48 : 15 lectures sèches → trop juste). Exige un cœur DÉDIÉ (sur cœur partagé : réveils tardifs jusqu'à ~1 ms).
+LATENCY_PRESETS = (("standard", 240, 144), ("reduced", 96, 96), ("low", 48, 72))
 
 
 def base_latency_info(doc, library):

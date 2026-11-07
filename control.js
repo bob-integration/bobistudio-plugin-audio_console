@@ -6943,14 +6943,33 @@
     d = d || DOC;
     if (!s || s.align === "free") return 0;
     const gs = alignGroups(d), g = gs.find((x) => x.id === s.align) || gs[0];
-    return (g && g.read_delay_samples) || 0;
+    return (g && g.mode !== "follow" && g.read_delay_samples) || 0;      // au fil de l'eau : délai automatique, pas réglé
   }
+  // GROUPE « AU FIL DE L'EAU » (2026-11-07, console_model mode "follow") : les flux du groupe sont lus derrière leur tête
+  // d'écriture, délai automatique tenu par le fil audio (STATE.inputs[flux].follow) — lecteurs, cartouchier, retours
+  const groupFollows = (gid, d) => { const g = alignGroups(d).find((x) => x.id === gid); return !!g && g.mode === "follow"; };
+  const stripFollows = (s) => !!s && s.align !== "free" && groupFollows(s.align || (alignGroups()[0] || {}).id);
+  function followDelayMs(flows) {           // délai automatique EN SERVICE : le plus grand des flux donnés (null : inconnu)
+    let best = null;
+    flows.forEach((f) => { const fo = ((STATE && STATE.inputs && STATE.inputs[f]) || {}).follow; if (fo && (best === null || fo.delay_ms > best)) best = fo.delay_ms; });
+    return best;
+  }
+  const stripFlows = (s) => ["input", "input_b"].map((k) => s[k]).filter((i) => i && i.kind !== "generator" && i.kind !== "bus" && i.flow).map((i) => i.flow);
   const smpMs = (n) => n * 1000 / ((STATE && STATE.structure && STATE.structure.sample_rate) || 48000);
   // Vue console : la tranche MONTRE le délai de lecture de son groupe (décision du 25/10 : jamais transparent), et dit
   // quand sa source arrive après le point de lecture (au lieu d'une tranche muette sans explication)
   function readDelayChip(host, s) {
     const ch = div("ac-vca-chip ac-rd-chip", host);
     const paint = () => {
+      if (stripFollows(s)) {                  // au fil de l'eau : le délai du moment, jamais « en retard » à régler
+        const fm = followDelayMs(stripFlows(s));
+        ch.hidden = fm === null;
+        if (ch.hidden) return;
+        ch.textContent = "〰 " + num(fm, { precision: 0 }) + " ms";
+        ch.classList.remove("ac-rd-chip--late");
+        ch.title = fmt(T("follow.chip", "Au fil de l'eau ({g}) : lue derrière sa source, {d} ms en ce moment — réglé seul"), { g: alignName(s.align), d: num(fm, { precision: 0 }) });
+        return;
+      }
       const dl = groupReadDelay(s), st = srcState(s), late = st.k === "late";
       ch.hidden = !dl && !late;
       if (ch.hidden) return;
@@ -7630,6 +7649,40 @@
     });
     return worst;
   }
+  function alignModeRow(g, grp) {
+    div("ac-sec", g, esc(T("follow.mode", "Lecture")));
+    const v = div("ac-addpanel-val", g);
+    const b = mk("buttons", div("", v), { value: grp.mode === "follow" ? "follow" : "aligned", options: [
+      { value: "aligned", label: T("follow.aligned", "Calée") }, { value: "follow", label: T("follow.follow", "Au fil de l'eau") }] });
+    if (PUBLIC) { const bt = b.el.querySelectorAll("button"); bt.forEach((x) => { x.disabled = true; }); }
+    else b.on("change", (m) => {
+      if (!m || m === (grp.mode === "follow" ? "follow" : "aligned")) return;
+      editStructure((nd) => {
+        const x = alignGroups(nd).find((y) => y.id === grp.id);
+        if (!x) return false;
+        if (m === "follow") x.mode = "follow"; else delete x.mode;
+      }, fmt(T(m === "follow" ? "follow.what_on" : "follow.what_off", m === "follow" ? "{g} : lecture au fil de l'eau" : "{g} : lecture calée"), { g: alignName(grp.id) }));
+    });
+    div("ac-cfg-hint", v, esc(grp.mode === "follow"
+      ? T("follow.hint_on", "Chaque source du groupe est lue dès qu'elle arrive, derrière sa propre écriture : délai automatique, jamais de lecture à sec, et elle ne retarde personne. Pour les lecteurs, le cartouchier, les retours — pas pour des micros qui doivent rester en phase.")
+      : T("follow.hint_off", "Les sources du groupe sont lues ensemble, en phase, au délai réglé ci-dessous. Pour les micros d'un même plateau.")));
+  }
+  function alignFollowRow(g, grp) {
+    div("ac-sec", g, esc(T("rd.title", "Délai de lecture")));
+    const v = div("ac-addpanel-val", g), hint = div("ac-cfg-hint", v);
+    const flows = () => {
+      const fl = new Set();
+      (DOC.strips || []).forEach((s) => { if ((s.align || (alignGroups()[0] || {}).id) === grp.id) stripFlows(s).forEach((f) => fl.add(f)); });
+      return [...fl];
+    };
+    const paint = () => {
+      const fl = flows(), fm = followDelayMs(fl);
+      hint.textContent = !fl.length ? T("rd.no_measure", "Aucune mesure : pas de source lue dans ce groupe.")
+        : fm === null ? T("follow.waiting", "Automatique : en attente des sources.")
+          : fmt(T("follow.now", "Automatique : {d} ms en ce moment (le plus grand de ses sources)."), { d: num(fm, { precision: 0 }) });
+    };
+    paint(); TEXTS.push(paint);
+  }
   function alignDelayRow(g, grp) {
     div("ac-sec", g, esc(T("rd.title", "Délai de lecture")));
     const v = div("ac-addpanel-val", g), cur = grp.read_delay_samples || 0, step = msSmp(1), gid = grp.id;
@@ -7693,7 +7746,8 @@
       const v = div("ac-addpanel-val", g);
       cfgText(v, grp.label, T("cfg.name", "Nom"), (val) => editStructure((nd) => { const x = alignGroups(nd).find((y) => y.id === grp.id); if (!x || x.label === val) return false; x.label = val; }),
         { empty: true, placeholder: alignName(grp.id) });
-      alignDelayRow(g, grp);
+      alignModeRow(g, grp);
+      if (grp.mode === "follow") alignFollowRow(g, grp); else alignDelayRow(g, grp);
       if (gs.length > 1 && !PUBLIC) cfgBtn(v, "✕", () => editStructure((nd) => {
         const rest = alignGroups(nd).filter((y) => y.id !== grp.id);
         nd.align_groups = rest;
