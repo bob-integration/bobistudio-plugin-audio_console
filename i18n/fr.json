@@ -2189,5 +2189,9 @@
   "plugin.audio_console.rd.apply": "Appliquer {d} ms",
   "plugin.audio_console.rd.take": "Reprendre la mesure : {d} ms",
   "plugin.audio_console.rd.input": "Délai de lecture de {g}, en ms",
+  "plugin.audio_console.limtp.profile": "Anticipation",
+  "plugin.audio_console.limtp.fast": "Faible latence · 0,5 ms",
+  "plugin.audio_console.limtp.clean": "Précis · 1,5 ms",
+  "plugin.audio_console.limtp.profile_hint": "Faible latence : 1 ms de moins et le plafond reste tenu, mais l'attaque est moins propre — un léger grain sur les transitoires et les basses quand le limiteur travaille. Précis : attaque plus douce, 1 ms de plus.",
   "plugin.audio_console.align.members_hint": "Le groupe d'une tranche se choisit dans Tranches et bus : champ « Calage » de sa carte, ou pour plusieurs tranches à la fois depuis la sélection multiple."
 }

@@ -239,7 +239,9 @@ All are adjusted live, in the pop-up or the panel.
 - **TP limiter**: ceiling in **dBTP**, lookahead, release. It holds the TRUE peak (ITU-R BS.1770: the signal
   rebuilt between the samples, 4× oversampling), what a dBTP meter reads after the console. It costs more, adds
   0.7 ms to its lookahead, and cuts above 20 kHz (21 kHz: −3 dB). Lookahead: 0.5 ms at least, also set in its
-  panel.
+  panel, where two choices name it: **Low latency · 0.5 ms** (default of a new limiter: the ceiling still holds, the
+  attack is less clean — a slight grain on transients and low end while it works) and **Precise · 1.5 ms** (smoother
+  attack, 1 ms more).
 - **Delay**.
 
 The same tool can appear several times on a strip: each has its own numbered section and its own gain

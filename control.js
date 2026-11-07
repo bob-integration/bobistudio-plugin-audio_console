@@ -123,7 +123,7 @@
     // change la latence (structure) mais se règle AUSSI dans sa fiche (`fiche`), comme l'exploitant l'attend
     limiter_tp: { params: [
       { k: "ceiling_db", min: -24, max: 0, step: 0.1, unit: "dBTP", def: -1 },
-      { k: "lookahead_ms", min: 0.5, max: 20, step: 0.1, unit: "ms", def: 1.5, structural: true, fiche: true },
+      { k: "lookahead_ms", min: 0.5, max: 20, step: 0.1, unit: "ms", def: 0.5, structural: true, fiche: true },
       { k: "release_ms", min: 5, max: 1000, step: 1, unit: "ms", def: 50 }] },
     delay: { params: [
       { k: "ms", min: 0, max: 1000, step: 0.1, unit: "ms", def: 0, structural: true }] },
@@ -5988,11 +5988,25 @@
     });
     if (m.type === "comp" || m.type === "gate" || m.type === "duck") keySelector(s, it, m);
     const r = div("ac-frow ac-frow--wrap", s);
+    if (m.type === "limiter_tp") limtpProfile(s, path);
     (MODS[m.type].params || []).forEach((sp) => {
       if (sp.stereo && (o.width || 1) !== 2) return;   // stereo link: only on a stereo strip / bus
       if (sp.structural && !sp.stereo && !sp.fiche) return;   // lookahead: structure (latency), set in Ordre du signal (limiter_tp: here too)
       paramControl(div("", r), path + ".params." + sp.k, sp);
     });
+  }
+
+  // True-peak limiter: two named lookahead profiles above the fine knob (product decision, 2026-11-02). Measured on the real kernel
+  // (study 2026-11-07, independent ×32 detector): 0.5 ms keeps the ceiling (worst −0.05 dBTP) and saves 1 ms, at the
+  // cost of a rougher attack (burst splatter −58 → −46 dB, THD+N at 100 Hz +6 dB). Below 0.5 ms the ceiling is lost.
+  const LIMTP_PROFILES = [0.5, 1.5];
+  function limtpProfile(host, path) {
+    const sp = MODS.limiter_tp.params.find((x) => x.k === "lookahead_ms");
+    const box = div("ac-frow ac-frow--wrap", host);
+    bindParam("buttons", div("", box), { label: T("limtp.profile", "Anticipation"), options: [
+      { value: LIMTP_PROFILES[0], label: T("limtp.fast", "Faible latence · 0,5 ms") },
+      { value: LIMTP_PROFILES[1], label: T("limtp.clean", "Précis · 1,5 ms") }] }, path + ".params.lookahead_ms", sp);
+    div("ac-cfg-hint", box, esc(T("limtp.profile_hint", "Faible latence : 1 ms de moins et le plafond reste tenu, mais l'attaque est moins propre — un léger grain sur les transitoires et les basses quand le limiteur travaille. Précis : attaque plus douce, 1 ms de plus.")));
   }
 
   // ─── Layout editor (overlay of the Console view) ─────────────────────────────────────────────

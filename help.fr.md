@@ -249,7 +249,9 @@ Tous se règlent à chaud, dans le popup ou la fiche.
 - **Limiteur TP** : plafond en **dBTP**, anticipation, relâche. Il tient la crête VRAIE (UIT-R BS.1770 : le signal
   reconstruit entre les échantillons, suréchantillonnage ×4), celle que lit un mesureur dBTP après la console. Il
   coûte plus cher, ajoute 0,7 ms à son anticipation et coupe au-dessus de 20 kHz (21 kHz : −3 dB). Anticipation :
-  0,5 ms au moins, réglable aussi dans sa fiche.
+  0,5 ms au moins, réglable aussi dans sa fiche, où deux choix la nomment : **Faible latence · 0,5 ms** (défaut d'un
+  limiteur neuf : le plafond reste tenu, l'attaque est moins propre — léger grain sur les transitoires et les basses
+  quand il travaille) et **Précis · 1,5 ms** (attaque plus douce, 1 ms de plus).
 - **Retard**.
 
 Un même outil peut figurer plusieurs fois sur une tranche : chacun a sa section, numérotée, et sa propre

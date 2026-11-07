@@ -2189,5 +2189,9 @@
   "plugin.audio_console.rd.apply": "Apply {d} ms",
   "plugin.audio_console.rd.take": "Use the measurement: {d} ms",
   "plugin.audio_console.rd.input": "Read delay of {g}, in ms",
+  "plugin.audio_console.limtp.profile": "Lookahead",
+  "plugin.audio_console.limtp.fast": "Low latency · 0.5 ms",
+  "plugin.audio_console.limtp.clean": "Precise · 1.5 ms",
+  "plugin.audio_console.limtp.profile_hint": "Low latency: 1 ms less and the ceiling still holds, but the attack is less clean — a slight grain on transients and low end while the limiter works. Precise: smoother attack, 1 ms more.",
   "plugin.audio_console.align.members_hint": "A strip's group is chosen in Strips and buses: the « Alignment » field of its card, or for several strips at once from the multiple selection."
 }
