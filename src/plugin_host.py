@@ -129,31 +129,86 @@ def set_console_rt_priority(console_prio):
 SHARED_BUDGET_FRACTION = 0.4
 SHARED_BUDGET_NS = 2_000_000
 DEDICATED_BUDGET_FRACTION = 0.7
-CORES = {"requested": 0, "console_cpu": None, "plugin_cpus": [], "error": None}
+# Audio thread ALONE on its CPU (2026-11-08, 0.4.173). Measured on dell-1, the same 34-strip console at 48 / 72, its
+# core reserved and checked thread by thread: every thread on one CPU = 13 late blocks / 10 min; the audio thread alone
+# on that CPU and the 10 Python threads on its HT sibling = 1. Being SCHED_FIFO is not enough: a Python thread on the
+# same CPU still delays its wakeup (syscalls, locks it waits for). So when the cpuset holds ONE CPU MORE than 1 + n
+# (the orchestrator adds the sibling of a whole physical core), the first is the audio thread's alone, the second
+# takes every other console thread, the rest go to the plugin hosts as before.
+CORES = {"requested": 0, "console_cpu": None, "plugin_cpus": [], "audio_cpu": None, "audio_tid": None,
+         "error": None}
 _LIVE = []                              # hosts alive in this process (for the core choice)
 
 
 def setup_plugin_cores(n, affinity=None, pin=True):
-    """Splits the container's cores: the first for the console, the next `n` for the plugin hosts. Only when the cpuset
-    is EXACTLY 1 + n cores (what the orchestrator reserved): anything else (shared pool fallback, allocation refused,
-    old container) keeps everything on the console's cores and SAYS why (CORES["error"]). `pin`: pins every thread of
-    this process to the console core (call it before the console starts its threads: later ones inherit)."""
+    """Splits the container's cores. cpuset of EXACTLY 1 + n cores (what the orchestrator reserved): the first for the
+    console, the next `n` for the plugin hosts. 2 + n cores: the first for the audio thread ALONE (`audio_cpu`, see
+    pin_audio_thread), then the console, then the hosts. Anything else (shared pool fallback, allocation refused, old
+    container) keeps everything on the console's cores and SAYS why (CORES["error"]) when hosts were asked. `pin`:
+    pins every thread of this process to the console core (call it before the console starts its threads: later ones
+    inherit)."""
     n = max(0, int(n or 0))
     cpus = sorted(affinity if affinity is not None else os.sched_getaffinity(0))
-    CORES.update(requested=n, console_cpu=None, plugin_cpus=[], error=None, cpuset=cpus)
-    if n == 0:
+    CORES.update(requested=n, console_cpu=None, plugin_cpus=[], audio_cpu=None, audio_tid=None, error=None,
+                 cpuset=cpus)
+    if len(cpus) == n + 2:
+        audio, cpus = cpus[0], cpus[1:]
+    elif len(cpus) == n + 1 and n:
+        audio = None
+    else:
+        if n:
+            CORES["error"] = "cpuset_mismatch"        # cpus counted, not the n + 1 asked: nothing is split
         return CORES
-    if len(cpus) != n + 1:
-        CORES["error"] = "cpuset_mismatch"            # cpus counted, not the n + 1 asked: nothing is split
-        return CORES
-    CORES.update(console_cpu=cpus[0], plugin_cpus=cpus[1:])
+    CORES.update(console_cpu=cpus[0], plugin_cpus=cpus[1:], audio_cpu=audio)
     if pin:
         try:
             for tid in os.listdir("/proc/self/task"):
                 os.sched_setaffinity(int(tid), {cpus[0]})
         except OSError as e:
-            CORES.update(console_cpu=None, plugin_cpus=[], error="pin_failed: %s" % e.strerror)
+            CORES.update(console_cpu=None, plugin_cpus=[], audio_cpu=None, error="pin_failed: %s" % e.strerror)
     return CORES
+
+
+def task_ids():
+    """Thread ids of this process (to find the audio thread a start just created)."""
+    try:
+        return {int(t) for t in os.listdir("/proc/self/task")}
+    except OSError:
+        return set()
+
+
+def pin_audio_thread(before=None, timeout_s=1.0, _tasks=task_ids, _set=os.sched_setaffinity, _sleep=None):
+    """Moves the audio thread ALONE onto `audio_cpu` (no-op without one). `before` = task_ids() taken just before
+    the C thread was started: the thread created since is the audio thread. `before=None`: the CALLING thread is the
+    audio thread (Python loop). Not found within `timeout_s`, or refused: said in CORES["error"], the thread stays on
+    the console CPU (the old layout, never worse)."""
+    cpu = CORES.get("audio_cpu")
+    if cpu is None:
+        return None
+    try:
+        if before is None:
+            _set(0, {cpu})
+            CORES["audio_tid"] = threading.get_native_id()
+            return CORES["audio_tid"]
+        import time as _t
+        sleep = _sleep or _t.sleep
+        end = _t.monotonic() + timeout_s
+        while True:
+            new = sorted(_tasks() - set(before))
+            if len(new) == 1:
+                _set(new[0], {cpu})
+                CORES["audio_tid"] = new[0]
+                return new[0]
+            if len(new) > 1:
+                CORES["error"] = "audio_pin_ambiguous"           # several threads born: none is guessed
+                return None
+            if _t.monotonic() >= end:
+                CORES["error"] = "audio_pin_not_found"
+                return None
+            sleep(0.005)
+    except OSError as e:
+        CORES["error"] = "audio_pin_failed: %s" % e.strerror
+        return None
 
 
 def block_budget_ns(block, rate):

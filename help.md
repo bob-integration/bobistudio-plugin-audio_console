@@ -323,6 +323,9 @@ same real time, declared latency, saved state; the picker shows each plugin's fo
   rather than coming late). For heavy plugins, one or two cores can be **dedicated** to them, reserved for this
   console: their budget goes to 70 % of the block (3.5 ms at standard), with no added latency. Changing this number **recreates**
   the console (a few seconds of interruption): do it off air.
+- **Audio thread alone**: when the console also gets the HyperThreading sibling of its core, its audio thread
+  keeps one CPU to itself and its other threads (interface, meters) move to the other — fewer late blocks. The
+  console log says so at startup.
 
 ## Routing
 

@@ -154,6 +154,8 @@ def main(block=True):
                 % (pc["error"], pc.get("cpuset"), pc["requested"]))
         elif pc.get("plugin_cpus"):
             log("plugin cores: console on CPU %s, plugin hosts on %s" % (pc["console_cpu"], pc["plugin_cpus"]))
+        if pc.get("audio_cpu") is not None:
+            log("audio thread alone on CPU %s, console threads on CPU %s" % (pc["audio_cpu"], pc["console_cpu"]))
         info["ok"] = True
         info["abi"] = dsp.ABI
     except Exception as e:

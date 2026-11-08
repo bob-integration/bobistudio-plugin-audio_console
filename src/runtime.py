@@ -595,7 +595,9 @@ class Console:
             d = crt.make_desc(plan)
             crt.publish(d)
             if not sync:
+                before = engine.plugin_host.task_ids()
                 crt.start(getattr(self, "_rt_prio", 0))
+                engine.plugin_host.pin_audio_thread(before)   # alone on its CPU when the cpuset has one for it
         except audio_rt.Refused as e:
             if crt is not None:
                 crt.stop()
@@ -804,6 +806,7 @@ class Console:
             self._run_c()
             return
         self._apply_rt()
+        engine.plugin_host.pin_audio_thread()               # this thread IS the audio thread
         self.running = True
         while not self._stop.is_set():
             try:
