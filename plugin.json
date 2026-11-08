@@ -6,7 +6,7 @@
   "lv2_volume": true,
   "lv2_categories": "src/lv2_categories.json",
   "state_volume": true,
-  "version": "0.4.173",
+  "version": "0.4.174",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -111,6 +111,7 @@
     "memory": 512,
     "pin": true,
     "physical_cores": true,
+    "sibling_in_cpuset": true,
     "extra_cores_param": "plugin_cores",
     "extra_cores_max": 4,
     "cap_add": [
