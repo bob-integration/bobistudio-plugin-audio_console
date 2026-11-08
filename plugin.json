@@ -6,7 +6,7 @@
   "lv2_volume": true,
   "lv2_categories": "src/lv2_categories.json",
   "state_volume": true,
-  "version": "0.4.171",
+  "version": "0.4.172",
   "description": "Console de mixage audio modulaire sur le bus MXL : tranches, bus, auxiliaires, N-1, chaînes de traitement libres, structure modifiable à chaud. Noyau DSP en C livré avec le plugin.",
   "badge": {
     "label": "Console",
@@ -105,11 +105,12 @@
     "route": "/composition",
     "order": 50
   },
-  "_resources_mesure": "MÉMOIRE (relevée le 2026-10-30, dl360-1 #1160, 19 tranches + 15 bus + 4 entrées + 4 sorties) : 168 à 170 Mio pour une limite déclarée de 512 (33 %), bloc de 96 échantillons, plugins tiers hébergés non relevés. Deux consoles plus légères au même moment : dl360-1 #1167 (6 tranches + 6 bus) 57 Mio, dell-1 #1249 (0 tranche + 2 bus) 65 Mio — la consommation croît avec les tranches. Méthode : `memory.current` du cgroup, tel que l'orchestrateur le relève à chaque tour sur l'agent (:8081/stats → champ `mem_used`), lu en lecture seule par GET /api/containers : 21 relevés à 10 s d'écart entre 13:17 et 13:21. La part shmem (bus MXL mappé, ≈ 1/5 sur decklink_io) n'est PAS disponible par cette voie ; la limite effectivement posée au conteneur (memory.max) non plus — le rapport est donc pris sur le chiffre DÉCLARÉ. ⚠ CONFIGURATION LÉGÈRE : ce relevé dit que CETTE configuration tient, pas que 512 Mio paie une configuration pleine ; la limite n'a été ni baissée ni montée (chantier de documentation, 2026-10-30). À REMESURER sur une configuration pleine, en lisant memory.stat (anon / shmem / pgscan_direct) du cgroup, avant de toucher au chiffre.",
+  "_resources_mesure": "MÉMOIRE (relevée le 2026-10-30, dl360-1 #1160, 19 tranches + 15 bus + 4 entrées + 4 sorties) : 168 à 170 Mio pour une limite déclarée de 512 (33 %), bloc de 96 échantillons, plugins tiers hébergés non relevés. Deux consoles plus légères au même moment : dl360-1 #1167 (6 tranches + 6 bus) 57 Mio, dell-1 #1249 (0 tranche + 2 bus) 65 Mio — la consommation croît avec les tranches. Méthode : `memory.current` du cgroup, tel que l'orchestrateur le relève à chaque tour sur l'agent (:8081/stats → champ `mem_used`), lu en lecture seule par GET /api/containers : 21 relevés à 10 s d'écart entre 13:17 et 13:21. La part shmem (bus MXL mappé, ≈ 1/5 sur decklink_io) n'est PAS disponible par cette voie ; la limite effectivement posée au conteneur (memory.max) non plus — le rapport est donc pris sur le chiffre DÉCLARÉ. ⚠ CONFIGURATION LÉGÈRE : ce relevé dit que CETTE configuration tient, pas que 512 Mio paie une configuration pleine ; la limite n'a été ni baissée ni montée (chantier de documentation, 2026-10-30). À REMESURER sur une configuration pleine, en lisant memory.stat (anon / shmem / pgscan_direct) du cgroup, avant de toucher au chiffre. || CŒURS PHYSIQUES ENTIERS (décision produit, 2026-11-08) : `physical_cores`. Le moteur de la console tient un bloc temps réel de 0,67 à 1 ms — son cœur dédié ne doit donc être disputé par personne, frère HyperThreading compris : deux fils HT partagent les unités d'exécution et le L1, si bien qu'un voisin actif sur le frère allonge le réveil du nôtre. DEUX MESURES, dl360-1, 2026-11-07/08. (1) EN SERVICE, cœur 23 dédié à #1323, frère 47 laissé dans le pool partagé avec 13 conteneurs : 33 blocs en retard (réveil > 0,5 ms) en 23 min, puis 19 en 10 min après la coupure de la veille profonde C1E/C6 — la coupure aide donc, mais ne suffit pas. (2) AU BANC, même fil sur un cœur réservé (rien d'autre dessus, frère HT inoccupé, C1E/C6 coupés) : 0 bloc manqué sur 4 × 10 min. CE QUE ÇA COÛTE, et il faut le savoir avant d'activer : le frère HT sort du pool partagé, donc sur dl360-1 le partagé passe de `42-45,47` à `42-45` — 4 cœurs pour 13 conteneurs. ⚠ La marque est posée À L'ALLOCATION : un conteneur déjà déployé ne devient physique qu'à son PROCHAIN déploiement. ⚠ NE PAS confondre avec le réglage `pin_reserve_physical` du nœud, qui vaudrait pour TOUS les dédiés : mesuré le 2026-11-07, l'activer sur dl360-1 vide le pool partagé (ses 6 cœurs physiques sont tous touchés par une réservation), et les 13 partagés basculent alors sur le pool ENTIER, cœur 23 compris — l'inverse du but. `physical_cores` ne ferme que le cœur de CE conteneur, et sans dépendre d'aucun réglage.",
   "resources": {
     "cores": 1,
     "memory": 512,
     "pin": true,
+    "physical_cores": true,
     "extra_cores_param": "plugin_cores",
     "extra_cores_max": 4,
     "cap_add": [
