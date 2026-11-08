@@ -338,9 +338,10 @@ format de chaque plugin.
   au-delà, le bloc passe sec plutôt que d'arriver en retard). Pour des plugins lourds, on peut leur **dédier** un ou
   deux cœurs, réservés à cette console : leur budget passe à 70 % du bloc (3,5 ms en standard), sans latence ajoutée. Changer ce nombre
   **recrée** la console (coupure de quelques secondes) : à faire hors antenne.
-- **Fil audio seul** : quand la console reçoit aussi le jumeau HyperThreading de son cœur, son fil audio garde
-  un processeur pour lui seul et ses autres fils (interface, vu-mètres) passent sur l'autre — moins de blocs en
-  retard. Le journal de la console le dit au démarrage.
+- **Fil audio seul** : désactivé par défaut. Si l'on donne à la console un processeur de plus que ses cœurs, son
+  fil audio garde le premier pour lui seul et ses autres fils (interface, vu-mètres) passent sur le second ; le
+  journal de la console le dit au démarrage. Mesuré sur la Z8, c'est moins bon que le partage : à essayer en
+  connaissance de cause.
 
 ## Routage
 
