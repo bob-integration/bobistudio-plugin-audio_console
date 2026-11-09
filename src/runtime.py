@@ -1817,6 +1817,7 @@ class Console:
             "latency": latency,
             "cpu": dict(io_st["cpu"], block_ms=1000.0 * plan.B / FS),
             "blocks": io_st["blocks"], "late_blocks": io_st["late_blocks"], "reanchors": io_st["reanchors"],
+            "late_events": io_st.get("late_events", []),   # C thread only: what it measured at each late block
             "sched": self.sched,
             "gc": dict(self.gc_stats, retired_pending=len(self._retired), rss_mb=_rss_mb()),
             "pacer_pending_samples": io_st["pacer_pending_samples"], "pacer_chunks": io_st["pacer_chunks"],
