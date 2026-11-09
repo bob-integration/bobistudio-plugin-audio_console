@@ -91,6 +91,8 @@ struct audio_rt {
     int has_thread;
     int stop;                                    /* atomique */
     int prio;
+    int64_t last_tai, last_mono;                 /* at the previous deadline check (late log: clock drift) */
+    int64_t flush_ns, block_ns;                  /* pacer_flush time since the previous block, previous run_block */
 };
 
 #define LDR(x)    __atomic_load_n(&(x), __ATOMIC_RELAXED)
@@ -468,6 +470,16 @@ static void sleep_until_tai(audio_rt_t *rt, int64_t t)
     }
 }
 
+/* One late block into the log (writer: the audio thread only; Python reads it relaxed, newest by late_seq). */
+static void late_note(audio_rt_t *rt, int64_t tai, int64_t lag, int64_t mono)
+{
+    uint64_t seq = LDR(rt->st.late_seq);
+    int64_t *e = rt->st.late_ev[seq % AR_LATE_RING];
+    int64_t drift = rt->last_mono ? (tai - rt->last_tai) - (mono - rt->last_mono) : 0;
+    STR(e[0], tai); STR(e[1], lag); STR(e[2], rt->flush_ns); STR(e[3], rt->block_ns); STR(e[4], drift); STR(e[5], mono);
+    __atomic_store_n(&rt->st.late_seq, seq + 1, __ATOMIC_RELEASE);
+}
+
 static void *thread_main(void *arg)
 {
     audio_rt_t *rt = arg;
@@ -495,13 +507,24 @@ static void *thread_main(void *arg)
          * jusqu'à 48 + 56 échantillons après leur instant, retard que la marge de lecture d'une console AVAL paie. */
         while (pacer_next_due(rt, &d) && d <= due && !stopping(rt)) {
             sleep_until_tai(rt, d);
+            int64_t f0 = mono_ns();
             pacer_flush(rt, (int64_t)rt->get_time());
+            rt->flush_ns += mono_ns() - f0;
         }
         if (stopping(rt)) break;
-        if (schedule(rt, p, (int64_t)rt->get_time(), &due)) sleep_until_tai(rt, due);
+        int64_t now_tai = (int64_t)rt->get_time(), now_mono = mono_ns();
+        uint64_t late0 = LDR(rt->st.late_blocks);
+        if (schedule(rt, p, now_tai, &due)) sleep_until_tai(rt, due);
+        if (LDR(rt->st.late_blocks) != late0) late_note(rt, now_tai, now_tai - due, now_mono);
+        rt->last_tai = now_tai;
+        rt->last_mono = now_mono;
         if (stopping(rt)) break;
+        int64_t b0 = mono_ns();
         run_block(rt, p, (int64_t)rt->get_time(), due, rt->sync_clock ? (int64_t)rt->get_time() : mono_ns());
+        rt->block_ns = mono_ns() - b0;
+        int64_t f1 = mono_ns();
         pacer_flush(rt, (int64_t)rt->get_time());
+        rt->flush_ns = mono_ns() - f1;
         STR(rt->st.steps, rt->st.steps + 1);
     }
     __atomic_store_n(&rt->st.running, 0u, __ATOMIC_RELEASE);

@@ -1681,6 +1681,7 @@ class Console:
         rt = self.rt_now()
         return {"outputs": crt.outputs_info(oids), "inputs": crt.inputs_info(),
                 "blocks": int(st.blocks), "late_blocks": int(st.late_blocks), "reanchors": int(st.reanchors),
+                "late_events": audio_rt.late_events(st),
                 "cpu": {"load": float(st.cpu_load), "load_max": float(st.cpu_load_max),
                         "compute_ms": float(st.compute_ms)},
                 "pacer_pending_samples": int(st.pacer_pending), "pacer_chunks": int(st.pacer_chunks),

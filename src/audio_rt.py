@@ -26,7 +26,7 @@ except ImportError:                                  # modules de tête (tests)
     import engine
     import mxl_io
 
-AUDIO_RT_ABI = 3
+AUDIO_RT_ABI = 4
 AR_MAX_LISTEN, AR_MAX_VOICE, AR_MAX_IN, AR_PACER_Q, AR_SCHED_RING = 16, 64, 256, 8, 12000
 N_OUT = 256
 FLOW_WEB, FLOW_VOICE, FLOW_NONE = -1, -2, -3
@@ -75,7 +75,23 @@ class Stats(ctypes.Structure):
                 ("ack_gen", _U64), ("pacer_min_gen", _U64), ("sched_n", _U64), ("meter_pubs", _U64),
                 ("r0", _I64), ("due_tai", _I64), ("cpu_load", _D), ("cpu_load_max", _D), ("compute_ms", _D),
                 ("running", _U32), ("phase", _U32), ("rt_requested", _I32), ("rt_ok", _I32), ("rt_err", _I32),
-                ("pad", _I32), ("steps", _U64), ("swaps", _U64)]
+                ("pad", _I32), ("steps", _U64), ("swaps", _U64),
+                ("late_seq", _U64), ("late_ev", _I64 * (32 * 6))]     # ABI 4: AR_LATE_RING × AR_LATE_W
+
+LATE_RING, LATE_W = 32, 6
+
+
+def late_events(st, n=LATE_RING):
+    """The last `n` logged late blocks of the C thread, oldest first: {tai_ms, lag_us, flush_us, prev_block_us,
+    clock_drift_us}. Relaxed read of a ring the audio thread writes: an entry being written may be torn — a
+    diagnosis, not an account (late_blocks is the account)."""
+    seq = int(st.late_seq)
+    out = []
+    for s in range(max(0, seq - min(n, LATE_RING)), seq):
+        e = st.late_ev[(s % LATE_RING) * LATE_W:(s % LATE_RING) * LATE_W + LATE_W]
+        out.append({"tai_ms": round(e[0] / 1e6, 3), "lag_us": round(e[1] / 1e3, 1), "flush_us": round(e[2] / 1e3, 1),
+                    "prev_block_us": round(e[3] / 1e3, 1), "clock_drift_us": round(e[4] / 1e3, 1)})
+    return out
 
 
 class _BufSlice(ctypes.Structure):

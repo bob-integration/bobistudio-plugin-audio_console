@@ -17,7 +17,7 @@
 #include "talk_jitter.h"
 #include "rt_rings.h"
 
-#define AUDIO_RT_ABI 3             /* version de ar_plan_t / ar_stats_t (Python les déclare en ctypes) ; 3 : follow */
+#define AUDIO_RT_ABI 4             /* version de ar_plan_t / ar_stats_t (Python les déclare en ctypes) ; 3 : follow ; 4 : late_ev */
 
 #define AR_MAX_LISTEN 16           /* bus d'écoute adressables (un diffuseur rt_listen par bus) */
 #define AR_MAX_VOICE 64            /* clips d'identification vocale (un rt_voice par nœud) */
@@ -25,6 +25,13 @@
 #define AR_PACER_Q 8               /* blocs retenus par le pacer au plus (au-delà : le plus ancien est jeté, compté) */
 #define AR_SCHED_RING 12000        /* = runtime.SCHED_RING : 60 s à B = 240 */
 #define AR_REANCHOR_NS 500000000LL /* = runtime.REANCHOR_S */
+/* LATE-BLOCK LOG (ABI 4, 2026-11-09): the last AR_LATE_RING late blocks, AR_LATE_W words each —
+ * {TAI now (ns), lag past the deadline (ns), time spent writing outputs (pacer_flush) since the previous block (ns),
+ *  previous block's run_block (ns), TAI − MONOTONIC drift since the previous block (ns), MONOTONIC now (ns)}.
+ * Why: on dell-1 a burst of 27 late blocks (16/16) left NO trace on the console's CPU (woke on time, computed fast):
+ * the cause is in what the thread measures, not in the scheduler — this says which. */
+#define AR_LATE_RING 32
+#define AR_LATE_W 6
 
 /* GROUPE « AU FIL DE L'EAU » (2026-11-07) : le flux est lu derrière SA tête d'écriture, délai automatique — mêmes
  * constantes que runtime.FOLLOW_* (la boucle Python applique la même règle). État par flux : 4 mots int64. */
@@ -104,6 +111,8 @@ typedef struct {
     int32_t rt_requested, rt_ok, rt_err;  /* SCHED_FIFO : priorité demandée, accordée ?, errno sinon */
     int32_t pad;
     uint64_t steps, swaps;
+    uint64_t late_seq;             /* late blocks logged so far (slot = seq % AR_LATE_RING) — ABI 4 */
+    int64_t late_ev[AR_LATE_RING][AR_LATE_W];
 } ar_stats_t;
 
 typedef struct audio_rt audio_rt_t;
