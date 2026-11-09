@@ -164,7 +164,8 @@ def main(block=True):
     doc = CONFIG.get("console")
     try:
         import bobimxl
-        io = mxl_io.Io(bobimxl, os.environ.get("MXL_DOMAIN") or "/dev/shm/mxl", log=log)
+        grain = bobimxl.audio_grain(CONFIG, 48000) if hasattr(bobimxl, "audio_grain") else 48
+        io = mxl_io.Io(bobimxl, os.environ.get("MXL_DOMAIN") or "/dev/shm/mxl", log=log, grain=grain)
         # fil audio : "python" (défaut) ou "c" (tools/audio_rt.c) — réglage caché, refus du C = repli dit
         cons = runtime.Console(io, dsp_obj, lib, doc, HOSTNAME, kernel=info, log=log,
                                audio_thread=str(CONFIG.get("audio_thread") or "c"))

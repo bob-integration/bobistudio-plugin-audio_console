@@ -163,7 +163,7 @@ def arrival_verdict(plan, inputs):
             a.update(state="unknown", lag_ms=None, suggested_delay_ms=None, beyond_max=False)
         else:
             need = max(0, d - int(slack) + ARRIVAL_GUARD)      # en retard : ce qui manque ; en avance : ce qui suffirait
-            need = -(-need // 48) * 48                  # milliseconde entière au-dessus
+            need = -(-need // 48) * 48                  # whole millisecond above  # per-ms, not the bus grain
             a.update(state="late" if slack < 0 else "ok", lag_ms=ms(M + d - int(slack)),
                      suggested_delay_ms=ms(min(need, cm.READ_DELAY_MAX)), beyond_max=need > cm.READ_DELAY_MAX)
             if fol:                                    # rattrapée seule : « en retard » seulement au-delà du délai maximal
@@ -759,7 +759,7 @@ class Console:
                 blk = plan.listen_block(lid)
                 if blk is not None:
                     hub.push(blk)
-        self.pacer.push(self.r0 + B + M, outs, mxl_io.chunk_size(B))
+        self.pacer.push(self.r0 + B + M, outs, mxl_io.chunk_size(B, self.io.grain))
         dt = time.perf_counter() - t0
         k = self._sched_n % SCHED_RING
         self._sched_wake[k] = max(0, wake_ns) / 1000.0

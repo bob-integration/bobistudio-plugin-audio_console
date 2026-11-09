@@ -12,7 +12,7 @@ ainsi que l'horloge TAI. Toute la politique « jamais bloquer, jamais muet » es
 - ÉCRITURE : index EXPLICITE et strictement contigu par sortie (`AudioWriter.write(index=)`), jamais
   l'index recalculé par le writer. Un décalage de latence (changement de structure, rattrapage)
   est absorbé ici : trou comblé de silence, recouvrement écarté, saut franc au-delà de MAX_FILL.
-- LIBÉRATION : l'audio MXL s'écrit par tranches de 1 ms (les consommateurs lisent par 48 échantillons
+- LIBÉRATION : l'audio MXL s'écrit par tranches du grain du cœur (1 ms = 48 échantillons aujourd'hui ; les consommateurs lisent par grain
   et comblent de silence ce qu'ils ne trouvent pas : un bloc de 5 ms d'un coup ferait du silence
   injecté 4 fois sur 5). `Pacer` retient chaque tranche jusqu'à l'instant de sa FIN.
 """
@@ -62,10 +62,11 @@ class Arrival:
         return min(vals) if vals else None
 
 
-def chunk_size(block_samples):
-    """Taille d'écriture : 48 échantillons (1 ms) si le bloc s'y prête, sinon le plus grand pas
-    commun de 48 et du bloc (>= 16), sinon le bloc entier (exception assumée)."""
-    g = math.gcd(int(block_samples), 48)
+def chunk_size(block_samples, grain):
+    """Write size: `grain` samples (core setting mxl_audio_grain_us, 48 = 1 ms) if the block fits it,
+    else the greatest common divisor of the grain and the block (>= 16), else the whole block
+    (accepted exception)."""
+    g = math.gcd(int(block_samples), int(grain))
     return g if g >= 16 else int(block_samples)
 
 
@@ -190,8 +191,9 @@ class OutPort:
 
 
 class Io:
-    def __init__(self, mxl, domain, log=print):
+    def __init__(self, mxl, domain, log=print, grain=48):
         self.mxl, self.domain, self.log = mxl, domain, log
+        self.grain = int(grain)                     # bus audio grain in samples (bobimxl.audio_grain)
         self._inst = None
         self.flows = {}
         self.ports = {}
