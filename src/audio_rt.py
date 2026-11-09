@@ -547,7 +547,7 @@ class CRuntime:
         st.out_ptr = arr(optr or [0], np.uint64).ctypes.data
         st.out_nch = arr(onch or [0], np.int32).ctypes.data
         st.pacer_store = arr(np.zeros(max(AR_PACER_Q * out_floats, 1)), np.float32).ctypes.data
-        st.chunk = mxl_io.chunk_size(B, self.io.grain)
+        st.chunk = mxl_io.chunk_size(B, mxl_io.io_grain(self.io))
         st.meter_every = max(1, round(self.meters_every_s * plan.fs / B))
         st.nlisten = len(lslot)
         st.listen_slot = arr(lslot or [0], np.int32).ctypes.data

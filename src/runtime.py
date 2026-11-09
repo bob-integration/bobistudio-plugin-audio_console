@@ -759,7 +759,7 @@ class Console:
                 blk = plan.listen_block(lid)
                 if blk is not None:
                     hub.push(blk)
-        self.pacer.push(self.r0 + B + M, outs, mxl_io.chunk_size(B, self.io.grain))
+        self.pacer.push(self.r0 + B + M, outs, mxl_io.chunk_size(B, mxl_io.io_grain(self.io)))
         dt = time.perf_counter() - t0
         k = self._sched_n % SCHED_RING
         self._sched_wake[k] = max(0, wake_ns) / 1000.0

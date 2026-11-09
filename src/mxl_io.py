@@ -62,6 +62,14 @@ class Arrival:
         return min(vals) if vals else None
 
 
+DEFAULT_GRAIN = 48          # 1 ms at 48 kHz: an Io that carries no grain (a test double, an older caller)
+
+
+def io_grain(io):
+    """The bus grain an Io carries, or DEFAULT_GRAIN when it carries none."""
+    return int(getattr(io, "grain", None) or DEFAULT_GRAIN)
+
+
 def chunk_size(block_samples, grain):
     """Write size: `grain` samples (core setting mxl_audio_grain_us, 48 = 1 ms) if the block fits it,
     else the greatest common divisor of the grain and the block (>= 16), else the whole block
