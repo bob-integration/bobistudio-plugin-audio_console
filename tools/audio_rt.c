@@ -30,7 +30,8 @@
  * ══ VU-MÈTRES ═══════════════════════════════════════════════════════════════════════════════════════════════
  * Toutes les meter_every blocs (même compte que runtime : blocs - meters_at >= N, N = round(0,1·fs/B)) le fil
  * RASSEMBLE les zones de mesure du plan (slots, compteurs, gains, états de corrélation) et les valeurs R128
- * (lecture par l'écrivain lui-même) dans `snap`, la publie (rt_meter_publish, seqlock), puis remet à zéro les mots
+ * momentanée et court terme (lecture par l'écrivain lui-même, 30 + 4 tranches de 100 ms ; SANS l'intégré, lu par le
+ * fil de mise en forme — 0.4.177) dans `snap`, la publie (rt_meter_publish, seqlock), puis remet à zéro les mots
  * masqués : la relève et la remise à zéro sont faites par le SEUL écrivain, entre deux blocs. Python met en forme
  * l'instantané (Plan.meters(snap=…)) : mêmes valeurs que Plan.meters(reset=True) au même bloc.
  *

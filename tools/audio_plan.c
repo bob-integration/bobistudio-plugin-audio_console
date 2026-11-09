@@ -340,7 +340,8 @@ int dsp_plugin_run(uint8_t *seg, int64_t *pst, float *ch0, float *ch1, int nch, 
  * Accumulation PAR BLOC, dans le plan (ABI 10) : l'exécuteur C n'a plus besoin de Python entre deux blocs.
  * L'état est UN tableau int64 possédé par Python (dsp.R128 l'alloue une fois, hors du fil audio) et adressé par
  * l'enregistrement OP_R128 ; ce code n'alloue jamais. Disposition (mots de 8 octets) : entête R128Hdr, puis
- * hist[cap] (double : puissance moyenne par bloc, anneau), icount[nbins] (int64) et ipower[nbins] (double) :
+ * hist[cap] (double : puissance moyenne par TRANCHE DE 100 ms, anneau de 30 = 3 s), icount[nbins] (int64) et
+ * ipower[nbins] (double) :
  * l'HISTOGRAMME de l'intégré (nombre + somme des puissances par case de `step` LU), de coût constant quelle
  * que soit la durée de mesure.
  * Aucune constante de format : fréquence d'échantillonnage, taille de bloc, case, gate absolu, décalage
@@ -367,7 +368,18 @@ typedef struct {
     int64_t cmd_ack;        /* numéro de la dernière commande appliquée (écrivain) */
     int64_t cmd_code;       /* commande déposée : 1 départ, 2 arrêt, 3 remise à zéro */
     double abs_gate, step, offset, rel_gate;
+    double acc;             /* 100 ms slice being filled: sum of the per-block mean powers */
+    int64_t acc_n;          /* blocks in it (a slice is pushed to hist when acc_n reaches nb100) */
 } R128Hdr;
+
+/* History per 100 ms SLICE, not per block (0.4.177). Per block, the 3 s window held 3·fs/B entries — 9 000 at
+ * B = 16 — and the audio thread re-summed all of them (plus the 400 ms ones) at every meter publication. Measured
+ * on dell-1 (2026-11-09, memory saturated, cold cache): 91 µs on average, 266 µs at worst, for a 333 µs block —
+ * the periodic overruns of a console at 16/16. Per slice: 30 and 4 entries whatever B. The norm steps by 100 ms
+ * anyway (EBU Tech 3341: momentary/short-term updated at least 10 times a second, integrated gated on 400 ms
+ * windows every 100 ms): momentary/short-term now cover the last COMPLETE slices (up to 100 ms older). */
+#define R128_SLICES_3S 30
+#define R128_SLICES_400MS 4
 
 #define R128_HIST(h) ((double *)((R128Hdr *)(h) + 1))
 #define R128_ICOUNT(h) ((int64_t *)(R128_HIST(h) + (h)->cap))
@@ -380,8 +392,8 @@ static inline void r128_wbegin(R128Hdr *h) {
 static inline void r128_wend(R128Hdr *h) { __atomic_store_n(&h->seq, h->seq + 1, __ATOMIC_RELEASE); }
 
 int64_t dsp_r128_words(int block, int fs, int nbins) {
-    int64_t cap = 3LL * fs / block;
-    return (int64_t)(sizeof(R128Hdr) / 8) + cap + 2LL * nbins;
+    (void)block; (void)fs;
+    return (int64_t)(sizeof(R128Hdr) / 8) + R128_SLICES_3S + 2LL * nbins;
 }
 
 /* Retourne 0, ou -1 si block ne divise pas le pas de 100 ms du gating (fs/10). */
@@ -391,8 +403,8 @@ int dsp_r128_init(void *mem, int block, int fs, int nbins, double abs_gate, doub
     memset(h, 0, sizeof *h);
     h->block = block;
     h->nb100 = fs / 10 / block;
-    h->n400 = 400LL * fs / 1000 / block;
-    h->cap = 3LL * fs / block;
+    h->n400 = R128_SLICES_400MS;
+    h->cap = R128_SLICES_3S;
     h->nbins = nbins;
     h->abs_gate = abs_gate;
     h->step = step;
@@ -404,7 +416,7 @@ int dsp_r128_init(void *mem, int block, int fs, int nbins, double abs_gate, doub
 
 static double r128_lufs(const R128Hdr *h, double p) { return p > 0.0 ? h->offset + 10.0 * log10(p) : -INFINITY; }
 
-/* Moyenne des k derniers blocs, du plus ancien au plus récent (même ordre de sommation que la référence). */
+/* Moyenne des k dernières tranches de 100 ms, de la plus ancienne à la plus récente. */
 static double r128_mean_last(const R128Hdr *h, int64_t head, int64_t k) {
     const double *hist = R128_HIST(h);
     double t = 0.0;
@@ -446,11 +458,18 @@ void dsp_r128_add(void *mem, const double *en, int nch) {
     for (int c = 0; c < nch; c++) e += en[c];
     r128_wbegin(h);
     r128_poll_mailbox(h);
-    R128_HIST(h)[h->head] = e / (double)h->block;
+    h->count++;
+    h->acc += e / (double)h->block;
+    if (++h->acc_n < h->nb100) {           /* slice not complete: nothing else to do this block */
+        r128_wend(h);
+        return;
+    }
+    R128_HIST(h)[h->head] = h->acc / (double)h->nb100;
+    h->acc = 0.0;
+    h->acc_n = 0;
     if (++h->head == h->cap) h->head = 0;
     if (h->len < h->cap) h->len++;
-    h->count++;
-    if (h->state == 1 && h->count % h->nb100 == 0 && h->len >= h->n400) {
+    if (h->state == 1 && h->len >= h->n400) {
         double p = r128_mean_last(h, h->head, h->n400);
         double lu = r128_lufs(h, p);
         h->isteps++;
@@ -490,12 +509,17 @@ void dsp_r128_cmd(void *mem, int cmd) {
 
 /* out[6] = momentané, court terme, intégré (−inf sans mesure), état (0 repos, 1 en cours, 2 figé), pas de 100 ms
  * écoulés en mesure, blocs comptés. Le double gating de l'intégré (absolu puis relatif) est ici, une seule fois. */
-static void r128_compute(const R128Hdr *h, double *out) {
+static void r128_compute(const R128Hdr *h, double *out, int integrated) {
     int64_t len = __atomic_load_n(&h->len, __ATOMIC_RELAXED), head = __atomic_load_n(&h->head, __ATOMIC_RELAXED);
     if (len > h->cap) len = h->cap;
     if (head < 0 || head >= h->cap) head = 0;
     out[0] = len ? r128_lufs(h, r128_mean_last(h, head, len < h->n400 ? len : h->n400)) : -INFINITY;
     out[1] = len ? r128_lufs(h, r128_mean_last(h, head, len)) : -INFINITY;
+    out[3] = (double)h->state;
+    out[4] = (double)h->isteps;
+    out[5] = (double)h->count;
+    out[2] = -INFINITY;
+    if (!integrated || !h->isteps) return;  /* nothing gated in yet: the 2·nbins walk would only find zeros */
     const int64_t *cn = R128_ICOUNT(h);
     const double *pw = R128_IPOWER(h);
     int64_t n = 0;
@@ -512,9 +536,6 @@ static void r128_compute(const R128Hdr *h, double *out) {
         if (n2) v = r128_lufs(h, sp2 / (double)n2);
     }
     out[2] = v;
-    out[3] = (double)h->state;
-    out[4] = (double)h->isteps;
-    out[5] = (double)h->count;
 }
 
 /* Lecture depuis N'IMPORTE QUEL fil, sans verrou (seqlock, nouvelle tentative). Rend le nombre de tentatives
@@ -526,14 +547,16 @@ int dsp_r128_read(void *mem, double *out) {
         tries++;
         int64_t s1 = __atomic_load_n(&h->seq, __ATOMIC_ACQUIRE);
         if ((s1 & 1) && tries < 256) { sched_yield(); continue; }
-        r128_compute(h, out);
+        r128_compute(h, out, 1);
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if (__atomic_load_n(&h->seq, __ATOMIC_RELAXED) == s1 || tries >= 256) return tries;
     }
 }
 
-/* Lecture par l'ÉCRIVAIN lui-même (le fil audio, pour l'instantané des vu-mètres) : aucune course possible. */
-void dsp_r128_read_owner(void *mem, double *out) { r128_compute((const R128Hdr *)mem, out); }
+/* Lecture par l'ÉCRIVAIN lui-même (le fil audio, pour l'instantané des vu-mètres) : aucune course possible.
+ * SANS l'intégré (out[2] = −inf) : parcourir l'histogramme (2·nbins = 8 000 cases, 256 Ko) n'a rien à faire dans le
+ * fil temps réel. Le fil qui met les vu-mètres en forme lit l'intégré lui-même (dsp_r128_read, verrou de séquence). */
+void dsp_r128_read_owner(void *mem, double *out) { r128_compute((const R128Hdr *)mem, out, 0); }
 
 /* PROTOCOLE DES COMMANDES À CHAUD (ABI 11). Python écrit une commande dans un petit tableau double[] dont le mot 0
  * est une SÉQUENCE (verrou de séquence, UN seul écrivain, sous le verrou du plan) : séquence +1 (impaire), champs,

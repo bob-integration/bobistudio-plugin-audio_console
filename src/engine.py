@@ -2598,7 +2598,9 @@ class Plan:
                         if snap is not None:              # valeurs relevées par le fil audio au même bloc
                             rv = snap["r128:" + eid]
                             m["lufs_m"], m["lufs_s"] = f(float(rv[0])), f(float(rv[1]))
-                            ii = self.dsp_mod.R128.info_of(rv)
+                            # The integrated value is NOT in the snapshot (0.4.177): walking its 8 000-bin histogram
+                            # cost the real-time thread up to 266 µs. Read here, off that thread (sequence lock).
+                            ii = rs[1][0].integ_info()
                         else:
                             r = rs[1][0]
                             m["lufs_m"], m["lufs_s"] = f(r.momentary()), f(r.short_term())
