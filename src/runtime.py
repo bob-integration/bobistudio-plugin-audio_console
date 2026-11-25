@@ -1052,12 +1052,12 @@ class Console:
         out = {}
         with self.cl:
             d = self._latest().doc
-        for kind, items in (("strip", d["strips"]), ("bus", d["buses"])):
-            for it in items:
+        for kind, coll in (("strip", "strips"), ("bus", "buses")):   # "buses", not kind + "s" (0.4.180)
+            for it in d[coll]:
                 for el in it.get("chain") or []:
                     if el.get("kind") == "mute":
                         out[it["id"]] = {"label": it.get("label") or it["id"], "kind": kind,
-                                         "path": "%s.%s.chain.%s.params.on" % (kind + "s", it["id"], el["id"]),
+                                         "path": "%s.%s.chain.%s.params.on" % (coll, it["id"], el["id"]),
                                          "on": bool(el["params"]["on"])}
                         break
         return out
