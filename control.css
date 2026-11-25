@@ -840,6 +840,9 @@ html.ac-light .ac-root, html.ac-light .ac-pop { --k-amg: var(--ident-pink); }
 .ac-plug-state { font-size: 0.85em; color: var(--text-muted); margin-block: var(--space-2); }
 .ac-plug-state.ok { color: var(--status-running-fg); }
 .ac-plug-state.err { color: var(--status-error-fg); }
+.ac-plug-fix { font-size: 0.85em; margin-block: var(--space-2); }
+.ac-plug-fix[hidden] { display: none; }
+.ac-plug-fix .ac-mon-row { margin-top: var(--space-1); }
 .ac-plug-lat { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: 0.85em; color: var(--text-muted); }
 .ac-plug-lat.warn { color: var(--status-warning-fg); }
 .ac-plug-lat:empty { display: none; }

@@ -1654,10 +1654,8 @@
   "plugin.audio_console.cores.change": "Change…",
   "plugin.audio_console.cores.opt0": "On the console core (recommended)",
   "plugin.audio_console.cores.opt0_when": "When to use it: light plugins (equalisers, compressors, meters).",
-  "plugin.audio_console.cores.opt0_cost": "What it implies: no extra core; the plugins of a block have 2 ms between them, out of the 5 ms block.",
   "plugin.audio_console.cores.opt1": "1 core dedicated to the plugins",
   "plugin.audio_console.cores.opt1_when": "When to use it: a plugin reports a cost close to or above its budget (reverbs, reflections, convolution).",
-  "plugin.audio_console.cores.opt1_cost": "What it implies: one node core reserved for this console, which no other container can take; the plugins' budget goes to 70 % of the block (3.5 ms). No added latency: the console still waits for every block.",
   "plugin.audio_console.cores.opt2": "2 cores dedicated to the plugins",
   "plugin.audio_console.cores.opt2_when": "When to use it: plugins that run their own background threads (long convolution), to be kept apart.",
   "plugin.audio_console.cores.opt2_cost": "What it implies: two cores reserved. The plugins of a block still run one after the other: the second core gives no more budget, it isolates the background threads.",
@@ -2211,5 +2209,16 @@
   "plugin.audio_console.limtp.fast": "Low latency · 0.5 ms",
   "plugin.audio_console.limtp.clean": "Precise · 1.5 ms",
   "plugin.audio_console.limtp.profile_hint": "Low latency: 1 ms less and the ceiling still holds, but the attack is less clean — a slight grain on transients and low end while the limiter works. Precise: smoother attack, 1 ms more.",
-  "plugin.audio_console.align.members_hint": "A strip's group is chosen in Strips and buses: the « Alignment » field of its card, or for several strips at once from the multiple selection."
+  "plugin.audio_console.align.members_hint": "A strip's group is chosen in Strips and buses: the « Alignment » field of its card, or for several strips at once from the multiple selection.",
+  "plugin.audio_console.cores.opt0_cost_b": "What it implies: no extra core; the plugins of a block have {shared} between them, out of the {block} block (40 %).",
+  "plugin.audio_console.cores.opt1_cost_b": "What it implies: one node core reserved for this console, which no other container can take; the plugins' budget goes to {dedicated} per block (70 % of {block}). No added latency: the console still waits for every block.",
+  "plugin.audio_console.wiz.cores_t": "Third-party plugins (VST3, LV2)",
+  "plugin.audio_console.wiz.cores_note": "Where the third-party plugins you insert will run. A plugin over its budget lets blocks through untreated: plan a dedicated core now if you rely on heavy reverbs, reflections or equalisers.",
+  "plugin.audio_console.wiz.cores_recreate": "The console will be recreated right after its creation, to reserve the cores (a few seconds, before any sound).",
+  "plugin.audio_console.wiz.cores_failed": "Console created, but plugin cores not reserved ({e}) — Settings › Plugin cores.",
+  "plugin.audio_console.plug.fix_shared": "To give it more time: a core dedicated to plugins raises the budget to {dedicated} per block (Settings › Plugin cores; recreates the console, do it off air). Otherwise: a longer block (Settings › Latencies), or a lighter plugin.",
+  "plugin.audio_console.plug.fix_dedicated": "Already on a dedicated core: the budget now only grows with the block (Settings › Latencies, every output takes the difference). Otherwise: a lighter plugin.",
+  "plugin.audio_console.plug.fix_cores": "Plugin cores…",
+  "plugin.audio_console.plug.fix_latency": "Latencies…",
+  "plugin.audio_console.wiz.cores_recreate_live": "The console will be recreated right after: a few seconds without sound, do it off air."
 }

@@ -1654,10 +1654,8 @@
   "plugin.audio_console.cores.change": "Changer…",
   "plugin.audio_console.cores.opt0": "Sur le cœur de la console (recommandé)",
   "plugin.audio_console.cores.opt0_when": "Quand s'en servir : des plugins légers (égaliseurs, compresseurs, mesureurs).",
-  "plugin.audio_console.cores.opt0_cost": "Ce que ça implique : aucun cœur de plus ; les plugins d'un bloc ont 2 ms à eux tous, sur les 5 ms du bloc.",
   "plugin.audio_console.cores.opt1": "1 cœur dédié aux plugins",
   "plugin.audio_console.cores.opt1_when": "Quand s'en servir : un plugin annonce un coût proche ou au-delà de son budget (réverbes, réflexions, convolution).",
-  "plugin.audio_console.cores.opt1_cost": "Ce que ça implique : un cœur du nœud réservé à cette console, que plus aucun conteneur ne peut prendre ; le budget des plugins passe à 70 % du bloc (3,5 ms). Aucune latence ajoutée : la console attend toujours chaque bloc.",
   "plugin.audio_console.cores.opt2": "2 cœurs dédiés aux plugins",
   "plugin.audio_console.cores.opt2_when": "Quand s'en servir : des plugins qui font travailler leurs propres fils en arrière-plan (convolution longue), à séparer.",
   "plugin.audio_console.cores.opt2_cost": "Ce que ça implique : deux cœurs réservés. Les plugins d'un bloc passent toujours l'un après l'autre : le second cœur ne donne pas plus de budget, il isole les fils d'arrière-plan.",
@@ -2211,5 +2209,16 @@
   "plugin.audio_console.limtp.fast": "Faible latence · 0,5 ms",
   "plugin.audio_console.limtp.clean": "Précis · 1,5 ms",
   "plugin.audio_console.limtp.profile_hint": "Faible latence : 1 ms de moins et le plafond reste tenu, mais l'attaque est moins propre — un léger grain sur les transitoires et les basses quand le limiteur travaille. Précis : attaque plus douce, 1 ms de plus.",
-  "plugin.audio_console.align.members_hint": "Le groupe d'une tranche se choisit dans Tranches et bus : champ « Calage » de sa carte, ou pour plusieurs tranches à la fois depuis la sélection multiple."
+  "plugin.audio_console.align.members_hint": "Le groupe d'une tranche se choisit dans Tranches et bus : champ « Calage » de sa carte, ou pour plusieurs tranches à la fois depuis la sélection multiple.",
+  "plugin.audio_console.cores.opt0_cost_b": "Ce que ça implique : aucun cœur de plus ; les plugins d'un bloc ont {shared} à eux tous, sur les {block} du bloc (40 %).",
+  "plugin.audio_console.cores.opt1_cost_b": "Ce que ça implique : un cœur du nœud réservé à cette console, que plus aucun conteneur ne peut prendre ; le budget des plugins passe à {dedicated} par bloc (70 % de {block}). Aucune latence ajoutée : la console attend toujours chaque bloc.",
+  "plugin.audio_console.wiz.cores_t": "Plugins tiers (VST3, LV2)",
+  "plugin.audio_console.wiz.cores_note": "Où tournent les plugins tiers que vous insérerez. Un plugin qui dépasse son budget laisse passer des blocs sans traitement : prévoyez un cœur dédié dès maintenant si vous comptez sur des réverbes, des réflexions ou des égaliseurs lourds.",
+  "plugin.audio_console.wiz.cores_recreate": "La console sera recréée juste après sa création, le temps de réserver les cœurs (quelques secondes, avant d'avoir du son).",
+  "plugin.audio_console.wiz.cores_failed": "Console créée, mais cœurs des plugins non réservés ({e}) — Réglages › Cœurs des plugins.",
+  "plugin.audio_console.plug.fix_shared": "Pour lui donner plus de temps : un cœur dédié aux plugins porte le budget à {dedicated} par bloc (Réglages › Cœurs des plugins ; recrée la console, à faire hors antenne). Sinon : un bloc plus long (Réglages › Latences), ou un plugin plus léger.",
+  "plugin.audio_console.plug.fix_dedicated": "Déjà sur un cœur dédié : le budget ne grandit plus qu'avec le bloc (Réglages › Latences, toutes les sorties prennent la différence). Sinon : un plugin plus léger.",
+  "plugin.audio_console.plug.fix_cores": "Cœurs des plugins…",
+  "plugin.audio_console.plug.fix_latency": "Latences…",
+  "plugin.audio_console.wiz.cores_recreate_live": "La console sera recréée juste après : coupure du son de quelques secondes, à faire hors antenne."
 }

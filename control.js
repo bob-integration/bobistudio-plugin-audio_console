@@ -5875,7 +5875,10 @@
     chipOf(head, it, base, m, "plug");
     if (!PUBLIC && canBuild() && !CURDIS) plugSwapBar(head, it, m);
     tmBar(s, it, base, m);                                   // TOOL MEMORIES / CLIPBOARD
-    const st = div("ac-plug-state", s), lat = div("ac-plug-lat", s);
+    const st = div("ac-plug-state", s), fix = div("ac-plug-fix", s), lat = div("ac-plug-lat", s);
+    fix.hidden = true;
+    const fixT = div("ac-plug-fix-t", fix), fixB = div("ac-mon-row", fix);
+    let fixKey = "";
     const comp = document.createElement("button"); comp.type = "button"; comp.className = "ac-fiche-btn"; comp.hidden = true;
     comp.textContent = T("plug.compensate", "Compenser");
     lat.appendChild(comp);
@@ -5897,6 +5900,19 @@
         : cost.level === "warn"
         ? fmt(T("plug.cost_near", "Proche de la limite : {us} µs par bloc pour un budget de {b} µs ; {d} bloc(s) passé(s) sans traitement"), { us: cost.us, b: cost.budget, d: cost.dry })
         : fmt(T("plug.ready", "Prêt · {us} µs par bloc (qualification) · {d} bloc(s) passé(s) sec"), { us: cost.us, d: cost.dry });
+      // HOW TO FIX IT (2026-11-25): the verdict alone left the operator with a red line and nothing to do
+      const ded = !!(((STATE && STATE.plugin_cores) || {}).plugin_cpus || []).length, need = cost && cost.level !== "ok";
+      const key = need ? (ded ? "ded" : "shared") : "";
+      if (key !== fixKey) {
+        fixKey = key; fix.hidden = !key; fixT.textContent = ""; fixB.innerHTML = "";
+        if (key === "shared") {
+          fixT.textContent = fmt(T("plug.fix_shared", "Pour lui donner plus de temps : un cœur dédié aux plugins porte le budget à {dedicated} par bloc (Réglages › Cœurs des plugins ; recrée la console, à faire hors antenne). Sinon : un bloc plus long (Réglages › Latences), ou un plugin plus léger."), coresBudgets());
+          if (!PUBLIC) cfgBtn(fixB, T("plug.fix_cores", "Cœurs des plugins…"), () => coresDialog(coresRequested()));
+        } else if (key === "ded") {
+          fixT.textContent = T("plug.fix_dedicated", "Déjà sur un cœur dédié : le budget ne grandit plus qu'avec le bloc (Réglages › Latences, toutes les sorties prennent la différence). Sinon : un plugin plus léger.");
+          if (!PUBLIC) cfgBtn(fixB, T("plug.fix_latency", "Latences…"), () => { CFGP.tab = "latency"; setView("settings"); });
+        }
+      }
       const L = i.latency_measured >= 0 ? i.latency_measured : i.latency_declared;
       want = i.latency_mismatch && !i.latency_too_long ? L : null;
       lat.firstChild && lat.firstChild.nodeType === 3 && lat.removeChild(lat.firstChild);
@@ -10868,6 +10884,57 @@
     }
     if (!PUBLIC) cfgBtn(div("ac-mon-row", sec), T("cores.change", "Changer…"), () => coresDialog(n));
   }
+  // Budget of the plugins of ONE block, per placement — MIRRORS src/plugin_host.py (SHARED_BUDGET_FRACTION,
+  // DEDICATED_BUDGET_FRACTION; tests/verif_console_coeurs_plugins.py). Computed from the console's REAL block: the texts
+  // said « 2 ms out of 5 ms » whatever the block, i.e. 15 times too much on a 16-sample console (2026-11-25).
+  const CORES_FRAC = { shared: 0.4, dedicated: 0.7 };
+  function coresBudgets() {
+    const st = (STATE && STATE.structure) || {}, b = (st.block_samples || 240) * 1e6 / (st.sample_rate || 48000);
+    const t = (us) => us >= 1000 ? num(us / 1000, { unit: "ms", precision: 1 }) : Math.round(us) + " µs";
+    return { block: t(b), shared: t(b * CORES_FRAC.shared), dedicated: t(b * CORES_FRAC.dedicated) };
+  }
+  function coresChoices() {
+    const p = coresBudgets();
+    return [
+      [0, T("cores.opt0", "Sur le cœur de la console (recommandé)"),
+        T("cores.opt0_when", "Quand s'en servir : des plugins légers (égaliseurs, compresseurs, mesureurs)."),
+        fmt(T("cores.opt0_cost_b", "Ce que ça implique : aucun cœur de plus ; les plugins d'un bloc ont {shared} à eux tous, sur les {block} du bloc (40 %)."), p)],
+      [1, T("cores.opt1", "1 cœur dédié aux plugins"),
+        T("cores.opt1_when", "Quand s'en servir : un plugin annonce un coût proche ou au-delà de son budget (réverbes, réflexions, convolution)."),
+        fmt(T("cores.opt1_cost_b", "Ce que ça implique : un cœur du nœud réservé à cette console, que plus aucun conteneur ne peut prendre ; le budget des plugins passe à {dedicated} par bloc (70 % de {block}). Aucune latence ajoutée : la console attend toujours chaque bloc."), p)],
+      [2, T("cores.opt2", "2 cœurs dédiés aux plugins"),
+        T("cores.opt2_when", "Quand s'en servir : des plugins qui font travailler leurs propres fils en arrière-plan (convolution longue), à séparer."),
+        T("cores.opt2_cost", "Ce que ça implique : deux cœurs réservés. Les plugins d'un bloc passent toujours l'un après l'autre : le second cœur ne donne pas plus de budget, il isole les fils d'arrière-plan.")]];
+  }
+  // The three choices as radio cards: the Réglages window and the wizard's Résumé (same words, same numbers).
+  function coresPicker(host, get, set, name) {
+    const list = div("ac-cores-opts", host);
+    const draw = () => {
+      list.innerHTML = "";
+      coresChoices().forEach(([v, lab, when, cost]) => {
+        const o = document.createElement("label"); o.className = "ac-cores-opt" + (get() === v ? " on" : "");
+        const rb = document.createElement("input"); rb.type = "radio"; rb.name = name; rb.checked = get() === v;
+        rb.addEventListener("change", () => { set(v); draw(); });
+        o.appendChild(rb);
+        const t = document.createElement("span"); t.className = "ac-cores-opt-t";
+        t.innerHTML = "<b>" + esc(lab) + "</b><br>" + esc(when) + "<br>" + esc(cost);
+        o.appendChild(t); list.appendChild(o);
+      });
+    };
+    draw();
+    return list;
+  }
+  const coresRequested = () => (((STATE && STATE.plugin_cores) || {}).requested) || 0;
+  // Asks the orchestrator for `n` plugin cores: it RECREATES the container. "" on success, else the reason, in words.
+  async function coresApply(n) {
+    try {
+      const r = await fetch("/api/containers/" + VMID + "/plugin_config", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ params: { plugin_cores: n } }) });
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) return r.status === 403 ? T("cores.forbidden", "Droit « containers.deploy » requis.") : String(b.error || r.status);
+      return "";
+    } catch (e) { return String(e); }
+  }
   function coresDialog(cur) {
     const ov = div("ac-tm-dlg", document.body);
     ov.setAttribute("role", "dialog"); ov.setAttribute("aria-modal", "true"); ov.setAttribute("aria-label", T("cores.title", "Cœurs pour les plugins"));
@@ -10880,44 +10947,17 @@
     const x = document.createElement("button"); x.type = "button"; x.className = "ac-fiche-btn ac-tm-btn"; x.textContent = "✕";
     x.setAttribute("aria-label", T("close", "Fermer")); x.addEventListener("click", close); head.appendChild(x);
     let pick = cur;
-    const choices = [
-      [0, T("cores.opt0", "Sur le cœur de la console (recommandé)"),
-        T("cores.opt0_when", "Quand s'en servir : des plugins légers (égaliseurs, compresseurs, mesureurs)."),
-        T("cores.opt0_cost", "Ce que ça implique : aucun cœur de plus ; les plugins d'un bloc ont 2 ms à eux tous, sur les 5 ms du bloc.")],
-      [1, T("cores.opt1", "1 cœur dédié aux plugins"),
-        T("cores.opt1_when", "Quand s'en servir : un plugin annonce un coût proche ou au-delà de son budget (réverbes, réflexions, convolution)."),
-        T("cores.opt1_cost", "Ce que ça implique : un cœur du nœud réservé à cette console, que plus aucun conteneur ne peut prendre ; le budget des plugins passe à 70 % du bloc (3,5 ms). Aucune latence ajoutée : la console attend toujours chaque bloc.")],
-      [2, T("cores.opt2", "2 cœurs dédiés aux plugins"),
-        T("cores.opt2_when", "Quand s'en servir : des plugins qui font travailler leurs propres fils en arrière-plan (convolution longue), à séparer."),
-        T("cores.opt2_cost", "Ce que ça implique : deux cœurs réservés. Les plugins d'un bloc passent toujours l'un après l'autre : le second cœur ne donne pas plus de budget, il isole les fils d'arrière-plan.")]];
-    const list = div("ac-cores-opts", box);
-    const draw = () => {
-      list.innerHTML = "";
-      choices.forEach(([v, lab, when, cost]) => {
-        const o = document.createElement("label"); o.className = "ac-cores-opt" + (pick === v ? " on" : "");
-        const rb = document.createElement("input"); rb.type = "radio"; rb.name = "ac-cores"; rb.checked = pick === v;
-        rb.addEventListener("change", () => { pick = v; draw(); });
-        o.appendChild(rb);
-        const t = document.createElement("span"); t.className = "ac-cores-opt-t";
-        t.innerHTML = "<b>" + esc(lab) + "</b><br>" + esc(when) + "<br>" + esc(cost);
-        o.appendChild(t); list.appendChild(o);
-      });
-    };
-    draw();
+    coresPicker(box, () => pick, (v) => { pick = v; }, "ac-cores");
     div("ac-zones-note", box, esc(T("cores.recreate", "Changer ce nombre RECRÉE le conteneur de la console : coupure du son de quelques secondes, le temps du redéploiement. À faire hors antenne.")));
     const msg = div("ac-zones-note", box), row = div("ac-mon-row", box);
     cfgBtn(row, T("cancel", "Annuler"), close);
     cfgBtn(row, T("cores.apply", "Recréer la console"), async () => {
       if (pick === cur) { close(); return; }
       msg.textContent = T("cores.sending", "Envoi…");
-      try {
-        const r = await fetch("/api/containers/" + VMID + "/plugin_config", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ params: { plugin_cores: pick } }) });
-        const b = await r.json().catch(() => ({}));
-        if (!r.ok) { msg.textContent = r.status === 403 ? T("cores.forbidden", "Droit « containers.deploy » requis.") : String(b.error || r.status); return; }
-        msg.textContent = T("cores.done", "Recréation lancée : la console revient dans quelques secondes.");
-        setTimeout(close, 2500);
-      } catch (e) { msg.textContent = String(e); }
+      const err = await coresApply(pick);
+      if (err) { msg.textContent = err; return; }
+      msg.textContent = T("cores.done", "Recréation lancée : la console revient dans quelques secondes.");
+      setTimeout(close, 2500);
     }, "danger");
   }
   // Onglet Affichage : préférences de l'opérateur, retenues par navigateur.
@@ -12211,7 +12251,7 @@
   const WIZ = { open: false, step: 1, start: "model", model: "standard", tpl: null, counts: null, procs: null, cat: null,
     shows: null, tpls: null, kindsOk: false, pick: null, ro: { settings: true, wiring: true, zones: false },
     built: null, seq: 0, err: null, flows: null, fin: null, fout: null, saveTpl: false, tplName: "", busy: false,
-    tplBase: null, tplLim: null, rights: null };
+    tplBase: null, tplLim: null, rights: null, cores: null };
   // « Mes modèles » (0.4.142): a saved template takes the same −/+ dimensions; the console adjusts it (src/templates.py
   // adjust: copies of the template's own last element of each kind, removals from the end, every lost reference
   // REPORTED). tplBase = the template's own counts, tplLim = their bounds, both from the console's answer.
@@ -12253,7 +12293,7 @@
   function wizReset() {
     Object.assign(WIZ, { step: 1, start: "model", model: "standard", tpl: null, counts: null, procs: null, pick: null,
       ro: { settings: true, wiring: true, zones: false }, built: null, err: null, fin: null, fout: null, saveTpl: false, tplName: "", busy: false,
-      tplBase: null, tplLim: null, rights: null });
+      tplBase: null, tplLim: null, rights: null, cores: null });
   }
   function wizOpen() { wizReset(); WIZ.open = true; VIEW = "console"; render(); }
   function wizClose(later) { if (later) wizSetLater(true); WIZ.open = false; render(); }
@@ -12593,6 +12633,7 @@
       T("wiz.after3", "Tout est modifiable ; l'assistant se rouvre depuis Réglages › Console (« Repartir de zéro », avec confirmation).")]
       .filter(Boolean).forEach((l) => div("ac-wiz-li", nx, esc("• " + l)));
     if (wizTplOn()) wizAdjNotes(body);
+    wizCores(body);
     wizRights(body);
     if (WIZ.kindsOk) {
       const o = div("ac-wiz-opts", body);
@@ -12606,6 +12647,18 @@
         o.appendChild(i);
       }
     }
+  }
+  // ── PLUGIN CORES, asked at creation (0.4.181): the one moment recreating the container costs nothing — no sound yet.
+  // Later it is Réglages › Cœurs des plugins, off air. null = keep what the console has.
+  function wizCores(body) {
+    const sec = div("ac-wiz-opts", body), cur = coresRequested();
+    div("ac-wiz-sub", sec, esc(T("wiz.cores_t", "Plugins tiers (VST3, LV2)")));
+    div("ac-scn-note", sec, esc(T("wiz.cores_note", "Où tournent les plugins tiers que vous insérerez. Un plugin qui dépasse son budget laisse passer des blocs sans traitement : prévoyez un cœur dédié dès maintenant si vous comptez sur des réverbes, des réflexions ou des égaliseurs lourds.")));
+    coresPicker(sec, () => (WIZ.cores == null ? cur : WIZ.cores), (v) => { WIZ.cores = v; render(); }, "ac-wiz-cores");
+    if (WIZ.cores != null && WIZ.cores !== cur)
+      div("ac-zones-note", sec, esc(wizPending(DOC)
+        ? T("wiz.cores_recreate", "La console sera recréée juste après sa création, le temps de réserver les cœurs (quelques secondes, avant d'avoir du son).")
+        : T("wiz.cores_recreate_live", "La console sera recréée juste après : coupure du son de quelques secondes, à faire hors antenne.")));
   }
   // ── zone RIGHTS of a recalled console / template (Résumé; applied after the structure) ──
   // The saved console's grants, by login (app/plugin_zones.py plan_grants): an account that exists here gets its zone
@@ -12719,6 +12772,11 @@
       if (await wizRightsApply()) await fetchMe();
       if (saveAs) await wizSaveTemplate(WIZ.tplName.trim(), doc);
       WIZ.shows = null; WIZ.tpls = null;
+      if (WIZ.cores != null && WIZ.cores !== coresRequested()) {      // LAST: it recreates the container (structure already persisted)
+        const err = await coresApply(WIZ.cores);
+        showNotice(err ? "error" : "ok", [err ? fmt(T("wiz.cores_failed", "Console créée, mais cœurs des plugins non réservés ({e}) — Réglages › Cœurs des plugins."), { e: err })
+          : T("cores.done", "Recréation lancée : la console revient dans quelques secondes.")]);
+      }
     }
     render();
   }
