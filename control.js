@@ -11247,12 +11247,19 @@
   let RENDERED_WIRE = null;
   const wireSig = (d) => JSON.stringify([(d.inputs || []).map((i) => [i.id, i.flow || ""]), (d.outputs || []).map((o) => [o.id, o.flow || ""])]);
   async function fetchDoc(force) {
-    if (docBusy || !alive) return;
+    if (!alive) return;
+    if (docBusy) {                                 // a poll's read in flight: a forced reload waits for it, then reads itself
+      if (!force) return;
+      for (let k = 0; docBusy && k < 100; k++) await new Promise((r) => setTimeout(r, 20));
+      if (docBusy) return;
+    }
     docBusy = true;
     try {
       const d = await getJSON("/doc?live=1");
       const first = !DOC, changed = !DOC || d.version !== DOC.version;
-      if (changed && !first && (editBusy || document.querySelector(".ctl-dragging"))) { return; }
+      // `force` = the caller's OWN edit just applied (editStructure reloads while editBusy is still set): skipping it left
+      // DOC one version behind, and « Créer mon monitoring » then never claimed the bus (2026-11-25, console 1339)
+      if (changed && !first && ((editBusy && !force) || document.querySelector(".ctl-dragging"))) { return; }
       DOC = d; lastDocAt = Date.now();
       // the general meter setting is live (no new version) but MOVES the meter chips: redraw for it
       const moved = d.strip_meter !== RENDERED_SM && !document.querySelector(".ctl-dragging");
