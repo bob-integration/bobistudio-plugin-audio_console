@@ -6,10 +6,10 @@
    "type": "int",
    "min": 16,
    "max": 4800,
-   "default": 240,
+   "default": 96,
    "unit": "samples"
   },
-  "read_margin_samples": 144,
+  "read_margin_samples": 96,
   "read_margin_range": [
    16,
    4800

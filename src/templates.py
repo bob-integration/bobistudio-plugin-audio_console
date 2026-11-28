@@ -263,7 +263,7 @@ def _declare_flows(ids, names, d, flows_in, flows_out):
 
 
 def _base_doc():
-    return {"version": 1, "block_samples": 240, "zones": [], "strips": [], "buses": [], "inputs": [], "outputs": [],
+    return {"version": 1, "zones": [], "strips": [], "buses": [], "inputs": [], "outputs": [],
             "vcas": [], "automix_groups": [], "strip_meter": "post"}
 
 

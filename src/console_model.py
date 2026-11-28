@@ -2747,7 +2747,20 @@ def latency_detail(doc, library, sample_rate=48000, block_samples=None, read_mar
 # FAIBLE LATENCE (2026-11-07, banc dl360-1 : tools/bench_rt + vraie console #1332 sur cœur dédié, 34 tranches, sources =
 # sorties de consoles) : B 48 — calcul ~20 % du bloc, fin de bloc p99.9 ≈ 350 µs ; M 72 — 0 lecture sèche en 10 min
 # (M 48 : 15 lectures sèches → trop juste). Exige un cœur DÉDIÉ (sur cœur partagé : réveils tardifs jusqu'à ~1 ms).
-LATENCY_PRESETS = (("standard", 240, 144), ("reduced", 96, 96), ("low", 48, 72))
+# FIVE PRESETS since 0.4.183 (2026-11-28, product decision: shift everything one step down, plus a wider one on top). Ids are
+# labels only (matched by B, M), so they were renamed with their meaning:
+#   xwide 480 + 240  for a console loaded with third-party plugins: a plugin gets 40 % of a 10 ms block. Not benched.
+#   wide  240 + 144  the former « standard » (default until 0.4.182).
+#   standard 96 + 96 DEFAULT (modules.json): the point measured above on a SHARED core without an RT kernel, so it holds
+#         on every node, DeckLink nodes included (they stay on the stock kernel), and when the console falls back to
+#         a shared core.
+#   reduced 48 + 72  the former « low »: dedicated core.
+#   low   16 + 72    block measured on a dedicated core: Z8, isolated core, stock kernel, 0 late blocks in 120 M
+#         (09-10/11); dell-1, RT kernel, 0 in 217 M vs 7 360 on the stock kernel (11-12/11). The margin stays 72: it
+#         waits for the SOURCES, not for this core, and 48 already gave dry reads (2026-11-07 above).
+# New consoles start at 96 + 96; an existing console keeps its block (written in its document) and, if it never set a
+# margin, follows the new default margin (144 → 96).
+LATENCY_PRESETS = (("xwide", 480, 240), ("wide", 240, 144), ("standard", 96, 96), ("reduced", 48, 72), ("low", 16, 72))
 
 
 def base_latency_info(doc, library):

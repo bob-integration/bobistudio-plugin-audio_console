@@ -10889,7 +10889,7 @@
   // said « 2 ms out of 5 ms » whatever the block, i.e. 15 times too much on a 16-sample console (2026-11-25).
   const CORES_FRAC = { shared: 0.4, dedicated: 0.7 };
   function coresBudgets() {
-    const st = (STATE && STATE.structure) || {}, b = (st.block_samples || 240) * 1e6 / (st.sample_rate || 48000);
+    const st = (STATE && STATE.structure) || {}, b = (st.block_samples || 96) * 1e6 / (st.sample_rate || 48000);
     const t = (us) => us >= 1000 ? num(us / 1000, { unit: "ms", precision: 1 }) : Math.round(us) + " µs";
     return { block: t(b), shared: t(b * CORES_FRAC.shared), dedicated: t(b * CORES_FRAC.dedicated) };
   }
