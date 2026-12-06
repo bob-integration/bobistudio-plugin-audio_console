@@ -304,11 +304,12 @@ class _In:
 
 
 class _Out:
-    __slots__ = ("key", "slot", "oid", "writer", "next_try", "attempt", "errors", "last_error", "seen_errors")
+    __slots__ = ("key", "slot", "oid", "writer", "grain", "next_try", "attempt", "errors", "last_error", "seen_errors")
 
     def __init__(self, key, slot, oid):
         self.key, self.slot, self.oid = key, slot, oid
         self.writer = None
+        self.grain = None                             # write size the open writer announces
         self.next_try = 0.0
         self.attempt = 0
         self.errors = 0
@@ -563,7 +564,7 @@ class CRuntime:
         st.out_ptr = arr(optr or [0], np.uint64).ctypes.data
         st.out_nch = arr(onch or [0], np.int32).ctypes.data
         st.pacer_store = arr(np.zeros(max(AR_PACER_Q * out_floats, 1)), np.float32).ctypes.data
-        st.chunk = mxl_io.chunk_size(B, mxl_io.io_grain(self.io))
+        st.chunk = mxl_io.write_size(self.io, B)
         st.meter_every = max(1, round(self.meters_every_s * plan.fs / B))
         st.nlisten = len(lslot)
         st.listen_slot = arr(lslot or [0], np.int32).ctypes.data
@@ -746,8 +747,9 @@ class CRuntime:
                 if now < o.next_try:
                     continue
                 try:
+                    g = getattr(self.io, "write_grain", None)
                     w = self.io.mxl.AudioWriter(self.io.instance(), key[0], channels=key[1], sample_rate=mxl_io.FS,
-                                                index_mode="tai")
+                                                index_mode="tai", grain=g)
                     h = _handle(w)
                 except Exception as e:
                     o.errors += 1
@@ -761,7 +763,12 @@ class CRuntime:
                     o.last_error = "register: %s" % MXL_ERR_NAMES.get(rc, rc)
                     self._close(w)
                     continue
-                o.writer, o.attempt = w, 0
+                o.writer, o.attempt, o.grain = w, 0, g
+                continue
+            if o.grain != getattr(self.io, "write_grain", None):    # block size changed: reopen to announce it
+                if L.mxl_rt_unreg_out(mx, o.slot, 0) == 0:
+                    self._close(o.writer)
+                    o.writer = None
                 continue
             if st.state == MXL_ST_FAULT:              # comme OutPort : l'écrivain est fermé, rouvert au tour suivant
                 if L.mxl_rt_unreg_out(mx, o.slot, 0) == 0:

@@ -78,6 +78,14 @@ def chunk_size(block_samples, grain):
     return g if g >= 16 else int(block_samples)
 
 
+def write_size(io, block_samples):
+    """chunk_size for this Io's grain, remembered as the grain its writers ANNOUNCE (flowDef tag): a
+    reader sizes its delay on what we really write, not on the core setting (16 at block 16, not 48)."""
+    c = chunk_size(block_samples, io_grain(io))
+    io.write_grain = c
+    return c
+
+
 class FlowIn:
     __slots__ = ("name", "reader", "state", "next_try", "attempt", "none_since", "last_ok",
                  "next_poll", "reads", "misses", "reopens", "recreated", "errors", "last_error",
@@ -110,6 +118,7 @@ class OutPort:
     def __init__(self, io, oid, name, channels):
         self.io, self.oid, self.name, self.channels = io, oid, name, int(channels)
         self.writer = None
+        self.grain = None                           # write size the open writer announces
         self.next_idx = None
         self.next_try = 0.0
         self.attempt = 0
@@ -121,9 +130,11 @@ class OutPort:
         if now < self.next_try:
             return False
         try:
+            g = getattr(self.io, "write_grain", None)
             self.writer = self.io.mxl.AudioWriter(self.io.instance(), self.name,
                                                   channels=self.channels, sample_rate=FS,
-                                                  index_mode="tai")
+                                                  index_mode="tai", grain=g)
+            self.grain = g
             self.attempt = 0
             return True
         except Exception as e:
@@ -167,6 +178,12 @@ class OutPort:
             self.dropped += data.shape[1]
             self.last_error = "width_mismatch: got %d, want %d" % (data.shape[0], self.channels)
             return
+        if self.writer is not None and self.grain != getattr(self.io, "write_grain", None):
+            w, self.writer = self.writer, None      # block size changed: reopen to announce the new write
+            try:                                    # size; the index stays contiguous (next_idx kept)
+                w.close()
+            except Exception:
+                pass
         if self.next_idx is None:
             self.next_idx = int(start)
         gap = int(start) - self.next_idx
@@ -202,6 +219,7 @@ class Io:
     def __init__(self, mxl, domain, log=print, grain=48):
         self.mxl, self.domain, self.log = mxl, domain, log
         self.grain = int(grain)                     # bus audio grain in samples (bobimxl.audio_grain)
+        self.write_grain = None                     # what writers announce: write_size() of the current block
         self._inst = None
         self.flows = {}
         self.ports = {}
