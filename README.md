@@ -34,8 +34,8 @@ La latence de base d'une sortie est la somme de deux attentes : le **bloc** (la 
 - **Le moteur** est écrit en C et tourne sur un cœur réservé. Il calcule par blocs de 16 échantillons
   (0,33 ms) et accepte une marge de 0,33 ms : **0,67 ms** au plus court.
 - **Les préréglages** laissent plus de marge, pour attendre des sources qui n'écrivent pas toutes
-  à l'heure, et un bloc plus grand pour un cœur partagé ou une console chargée : de 1,8 ms (Faible
-  latence, bloc de 16) à 15 ms. Le défaut, Standard, vaut 4 ms et tient sur un cœur partagé.
+  à l'heure, et un bloc plus grand pour un cœur partagé ou une console chargée. Ils se choisissent
+  dans Réglages › Latences.
 
 ## Vues
 

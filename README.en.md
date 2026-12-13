@@ -34,8 +34,7 @@ computing them) and the **read margin** (the time left to the sources to write).
 - **The engine** is written in C and runs on a reserved core. It computes in blocks of 16 samples
   (0.33 ms) and accepts a 0.33 ms margin: **0.67 ms** at the shortest.
 - **The presets** leave more margin, to wait for sources that do not all write on time, and a larger
-  block for a shared core or a loaded console: from 1.8 ms (Low latency, 16-sample block) to 15 ms.
-  The default, Standard, is 4 ms and holds on a shared core.
+  block for a shared core or a loaded console. They are chosen in Settings › Latencies.
 
 ## Views
 
