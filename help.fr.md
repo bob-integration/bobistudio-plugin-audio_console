@@ -431,16 +431,24 @@ deux départs à deux prises) sonne en filtre en peigne — la carte du bus et l
 une écoute directe, écouter ensemble une tranche et le groupe qui la porte produit le même effet. Comme toute
 latence, c'est une modification de structure (saut de latence confirmé), jamais un réglage de macro.
 
-**Latence de base** (Réglages › Latences, **Changer…**) : chaque sortie paie un bloc (5 ms par défaut) plus une
-marge de lecture (3 ms), soit 8 ms avant tout traitement. Ce sont deux **attentes** : le bloc (la console accumule
-un paquet d'échantillons avant de le calculer) et la marge (le temps laissé aux sources pour écrire) ; le tableau des
-sorties les montre en colonnes séparées, **Bloc** et **Marge**. Le **temps de calcul**, mesuré en direct et affiché à
-part, n'ajoute rien : il se fait pendant que le bloc suivant s'accumule et doit seulement tenir dans sa durée (il est
-signalé s'il la dépasse). Préréglage **Réduite** : bloc de 2 ms + marge de 2 ms =
-4 ms, pour environ 1,5 fois plus de calcul (mesuré : 35 % du cœur au lieu de 24 % pour 34 tranches et 3 plugins).
-Préréglage **Faible latence** : bloc de 1 ms + marge de 1,5 ms = 2,5 ms, pour une console sur un cœur **dédié**
-(mesuré : 20 % du cœur pour 34 tranches, aucune lecture à sec en 10 min avec des sources qui écrivent à l'heure ; sur
-un cœur partagé, des blocs arrivent en retard). Une marge courte ne convient qu'aux sources calées qui écrivent à
+**Latence de base** (Réglages › Latences, **Changer…**) : chaque sortie paie un bloc plus une marge de lecture,
+avant tout traitement. Ce sont deux **attentes** : le bloc (la console accumule un paquet d'échantillons avant de
+le calculer) et la marge (le temps laissé aux sources pour écrire) ; le tableau des sorties les montre en colonnes
+séparées, **Bloc** et **Marge**. Le **temps de calcul**, mesuré en direct et affiché à part, n'ajoute rien : il se
+fait pendant que le bloc suivant s'accumule et doit seulement tenir dans sa durée (il est signalé s'il la dépasse).
+Le moteur calcule au plus finement par blocs de 0,33 ms et accepte une marge de 0,33 ms, soit 0,67 ms ; les
+préréglages laissent plus de marge pour attendre les sources. Cinq préréglages :
+
+| Préréglage | Bloc | Marge | Total | Pour |
+|---|---|---|---|---|
+| **Très large** | 10 ms | 5 ms | 15 ms | console très chargée en plugins tiers |
+| **Large** | 5 ms | 3 ms | 8 ms | une source calée d'une version antérieure ; peu de calcul (24 % du cœur mesuré pour 34 tranches et 3 plugins) |
+| **Standard** (défaut) | 2 ms | 2 ms | 4 ms | tous les cas, cœur partagé compris (35 % du cœur mesuré, même console) |
+| **Réduite** | 1 ms | 1,5 ms | 2,5 ms | cœur **dédié** (20 % du cœur mesuré pour 34 tranches) ; sur un cœur partagé, des blocs arrivent en retard |
+| **Faible latence** | 0,33 ms | 1,5 ms | 1,8 ms | cœur dédié d'un nœud à noyau temps réel, ou cœur isolé ; un plugin tiers n'a que 133 µs par bloc |
+
+Une console dont le bloc et la marge ne correspondent à aucun préréglage affiche **Réglage personnalisé**.
+Une marge courte ne convient qu'aux sources calées qui écrivent à
 l'heure : 2110, micros, consoles de cette version. Le cartouchier, les lecteurs et les retours ne comptent pas :
 rangés dans un groupe **au fil de l'eau** (voir « Groupes de calage »), ils sont lus quand ils arrivent et
 n'imposent rien à la marge ; une capture SDI qui doit rester en phase va dans un groupe calé, avec son délai. L'onglet signale en direct, depuis le changement, les

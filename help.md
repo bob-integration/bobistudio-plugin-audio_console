@@ -60,11 +60,11 @@ switch. **Full panel** switches to the side panel. The pop-up closes with ✕, E
 can prefer the side panel on every touch: Settings › Display → **Touch to adjust**.
 
 **Bypass without opening**: **Shift + click** on a processing element — tool chip, mini-curve, gain-reduction
-history, plugin, external insert, Classic view **EQ** / **COMP** head, Ordre du signal block, panel chip — bypasses
+history, plugin, external insert, Classic view **EQ** / **COMP** head, Signal order block, panel chip — bypasses
 it or brings it back without opening anything (the same live setting as its own switch, journalled the same way; a
 notice names it). **With a finger**: a **long press** (or a right click) on an element that a touch opens offers
 **Bypass** / **Back in** and **Open the settings**; where a touch already toggles (Classic view heads, panel chips),
-that is enough; in Ordre du signal a long press moves the block: a touch selects it and the panel's **IN** switch
+that is enough; in Signal order a long press moves the block: a touch selects it and the panel's **IN** switch
 bypasses it. A bypassed element is struck through and marked **BYP** in every view. Outside your zones nothing
 changes (a notice says so). Knobs keep Shift for fine adjustment.
 
@@ -410,14 +410,24 @@ comb-filtered — the bus card and the Latencies tab flag it. In a direct listen
 the group that carries it does the same. Like any latency, it is a structure change (latency jump confirmed),
 never a macro setting.
 
-**Base latency** (Settings › Latencies, **Change…**): every output pays one block (5 ms by default) plus a read
-margin (3 ms), 8 ms before any processing. Both are **waits**: the block (the console gathers a packet of samples
-before computing it) and the margin (the time left to the sources to write); the output table shows them in separate
-columns, **Block** and **Margin**. The **computation time**, measured live and shown apart, adds nothing: it runs while
-the next block accumulates and only has to fit in its duration (flagged if it does not). **Reduced** preset: 2 ms block + 2 ms margin = 4 ms, for about 1.5 times
-more computation (measured: 35 % of the core instead of 24 % for 34 strips and 3 plugins). **Low latency** preset:
-1 ms block + 1.5 ms margin = 2.5 ms, for a console on a **dedicated** core (measured: 20 % of the core for 34 strips,
-no dry read in 10 min with sources that write on time; on a shared core, blocks come late). A short margin only suits
+**Base latency** (Settings › Latencies, **Change…**): every output pays one block plus a read margin, before any
+processing. Both are **waits**: the block (the console gathers a packet of samples before computing it) and the
+margin (the time left to the sources to write); the output table shows them in separate columns, **Block** and
+**Margin**. The **computation time**, measured live and shown apart, adds nothing: it runs while the next block
+accumulates and only has to fit in its duration (flagged if it does not). The engine computes in blocks as small as
+0.33 ms and accepts a 0.33 ms margin, i.e. 0.67 ms; the presets leave more margin to wait for the sources. Five
+presets:
+
+| Preset | Block | Margin | Total | For |
+|---|---|---|---|---|
+| **Extra wide** | 10 ms | 5 ms | 15 ms | a console loaded with third-party plugins |
+| **Wide** | 5 ms | 3 ms | 8 ms | an aligned source of an earlier version; little computation (24 % of the core measured for 34 strips and 3 plugins) |
+| **Standard** (default) | 2 ms | 2 ms | 4 ms | every case, shared core included (35 % of the core measured, same console) |
+| **Reduced** | 1 ms | 1.5 ms | 2.5 ms | a **dedicated** core (20 % of the core measured for 34 strips); on a shared core, blocks come late |
+| **Low latency** | 0.33 ms | 1.5 ms | 1.8 ms | a dedicated core on a node with a real-time kernel, or an isolated core; a third-party plugin only gets 133 µs per block |
+
+A console whose block and margin match no preset shows **Custom setting**.
+A short margin only suits
 aligned sources that write on time: 2110, mics, consoles of this version. The cart player, players and returns do
 not count: put in a **follows source** group (see "Alignment groups"), they are read when they arrive and impose
 nothing on the margin; an SDI capture that must stay in phase goes in an aligned group, with its delay. The tab reports live, since the change, late blocks (block too small for the core) and dry reads
