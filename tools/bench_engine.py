@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BOBI SAS, France
 """Banc de coût du moteur Python (à lancer à la main) : µs par bloc, appels ctypes par bloc,
 partage C+ctypes / glue Python. Usage : bench_engine.py [N_tranches ...]  (défaut 8 32 64)
 Compare l'exécuteur Python (référence) et l'exécuteur C (un appel par bloc).

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BOBI SAS, France
 """Banc du MIXAGE AUTOMATIQUE (à lancer à la main, hors CI) : une conversation à plusieurs micros rendue hors ligne
 par le moteur de la console (exécuteur C, le même noyau dsp_automix qu'en production), loi « gate » (d'origine, à
 seuil) contre loi « share » (partage pur, 0.4.141), avec et sans protection d'ambiance. Aucun réseau, aucun conteneur.

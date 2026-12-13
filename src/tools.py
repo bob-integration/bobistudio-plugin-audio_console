@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BOBI SAS, France
 """Tool memories and copy / paste of the audio console (docs/chantiers/CONSOLE_MEMOIRES.md, lot 2, 2026-10-17).
 
 A TOOL is one processing element of a strip or bus chain: a module (filter, eq4, comp, gate, duck, limiter, delay,

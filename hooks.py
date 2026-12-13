@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BOBI SAS, France
 """Hooks de l'orchestrateur pour la console audio (exécutés DANS l'orchestrateur, cf. app/plugins.py).
 
 Un seul : `check_wired_params`, appelé par app/wiring_document.py quand un câble de la page Câbles est

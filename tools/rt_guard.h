@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BOBI SAS, France
 /*
  * rt_guard.h — copie protégée depuis une mémoire mappée, pour un fil temps réel (C pur).
  *

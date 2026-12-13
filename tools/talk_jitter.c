@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BOBI SAS, France
 /* talk_jitter.c — tampon de gigue de l'ordre web (port de `TalkJitter`, src/mxl_io.py), au comportement
  * IDENTIQUE : mêmes règles, mêmes constantes, sorties égales au bit (float32) et mêmes compteurs.
  * C11, atomiques stdatomic. Autonome (inclusible plus tard dans le noyau comme audio_plan.c). Compilé

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BOBI SAS, France
 """Contrôle HTTP de la console (:8082) et métriques (:8080), sans dépendance à MXL.
 
 `Control.get(path)` / `Control.post(path, body)` renvoient (code, objet JSON) : testables sans

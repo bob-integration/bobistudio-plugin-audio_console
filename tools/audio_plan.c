@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BOBI SAS, France
 /* audio_plan.c — exécuteur de plan de la console audio : UN appel C par bloc (CONSOLE_AUDIO.md § 5).
  *
  * Python (engine.py) compile la structure en une table plate d'opérations ; dsp_plan_run la parcourt

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BOBI SAS, France
 """Modèle de données de la console audio : ids, validation, forme canonique, latence.
 
 Bibliothèque seule (stdlib, fonctions pures, aucune E/S hors lecture de `modules.json`). Le

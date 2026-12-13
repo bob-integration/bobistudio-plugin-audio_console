@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BOBI SAS, France
 /* audio_dsp.c — noyau DSP de la console audio (plugin audio_console, lot 2.2).
  *
  * C11, glibc/libm seulement, sans OpenMP. Audio = float32, 48 kHz, traité par blocs.

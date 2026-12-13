@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BOBI SAS, France
 """Scenes of the audio console: capture, recall plan, fade law (docs/chantiers/CONSOLE_MEMOIRES.md, 2026-10-17).
 
 A scene is the console's VALUES, not its structure: everything `Plan.set` accepts hot (faders, mutes, pans, trims,

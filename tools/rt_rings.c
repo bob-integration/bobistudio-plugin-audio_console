@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BOBI SAS, France
 /* rt_rings.c — trois échanges du futur fil audio C (étape 3 de CONSOLE_FIL_AUDIO_C.md), au comportement
  * IDENTIQUE à l'actuel Python (src/mxl_io.py ListenHub/ListenClient/to_pcm16, src/runtime.py _voice_block,
  * src/engine.py Plan.meters). C11, stdatomic. Compiler avec -ffp-contract=off (le mono 0.5*(a+b) et le

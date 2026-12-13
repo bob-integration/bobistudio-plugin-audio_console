@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BOBI SAS, France
 """Enveloppe Python du noyau DSP `audio_dsp.c` (console audio) — ctypes + numpy.
 
 `load(chemin_so)` charge le noyau ou LÈVE : il n'y a volontairement aucun repli numpy (une console

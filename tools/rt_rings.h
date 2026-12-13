@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BOBI SAS, France
 /* rt_rings.h — trois échanges du futur fil audio C, ISOLÉS (pas encore branchés au moteur).
  * Étape 3 de docs/chantiers/CONSOLE_FIL_AUDIO_C.md. Voir rt_rings.c pour la conception et ses justifications.
  *

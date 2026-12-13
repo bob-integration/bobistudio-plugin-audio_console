@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BOBI SAS, France
 """E/S MXL de la console audio : lecteurs par flux, écrivains contigus, libération par tranches de 1 ms.
 
 Module SANS import de bobimxl : le binding (ou un faux, dans les tests) est passé au constructeur,

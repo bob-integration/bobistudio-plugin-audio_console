@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BOBI SAS, France
 /* audio_rt.h — le FIL AUDIO de la console en C (étape 5 de docs/chantiers/CONSOLE_FIL_AUDIO_C.md).
  *
  * Un fil POSIX créé par le noyau, qui ne touche AUCUN objet Python et ne prend AUCUN verrou que Python tiendrait.

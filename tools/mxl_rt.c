@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BOBI SAS, France
 /*
  * mxl_rt.c — voir mxl_rt.h pour le contrat, le protocole d'enregistrement et les limites.
  *

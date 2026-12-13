@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BOBI SAS, France
 /* audio_dsp.h — prototypes du noyau (audio_dsp.c), partagés avec l'exécuteur de plan (audio_plan.c). */
 #ifndef AUDIO_DSP_H
 #define AUDIO_DSP_H

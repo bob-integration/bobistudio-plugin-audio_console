@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BOBI SAS, France
 """Banc de la LATENCE MOTEUR de la console (à lancer à la main, sur un nœud) — tools/bench_rt.c fait la mesure.
 
 Console : gabarit « Démo deux postes » (34 tranches, 6 flux d'entrée), toutes les tranches patchées, ouvertes,

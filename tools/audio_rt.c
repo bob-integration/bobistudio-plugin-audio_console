@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BOBI SAS, France
 /* audio_rt.c — le fil audio de la console, en C (étape 5 de docs/chantiers/CONSOLE_FIL_AUDIO_C.md).
  * Contrat dans audio_rt.h. Ce fichier ne fait QUE brancher des briques testées séparément :
  *   dsp_plan_run (audio_plan.c), mxl_rt (lecture/écriture MXL gardées), talk_jitter (ordre web), rt_rings (écoute,

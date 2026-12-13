@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BOBI SAS, France
 """Moteur de la console audio (lot 2.3) : plan compilé + exécution par blocs. PUR (numpy en
 entrée, numpy en sortie) : aucune E/S MXL, c'est l'affaire d'un adaptateur ultérieur.
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BOBI SAS, France
 /* plugin_shm.h — contract of the memory shared between the console engine and the third-party plugin
  * host (co-process, docs/chantiers/CONSOLE_PLUGINS_TIERS_BANC0.md). ONE source of truth for the layout:
  * the Rust host (host/src/shm.rs) and the Python side (src/plugin_host.py) carry the same offsets, and

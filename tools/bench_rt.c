@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BOBI SAS, France
 /* bench_rt.c — banc de la LATENCE MOTEUR de la console (à lancer à la main, cf. bench_rt.py).
  * Un fil épinglé (SCHED_FIFO si demandé) exécute le VRAI plan compilé (dsp_plan_run) à chaque échéance d'un bloc,
  * sur la même grille que tools/audio_rt.c : échéance du bloc k = t0 + k·B/fs (absolue, CLOCK_MONOTONIC), sommeil

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BOBI SAS, France
 /* talk_jitter.h — tampon de gigue de l'ORDRE WEB en C (port de `TalkJitter`, src/mxl_io.py).
  *
  * Deux fils, un écrivain / un lecteur :

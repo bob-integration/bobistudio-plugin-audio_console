@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 BOBI SAS, France
 /*
  * mxl_rt.h — E/S MXL du futur fil audio C (étape 4 de docs/chantiers/CONSOLE_FIL_AUDIO_C.md).
  *

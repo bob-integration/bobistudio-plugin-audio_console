@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BOBI SAS, France
 """Fil audio en C (tools/audio_rt.c) : la partie CONTRÔLE, en Python (étape 5 de docs/chantiers/CONSOLE_FIL_AUDIO_C.md).
 
 Le fil POSIX du noyau fait tout le travail par bloc (échéance TAI, lecture MXL, ordre web, clips, dsp_plan_run, écoute,

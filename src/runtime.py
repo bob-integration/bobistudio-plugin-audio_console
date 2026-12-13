@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BOBI SAS, France
 """Exécution de la console audio : boucle par blocs, reconfiguration à chaud, état publié.
 
     rt = Console(io, dsp, lib, doc, hostname)

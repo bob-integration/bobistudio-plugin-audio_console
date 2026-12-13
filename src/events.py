@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 BOBI SAS, France
 """Internal events of the console, published on `GET /events?since=<ms>` for the orchestrator's operations journal.
 
 Contract: docs/reference/PLUGIN_JOURNAL.md § 6 (orchestrator repository). What the orchestrator cannot see going
